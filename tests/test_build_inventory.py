@@ -99,6 +99,19 @@ class BuildInventory(unittest.TestCase):
         self.assertEqual((j["totalQuantity"], j["totalStacks"], j["totalVolume"]), (250500, 1, 100.0))
         self.assertIn("left out of the stack and volume totals", j["warnings"][0])
 
+    def test_input_files_with_byte_order_mark_load(self):
+        d = tempfile.mkdtemp()
+        f = feed([{"templateId": "Oil", "containerId": 7, "quantity": 1, "qualityLevel": 0}],
+                 [{"id": 7, "map": "M", "name": "C"}], [])
+        paths = []
+        for name, obj in (("feed", f), ("cat", CATALOG), ("bases", {"containers": {"7": "Example Base A"}})):
+            paths.append(os.path.join(d, name + ".json"))
+            with open(paths[-1], "w", encoding="utf-8-sig") as out:
+                json.dump(obj, out)
+        p = subprocess.run([sys.executable, "-I", SCRIPT, paths[0], paths[1], "--bases", paths[2], "--out", d],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
