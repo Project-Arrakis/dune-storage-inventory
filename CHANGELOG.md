@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `tools/build_page.py`: builds "The Smuggler's Ledger", one self-contained web page for all servers,
+  with a rollup, a view per server, search, grades per item and 66 color themes.
+- `tools/fetch_servers.py`: one folder per server in `data/servers/`, each with its own `server.json`;
+  a failing server keeps its previous feed.
+- Console API source (`tools/console_api.py`): reads your own bases and boxes with a read-only key,
+  saved encrypted or taken from the environment.
+- Mapping key `baseNames`; boxes carry their base's Sietch; a warning when the feed lists owned
+  bases that are in no Sietch.
 - `build_inventory.py`: builds JSON and CSV inventories from the Player Portal feed and the game
   item catalog, with stacks recalculated from the catalog's max stack.
 - Container-to-base mapping (`data/container_bases.json`) so bases can be added without code changes.

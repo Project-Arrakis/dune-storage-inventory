@@ -3,6 +3,7 @@
 data/*
 !data/.gitkeep
 !data/container_bases.example.json
+!data/server.example.json
 out/
 container_bases.json
 __pycache__/
@@ -16,3 +17,6 @@ feed*.json
 # Generated inventories, wherever --out points.
 storage_holdings.json
 storage_inventory.csv
+# The built page and keys, wherever they end up.
+smugglers-ledger*.html
+*.key

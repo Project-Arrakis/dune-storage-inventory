@@ -1,0 +1,7 @@
+{
+  "_readme": "Copy to data/servers/<console hostname>/server.json. Keys starting with _ are ignored. source is api (needs url and character), portal (needs serverId) or file (you save feed.json yourself).",
+  "source": "api",
+  "label": "My server",
+  "url": "https://console.example.com",
+  "character": "Your Character"
+}
