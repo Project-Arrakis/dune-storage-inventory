@@ -124,7 +124,9 @@ class Console:
                 ctx.verify_mode = ssl.CERT_NONE
             else:
                 ctx = ssl.create_default_context()
-            conn = http.client.HTTPSConnection(self.u.hostname, self.u.port, timeout=60, context=ctx)
+            # The rule warns that old Pythons skipped certificate checks. Here the context is explicit:
+            # full verification, or the pin check below before anything is sent.
+            conn = http.client.HTTPSConnection(self.u.hostname, self.u.port, timeout=60, context=ctx)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
         conn.connect()
         if self.pin and not hmac.compare_digest(spki_pin(conn.sock.getpeercert(binary_form=True)), self.pin):
             conn.close()
