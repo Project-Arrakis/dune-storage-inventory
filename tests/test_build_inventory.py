@@ -66,6 +66,39 @@ class BuildInventory(unittest.TestCase):
         self.assertEqual(h["quantity"], 5)
         self.assertEqual(sorted(l.get("grade", "") for l in h["locations"]), ["", "Grade 5"])
 
+    def test_stacks_counted_per_container_and_grade(self):
+        rows = [{"templateId": "Oil", "containerId": i, "quantity": 1, "qualityLevel": 0} for i in (1, 2, 3)]
+        rows.append({"templateId": "Oil", "containerId": 1, "quantity": 501, "qualityLevel": 5})
+        f = feed(rows, [{"id": i, "map": "M", "name": "C"} for i in (1, 2, 3)], [])
+        j, _ = self.run_script(f)
+        self.assertEqual(j["holdings"][0]["stacks"], 5)  # 1 + 1 + 1 + ceil(501 / 500)
+        self.assertEqual(j["totalStacks"], 5)
+
+    def test_unlisted_container_is_rolled_up_and_reported(self):
+        f = feed([{"templateId": "Oil", "containerId": 99, "containerName": "Chest", "map": "M",
+                   "quantity": 7, "qualityLevel": 0}],
+                 [{"id": 1, "map": "M", "name": "C"}], [])
+        j, _ = self.run_script(f)
+        self.assertEqual(sum(b["quantity"] for b in j["byBase"]), j["totalQuantity"])
+        found = [c for c in j["containers"] if c["containerId"] == 99]
+        self.assertEqual((found[0]["container"], found[0]["map"], found[0]["baseSource"]),
+                         ("Chest", "M", "missing-container"))
+        self.assertEqual(len(j["warnings"]), 1)
+        self.assertIn("99", j["warnings"][0])
+        j, _ = self.run_script(f, bases={"containers": {"99": "Example Base A"}})
+        self.assertEqual(j["holdings"][0]["locations"][0]["base"], "Example Base A")
+
+    def test_unknown_item_has_no_volume_or_stacks(self):
+        f = feed([{"templateId": "Mystery", "containerId": 1, "quantity": 250000, "qualityLevel": 0},
+                  {"templateId": "Oil", "containerId": 1, "quantity": 500, "qualityLevel": 0}],
+                 [{"id": 1, "map": "M", "name": "C"}], [])
+        j, _ = self.run_script(f)
+        h = {x["id"]: x for x in j["holdings"]}["Mystery"]
+        self.assertIsNone(h["stacks"])
+        self.assertIsNone(h["totalVolume"])
+        self.assertEqual((j["totalQuantity"], j["totalStacks"], j["totalVolume"]), (250500, 1, 100.0))
+        self.assertIn("left out of the stack and volume totals", j["warnings"][0])
+
 
 if __name__ == "__main__":
     unittest.main()

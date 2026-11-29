@@ -18,6 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Stacks are rounded up for each container and grade instead of once from the item total.
+- Items in containers the feed does not list now appear in the container and base rollups, with a
+  warning.
+- Items missing from the catalog have no stack count or volume, instead of counting one stack per
+  unit and zero volume.
+
 - `tools/check-public-safe.sh` matches every RFC1918 range as four-part addresses, including 10/8
   and addresses that end a sentence.
 - Examples and tests use placeholder base names and container ids.
