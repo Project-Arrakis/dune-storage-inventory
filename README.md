@@ -14,8 +14,10 @@ per item, the total quantity, stacks, volume and which containers hold it.
 | Out | `storage_holdings.json` — items, containers, per-base rollup, warnings |
 | Out | `storage_inventory.csv` — one row per item, ready to import into a sheet |
 
-Stacks are calculated as `ceil(quantity / maxStack)` from the catalog, not taken from the
-portal, so oversized stacks are counted as proper ones.
+Stacks are calculated as `ceil(quantity / maxStack)` for each container and grade, using the
+catalog and not the portal, so oversized stacks are counted as proper ones. An item missing from
+the catalog has no stack count or volume and is left out of those totals. Items in a container the
+feed does not list are still counted, and reported in a warning.
 
 ## Usage
 

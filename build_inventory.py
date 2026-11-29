@@ -32,7 +32,7 @@ BASE_FIELDS = ("baseId", "base_id", "baseName", "base")
 
 
 def load(path):
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:
         return json.load(f)
 
 
@@ -90,12 +90,31 @@ def main():
         return None, "unassigned"
 
     cont = {}
-    for c in containers:
+
+    def add_container(c):
         base, how = resolve_base(c)
         cont[c["id"]] = {
             "containerId": c["id"], "container": c.get("name"), "map": c.get("map"),
             "base": base or "unassigned", "baseSource": how,
         }
+        return base
+
+    for c in containers:
+        add_container(c)
+
+    # Rows can point at containers the feed does not list. Keep them in the rollups,
+    # using what the row itself says about the container.
+    unlisted = []
+    for r in rows:
+        cid = r["containerId"]
+        if cid not in cont:
+            unlisted.append(cid)
+            if add_container({"id": cid, "name": r.get("containerName"), "map": r.get("map")}) is None:
+                cont[cid]["baseSource"] = "missing-container"
+    if unlisted:
+        warnings.append(
+            "Containers that hold items but are not listed in the feed (included in the totals): "
+            + ", ".join(str(c) for c in unlisted))
 
     hold = {}
     unknown = set()
@@ -109,31 +128,32 @@ def main():
             "id": tid,
             "name": (cr[ix["name"]] if cr and cr[ix["name"]] else tid),
             "group": cr[ix["group"]] if cr else "UNKNOWN",
-            "maxStack": cr[ix["maxStack"]] if cr else 1,
-            "unitVolume": cr[ix["volume"]] if cr else 0,
+            "maxStack": cr[ix["maxStack"]] if cr else None,
+            "unitVolume": cr[ix["volume"]] if cr else None,
             "quantity": 0, "locations": defaultdict(int)})
         q = r["quantity"]
         h["quantity"] += q
         h["locations"][(r["containerId"], r.get("qualityLevel", 0))] += q
     if unknown:
-        warnings.append("Items missing from catalog (volume/stack unknown, treated as 1): "
-                        + ", ".join(sorted(unknown)))
+        warnings.append("Items missing from catalog (volume and stack size unknown, left out of "
+                        "the stack and volume totals): " + ", ".join(sorted(unknown)))
 
     out = []
     for h in hold.values():
-        h["totalVolume"] = round(h["quantity"] * h["unitVolume"], 4)
-        h["stacks"] = math.ceil(h["quantity"] / h["maxStack"]) if h["maxStack"] else h["quantity"]
+        vol, size = h["unitVolume"], h["maxStack"]
+        h["totalVolume"] = None if vol is None else round(h["quantity"] * vol, 4)
+        # a stack cannot span containers or grades, so round up for each one
+        h["stacks"] = None if size is None else sum(
+            math.ceil(q / size) if size else q for q in h["locations"].values())
         locs = []
         for (cid, ql), q in sorted(h["locations"].items(), key=lambda x: -x[1]):
-            c = cont.get(cid, {"containerId": cid, "container": None, "map": None,
-                                "base": "unassigned", "baseSource": "missing-container"})
-            d = dict(c); d["quantity"] = q
+            d = dict(cont[cid]); d["quantity"] = q
             if ql:
                 d["grade"] = "Grade %d" % ql
             locs.append(d)
         h["locations"] = locs
         out.append(h)
-    out.sort(key=lambda h: -h["totalVolume"])
+    out.sort(key=lambda h: -(h["totalVolume"] or 0))
 
     # per-container and per-base rollups (flexible: whatever bases/maps exist)
     cq = defaultdict(int)
@@ -154,8 +174,8 @@ def main():
         "source": {"feedObservedAt": feed.get("observedAt"), "catalog": cat.get("source")},
         "warnings": warnings,
         "totalQuantity": sum(h["quantity"] for h in out),
-        "totalVolume": round(sum(h["totalVolume"] for h in out), 2),
-        "totalStacks": sum(h["stacks"] for h in out),
+        "totalVolume": round(sum(h["totalVolume"] or 0 for h in out), 2),
+        "totalStacks": sum(h["stacks"] or 0 for h in out),
         "byBase": [{"base": k[0], "map": k[1], **v} for k, v in sorted(base_roll.items(), key=lambda x: str(x[0]))],
         "holdings": out,
         "containers": sorted(cont.values(), key=lambda c: -c["totalQuantity"]),
