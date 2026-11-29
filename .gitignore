@@ -1,0 +1,18 @@
+# Personal data: the portal feed, the game catalog, and generated inventories
+# must never be committed (this org's repos are public by default).
+data/*
+!data/.gitkeep
+!data/container_bases.example.json
+out/
+container_bases.json
+__pycache__/
+*.pyc
+
+# Saved feeds, under any of the usual names, in any folder.
+player-portal*.json
+player_portal*.json
+feed*.json
+*.patch
+# Generated inventories, wherever --out points.
+storage_holdings.json
+storage_inventory.csv

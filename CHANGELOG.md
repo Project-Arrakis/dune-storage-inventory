@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- `build_inventory.py`: builds JSON and CSV inventories from the Player Portal feed and the game
+  item catalog, with stacks recalculated from the catalog's max stack.
+- Container-to-base mapping (`data/container_bases.json`) so bases can be added without code changes.
+- All JSON inputs and outputs live in `data/`, which is the default output folder.
+- Warnings for truncated feeds and for items missing from the catalog.
+- `tools/fetch_feed.py`: fetches the signed-in player's own feed once per run via a persistent browser profile.
+- CI: unit tests, public-safety check and its test, shared security scan and link check.
+
+### Fixed
+
+- `tools/check-public-safe.sh` matches every RFC1918 range as four-part addresses, including 10/8
+  and addresses that end a sentence.
+- Examples and tests use placeholder base names and container ids.
+- Saved feeds and generated inventories are git-ignored in any folder.

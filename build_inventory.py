@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Build a storage inventory (JSON + CSV) from the dunedocker.app Player Portal feed.
+
+Usage:
+  python3 build_inventory.py FEED.json ITEMS.json [--bases data/container_bases.json] [--out DIR]
+
+All JSON inputs and outputs live in data/ (git-ignored). --out defaults to data.
+
+FEED.json   GET https://dunedocker.app/api/v1/servers/<server-id>/player-portal  (saved while signed in)
+ITEMS.json  game item catalog: {"columns": [...], "items": [[id, name, group, volume, maxStack, sold], ...]}
+--bases     optional hand-maintained map of container -> base, so a new base
+            can be added later without touching code. Either form works:
+              {"containers": {"1001": "Example Base A", "1002": "Example Base B"},
+               "names":      {"Example Base B": "Example Base B"}}
+            "containers" maps container id -> base; "names" maps a container *name* -> base.
+
+Nothing here is hard-coded to a base, map, container type or item. New maps, bases and
+container names are picked up automatically. If the portal later adds a base id to
+containers (any of baseId / base / baseName / baseId fields), it is used automatically.
+
+Base resolution order per container:
+  1. --bases "containers"  (by id)
+  2. a base field on the container record itself, if the portal ever provides one
+  3. --bases "names"       (by container name)
+  4. container name equals the name of exactly ONE owned base in the feed (unambiguous)
+  5. otherwise "unassigned"
+"""
+import argparse, csv, json, math, os, sys
+from collections import defaultdict
+
+BASE_FIELDS = ("baseId", "base_id", "baseName", "base")
+
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("feed")
+    ap.add_argument("items")
+    ap.add_argument("--bases")
+    ap.add_argument("--out", default="data")
+    a = ap.parse_args()
+
+    feed, cat = load(a.feed), load(a.items)
+    extra = load(a.bases) if a.bases else {}
+    by_id_override = {str(k): v for k, v in extra.get("containers", {}).items()}
+    by_name_override = extra.get("names", {})
+
+    player = feed.get("player", feed)
+    storage = player["storage"]
+    rows, containers = storage["items"], storage["containers"]
+    warnings = []
+    if storage.get("truncated"):
+        warnings.append(
+            "Portal feed says storage is TRUNCATED (%d rows, %d containers). "
+            "Inventory may be incomplete." % (len(rows), len(containers)))
+
+    # catalog, case-insensitive on id
+    cols = cat["columns"]
+    ix = {c: cols.index(c) for c in cols}
+    catalog = {}
+    for r in cat["items"]:
+        catalog[r[ix["id"]].lower()] = r
+
+    # bases from the feed: name -> [base records]
+    bases = player.get("bases", [])
+    base_by_name = defaultdict(list)
+    for b in bases:
+        base_by_name[b.get("name")].append(b)
+    base_by_id = {str(b.get("id")): b.get("name") for b in bases}
+
+    def resolve_base(c):
+        cid = str(c["id"])
+        if cid in by_id_override:
+            return by_id_override[cid], "override"
+        for fld in BASE_FIELDS:
+            if c.get(fld) not in (None, ""):
+                v = str(c[fld])
+                return base_by_id.get(v, v), "feed"
+        n = c.get("name")
+        if n in by_name_override:
+            return by_name_override[n], "name-override"
+        if len(base_by_name.get(n, [])) == 1:
+            return n, "name-match"
+        if len(base_by_name.get(n, [])) > 1:
+            return None, "ambiguous-name"
+        return None, "unassigned"
+
+    cont = {}
+    for c in containers:
+        base, how = resolve_base(c)
+        cont[c["id"]] = {
+            "containerId": c["id"], "container": c.get("name"), "map": c.get("map"),
+            "base": base or "unassigned", "baseSource": how,
+        }
+
+    hold = {}
+    unknown = set()
+    for r in rows:
+        tid = r["templateId"]
+        key = tid.lower()
+        cr = catalog.get(key)
+        if cr is None:
+            unknown.add(tid)
+        h = hold.setdefault(key, {
+            "id": tid,
+            "name": (cr[ix["name"]] if cr and cr[ix["name"]] else tid),
+            "group": cr[ix["group"]] if cr else "UNKNOWN",
+            "maxStack": cr[ix["maxStack"]] if cr else 1,
+            "unitVolume": cr[ix["volume"]] if cr else 0,
+            "quantity": 0, "locations": defaultdict(int)})
+        q = r["quantity"]
+        h["quantity"] += q
+        h["locations"][(r["containerId"], r.get("qualityLevel", 0))] += q
+    if unknown:
+        warnings.append("Items missing from catalog (volume/stack unknown, treated as 1): "
+                        + ", ".join(sorted(unknown)))
+
+    out = []
+    for h in hold.values():
+        h["totalVolume"] = round(h["quantity"] * h["unitVolume"], 4)
+        h["stacks"] = math.ceil(h["quantity"] / h["maxStack"]) if h["maxStack"] else h["quantity"]
+        locs = []
+        for (cid, ql), q in sorted(h["locations"].items(), key=lambda x: -x[1]):
+            c = cont.get(cid, {"containerId": cid, "container": None, "map": None,
+                                "base": "unassigned", "baseSource": "missing-container"})
+            d = dict(c); d["quantity"] = q
+            if ql:
+                d["grade"] = "Grade %d" % ql
+            locs.append(d)
+        h["locations"] = locs
+        out.append(h)
+    out.sort(key=lambda h: -h["totalVolume"])
+
+    # per-container and per-base rollups (flexible: whatever bases/maps exist)
+    cq = defaultdict(int)
+    for h in out:
+        for l in h["locations"]:
+            cq[l["containerId"]] += l["quantity"]
+    for c in cont.values():
+        c["totalQuantity"] = cq[c["containerId"]]
+    base_roll = defaultdict(lambda: {"containers": 0, "quantity": 0})
+    for c in cont.values():
+        k = (c["base"], c["map"])
+        base_roll[k]["containers"] += 1
+        base_roll[k]["quantity"] += c["totalQuantity"]
+    for b in bases:  # owned bases with no containers still get listed, so a gap is visible
+        base_roll.setdefault((b.get("name"), b.get("map")), {"containers": 0, "quantity": 0})
+
+    result = {
+        "source": {"feedObservedAt": feed.get("observedAt"), "catalog": cat.get("source")},
+        "warnings": warnings,
+        "totalQuantity": sum(h["quantity"] for h in out),
+        "totalVolume": round(sum(h["totalVolume"] for h in out), 2),
+        "totalStacks": sum(h["stacks"] for h in out),
+        "byBase": [{"base": k[0], "map": k[1], **v} for k, v in sorted(base_roll.items(), key=lambda x: str(x[0]))],
+        "holdings": out,
+        "containers": sorted(cont.values(), key=lambda c: -c["totalQuantity"]),
+    }
+    os.makedirs(a.out, exist_ok=True)
+    with open(os.path.join(a.out, "storage_holdings.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, indent=1, ensure_ascii=False)
+
+    def loc_txt(h):
+        return "; ".join("%s [%s | %s | %s%s]: %s" % (
+            l["containerId"], l["base"], l["container"], l["map"],
+            ", " + l["grade"] if l.get("grade") else "", format(l["quantity"], ","))
+            for l in h["locations"])
+    with open(os.path.join(a.out, "storage_inventory.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["Item", "Group", "Quantity", "Stack Size", "Stacks", "Unit Volume",
+                    "Total Volume", "Containers", "Locations (id [base | container | map]: qty)"])
+        for h in out:
+            w.writerow([h["name"], h["group"], h["quantity"], h["maxStack"], h["stacks"],
+                        h["unitVolume"], h["totalVolume"], len(h["locations"]), loc_txt(h)])
+
+    print("items %d  quantity %d  volume %s  stacks %d" % (
+        len(out), result["totalQuantity"], result["totalVolume"], result["totalStacks"]))
+    for b in result["byBase"]:
+        print("  base=%-28s map=%-12s containers=%-4d qty=%d" % (b["base"], b["map"], b["containers"], b["quantity"]))
+    for w_ in warnings:
+        print("WARNING:", w_, file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

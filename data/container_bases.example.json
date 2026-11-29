@@ -1,0 +1,7 @@
+{
+  "_readme": "Hand-maintained. 'containers' maps a container id to a base (wins over everything). 'names' maps a container NAME to a base. Add a base's chests by id once known, e.g. \"1001\": \"Example Base A\". Keys starting with _ are ignored.",
+  "names": {
+    "Example Base B": "Example Base B"
+  },
+  "containers": {}
+}

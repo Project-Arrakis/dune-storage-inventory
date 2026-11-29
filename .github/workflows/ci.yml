@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: unit tests
+        run: python3 -I -m unittest discover -s tests -v
+
+      - name: test the public-safety check
+        run: ./tools/test-check-public-safe.sh
+
+      - name: no PII or internal addresses in tracked files
+        run: ./tools/check-public-safe.sh
+
+  security-scan:
+    uses: Project-Arrakis/.github/.github/workflows/reusable-security-scan.yml@main
+    secrets:
+      SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+
+  link-check:
+    uses: Project-Arrakis/.github/.github/workflows/reusable-link-check.yml@main
+    with:
+      paths: "README.md CHANGELOG.md"

@@ -1,0 +1,2 @@
+# Only needed for tools/fetch_feed.py. build_inventory.py uses the standard library only.
+playwright
