@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>The Smuggler's Ledger</title>
+<style>
+/* Look and spacing follow Dune Docker Console, (c) 2026 RedBlink, MIT. See THIRD_PARTY_NOTICES.md. */
+:root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top left, var(--bg-glow), transparent 38%), var(--bg); color: var(--text); font-size: 14px; }
+h1, h2, h3 { color: var(--title); line-height: 1.2; margin: 0; }
+button, input, select { font: inherit; line-height: 1.25; }
+button { border: 1px solid var(--border-strong); background: var(--surface-a); color: var(--ink-y); padding: 10px 14px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+button:hover { border-color: var(--accent); }
+input, select { border: 1px solid var(--border-strong); background: var(--surface-b); color: var(--ink-am); padding: 10px 12px; border-radius: 6px; min-height: 42px; }
+input::placeholder { color: var(--muted); opacity: 1; }
+[data-ledger-theme="default"] input, [data-ledger-theme="default"] select { border-color: #6f6254; }
+:focus-visible { outline: 2px solid var(--text-strong); outline-offset: 2px; }
+.app { display: grid; grid-template-columns: minmax(224px, 260px) minmax(0, 1fr); min-height: 100vh; }
+.sidebar { border-right: 1px solid var(--surface-f); background: var(--tint-m); padding: 22px; }
+.sidebar h1 { font-size: 20px; color: var(--text-strong); }
+.brand-sub { margin: 4px 0 24px; color: var(--muted); font-size: 12px; }
+nav { display: grid; gap: 18px; }
+.nav-group { display: grid; gap: 8px; }
+.nav-heading { margin: 0 0 2px; color: var(--muted-warm); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+nav button { justify-content: space-between; background: transparent; color: var(--ink-h); text-align: left; min-width: 0; }
+nav button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav button:hover { border-color: var(--surface-q); }
+nav button[aria-current="page"] { border-color: var(--surface-q); background: var(--tint-an); color: var(--text-strong); box-shadow: 0 0 0 1px var(--tint-an), 0 0 18px var(--tint-an); }
+nav .badge { background: var(--bg); }
+main { min-width: 0; padding: clamp(14px, 1.5vw, 28px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+.topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--surface-f); padding-bottom: 16px; }
+.topbar h2 { font-size: clamp(1.35rem, 1.1rem + .75vw, 2rem); }
+.topbar p { margin: 4px 0 0; color: var(--muted); }
+#notices { display: grid; gap: 8px; }
+#notices:empty { display: none; }
+.notice { margin: 0; border: 1px solid var(--warning); border-radius: 8px; padding: 10px 14px; background: var(--panel-soft); }
+.notice strong { color: var(--warning); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 13px 14px; display: grid; gap: 4px; }
+.card span { color: var(--muted); font-size: 12px; }
+.card strong { color: var(--text-strong); font-size: 22px; font-variant-numeric: tabular-nums; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.toolbar input { flex: 1 1 260px; min-width: 0; }
+.segment { display: flex; gap: 6px; }
+.segment:empty { display: none; }
+.segment button[aria-pressed="true"] { border-color: var(--title); box-shadow: 0 0 0 1px var(--title); color: var(--text-strong); }
+.count { color: var(--muted); font-size: 13px; margin-left: auto; }
+.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.panel.wide { overflow-x: auto; }
+.hint { margin: 0; padding: 10px 14px; color: var(--muted); border-bottom: 1px solid var(--border); }
+table { width: 100%; border-collapse: collapse; }
+th, td { border-bottom: 1px solid var(--border); padding: 9px 10px; text-align: left; vertical-align: middle; }
+th { color: var(--title); background: var(--panel); position: sticky; top: 0; z-index: 1; white-space: nowrap; font-size: 13px; }
+th button, .rowtoggle { border: 0; background: transparent; padding: 0; color: inherit; font-weight: inherit; border-radius: 3px; }
+.flag { display: block; color: var(--warning); font-size: 12px; font-weight: 400; }
+.rowtoggle { text-align: left; justify-content: flex-start; align-items: flex-start; min-height: 24px; }
+.grades { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 8px; color: var(--title); font-size: 12px; white-space: nowrap; }
+.rowtoggle::before { content: "\25B8"; color: var(--muted); width: 1em; flex: 0 0 auto; }
+.rowtoggle[aria-expanded="true"]::before { content: "\25BE"; }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th.num button { justify-content: flex-end; text-align: right; flex-direction: column; align-items: flex-end; gap: 0; }
+td.none { color: var(--text-faint); }
+td.total { color: var(--text-strong); font-weight: 700; }
+tbody tr.item:hover, tbody tr.item.open { background: var(--panel-soft); }
+tr.detail > td { background: var(--panel-muted); padding: 4px 10px 12px 34px; }
+tr.detail table th { position: static; background: transparent; color: var(--muted); font-size: 12px; }
+tr.detail table td { font-size: 13px; }
+tr.detail table tr.grade-head th { color: var(--title); font-size: 13px; padding-top: 14px; }
+.lines { list-style: none; margin: 0; padding: 0; }
+.lines li { border-bottom: 1px solid var(--border); padding: 8px 0; display: grid; gap: 2px; }
+.lines strong { color: var(--text-strong); font-variant-numeric: tabular-nums; }
+.lines span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.lines li.pair { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.lines li.pair span { color: var(--text); }
+.lines .grades .chip { color: var(--title); font-size: 12px; overflow-wrap: normal; }
+.box-name { margin: 12px 0 0; color: var(--title); font-weight: 700; font-size: 13px; }
+.badge { display: inline-block; border-radius: 999px; padding: 3px 8px; font-size: 12px; border: 1px solid var(--warning); color: var(--warning); white-space: nowrap; }
+.empty { margin: 0; padding: 28px; text-align: center; color: var(--muted); }
+details { border-bottom: 1px solid var(--border); }
+summary { cursor: pointer; padding: 11px 14px; display: flex; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+summary strong { color: var(--text-strong); }
+summary span { color: var(--muted); font-size: 13px; }
+details > div { padding: 0 14px 12px 30px; }
+footer { color: var(--text-faint); font-size: 12px; }
+dialog { width: min(900px, calc(100vw - 32px)); max-height: 85vh; background: var(--panel); color: var(--text); border: 1px solid var(--border-strong); border-radius: 8px; padding: 0 18px 18px; }
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+.picker-head { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 18px 0 10px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; }
+.picker-head input { grid-column: 1 / -1; width: 100%; }
+.theme-group h3 { margin: 12px 0 8px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 6px; }
+.theme-card { justify-content: space-between; background: var(--panel-soft); border-color: var(--border); color: var(--text); text-align: left; padding: 8px 10px; border-radius: 8px; }
+.theme-card[aria-pressed="true"] { border-color: var(--title); box-shadow: 0 0 0 1px var(--title); }
+.swatches { display: flex; gap: 4px; }
+.swatches i { width: 18px; height: 18px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, .25); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--surface-f); padding: 12px 14px; }
+  .brand-sub { margin-bottom: 8px; }
+  nav { display: flex; gap: 8px; overflow-x: auto; padding: 3px; }
+  .nav-group { display: flex; }
+  .nav-heading { display: none; }
+  nav button { white-space: nowrap; flex: 0 0 auto; }
+  main { gap: 12px; }
+  .topbar { align-items: flex-start; padding-bottom: 10px; }
+  .notice { padding: 7px 10px; font-size: 13px; }
+  .cards { display: none; }
+  .count { margin-left: 0; }
+  th, td { padding: 9px 8px; }
+  tr.detail > td { padding: 0 8px 8px 22px; }
+  summary { padding: 11px 10px; }
+  details > div { padding: 0 10px 10px; }
+}
+</style>
+</head>
+<body>
+<noscript><p style="margin:16px;padding:14px;border:1px solid #e6bb5f;border-radius:8px;color:#f5f1e9;background:#16273f">This viewer cannot show the ledger because it does not run scripts. Open the file in a web browser on a computer, or ask for the web link.</p></noscript>
+<div class="app">
+  <aside class="sidebar">
+    <h1>The Smuggler's Ledger</h1>
+    <p class="brand-sub" id="stamp"></p>
+    <nav id="nav" aria-label="Views"></nav>
+  </aside>
+  <main>
+    <div class="topbar">
+      <div><h2 id="title"></h2><p id="subtitle"></p></div>
+      <button type="button" id="theme-open">Theme</button>
+    </div>
+    <div id="notices"></div>
+    <div class="cards" id="cards"></div>
+    <div class="toolbar">
+      <label class="sr" for="search">Search item, base or box</label>
+      <input id="search" type="search" autocomplete="off">
+      <label class="sr" for="group">Group</label>
+      <select id="group"></select>
+      <span class="segment" id="segment"></span>
+      <span class="count" id="count" role="status"></span>
+    </div>
+    <div class="panel" id="view"></div>
+    <footer>Unofficial fan tool, not affiliated with or endorsed by Funcom. A snapshot, not a live view.
+      Color themes and styling from Dune Docker Console, &copy; 2026 RedBlink, MIT license.</footer>
+  </main>
+</div>
+<dialog id="picker" aria-labelledby="picker-title">
+  <div class="picker-head">
+    <h2 id="picker-title">Theme</h2><button type="button" id="theme-close">Close</button>
+    <label class="sr" for="theme-filter">Filter themes</label>
+    <input id="theme-filter" type="search" placeholder="Filter themes">
+  </div>
+  <div id="theme-list"></div>
+</dialog>
+<script type="application/json" id="data">__DATA__</script>
+<script type="application/json" id="themes">__THEMES__</script>
+<script>
+"use strict";
+const DATA = JSON.parse(document.getElementById("data").textContent);
+const THEMES = JSON.parse(document.getElementById("themes").textContent);
+const DEFAULT_THEME = "swatch-smuggler", THEME_KEY = "smugglers-ledger-theme";
+const NARROW = window.matchMedia("(max-width: 760px)");
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString("en-US");
+const count = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many || one + "s");
+const when = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never";
+const sum = (list, f) => list.reduce((a, x) => a + f(x), 0);
+const grade = (r) => r.grade ? String(r.grade) : "–";
+
+/* Everything from the feed is added as text, never as markup. */
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "on") node.addEventListener("click", v);
+    else if (v !== false && v != null) node.setAttribute(k, v === true ? "" : v);
+  }
+  node.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+  return node;
+}
+
+function grouped(rows, key) {
+  const map = new Map();
+  for (const r of rows) { const k = key(r); if (!map.has(k)) map.set(k, []); map.get(k).push(r); }
+  return map;
+}
+
+const ROWS = DATA.rows.map(([s, sietch, base, box, item, g, qty, boxKey]) =>
+  ({ s, sietch, base, box, item: DATA.items[item], grade: g, qty, boxKey }));
+/* Several boxes in one base may share a name: number them so they can be told apart. */
+for (const rows of grouped(ROWS, (r) => [r.s, r.sietch, r.base, r.box].join("|")).values()) {
+  const keys = [...new Set(rows.map((r) => r.boxKey))];
+  for (const r of rows) r.boxLabel = keys.length > 1 ? r.box + " #" + (keys.indexOf(r.boxKey) + 1) : r.box;
+}
+for (const item of DATA.items) item.label = item.label || item.name;
+const graded = (rows) => rows.some((r) => r.grade);
+const byGrade = (rows) => [...grouped(rows, (r) => r.grade)].sort((a, b) => b[0] - a[0]);
+const gradeName = (g) => g ? "Grade " + g : "No grade";
+const gradeHeading = (g, part) => gradeName(g) + " \u00b7 quantity " + fmt(sum(part, (r) => r.qty));
+/* One pill per grade on the item row, count first ("3 at grade 5") so a grade is never read as a count. */
+const gradeCounts = (rows) => byGrade(rows).map(([g, part]) => {
+  const held = fmt(sum(part, (r) => r.qty));
+  return el("span", { class: "chip" }, g ? held + " at grade " + g : held + " without a grade");
+});
+const boxId = (r) => [r.s, r.sietch, r.base, r.boxLabel].join("|");
+const state = { view: "hold", mode: "items", search: "", group: "", sort: "total", dir: -1, open: new Set() };
+
+/* ---------- theme ---------- */
+function applyTheme(id) {
+  const theme = THEMES.find((t) => t.id === id) || THEMES.find((t) => t.id === DEFAULT_THEME);
+  for (const [name, value] of Object.entries(theme.tokens)) document.documentElement.style.setProperty(name, value);
+  document.documentElement.dataset.ledgerTheme = theme.id;
+}
+function savedTheme() { try { return localStorage.getItem(THEME_KEY); } catch { return null; } }
+function drawThemes() {
+  const q = $("theme-filter").value.trim().toLowerCase();
+  const current = document.documentElement.dataset.ledgerTheme;
+  const groupOf = (t) => t.id === DEFAULT_THEME ? "Default" : t.group;
+  const sections = ["Default", "Console palettes", "Dune factions", "Houses", "Outfits and dyes"].map((g) => {
+    const found = THEMES.filter((t) => groupOf(t) === g && (t.name + " " + g).toLowerCase().includes(q))
+      .sort((a, b) => (b.id === DEFAULT_THEME) - (a.id === DEFAULT_THEME));
+    if (!found.length) return null;
+    return el("div", { class: "theme-group" }, el("h3", null, g), el("div", { class: "theme-grid" }, found.map((t) =>
+      el("button", { type: "button", class: "theme-card", "aria-pressed": String(t.id === current), "data-id": t.id, on: () => {
+        applyTheme(t.id);
+        try { localStorage.setItem(THEME_KEY, t.id); } catch { /* the choice still applies to this visit */ }
+        drawThemes();
+        $("theme-list").querySelector('[data-id="' + t.id + '"]').focus();
+      } }, el("span", null, t.name), el("span", { class: "swatches", "aria-hidden": "true" },
+        ["--bg", "--panel", "--accent", "--accent-strong"].map((n) => { const i = el("i"); i.style.background = t.tokens[n]; return i; }))))));
+  }).filter(Boolean);
+  $("theme-list").replaceChildren(...(sections.length ? sections : [el("p", { class: "empty" }, "No theme by that name.")]));
+}
+
+/* ---------- what is shown ---------- */
+function inView() { return state.view === "hold" ? ROWS : ROWS.filter((r) => r.s === state.view); }
+/* By item, a search means the item name. Only when no item has it do base, box and Sietch names count,
+   and then the totals cover those places only, which the page says. */
+function matches() {
+  const q = state.search.trim().toLowerCase();
+  const rows = inView().filter((r) => !state.group || r.item.group === state.group);
+  if (!q) return { rows, partial: false };
+  const named = (r) => r.item.label.toLowerCase().includes(q);
+  const placed = (r) => [r.base, r.boxLabel, r.sietch].some((v) => v.toLowerCase().includes(q));
+  if (state.mode === "bases") return { rows: rows.filter((r) => named(r) || placed(r)), partial: true };
+  const byName = rows.filter(named);
+  return byName.length ? { rows: byName, partial: false } : { rows: rows.filter(placed), partial: true };
+}
+
+function drawNav() {
+  const button = (view, label, extra) => el("button", { type: "button", "aria-current": state.view === view ? "page" : false,
+    on: () => {
+      Object.assign(state, { view, mode: "items", group: "", sort: "total", dir: -1 });
+      state.open.clear();
+      draw();
+      const current = $("nav").querySelector('[aria-current="page"]');
+      current.focus({ preventScroll: true });
+      current.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } }, el("span", null, label), extra);
+  $("nav").replaceChildren(
+    el("div", { class: "nav-group" }, el("p", { class: "nav-heading" }, "The cargo"), button("hold", "The hold (all)")),
+    el("div", { class: "nav-group" }, el("p", { class: "nav-heading" }, "Servers"), DATA.servers.map((s, i) =>
+      button(i, s.label, s.warning ? el("span", { class: "badge" }, s.warning) : null))));
+}
+
+function drawHead() {
+  const server = state.view === "hold" ? null : DATA.servers[state.view];
+  $("title").textContent = server ? server.label : "The hold";
+  $("subtitle").textContent = server ? "Last counted " + when(server.observedAt) : "Everything you're sitting on, across every server.";
+  const affected = (server ? [server] : DATA.servers).filter((s) => s.notes.length);
+  $("notices").replaceChildren(...affected.map((s) => el("p", { class: "notice" }, el("strong", null, s.label + ": "), s.notes.join(" "))));
+  const all = inView();
+  const card = (label, value) => el("div", { class: "card" }, el("span", null, label), el("strong", null, value));
+  $("cards").replaceChildren(
+    card("Different items", fmt(new Set(all.map((r) => r.item)).size)),
+    card("Total quantity", fmt(sum(all, (r) => r.qty))),
+    card("Boxes with cargo", fmt(new Set(all.map(boxId)).size)),
+    server ? card("Bases", fmt(new Set(all.map((r) => r.base + "|" + r.sietch)).size)) : card("Servers", fmt(DATA.servers.length)));
+}
+
+function drawTools() {
+  const groups = [...new Set(inView().map((r) => r.item.group))].sort();
+  $("group").replaceChildren(el("option", { value: "" }, "All groups"), ...groups.map((g) => el("option", { value: g }, g)));
+  $("group").value = state.group;
+  $("search").placeholder = NARROW.matches ? "Search item, base or box" : "Looking for something, friend? Item, base or box";
+  $("segment").replaceChildren(...(state.view === "hold" ? [] : [["items", "By item"], ["bases", "By base"]].map(([m, label]) =>
+    el("button", { type: "button", "aria-pressed": String(state.mode === m), on: () => {
+      state.mode = m;
+      draw();
+      $("segment").querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+    } }, label))));
+}
+
+function header(key, label, numeric, flag) {
+  const active = state.sort === key;
+  return el("th", { class: numeric ? "num" : false, "aria-sort": active ? (state.dir > 0 ? "ascending" : "descending") : false },
+    el("button", { type: "button", "data-sort": key, on: () => {
+      state.dir = active ? -state.dir : (numeric ? -1 : 1);
+      state.sort = key;
+      drawView();
+      $("view").querySelector('[data-sort="' + key + '"]').focus();
+    } }, el("span", null, label + (active ? (state.dir > 0 ? " ▲" : " ▼") : "")),
+      flag ? el("span", { class: "flag" }, flag.toLowerCase()) : null));
+}
+
+/* Where one item is: a table on a wide screen, stacked lines on a phone. A graded item is listed
+   grade by grade, highest first. */
+function where(rows) {
+  const split = graded(rows);
+  const parts = split ? byGrade(rows) : [[0, rows]];
+  for (const [, part] of parts) part.sort((a, b) => b.qty - a.qty);
+  const withServer = state.view === "hold";
+  const withSietch = rows.some((r) => r.sietch);
+  if (NARROW.matches) return el("div", null, parts.map(([g, part]) => [
+    split ? el("p", { class: "box-name" }, gradeHeading(g, part)) : null,
+    el("ul", { class: "lines" }, part.map((r) => el("li", null, el("strong", null, "Qty " + fmt(r.qty)),
+      el("span", null, [withServer ? DATA.servers[r.s].label : null, r.sietch, r.base, r.boxLabel].filter(Boolean).join(" · ")))))]));
+  const columns = 3 + (withServer ? 1 : 0) + (withSietch ? 1 : 0);
+  return el("table", null, el("thead", null, el("tr", null,
+    withServer ? el("th", null, "Server") : null, withSietch ? el("th", null, "Sietch") : null, el("th", null, "Base"), el("th", null, "Box"),
+    split ? null : el("th", null, "Grade"), el("th", { class: "num" }, "Quantity"))),
+    el("tbody", null, parts.map(([g, part]) => [
+      split ? el("tr", { class: "grade-head" }, el("th", { colspan: columns, scope: "rowgroup" }, gradeHeading(g, part))) : null,
+      part.map((r) => el("tr", null,
+        withServer ? el("td", null, DATA.servers[r.s].label) : null, withSietch ? el("td", null, r.sietch || "–") : null, el("td", null, r.base),
+        el("td", null, r.boxLabel), split ? null : el("td", null, grade(r)), el("td", { class: "num" }, fmt(r.qty))))])));
+}
+
+function itemTable(rows, partial) {
+  const narrow = NARROW.matches;
+  const servers = state.view === "hold" ? DATA.servers.map((s, i) => i) : [];
+  const list = [...grouped(rows, (r) => r.item)].map(([item, r]) => {
+    const name = item.label;
+    const total = sum(r, (x) => x.qty);
+    return { name, rows: r, grades: graded(r) ? gradeCounts(r) : null, group: r[0].item.group, total, per: servers.map((i) => sum(r.filter((x) => x.s === i), (x) => x.qty)),
+      boxes: new Set(r.map(boxId)).size,
+      volume: r[0].item.volume == null ? null : Math.round(total * r[0].item.volume * 10) / 10 };
+  });
+  const value = (x) => servers.length && /^s[0-9]+$/.test(state.sort) ? x.per[Number(state.sort.slice(1))] : x[state.sort];
+  list.sort((a, b) => {
+    const p = value(a), q = value(b);
+    const order = typeof p === "string" ? p.localeCompare(q) : (p ?? -1) - (q ?? -1);
+    return order * state.dir || a.name.localeCompare(b.name);
+  });
+  $("count").textContent = count(list.length, "item");
+  const columns = narrow ? 2 : 3 + (servers.length || 2);
+  const body = [];
+  for (const x of list) {
+    const open = state.open.has(x.name);
+    body.push(el("tr", { class: open ? "item open" : "item" },
+      el("td", null, el("button", { type: "button", class: "rowtoggle", "aria-expanded": String(open), "data-item": x.name, on: () => {
+        open ? state.open.delete(x.name) : state.open.add(x.name);
+        drawView();
+        [...$("view").querySelectorAll("[data-item]")].find((b) => b.dataset.item === x.name).focus({ preventScroll: true });
+      } }, el("span", null, x.name, x.grades ? el("span", { class: "grades" }, x.grades) : null))),
+      narrow ? null : [el("td", null, x.group),
+        servers.length ? x.per.map((n) => el("td", { class: n ? "num" : "num none" }, n ? fmt(n) : "–"))
+          : [el("td", { class: "num" }, fmt(x.boxes)), el("td", { class: "num" }, x.volume == null ? "–" : fmt(x.volume))]],
+      el("td", { class: "num total" }, fmt(x.total))));
+    if (open) body.push(el("tr", { class: "detail" }, el("td", { colspan: columns }, where(x.rows))));
+  }
+  const totalLabel = partial ? "Matching total" : servers.length ? "Total" : "Quantity";
+  return el("div", null,
+    partial && state.search.trim() ? el("p", { class: "hint" }, "No item has that name. Showing what is in matching bases and boxes only.") : null,
+    el("table", null, el("thead", null, el("tr", null, header("name", "Item"),
+      narrow ? null : [header("group", "Group"),
+        servers.length ? servers.map((i) => header("s" + i, DATA.servers[i].label, true, DATA.servers[i].warning))
+          : [header("boxes", "Boxes", true), header("volume", "Volume", true)]],
+      header("total", totalLabel, true))), el("tbody", null, body)));
+}
+
+/* One line per item in each box. A graded item carries its grade counts, as in the item list. */
+function boxContents(rows) {
+  const boxes = [...grouped(rows, (r) => r.boxLabel)].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
+    .map(([label, held]) => [label, [...grouped(held, (r) => r.item)].sort((a, b) => a[0].label.localeCompare(b[0].label))]);
+  const name = (item, part) => el("span", null, item.label, graded(part) ? el("span", { class: "grades" }, gradeCounts(part)) : null);
+  const held = (part) => fmt(sum(part, (r) => r.qty));
+  if (NARROW.matches) return boxes.flatMap(([label, items]) => [el("p", { class: "box-name" }, label),
+    el("ul", { class: "lines" }, items.map(([item, part]) => el("li", { class: "pair" },
+      name(item, part), el("strong", null, "Qty " + held(part)))))]);
+  return el("table", null, el("thead", null, el("tr", null, el("th", null, "Box"), el("th", null, "Item"),
+    el("th", { class: "num" }, "Quantity"))),
+    el("tbody", null, boxes.flatMap(([label, items]) => items.map(([item, part], i) =>
+      el("tr", null, el("td", null, i ? "" : label), el("td", null, name(item, part)),
+        el("td", { class: "num" }, held(part)))))));
+}
+
+function baseList(rows) {
+  const bases = [...grouped(rows, (r) => r.sietch + "|" + r.base)].sort((a, b) => a[0].localeCompare(b[0]));
+  $("count").textContent = count(bases.length, "base");
+  const filtering = Boolean(state.search.trim() || state.group);
+  return el("div", null, bases.map(([, r]) => {
+    const boxes = new Set(r.map(boxId)).size;
+    return el("details", { open: Boolean(state.search.trim()) },
+      el("summary", null, el("strong", null, r[0].base), el("span", null, r[0].sietch),
+        el("span", null, count(boxes, filtering ? "matching box" : "box", filtering ? "matching boxes" : "boxes") +
+          " · quantity " + fmt(sum(r, (x) => x.qty)))),
+      el("div", null, boxContents(r)));
+  }));
+}
+
+function emptyMessage() {
+  if (!inView().length) return "The hold is empty here. No cargo was counted.";
+  const place = state.view === "hold" ? "the hold" : DATA.servers[state.view].label;
+  const tries = [state.view === "hold" ? null : "The hold (all)", state.group ? "All groups" : null].filter(Boolean);
+  return "No match in " + place + "." + (tries.length ? " Try " + tries.join(" or ") + "." : "");
+}
+
+/* A table wider than its panel scrolls inside it; otherwise the headings stay put while the page scrolls. */
+function fit() {
+  const view = $("view");
+  view.classList.remove("wide");
+  view.classList.toggle("wide", view.scrollWidth > view.clientWidth + 1);
+}
+
+function drawView() {
+  const { rows, partial } = matches();
+  if (!rows.length) {
+    $("count").textContent = state.mode === "bases" ? "0 bases" : "0 items";
+    $("view").replaceChildren(el("p", { class: "empty" }, emptyMessage()));
+  } else {
+    $("view").replaceChildren(state.mode === "bases" ? baseList(rows) : itemTable(rows, partial));
+  }
+  fit();
+}
+
+function draw() { drawNav(); drawHead(); drawTools(); drawView(); }
+
+applyTheme(savedTheme() || DEFAULT_THEME);
+$("stamp").textContent = "Cargo manifest, packed " + when(DATA.generated);
+$("search").addEventListener("input", (e) => { state.search = e.target.value; drawView(); });
+$("group").addEventListener("change", (e) => { state.group = e.target.value; drawView(); });
+$("theme-open").addEventListener("click", () => { $("theme-filter").value = ""; drawThemes(); $("picker").showModal(); });
+$("theme-close").addEventListener("click", () => $("picker").close());
+$("theme-filter").addEventListener("input", drawThemes);
+NARROW.addEventListener("change", draw);
+window.addEventListener("resize", fit);
+draw();
+</script>
+</body>
+</html>
