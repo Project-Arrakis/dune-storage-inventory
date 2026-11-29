@@ -13,6 +13,9 @@ ITEMS.json  game item catalog: {"columns": [...], "items": [[id, name, group, vo
               {"containers": {"1001": "Example Base A", "1002": "Example Base B"},
                "names":      {"Example Base B": "Example Base B"}}
             "containers" maps container id -> base; "names" maps a container *name* -> base.
+            An optional "focusBases" list limits the per-base table to those bases plus
+            "unassigned". Without it, the table lists every base holding containers, and
+            owned bases even when they hold none.
 
 Nothing here is hard-coded to a base, map, container type or item. New maps, bases and
 container names are picked up automatically. If the portal later adds a base id to
@@ -48,6 +51,7 @@ def main():
     extra = load(a.bases) if a.bases else {}
     by_id_override = {str(k): v for k, v in extra.get("containers", {}).items()}
     by_name_override = extra.get("names", {})
+    focus = extra.get("focusBases")  # optional: only these bases, plus unassigned, in the base table
 
     player = feed.get("player", feed)
     storage = player["storage"]
@@ -167,8 +171,13 @@ def main():
         k = (c["base"], c["map"])
         base_roll[k]["containers"] += 1
         base_roll[k]["quantity"] += c["totalQuantity"]
-    for b in bases:  # owned bases with no containers still get listed, so a gap is visible
-        base_roll.setdefault((b.get("name"), b.get("map")), {"containers": 0, "quantity": 0})
+    for b in bases:  # wanted bases with no containers still get listed, so a gap is visible
+        name = b.get("name")
+        if (name in focus) if focus else (b.get("ownership") == "Owned"):
+            base_roll.setdefault((name, b.get("map")), {"containers": 0, "quantity": 0})
+    if focus:  # other bases leave this table only; item and container lists stay complete
+        keep = set(focus) | {"unassigned"}
+        base_roll = {k: v for k, v in base_roll.items() if k[0] in keep}
 
     result = {
         "source": {"feedObservedAt": feed.get("observedAt"), "catalog": cat.get("source")},

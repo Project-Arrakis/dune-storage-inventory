@@ -112,6 +112,30 @@ class BuildInventory(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def ownership_feed(self):
+        bases = [{"id": 1, "name": "Mine", "map": "M", "ownership": "Owned"},
+                 {"id": 2, "name": "Friend", "map": "M", "ownership": "Shared"},
+                 {"id": 3, "name": "Spare", "map": "M", "ownership": "Owned"},
+                 {"id": 4, "name": "Visited", "map": "M", "ownership": "Shared"}]
+        containers = [{"id": 1, "map": "M", "name": "Mine"}, {"id": 2, "map": "M", "name": "Friend"},
+                      {"id": 3, "map": "M", "name": "Chest"}]
+        rows = [{"templateId": "Oil", "containerId": i, "quantity": q, "qualityLevel": 0}
+                for i, q in ((1, 5), (2, 3), (3, 2))]
+        return feed(rows, containers, bases)
+
+    def base_table(self, result):
+        return {b["base"]: b["quantity"] for b in result["byBase"]}
+
+    def test_base_table_lists_empty_bases_only_when_owned(self):
+        j, _ = self.run_script(self.ownership_feed())
+        self.assertEqual(self.base_table(j), {"Mine": 5, "Friend": 3, "Spare": 0, "unassigned": 2})
+
+    def test_focus_bases_limit_the_base_table_but_not_item_totals(self):
+        j, _ = self.run_script(self.ownership_feed(), bases={"focusBases": ["Friend", "Visited"]})
+        self.assertEqual(self.base_table(j), {"Friend": 3, "Visited": 0, "unassigned": 2})
+        self.assertEqual(j["totalQuantity"], 10)
+        self.assertEqual(len(j["containers"]), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

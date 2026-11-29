@@ -30,6 +30,11 @@ All JSON files live in `data/`, and outputs go there unless `--out` says otherwi
 `data/container_bases.example.json` to `data/container_bases.json` and edit it. Nothing is
 hard-coded to a base, map or container type, so a new base or map needs no code change.
 
+The per-base table lists every base holding containers, plus owned bases that hold none. To narrow
+it, set `focusBases` in the mapping file to a list of base names. The table then shows only those
+and `unassigned`, so its quantities can add up to less than the total. Item totals and the
+container list always cover everything.
+
 ## Getting the feed
 
 `tools/fetch_feed.py` fetches your own feed with a browser profile you sign in to once. It sends
