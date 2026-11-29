@@ -2,14 +2,16 @@
 """Build a storage inventory (JSON + CSV) from the dunedocker.app Player Portal feed.
 
 Usage:
-  python3 build_inventory.py FEED.json ITEMS.json [--bases data/container_bases.json] [--out DIR]
+  python3 build_inventory.py FEED.json ITEMS.json [--bases FILE] [--out DIR]
 
 All JSON inputs and outputs live in data/ (git-ignored). --out defaults to data.
 
 FEED.json   GET https://dunedocker.app/api/v1/servers/<server-id>/player-portal  (saved while signed in)
 ITEMS.json  game item catalog: {"columns": [...], "items": [[id, name, group, volume, maxStack, sold], ...]}
 --bases     optional hand-maintained map of container -> base, so a new base
-            can be added later without touching code. Either form works:
+            can be added later without touching code. Without this option,
+            data/container_bases.json (relative to the current folder) is used if it
+            exists; with it, only the named file is read. Either form works:
               {"containers": {"1001": "Example Base A", "1002": "Example Base B"},
                "names":      {"Example Base B": "Example Base B"}}
             "containers" maps container id -> base; "names" maps a container *name* -> base.
@@ -32,6 +34,7 @@ import argparse, csv, json, math, os, sys
 from collections import defaultdict
 
 BASE_FIELDS = ("baseId", "base_id", "baseName", "base")
+DEFAULT_BASES = os.path.join("data", "container_bases.json")
 
 
 def load(path):
@@ -48,7 +51,8 @@ def main():
     a = ap.parse_args()
 
     feed, cat = load(a.feed), load(a.items)
-    extra = load(a.bases) if a.bases else {}
+    bases_file = a.bases or (DEFAULT_BASES if os.path.isfile(DEFAULT_BASES) else None)
+    extra = load(bases_file) if bases_file else {}
     by_id_override = {str(k): v for k, v in extra.get("containers", {}).items()}
     by_name_override = extra.get("names", {})
     focus = extra.get("focusBases")  # optional: only these bases, plus unassigned, in the base table
@@ -206,6 +210,7 @@ def main():
             w.writerow([h["name"], h["group"], h["quantity"], h["maxStack"], h["stacks"],
                         h["unitVolume"], h["totalVolume"], len(h["locations"]), loc_txt(h)])
 
+    print("mapping: %s" % (bases_file or "none"))
     print("items %d  quantity %d  volume %s  stacks %d" % (
         len(out), result["totalQuantity"], result["totalVolume"], result["totalStacks"]))
     for b in result["byBase"]:

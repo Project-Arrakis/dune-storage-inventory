@@ -22,13 +22,17 @@ feed does not list are still counted, and reported in a warning.
 ## Usage
 
 ```sh
-python3 build_inventory.py data/feed.json data/items.json \
-  --bases data/container_bases.json
+python3 build_inventory.py data/feed.json data/items.json
 ```
 
 All JSON files live in `data/`, and outputs go there unless `--out` says otherwise. Copy
 `data/container_bases.example.json` to `data/container_bases.json` and edit it. Nothing is
 hard-coded to a base, map or container type, so a new base or map needs no code change.
+
+The mapping file `data/container_bases.json` is loaded when it exists under the folder you run
+from; `--bases FILE` reads another file instead. The `mapping:` line in the output names the file
+used. In the mapping, `containers` maps a container id to a base, and `names` maps a container
+name (left) to a base (right).
 
 The per-base table lists every base holding containers, plus owned bases that hold none. To narrow
 it, set `focusBases` in the mapping file to a list of base names. The table then shows only those
@@ -43,7 +47,7 @@ the same single request the portal page makes and is meant to run at most once a
 ```sh
 pip install -r requirements.txt && python -m playwright install chromium
 python3 tools/fetch_feed.py --server-id <uuid> --login          # once, sign in when the window opens
-python3 tools/fetch_feed.py --server-id <uuid> --build data/items.json --bases data/container_bases.json
+python3 tools/fetch_feed.py --server-id <uuid> --build data/items.json
 ```
 
 Exit code 2 means the session expired; run `--login` again. On Windows, schedule the second command

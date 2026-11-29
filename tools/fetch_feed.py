@@ -40,7 +40,7 @@ def main():
     ap.add_argument("--out", default="data/feed.json")
     ap.add_argument("--login", action="store_true")
     ap.add_argument("--build", metavar="ITEMS_JSON", help="run build_inventory.py afterwards")
-    ap.add_argument("--bases", help="data/container_bases.json for --build")
+    ap.add_argument("--bases", help="mapping file for --build (default: data/container_bases.json if present)")
     ap.add_argument("--build-out", default="data")
     a = ap.parse_args()
     try:
