@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `build_inventory.py`: builds JSON and CSV inventories from the Player Portal feed and the game
   item catalog, with stacks recalculated from the catalog's max stack.
 - Container-to-base mapping (`data/container_bases.json`) so bases can be added without code changes.
+- The mapping file is loaded automatically when present; `--bases FILE` reads another one, and the
+  output names the file used.
 - All JSON inputs and outputs live in `data/`, which is the default output folder.
 - Warnings for truncated feeds and for items missing from the catalog.
 - Optional `focusBases` list to limit the per-base table. Without it, a base with no containers is

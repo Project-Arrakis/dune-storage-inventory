@@ -13,16 +13,20 @@ def feed(rows, containers, bases, truncated=False):
 
 
 class BuildInventory(unittest.TestCase):
-    def run_script(self, f, extra=None, bases=None):
+    def run_script(self, f, bases=None, default_bases=None):
         d = tempfile.mkdtemp()
+        if default_bases is not None:
+            os.mkdir(os.path.join(d, "data"))
+            with open(os.path.join(d, "data", "container_bases.json"), "w") as out:
+                json.dump(default_bases, out)
         paths = {}
         for n, o in (("feed", f), ("cat", CATALOG)):
             paths[n] = os.path.join(d, n + ".json")
             json.dump(o, open(paths[n], "w"))
         cmd = [sys.executable, "-I", SCRIPT, paths["feed"], paths["cat"], "--out", d]
-        if bases:
+        if bases is not None:
             b = os.path.join(d, "b.json"); json.dump(bases, open(b, "w")); cmd += ["--bases", b]
-        p = subprocess.run(cmd, capture_output=True, text=True)
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=d)  # never the user's own data/
         self.assertEqual(p.returncode, 0, p.stderr)
         return json.load(open(os.path.join(d, "storage_holdings.json"))), p
 
@@ -109,7 +113,7 @@ class BuildInventory(unittest.TestCase):
             with open(paths[-1], "w", encoding="utf-8-sig") as out:
                 json.dump(obj, out)
         p = subprocess.run([sys.executable, "-I", SCRIPT, paths[0], paths[1], "--bases", paths[2], "--out", d],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, cwd=d)
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def ownership_feed(self):
@@ -135,6 +139,27 @@ class BuildInventory(unittest.TestCase):
         self.assertEqual(self.base_table(j), {"Friend": 3, "Visited": 0, "unassigned": 2})
         self.assertEqual(j["totalQuantity"], 10)
         self.assertEqual(len(j["containers"]), 3)
+
+    def one_container_feed(self):
+        return feed([{"templateId": "Oil", "containerId": 7, "quantity": 1, "qualityLevel": 0}],
+                    [{"id": 7, "map": "M", "name": "C"}], [])
+
+    def test_default_mapping_file_is_loaded_when_present(self):
+        j, p = self.run_script(self.one_container_feed(),
+                               default_bases={"containers": {"7": "Example Base A"}})
+        self.assertEqual(j["containers"][0]["base"], "Example Base A")
+        self.assertIn("container_bases.json", p.stdout)
+
+    def test_bases_option_replaces_the_default_mapping_file(self):
+        j, p = self.run_script(self.one_container_feed(), bases={},
+                               default_bases={"containers": {"7": "Example Base A"}})
+        self.assertEqual(j["containers"][0]["base"], "unassigned")
+        self.assertNotIn("container_bases.json", p.stdout)
+
+    def test_runs_without_a_mapping_file(self):
+        j, p = self.run_script(self.one_container_feed())
+        self.assertEqual(j["containers"][0]["base"], "unassigned")
+        self.assertIn("mapping: none", p.stdout)
 
 
 if __name__ == "__main__":
