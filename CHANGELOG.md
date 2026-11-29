@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Container-to-base mapping (`data/container_bases.json`) so bases can be added without code changes.
 - All JSON inputs and outputs live in `data/`, which is the default output folder.
 - Warnings for truncated feeds and for items missing from the catalog.
+- Optional `focusBases` list to limit the per-base table. Without it, a base with no containers is
+  listed only if it is owned.
 - `tools/fetch_feed.py`: fetches the signed-in player's own feed once per run via a persistent browser profile.
 - CI: unit tests, public-safety check and its test, shared security scan and link check.
 
