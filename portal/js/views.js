@@ -4,7 +4,7 @@ import { ago, number, stamp, NOT_REPORTED } from "./format.js";
 import { currency } from "./currency.js";
 import { guilds } from "./guilds.js";
 
-const tile = (label, value, cls) => h("div", { class: `tile cut${cls ? ` ${cls}` : ""}` }, h("span", { class: "tile-label" }, label), h("span", { class: "tile-value" }, value));
+const tile = (label, value, cls) => h("div", { class: `tile cut${cls ? ` ${cls}` : ""}` }, h("span", { class: "tile-label" }, label), h(typeof value === "object" && value ? "div" : "span", { class: "tile-value" }, value));
 const amount = (v) => (v === null ? NOT_REPORTED : number(v));
 
 // A table in a scroll region that is a tab stop only while it really scrolls, so it never forces the page sideways on a
@@ -17,13 +17,16 @@ function table(caption, head, rows, foot) {
       h("thead", null, h("tr", null, head.map((c, i) => h("th", { scope: "col", class: [c[1] ? "num" : "", c[2] || ""].join(" ").trim() || null }, c[0])))),
       h("tbody", null, rows.map((cells) => h("tr", null, cells.map((c, i) => cell(c, i, i === 0 ? "th" : "td", true))))),
       foot ? h("tfoot", null, h("tr", null, foot.map((c, i) => cell(c, i, i === 0 ? "th" : "td", true)))) : null));
+  const hint = h("p", { class: "note scroll-hint" }, "Scroll sideways for more columns.");
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(() => {
-      if (region.scrollWidth > region.clientWidth) region.setAttribute("tabindex", "0");
+      const scrolls = region.scrollWidth > region.clientWidth;
+      if (scrolls) region.setAttribute("tabindex", "0");
       else region.removeAttribute("tabindex");
+      hint.classList.toggle("on", scrolls);
     }).observe(region);
   }
-  return h("div", null, region, h("p", { class: "note scroll-hint" }, "Scroll sideways for more columns."));
+  return h("div", null, region, hint);
 }
 
 export function renderCurrency(datasets) {

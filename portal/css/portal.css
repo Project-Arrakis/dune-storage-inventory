@@ -47,7 +47,6 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: 
   .wrap, .tabs, #panels, #empty { padding-left: 14px; padding-right: 14px; }
   .panel { padding: var(--s-4) 14px; }
   .phone-hide { display: none; }
-  .scroll-hint { display: block; }
   .btn, .tab { min-height: var(--hit); }
   .tabs { flex-wrap: nowrap; overflow-x: auto; }
   .tab { flex: none; }

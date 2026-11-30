@@ -71,6 +71,7 @@ caption { text-align: left; padding: 0 10px var(--s-2); caption-side: top; }
 .cap { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: var(--t-track-caps); text-transform: uppercase; color: var(--c-dim); }
 .disclosure .note { margin: var(--s-2) 0 var(--s-3); }
 .scroll-hint { display: none; }
+.scroll-hint.on { display: block; }
 .scroll-x td.num, .scroll-x th.num { white-space: nowrap; }
 .scroll-x tbody th, .scroll-x tfoot th { position: sticky; left: 0; background: var(--c-panel); }
 thead + tbody th { text-align: left; font: 600 var(--t-md) var(--t-body); letter-spacing: 0; text-transform: none; color: var(--c-text); border-bottom: 1px solid var(--c-hair); padding: 9px 10px; }
