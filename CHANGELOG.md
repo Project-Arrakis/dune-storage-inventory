@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `tools/serve_page.py`: shows the page at `http://localhost:8080/`. It serves only that file, only
+  to this computer unless `--allow-network` is given, refuses other host names and other methods
+  than GET and HEAD, and sends the page's security policy as a header.
 - `tools/build_page.py`: builds "The Smuggler's Ledger", one self-contained web page for all servers,
   with a rollup, a view per server, search, grades per item and 66 color themes.
 - `tools/fetch_servers.py`: one folder per server in `data/servers/`, each with its own `server.json`;

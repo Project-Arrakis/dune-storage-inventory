@@ -2,14 +2,16 @@
 
 Skipped when playwright or its browser is missing, unless REQUIRE_PAGE_TESTS is set: then it fails.
 """
-import contextlib, datetime, io, json, os, pathlib, sys, unittest
+import contextlib, datetime, io, json, os, pathlib, sys, threading, unittest
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
 
-import build_page  # noqa: E402
+import build_page, serve_page  # noqa: E402
 from test_build_page import Folders, data_of, portal_feed, temp_dir  # noqa: E402
 
 
@@ -299,6 +301,24 @@ class Layout(Browser):
             self.assertGreaterEqual(contrast(text, behind), 4.5, (theme, text, behind))
             if contrast(warning, behind) >= 4.5:  # a theme that was readable keeps its color
                 self.assertEqual(text, warning, theme)
+
+
+class Served(Browser):
+    """The page as tools/serve_page.py sends it: with its security headers, from a web address."""
+
+    def test_works_under_the_servers_policy(self):
+        address, _ = self.build([("a", "Home", feed([(1, "Oil", 0, 40), (1, "Blade", 3, 2)], [(7, "Example Base", "Sietch Sample")],
+                                                    {1: ("Chest", 7)}))])
+        server = serve_page.make_server(url2pathname(urlsplit(address).path), port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        page = self.open("http://localhost:%d/" % server.server_port)
+        self.assertGreater(page.locator("#view tr.item").count(), 0)
+        page.locator("[data-item]").first.click()  # the script runs under the header policy
+        self.assertGreater(page.locator("tr.detail").count(), 0)
 
 
 def channels(css):
