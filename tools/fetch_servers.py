@@ -6,9 +6,12 @@
   python tools/fetch_servers.py --no-build         fetch only
   python tools/fetch_servers.py --hide-names       page without Sietch, base and box names
 
-A server that fails keeps its previous feed; the others carry on. Exit code 1 if any failed.
+A server that fails keeps its previous feed; the others carry on. Exit code 1 if any failed, also
+for a server.json that cannot be used.
+An "api" folder is named after the host in its url. fetch_status.json in each fetched folder says
+whether the last fetch worked.
 """
-import argparse, json, os, sys, tempfile
+import argparse, datetime, json, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -16,26 +19,43 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import console_api, fetch_feed, servers  # noqa: E402
 
 
-def save(feed, path):
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(feed, f)
-    os.replace(tmp, path)  # never leave a half-written feed behind
-
-
-def fetch_one(server, profile):
+def fetch_one(server, profile, everyone=None):
+    """Fetch one server and save its feed. everyone: all configured servers, for the key check."""
     config, folder = server["config"], server["folder"]
     if config["source"] == "api":
+        problem = servers.key_problem(server, everyone or [server])
+        if problem:
+            raise console_api.ConsoleError(problem)
         key = console_api.load_key(os.path.join(folder, "api.key"), config.get("keyEnv"))
         console = console_api.Console(config["url"], key, config.get("pin"), config.get("allowHttp", False))
         feed = console_api.fetch(console, config["character"], config.get("grades", True),
-                                 config.get("sietches"), progress=lambda text: print(text, flush=True))
+                                 config.get("sietches"), progress=lambda text: print(text, flush=True),
+                                 player_id=config.get("playerId"))
     else:
         feed = fetch_feed.fetch_portal(config["serverId"], profile)
-    save(feed, os.path.join(folder, "feed.json"))
+    fetch_feed.save_feed(feed, os.path.join(folder, "feed.json"))
     storage = feed["player"]["storage"]
     return "%d boxes, %d item rows%s" % (len(storage["containers"]), len(storage["items"]),
                                          ", CUT OFF by the portal" if storage.get("truncated") else "")
+
+
+def record(server, ok):
+    """Note how the last fetch went, so that a later page build knows."""
+    status = {"ok": ok, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    try:
+        fetch_feed.write_atomic(os.path.join(server["folder"], "fetch_status.json"),
+                                json.dumps(status).encode("utf-8"))
+    except OSError as e:
+        print("WARNING: %s: could not write fetch_status.json (%s)" % (server["name"], e), file=sys.stderr)
+
+
+def why(error):
+    """A failure in words."""
+    if isinstance(error, (console_api.ConsoleError, fetch_feed.PortalError, fetch_feed.NotSaved)):
+        return str(error)
+    if isinstance(error, OSError):
+        return "could not read or write a file; close any program that has it open and run again (%s)" % error
+    return "the answer could not be used (%s: %s)" % (type(error).__name__, error)
 
 
 def main(argv=None):
@@ -49,9 +69,25 @@ def main(argv=None):
     ap.add_argument("--no-build", action="store_true")
     a = ap.parse_args(argv)
 
-    found, problems = servers.load(a.root, a.only)
+    broken = []  # a server.json that cannot be used, or an --only name with no folder: a failure too
+    found, problems = servers.load(a.root, a.only, broken)
     for problem in problems:
         print("WARNING:", problem, file=sys.stderr)
+    here = set(os.listdir(a.root)) if os.path.isdir(a.root) else set()
+    for name in broken:
+        folder = os.path.join(a.root, name)
+        if name in here and os.path.isdir(folder):  # never a path typed after --only
+            record({"name": name, "folder": folder}, False)
+    if not found:
+        sys.exit("No usable server in %s" % a.root)
+    # a shared keyEnv is checked against every server, also those that --only leaves out
+    everyone = servers.load(a.root)[0] if a.only else found
+    if not a.no_build:
+        import build_page
+        try:
+            build_page.load_catalog(a.items)  # find out now, not after fetching
+        except build_page.CatalogError as e:
+            sys.exit("%s\nNothing was fetched. Fix the item catalog, or add --no-build to fetch only." % e)
     failures = {}
     for server in found:
         name = server["name"]
@@ -60,18 +96,18 @@ def main(argv=None):
             continue
         print("%s: fetching (%s)" % (name, server["config"]["source"]), flush=True)
         try:
-            print("%s: %s" % (name, fetch_one(server, a.profile)))
-        # the last four: an answer that is not shaped as expected must not stop the other servers
-        except (console_api.ConsoleError, fetch_feed.PortalError, OSError,
-                AttributeError, KeyError, TypeError, ValueError) as e:
-            failures[name] = str(e)
-            print("%s: FAILED, previous feed kept: %s" % (name, e), file=sys.stderr)
-    if not found:
-        sys.exit("No usable server in %s" % a.root)
+            print("%s: %s" % (name, fetch_one(server, a.profile, everyone)))
+        except Exception as e:  # whatever goes wrong with one server must not stop the others
+            failures[name] = why(e)
+            kept = os.path.isfile(os.path.join(server["folder"], "feed.json"))
+            print("%s: FAILED, %s: %s" % (name, "previous feed kept" if kept else "no feed saved yet",
+                                          failures[name]), file=sys.stderr)
+            record(server, False)
+        else:
+            record(server, True)
     if not a.no_build:
-        import build_page
         build_page.build_all(a.root, a.items, a.out, failures, a.hide_names)
-    sys.exit(1 if failures else 0)
+    sys.exit(1 if failures or broken else 0)
 
 
 if __name__ == "__main__":

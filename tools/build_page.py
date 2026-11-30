@@ -5,9 +5,12 @@
   python tools/build_page.py --hide-names    leave out Sietch, base and box names
 
 The page is a single file that needs no server and loads nothing from anywhere. It holds only what
-it shows: item names, quantities, grades and where they are. No ids, coordinates, other players,
-server addresses or folder names. Each server folder also gets storage_holdings.json and
-storage_inventory.csv.
+it shows: item names, quantities, grades, where they are and when they were counted. No ids,
+coordinates, other players, server addresses or folder names. Each server folder also gets
+storage_holdings.json and storage_inventory.csv.
+
+A server is marked "Out of date" when its last fetch failed or its count is more than 3 days old.
+Exit code 1, with a message, if the item catalog is missing or bad, or no server folder is usable.
 """
 import argparse, datetime, json, os, re, sys, tempfile
 
@@ -15,11 +18,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
 import build_inventory, servers  # noqa: E402
+from build_inventory import CatalogError, load_catalog  # noqa: E402
 
 TEMPLATE = os.path.join(HERE, "page_template.html")
 THEMES = os.path.join(HERE, "themes.json")
 OUT = os.path.join("data", "smugglers-ledger.html")
 SCHEMATICS = "Schematics"
+UNKNOWN_BASE = "Base not known"
+STALE_AFTER = datetime.timedelta(days=3)
 
 
 def readable(name):
@@ -29,13 +35,21 @@ def readable(name):
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name[:-len("_Placeable")].replace("_", " "))
 
 
-def day(stamp):
-    """"Nov 27" in local time, or "an earlier day" if the feed's time cannot be read."""
+def read_time(stamp):
+    """A feed's time in local time, or None if it cannot be read."""
     try:
-        when = datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone()
-    except ValueError:
+        return datetime.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def day(stamp, now):
+    """"Nov 27" (with the year if it is not this year), or "an earlier day" if there is no time."""
+    when = read_time(stamp)
+    if when is None:
         return "an earlier day"
-    return "%s %d" % (when.strftime("%b"), when.day)
+    year = "" if when.year == now.astimezone().year else ", %d" % when.year
+    return "%s %d%s" % (when.strftime("%b"), when.day, year)
 
 
 def graded_by_id(item_id, name):
@@ -50,19 +64,58 @@ def graded_by_id(item_id, name):
     return found[1], name[:-len(suffix)], int(found[2])
 
 
-def state_of(result, failed, observed):
+def last_fetch_failed(folder):
+    """True if fetch_status.json says so. A missing or unreadable file means nothing is known."""
+    try:
+        return build_inventory.load(os.path.join(folder, "fetch_status.json"))["ok"] is False
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
+def state_of(result, failed, observed, now, skipped=0):
     """(badge or None, notes) telling a viewer how far to trust one server's numbers."""
     states = []
-    if failed:
-        states.append(("Out of date", "Out of date. Showing the count from %s." % day(observed)))
+    counted = read_time(observed)
+    # a count with no readable date cannot be shown to be recent
+    if failed or counted is None or now - counted > STALE_AFTER:
+        states.append(("Out of date", "Out of date. Showing the count from %s." % day(observed, now)))
     if result["flags"]["truncated"]:
         states.append(("Incomplete", "Incomplete. The server cut this list off, so counts are low."))
     if result["flags"]["staleBases"]:
         states.append(("May be high", "May include boxes in bases that are no longer in the game."))
     notes = [note for _, note in states]
+    if skipped:
+        notes.append("%d %s in no Sietch %s left out." % (
+            skipped, "base" if skipped == 1 else "bases", "was" if skipped == 1 else "were"))
     if not result["flags"]["gradesRead"]:
         notes.append("Grades were not counted.")
     return (states[0][0] if states else None), notes
+
+
+def place_names(place):
+    """(Sietch, base) as the page shows them."""
+    base = UNKNOWN_BASE if place["base"] == "unassigned" else readable(str(place["base"]))
+    return str(place.get("sietch") or ""), base
+
+
+def base_labels(holdings):
+    """{(Sietch, base, base id): label}. Bases that share a name get " #2", " #3" and so on."""
+    ids = {}
+    for holding in holdings:
+        for place in holding["locations"]:
+            ids.setdefault(place_names(place), set()).add(place.get("baseId"))
+    labels, taken = {}, set(ids)
+    for (sietch, base), found in sorted(ids.items()):
+        number = 1
+        # a box whose base id is not known comes first and keeps the plain name; then by id
+        for n, base_id in enumerate(sorted(found, key=lambda i: (i is not None, len(i or ""), i or ""))):
+            label = base
+            while n and (label == base or (sietch, label) in taken):
+                number += 1
+                label = "%s #%d" % (base, number)
+            taken.add((sietch, label))
+            labels[(sietch, base, base_id)] = label
+    return labels
 
 
 def label_items(items, catalog):
@@ -83,9 +136,10 @@ def label_items(items, catalog):
         item["label"] = label if used[label] == 1 else "%s %d" % (label, used[label])
 
 
-def collect(root, catalog, failures=None, hide=False, problems=None):
+def collect(root, catalog, failures=None, hide=False, problems=None, now=None):
     """The page's data for every server."""
     failures = failures or {}
+    now = now or datetime.datetime.now(datetime.timezone.utc)
     found, bad = servers.load(root)
     if problems is not None:
         problems.extend(bad)
@@ -102,25 +156,33 @@ def collect(root, catalog, failures=None, hide=False, problems=None):
             continue
         try:
             feed = build_inventory.load(feed_path)
+            build_inventory.check_feed(feed)
             mapping = os.path.join(folder, "container_bases.json")
             extra = build_inventory.load(mapping) if os.path.isfile(mapping) else {}
             result = build_inventory.build(feed, catalog, extra)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as e:
             if problems is not None:
                 problems.append("%s: feed or mapping not usable (%s: %s)" % (name, type(e).__name__, e))
             entry["notes"] = ["The last count could not be read."]
             continue
-        build_inventory.write_outputs(result, folder)
+        try:
+            build_inventory.write_outputs(result, folder)
+        except OSError as e:  # the page can still be built
+            if problems is not None:
+                problems.append("%s: %s" % (name, e))
         if problems is not None:
-            problems.extend("%s: %s" % (name, w) for w in list(feed.get("warnings", [])) + result["warnings"])
+            problems.extend("%s: %s" % (name, w) for w in (feed.get("warnings") or []) + result["warnings"])
         observed = result["source"]["feedObservedAt"]
-        badge, notes = state_of(result, name in failures, observed)
-        entry.update(observedAt=observed, warning=badge, notes=notes)
+        # fetch_status.json only describes servers this tool fetches
+        failed = name in failures or (server["config"]["source"] != "file" and last_fetch_failed(folder))
+        skipped = len(feed.get("player", feed).get("skippedBases") or [])
+        badge, notes = state_of(result, failed, observed, now, skipped)
+        entry.update(observedAt=observed or "unknown", warning=badge, notes=notes)
 
         # box ids stay here; the page only gets a running number to keep same-named boxes apart
         box_ids = sorted({str(c["containerId"]) for c in result["containers"]})
         boxes = {box_id: n for n, box_id in enumerate(box_ids)}
-        hidden_bases = {}
+        labels, hidden_bases = base_labels(result["holdings"]), {}
         for holding in result["holdings"]:
             item_id, name, id_grade = holding["id"].lower(), str(holding["name"]), None
             per_grade = graded_by_id(item_id, name)
@@ -129,11 +191,12 @@ def collect(root, catalog, failures=None, hide=False, problems=None):
             item = items.setdefault(item_id, {
                 "id": item_id, "name": name, "group": str(holding["group"]), "volume": holding["unitVolume"]})
             for place in holding["locations"]:
-                sietch = str(place.get("sietch") or "")
-                base = "Base not known" if place["base"] == "unassigned" else readable(str(place["base"]))
+                sietch, base = place_names(place)
+                base = labels[(sietch, base, place.get("baseId"))]
                 box = readable(str(place.get("container") or "Storage"))
                 if hide:
-                    base = hidden_bases.setdefault((sietch, base), "Base %d" % (len(hidden_bases) + 1))
+                    if place["base"] != "unassigned":  # "Base not known" gives nothing away
+                        base = hidden_bases.setdefault((sietch, base), "Base %d" % (len(hidden_bases) + 1))
                     sietch, box = "", "Box"
                 rows.append([number, sietch, base, box, item["id"], id_grade or place.get("gradeLevel", 0),
                              place["quantity"], boxes[str(place["containerId"])]])
@@ -142,7 +205,7 @@ def collect(root, catalog, failures=None, hide=False, problems=None):
     for row in rows:
         row[4] = order[row[4]]
     page_items = [{k: items[i][k] for k in ("name", "label", "group", "volume")} for i in sorted(items)]
-    return {"generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    return {"generated": now.isoformat(timespec="seconds"),
             "servers": page_servers, "items": page_items, "rows": rows}
 
 
@@ -158,7 +221,11 @@ def render(data, template=TEMPLATE, themes=THEMES):
 
 def build_all(root, items_path, out=OUT, failures=None, hide=False):
     problems = []
-    data = collect(root, build_inventory.load(items_path), failures, hide, problems)
+    try:
+        catalog = load_catalog(items_path)
+    except CatalogError as e:
+        sys.exit("%s The page was not written." % e)
+    data = collect(root, catalog, failures, hide, problems)
     for problem in problems:
         print("WARNING:", problem, file=sys.stderr)
     if not data["servers"]:

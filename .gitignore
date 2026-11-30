@@ -5,18 +5,24 @@ data/*
 !data/container_bases.example.json
 !data/server.example.json
 out/
-container_bases.json
 __pycache__/
 *.pyc
 
+# Server settings (console address, character name) and mappings, in any folder.
+server.json
+container_bases.json
 # Saved feeds, under any of the usual names, in any folder.
 player-portal*.json
 player_portal*.json
 feed*.json
+*.previous.json
+fetch_status.json
 *.patch
-# Generated inventories, wherever --out points.
+# Generated inventories, wherever --out points, and temporary copies of written files.
 storage_holdings.json
 storage_inventory.csv
-# The built page and keys, wherever they end up.
-smugglers-ledger*.html
+*.tmp
+# Built pages under any .html name (the only tracked page is the template), and keys.
+*.html
+!tools/page_template.html
 *.key

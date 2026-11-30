@@ -1,6 +1,11 @@
-import json, os, subprocess, sys, tempfile, unittest
+import copy, json, os, shutil, subprocess, sys, tempfile, unittest
 
-SCRIPT = os.path.join(os.path.dirname(__file__), "..", "build_inventory.py")
+HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPT = os.path.join(HERE, "..", "build_inventory.py")
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
+
+import build_inventory, console_api  # noqa: E402
+from fake_console import KEY, FakeConsole  # noqa: E402
 
 CATALOG = {"source": "test", "columns": ["id", "name", "group", "volume", "maxStack", "sold"],
            "items": [["MelangeSpice", "Spice Melange", "Resources", 0.2, 500, False],
@@ -12,23 +17,44 @@ def feed(rows, containers, bases, truncated=False):
             "truncated": truncated}, "bases": bases}}
 
 
-class BuildInventory(unittest.TestCase):
-    def run_script(self, f, bases=None, default_bases=None):
+def write_json(path, value, encoding="utf-8"):
+    with open(path, "w", encoding=encoding) as out:
+        json.dump(value, out)
+    return path
+
+
+class TempFolders(unittest.TestCase):
+    def temp_dir(self):
+        """A folder that is removed when the test ends."""
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        return d
+
+
+class BuildInventory(TempFolders):
+    def run_script(self, f, bases=None, default_bases=None):
+        d = self.temp_dir()
         if default_bases is not None:
             os.mkdir(os.path.join(d, "data"))
-            with open(os.path.join(d, "data", "container_bases.json"), "w") as out:
-                json.dump(default_bases, out)
-        paths = {}
-        for n, o in (("feed", f), ("cat", CATALOG)):
-            paths[n] = os.path.join(d, n + ".json")
-            json.dump(o, open(paths[n], "w"))
-        cmd = [sys.executable, "-I", SCRIPT, paths["feed"], paths["cat"], "--out", d]
+            write_json(os.path.join(d, "data", "container_bases.json"), default_bases)
+        paths = {n: write_json(os.path.join(d, n + ".json"), o) for n, o in (("feed", f), ("cat", CATALOG))}
+        cmd = [sys.executable, "-I", "-B", SCRIPT, paths["feed"], paths["cat"], "--out", d]
         if bases is not None:
-            b = os.path.join(d, "b.json"); json.dump(bases, open(b, "w")); cmd += ["--bases", b]
-        p = subprocess.run(cmd, capture_output=True, text=True, cwd=d)  # never the user's own data/
+            cmd += ["--bases", write_json(os.path.join(d, "b.json"), bases)]
+        p = subprocess.run(cmd, capture_output=True, text=True, cwd=d, timeout=60)  # never the user's own data/
         self.assertEqual(p.returncode, 0, p.stderr)
-        return json.load(open(os.path.join(d, "storage_holdings.json"))), p
+        return build_inventory.load(os.path.join(d, "storage_holdings.json")), p
+
+    def test_a_feed_with_a_wrong_value_is_refused_by_the_command(self):
+        d = self.temp_dir()
+        bad = feed([{"templateId": "Oil", "containerId": 1, "quantity": -5}], [{"id": 1}], [])
+        paths = [write_json(os.path.join(d, n + ".json"), o) for n, o in (("feed", bad), ("cat", CATALOG))]
+        p = subprocess.run([sys.executable, "-I", "-B", SCRIPT] + paths + ["--out", d],
+                           capture_output=True, text=True, cwd=d, timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("the feed is not usable", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertNotIn("storage_holdings.json", os.listdir(d))
 
     def test_stacks_use_catalog_max_stack_not_portal_rows(self):
         f = feed([{"templateId": "MelangeSpice", "containerId": 1, "quantity": 250000, "qualityLevel": 0}],
@@ -104,17 +130,38 @@ class BuildInventory(unittest.TestCase):
         self.assertIn("left out of the stack and volume totals", j["warnings"][0])
 
     def test_input_files_with_byte_order_mark_load(self):
-        d = tempfile.mkdtemp()
+        d = self.temp_dir()
         f = feed([{"templateId": "Oil", "containerId": 7, "quantity": 1, "qualityLevel": 0}],
                  [{"id": 7, "map": "M", "name": "C"}], [])
-        paths = []
-        for name, obj in (("feed", f), ("cat", CATALOG), ("bases", {"containers": {"7": "Example Base A"}})):
-            paths.append(os.path.join(d, name + ".json"))
-            with open(paths[-1], "w", encoding="utf-8-sig") as out:
-                json.dump(obj, out)
-        p = subprocess.run([sys.executable, "-I", SCRIPT, paths[0], paths[1], "--bases", paths[2], "--out", d],
-                           capture_output=True, text=True, cwd=d)
+        paths = [write_json(os.path.join(d, name + ".json"), obj, "utf-8-sig") for name, obj in
+                 (("feed", f), ("cat", CATALOG), ("bases", {"containers": {"7": "Example Base A"}}))]
+        p = subprocess.run(
+            [sys.executable, "-I", "-B", SCRIPT, paths[0], paths[1], "--bases", paths[2], "--out", d],
+            capture_output=True, text=True, cwd=d, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
+
+    def run_badly(self, d, catalog):
+        write_json(os.path.join(d, "feed.json"), self.one_container_feed())
+        p = subprocess.run([sys.executable, "-I", "-B", SCRIPT, "feed.json", catalog, "--out", "out"],
+                           capture_output=True, text=True, cwd=d, timeout=60)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        return p.stderr
+
+    def test_a_missing_or_bad_catalog_is_a_plain_message(self):
+        d = self.temp_dir()
+        self.assertIn("does not exist", self.run_badly(d, "items.json"))
+        write_json(os.path.join(d, "items.json"), {"items": []})
+        self.assertIn("not an item catalog", self.run_badly(d, "items.json"))
+        self.assertFalse(os.path.exists(os.path.join(d, "out")))
+
+    def test_a_table_that_cannot_be_written_is_a_plain_message(self):
+        d = self.temp_dir()
+        write_json(os.path.join(d, "cat.json"), CATALOG)
+        os.makedirs(os.path.join(d, "out", "storage_inventory.csv"))  # nothing can be written over a folder
+        self.assertIn("not updated: storage_inventory.csv", self.run_badly(d, "cat.json"))
+        self.assertEqual(sorted(os.listdir(os.path.join(d, "out"))),
+                         ["storage_holdings.json", "storage_inventory.csv"])
 
     def ownership_feed(self):
         bases = [{"id": 1, "name": "Mine", "map": "M", "ownership": "Owned"},
@@ -160,6 +207,94 @@ class BuildInventory(unittest.TestCase):
         j, p = self.run_script(self.one_container_feed())
         self.assertEqual(j["containers"][0]["base"], "unassigned")
         self.assertIn("mapping: none", p.stdout)
+
+
+def portal_shape():
+    """A feed as the Player Portal sends it: text ids, and much that this tool never reads."""
+    return {"observedAt": "2026-11-27T09:00:00.000Z", "player": {
+        "overview": {"characterName": "Tester", "online": False, "homeSietch": None},
+        "wallet": {"solaris": 1}, "vehicles": [], "guild": None,
+        "bases": [{"id": "5", "name": "Example Base A", "type": "Totem", "ownership": "Owned", "pieceCount": 3,
+                   "generatorUptimeMultiplier": 1.5, "waterContainers": [], "map": "", "partitionId": 0,
+                   "x": 1.25, "y": -2, "z": 0}],
+        "storage": {"truncated": False,
+                    "containers": [{"id": "987601", "name": "Storage", "map": "M", "itemTypes": 1,
+                                    "totalQuantity": 4}],
+                    "items": [{"containerId": "987601", "containerName": "Storage", "map": "M", "templateId": "Oil",
+                               "qualityLevel": 0, "stackCount": 1, "quantity": 4}]}}}
+
+
+class SameBoxAndGrade(unittest.TestCase):
+    def test_ids_as_numbers_or_text_are_one_box(self):
+        made = build_inventory.build(feed(
+            [{"containerId": "1", "templateId": "Oil", "quantity": 5, "qualityLevel": None},
+             {"containerId": 1, "templateId": "Oil", "quantity": 5, "qualityLevel": 0}],
+            [{"id": 1, "name": "Chest", "map": "M", "baseId": "5"}], [{"id": "5", "name": "Home"}]), CATALOG)
+        oil = made["holdings"][0]
+        self.assertEqual((oil["stacks"], len(oil["locations"]), made["totalQuantity"]), (1, 1, 10))
+        self.assertEqual([(c["base"], c["totalQuantity"]) for c in made["containers"]], [("Home", 10)])
+        self.assertEqual(made["warnings"], [])
+
+    def test_a_known_item_without_a_group(self):
+        catalog = dict(CATALOG, items=[["Oil", "Fuel Cell", None, 0.2, 500, False]])
+        made = build_inventory.build(feed([{"containerId": "1", "templateId": "Oil", "quantity": 1}],
+                                          [{"id": "1"}], []), catalog)
+        self.assertEqual(made["holdings"][0]["group"], "Other")
+
+
+class CheckFeed(unittest.TestCase):
+    def test_the_portal_shape_passes(self):
+        self.assertIsNone(build_inventory.check_feed(portal_shape()))
+
+    def test_what_the_console_fetch_returns_passes(self):
+        fake = FakeConsole()
+        self.addCleanup(fake.close)
+        for grades in (True, False):
+            fetched = console_api.fetch(console_api.Console(fake.url, KEY), "Tester", grades=grades)
+            self.assertIsNone(build_inventory.check_feed(json.loads(json.dumps(fetched))))
+
+    def test_left_out_and_null_optional_fields_pass(self):
+        bare = {"storage": {"items": [{"containerId": 1, "templateId": "Oil", "quantity": 0}],
+                            "containers": [{"id": 1, "name": None, "map": None}]}}
+        for good in (bare, {"player": dict(bare, bases=[{}], skippedBases=None), "warnings": None,
+                            "observedAt": None}):
+            self.assertIsNone(build_inventory.check_feed(good))
+            build_inventory.build(good, CATALOG)
+
+    def test_wrong_shapes_and_types_are_named(self):
+        def at(*path):
+            return lambda f, value: _put(f, path, value)
+
+        def _put(f, path, value):
+            for key in path[:-1]:
+                f = f[key]
+            f[path[-1]] = value
+
+        item = ("player", "storage", "items", 0)
+        box = ("player", "storage", "containers", 0)
+        cases = [(("player",), [1, None, "x"]), (("player", "storage"), [None, []]),
+                 (("player", "storage", "items"), [None, {}]), (item, [None, [], "row"]),
+                 (("player", "storage", "containers"), [None, {}]), (box, [7]),
+                 (("player", "storage", "truncated"), ["false"]),
+                 (item + ("containerId",), [None, 1.5, True, {}]), (item + ("templateId",), [None, 3, "\ud800"]),
+                 (item + ("quantity",), [None, "4", 1.5, True, -1, 10 ** 400]),
+                 (item + ("qualityLevel",), ["3", [1]]), (item + ("containerName",), [{}]),
+                 (item + ("map",), [[]]), (box + ("id",), [None, []]), (box + ("name",), [{"x": 1}, 4]),
+                 (box + ("baseId",), [{}]), (("player", "bases"), [None, {}, "x"]),
+                 (("player", "bases", 0), [None]), (("player", "bases", 0, "name"), [{"x": 1}, 5]),
+                 (("player", "bases", 0, "id"), [[]]), (("player", "bases", 0, "partitionId"), [{}]),
+                 (("player", "bases", 0, "sietch"), [1]), (("player", "skippedBases"), [{}, [1]]),
+                 (("warnings",), ["x", [1]]), (("observedAt",), [5]), (("grades",), ["no"])]
+        for path, values in cases:
+            for value in values:
+                bad = copy.deepcopy(portal_shape())
+                at(*path)(bad, value)
+                with self.assertRaisesRegex(ValueError, "^the feed is not usable: .+ must be ",
+                                            msg=(path, value)):
+                    build_inventory.check_feed(bad)
+        for bad in (None, [], "feed", 3, {}):
+            with self.assertRaises(ValueError, msg=bad):
+                build_inventory.check_feed(bad)
 
 
 if __name__ == "__main__":

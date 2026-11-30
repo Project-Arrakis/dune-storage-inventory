@@ -31,16 +31,114 @@ Base resolution order per container:
   4. container name equals the name of exactly ONE owned base in the feed (unambiguous)
   5. otherwise "unassigned"
 """
-import argparse, csv, json, math, os, sys
+import argparse, csv, json, math, os, sys, tempfile
 from collections import defaultdict
 
 BASE_FIELDS = ("baseId", "base_id", "baseName", "base")
 DEFAULT_BASES = os.path.join("data", "container_bases.json")
+# a spreadsheet may run a cell that starts with one of these as a formula (the last four are full-width)
+FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r", "\n", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+LARGEST = 2 ** 53  # the page cannot count exactly beyond this
+
+
+class CatalogError(ValueError):
+    pass
 
 
 def load(path):
     with open(path, encoding="utf-8-sig") as f:
         return json.load(f)
+
+
+def _text(value):
+    # half of a surrogate pair is valid in JSON but cannot be written to a file
+    return isinstance(value, str) and not any("\ud800" <= c <= "\udfff" for c in value)
+
+
+def _ident(value):
+    return _text(value) or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _count(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= LARGEST
+
+
+def _flag(value):
+    return isinstance(value, bool)
+
+
+KINDS = {_text: "text", _ident: "text or a whole number", _count: "a whole number", _flag: "true or false"}
+
+
+def check_feed(feed):
+    """Raise ValueError if anything the tool reads from a feed has the wrong shape or type, else return
+    None. Optional fields may be left out or be null; fields that are never read are not checked."""
+    def need(ok, where, what):
+        if not ok:
+            raise ValueError("the feed is not usable: %s must be %s" % (where, what))
+
+    def fields(record, where, required, optional):
+        need(isinstance(record, dict), where or "the feed", "an object")
+        for key, kind in list(required.items()) + list(optional.items()):
+            value = record.get(key)
+            if value is not None or key in required:
+                need(kind(value), (where + "." if where else "") + key, KINDS[kind])
+
+    def rows(value, where, required, optional):
+        need(isinstance(value, list), where, "a list")
+        for number, row in enumerate(value):
+            fields(row, "%s[%d]" % (where, number), required, optional)
+
+    fields(feed, "", {}, {"observedAt": _text, "grades": _flag})
+    if feed.get("warnings") is not None:
+        need(isinstance(feed["warnings"], list) and all(map(_text, feed["warnings"])), "warnings", "a list of text")
+    player = feed.get("player", feed)
+    need(isinstance(player, dict), "player", "an object")
+    storage = player.get("storage")
+    fields(storage, "storage", {}, {"truncated": _flag})
+    rows(storage.get("items"), "storage.items", {"containerId": _ident, "templateId": _text, "quantity": _count},
+         {"qualityLevel": _count, "containerName": _text, "map": _text})
+    rows(storage.get("containers"), "storage.containers", {"id": _ident},
+         dict({"name": _text, "map": _text}, **{field: _ident for field in BASE_FIELDS}))
+    if "bases" in player:
+        rows(player["bases"], "bases", {}, {"id": _ident, "name": _text, "map": _text, "ownership": _text,
+                                            "partitionId": _ident, "sietch": _text})
+    if player.get("skippedBases") is not None:
+        rows(player["skippedBases"], "skippedBases", {}, {"id": _ident, "name": _text, "reason": _text})
+
+
+def load_catalog(path):
+    """The item catalog, or CatalogError with a message for the person running the tool."""
+    advice = 'Put the item catalog (a JSON file with "columns" and "items", see README) there, ' \
+             "or name another file."
+    try:
+        cat = load(path)
+    except FileNotFoundError:
+        raise CatalogError("No item catalog: %s does not exist. %s" % (path, advice))
+    except OSError as e:
+        raise CatalogError("The item catalog %s cannot be read (%s). %s" % (path, e.strerror, advice))
+    except (ValueError, RecursionError):
+        raise CatalogError("The item catalog %s is not valid JSON. %s" % (path, advice))
+    if not _is_catalog(cat):
+        raise CatalogError("%s is not an item catalog. %s" % (path, advice))
+    return cat
+
+
+def _is_catalog(cat):
+    if not isinstance(cat, dict):
+        return False
+    cols, items = cat.get("columns"), cat.get("items")
+    needed = ("id", "name", "group", "volume", "maxStack")
+    if not isinstance(cols, list) or not isinstance(items, list) or not all(map(_text, cols)) \
+            or not set(needed) <= set(cols):
+        return False
+    ix = {c: cols.index(c) for c in needed}
+    number = lambda v: v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)
+                                     and 0 <= v <= LARGEST)
+    return all(
+        isinstance(r, list) and len(r) > max(ix.values()) and _text(r[ix["id"]])
+        and all(r[ix[c]] is None or _text(r[ix[c]]) for c in ("name", "group"))
+        and number(r[ix["volume"]]) and number(r[ix["maxStack"]]) for r in items)
 
 
 def build(feed, cat, extra=None):
@@ -77,7 +175,7 @@ def build(feed, cat, extra=None):
     for b in bases:
         base_by_name[b.get("name")].append(b)
     base_by_id = {str(b.get("id")): shown(b) for b in bases}
-    record_by_id = {str(b.get("id")): b for b in bases}
+    record_by_id = {str(b["id"]): b for b in bases if b.get("id") is not None}
     # an owned base with partition 0 has no Sietch: it is left over, yet the portal still lists its boxes
     stale = [b for b in bases if b.get("ownership") == "Owned" and b.get("partitionId") == 0]
     if stale:
@@ -103,20 +201,29 @@ def build(feed, cat, extra=None):
 
     cont = {}
 
-    def sietch_of(c, base):
-        """The Sietch of the one base record this box belongs to, if that is certain."""
+    def only_named(base):
+        same = [b for b in bases if base and shown(b) == base]
+        return same[0] if len(same) == 1 else None
+
+    def record_of(c, base):
+        """The one base record this box belongs to, if that is certain."""
         for fld in BASE_FIELDS:
             record = record_by_id.get(str(c.get(fld)))
             if record:
-                return record.get("sietch") or ""
-        same = [b for b in bases if base and shown(b) == base]
-        return (same[0].get("sietch") or "") if len(same) == 1 else ""
+                return record
+        return only_named(base)
 
     def add_container(c):
         base, how = resolve_base(c)
-        cont[c["id"]] = {
+        record = record_of(c, base)
+        if record and shown(record) != base:  # a mapping file put the box somewhere else
+            record = only_named(base)
+        sietch = (record.get("sietch") or "") if record else ""
+        base_id = record.get("id") if record else None
+        cont[str(c["id"])] = {
             "containerId": c["id"], "container": c.get("name"), "map": c.get("map"),
-            "base": base or "unassigned", "baseSource": how, "sietch": sietch_of(c, base),
+            "base": base or "unassigned", "baseSource": how, "sietch": sietch,
+            "baseId": None if base_id is None else str(base_id),  # tells same-named bases apart
         }
         return base
 
@@ -128,10 +235,10 @@ def build(feed, cat, extra=None):
     unlisted = []
     for r in rows:
         cid = r["containerId"]
-        if cid not in cont:
+        if str(cid) not in cont:
             unlisted.append(cid)
             if add_container({"id": cid, "name": r.get("containerName"), "map": r.get("map")}) is None:
-                cont[cid]["baseSource"] = "missing-container"
+                cont[str(cid)]["baseSource"] = "missing-container"
     if unlisted:
         warnings.append(
             "Containers that hold items but are not listed in the feed (included in the totals): "
@@ -148,13 +255,14 @@ def build(feed, cat, extra=None):
         h = hold.setdefault(key, {
             "id": tid,
             "name": (cr[ix["name"]] if cr and cr[ix["name"]] else tid),
-            "group": cr[ix["group"]] if cr else "UNKNOWN",
+            "group": (cr[ix["group"]] or "Other") if cr else "UNKNOWN",
             "maxStack": cr[ix["maxStack"]] if cr else None,
             "unitVolume": cr[ix["volume"]] if cr else None,
             "quantity": 0, "locations": defaultdict(int)})
         q = r["quantity"]
         h["quantity"] += q
-        h["locations"][(r["containerId"], r.get("qualityLevel", 0))] += q
+        # ids may be numbers or text, and an ungraded row may say null or 0
+        h["locations"][(str(r["containerId"]), r.get("qualityLevel") or 0)] += q
     if unknown:
         warnings.append("Items missing from catalog (volume and stack size unknown, left out of "
                         "the stack and volume totals): " + ", ".join(sorted(unknown)))
@@ -181,9 +289,9 @@ def build(feed, cat, extra=None):
     cq = defaultdict(int)
     for h in out:
         for l in h["locations"]:
-            cq[l["containerId"]] += l["quantity"]
-    for c in cont.values():
-        c["totalQuantity"] = cq[c["containerId"]]
+            cq[str(l["containerId"])] += l["quantity"]
+    for cid, c in cont.items():
+        c["totalQuantity"] = cq[cid]
     base_roll = defaultdict(lambda: {"containers": 0, "quantity": 0})
     for c in cont.values():
         k = (c["base"], c["map"])
@@ -211,10 +319,29 @@ def build(feed, cat, extra=None):
     }
 
 
+def replace_file(path, write, encoding="utf-8", newline=None):
+    """Write through a temporary file, so the file is replaced whole or left as it was."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding=encoding, newline=newline) as f:
+            write(f)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def plain_cell(value):
+    """Text a spreadsheet will show rather than run."""
+    return "'" + value if isinstance(value, str) and value.startswith(FORMULA_STARTS) else value
+
+
 def write_outputs(result, out_dir):
-    """storage_holdings.json and storage_inventory.csv for one result."""
+    """storage_holdings.json and storage_inventory.csv for one result. Both are tried; OSError names
+    those that could not be written."""
     os.makedirs(out_dir, exist_ok=True)
-    with open(os.path.join(out_dir, "storage_holdings.json"), "w", encoding="utf-8") as f:
+
+    def holdings(f):
         json.dump(result, f, indent=1, ensure_ascii=False)
 
     def loc_txt(h):
@@ -222,14 +349,27 @@ def write_outputs(result, out_dir):
             l["containerId"], l["base"], l["container"], l["map"],
             ", " + l["grade"] if l.get("grade") else "", format(l["quantity"], ","))
             for l in h["locations"])
-    with open(os.path.join(out_dir, "storage_inventory.csv"), "w", newline="", encoding="utf-8") as f:
+
+    def table(f):
         w = csv.writer(f)
         w.writerow(["Item", "Group", "Quantity", "Stack Size", "Stacks", "Unit Volume",
                     "Total Volume", "Containers", "Locations (id [base | container | map]: qty)"])
         for h in result["holdings"]:
-            w.writerow([h["name"], h["group"], h["quantity"], h["maxStack"], h["stacks"],
-                        h["unitVolume"], h["totalVolume"], len(h["locations"]), loc_txt(h)])
+            w.writerow([plain_cell(v) for v in (
+                h["name"], h["group"], h["quantity"], h["maxStack"], h["stacks"],
+                h["unitVolume"], h["totalVolume"], len(h["locations"]), loc_txt(h))])
 
+    failed = []
+    # the byte order mark makes Excel read the CSV as UTF-8
+    for name, write, options in (("storage_holdings.json", holdings, {}),
+                                 ("storage_inventory.csv", table, {"encoding": "utf-8-sig", "newline": ""})):
+        try:
+            replace_file(os.path.join(out_dir, name), write, **options)
+        except (OSError, ValueError) as e:
+            failed.append("%s (%s)" % (name, getattr(e, "strerror", None) or type(e).__name__))
+    if failed:
+        raise OSError("not updated: %s. Close the file if another program has it open, then run again."
+                      % ", ".join(failed))
 
 
 def main():
@@ -240,10 +380,21 @@ def main():
     ap.add_argument("--out", default="data")
     a = ap.parse_args()
 
-    feed, cat = load(a.feed), load(a.items)
+    try:
+        cat = load_catalog(a.items)
+    except CatalogError as e:
+        sys.exit(str(e))
+    feed = load(a.feed)
+    try:
+        check_feed(feed)
+    except ValueError as e:
+        sys.exit("%s: %s" % (a.feed, e))
     bases_file = a.bases or (DEFAULT_BASES if os.path.isfile(DEFAULT_BASES) else None)
     result = build(feed, cat, load(bases_file) if bases_file else {})
-    write_outputs(result, a.out)
+    try:
+        write_outputs(result, a.out)
+    except OSError as e:
+        sys.exit(str(e))
 
     print("mapping: %s" % (bases_file or "none"))
     print("items %d  quantity %d  volume %s  stacks %d" % (

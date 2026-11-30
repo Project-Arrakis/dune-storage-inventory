@@ -14,11 +14,21 @@ data/servers/console.example.com/server.json
 data/servers/console.example.com/api.key
 ```
 
+For `api`, the folder name must be the host name in `url`, without `https://` or the port (for an
+IPv6 address, write `-` for each `:`), so a key only goes to its own console. For a second console on
+the same host, add `_` and the port from `url`, such as `console.example.com_8443`. Two hosts cannot
+share one `keyEnv` variable.
+
 | `source` | Needs | How the feed arrives |
 |---|---|---|
 | `api` | `url`, `character`, a key | fetched from the console (`GET` requests only) |
 | `portal` | `serverId` | fetched with the signed-in browser profile (see below) |
 | `file` | nothing | you save `feed.json` in the folder yourself |
+
+Plain `http` works without a setting only for this machine (`localhost`, `127.x.x.x`, `::1`). Any
+other `http` address, also on your home network or Tailscale, needs `"allowHttp": true`. The key then
+travels unencrypted unless something else encrypts the path (a VPN such as Tailscale does, an
+ordinary home network does not), so use `https` where you can.
 
 Then:
 
@@ -30,31 +40,96 @@ python3 tools/build_page.py             # build the page from the feeds already 
 Graded items show one line with a count per grade. That includes items the game keeps as a
 separate item per grade, such as Schematic Pattern.
 
-`data/items.json` is the shared item catalog. A server that fails keeps its previous feed and is
-marked "Out of date" on that build. `--hide-names` leaves Sietch, base and box names out of the page.
+Storage boxes are not the only thing counted: other placeables that hold items count too, and the
+page calls each of them a box. With `api` they are what the console lists in a base's inventory:
+storage containers, refineries, fabricators, recyclers, repair stations and the sub-fief console.
+The portal feed counts every placeable you own that holds items.
+
+A server that fails keeps its previous feed and the others carry on. The page shows when each server
+was counted, and marks it "Out of date" when its last fetch failed or its count is more than 3 days
+old or has no readable date. A new feed with no item rows never replaces one that has some; if the
+storage really is empty, delete that server's `feed.json` and fetch again. A replaced feed is kept as
+`feed.previous.json`, unless it holds the same rows as the new one or both were cut short.
 
 Optional settings: `label` (the name shown on the page; never the folder name), `enabled`,
 a `container_bases.json` mapping in the folder, and for `api`: `grades` (`false` skips the one
-request per box that reads item grades), `sietches` (`{"1": "name"}`), `pin`, `allowHttp`, `keyEnv`.
+request per box that reads item grades), `sietches` (`{"1": "name"}`), `pin`, `allowHttp`, `keyEnv`,
+`playerId`.
+
+### The item catalog
+
+The tools need `data/items.json`, the item catalog (`--items FILE` names another file for
+`fetch_servers.py` and `build_page.py`). This repository does not ship it, because it is game data,
+and the tools do not download it: you have to supply the file. Its form, with a made-up item:
+
+```json
+{"columns": ["id", "name", "group", "volume", "maxStack"],
+ "items": [["ExampleItem", "Example item", "Resources", 0.5, 500]]}
+```
+
+`columns` must name those five; more are allowed. Each entry of `items` is a list in the order of
+`columns`. `id` is the text a feed uses as `templateId`, matched without regard to case. `name` and
+`group` are text or `null`; `volume` and `maxStack` are numbers of 0 or more, or `null`. A top-level
+`source` is optional and is copied into `storage_holdings.json`. If the file is missing or not in
+this form, the tools stop with a message; `fetch_servers.py` does so before fetching (with
+`--no-build` it does not need the file).
 
 ### The API key
 
-Create a key in the console with **Read** on **Bases** and on **Sietches**, nothing else. On Windows,
-save it encrypted for your own user, then paste the key at the prompt:
+In the console, under **Settings**, **API Keys**, create a key with **Read** on **Bases** and on
+**Sietches**, nothing else, and give it an expiry date (without one it never expires).
+
+The key can do more than this tool does with it. Read on Bases lets whoever holds it read **every
+player's** bases on that server, with their owners and what is stored in them, so look after it
+accordingly. To replace a key, create a new one, save it as below, then revoke the old one. If a PC,
+a server folder or the key itself may be in other hands, revoke the key in the console (**disable**
+only switches it off until you enable it again). Do the same with the old key when you move to a new
+PC: an encrypted `api.key` cannot be read there.
+
+On Windows, save the key encrypted for your own user, then paste it at the prompt:
 
 ```powershell
 Read-Host -AsSecureString "API key" | ConvertFrom-SecureString | Set-Content data\servers\console.example.com\api.key
 ```
 
-On other systems set `"keyEnv": "NAME"` and export the key in that environment variable. A plain-text
-key file is refused. Only bases your character owns and that are in a Sietch are read. A console with
-a self-signed certificate needs `pin` (the `sha256/...` fingerprint the console shows).
+On other systems set `"keyEnv": "NAME"` and export the key in that environment variable. The variable
+holds the key in plain text: if you make it permanent (a shell profile, `setx`, a scheduled task's
+script), it is stored unencrypted there. A plain-text `api.key` file is refused.
+
+A console with a self-signed certificate needs `pin` (the `sha256/...` fingerprint the console
+shows).
+
+### Whose bases are read
+
+With `api`, only bases your character owns and that are in a Sietch are read, and the page says how
+many bases in no Sietch were left out.
+
+The console's base list names an owner but gives no player id. If two or more players on a server
+have your character name (ignoring case), that server fails, and the terminal lists each matching
+player id with its bases. Add yours to `server.json` as `"playerId"` (digits, such as `12`; it is
+the console's own player id, **not** a Steam id). Then only bases listed under your character name
+whose owner has that id are read; other bases are neither read nor reported as left out. If the
+console cannot say who owns a base, or that id owns none of them, the server fails and its previous
+feed is kept. Player ids and permission lists are not written to the feed, the page or the other
+files.
+
+Limits: without `playerId`, the check looks at no more than 100 matching characters, so on a server
+with more matches a namesake could be missed, and if the console cannot give the list of characters
+the fetch goes on by name alone. With `playerId`, only bases the base list names for your character
+are checked, so `character` still has to be right.
 
 ### Sharing the page
 
 The page is one file, a snapshot, with no login. Anyone who has it sees everything in it, which says
-what you own and where. Many phone file previews do not run scripts and show it empty, so phone
-viewers need it served from a web address; put any such address behind a sign-in.
+what you own and where. A copy you have sent, or that someone has saved, cannot be taken back.
+`--hide-names` leaves Sietch, base and box names out of the page; items, quantities and server labels
+stay.
+
+Many phone file previews do not run scripts and show the page empty, so phone viewers need it served
+from a web address. Put that address behind a sign-in: each viewer has to prove who they are, and
+only the people you allow get in. A long or hard-to-guess address, an unlisted link or a request to
+search engines not to list the page is not a sign-in, and anything on a public website or in a public
+repository is open to everyone.
 
 ## One feed at a time
 
@@ -63,7 +138,7 @@ viewers need it served from a web address; put any such address behind a sign-in
 | | |
 |---|---|
 | In | the portal feed (`/api/v1/servers/<server-id>/player-portal`, saved while signed in) |
-| In | the game item catalog (`items.json`: id, name, group, volume, maxStack, sold) |
+| In | the item catalog (`items.json`, see above) |
 | Out | `storage_holdings.json` — items, containers, per-base rollup, warnings |
 | Out | `storage_inventory.csv` — one row per item, ready to import into a sheet |
 
@@ -94,8 +169,9 @@ container list always cover everything.
 
 ## Getting the feed
 
-`tools/fetch_feed.py` fetches your own feed with a browser profile you sign in to once. It sends
-the same single request the portal page makes and is meant to run at most once a day.
+`tools/fetch_feed.py` fetches your own feed with a browser profile you sign in to once. Each run
+opens your player page and then sends one request of its own for the feed. The page also makes its
+own requests, which may include that same one. Run it at most once a day.
 
 ```sh
 pip install -r requirements.txt && python -m playwright install chromium
@@ -103,8 +179,12 @@ python3 tools/fetch_feed.py --server-id <uuid> --login          # once, sign in 
 python3 tools/fetch_feed.py --server-id <uuid> --build data/items.json
 ```
 
-Exit code 2 means the session expired; run `--login` again. On Windows, schedule the second command
-with Task Scheduler. The profile folder holds session cookies: keep it out of git and cloud sync.
+Exit code 2 means the session expired; run `--login` again. Code 3 means the answer was unexpected
+or was not saved, and code 1 that Playwright is missing or the file could not be written. A saved
+feed that gets replaced is kept as `feed.previous.json` (named after `--out`), unless it holds the
+same rows as the new one or both were cut short, and a feed with no item rows never replaces one that
+has some. On Windows, schedule the second command with Task
+Scheduler. The profile folder holds session cookies: keep it out of git and cloud sync.
 
 ## Known limits of the feed
 
@@ -117,16 +197,28 @@ with Task Scheduler. The profile folder holds session cookies: keep it out of gi
 
 ## Data stays out of git
 
-Everything in `data/` except the two example files is git-ignored, as are saved feeds, mappings,
-keys, pages and generated inventories elsewhere in the repo: they hold a player's holdings. CI
-runs `tools/check-public-safe.sh` to catch identifiers, private addresses and email addresses in
-tracked files.
+Everything in `data/` except the two example files and the empty `.gitkeep` is git-ignored.
+Elsewhere in the repo, git ignores these by name: `server.json`, `container_bases.json`, `*.key`,
+saved feeds (`feed*.json`, `player-portal*.json`, `player_portal*.json`), `*.previous.json`,
+`fetch_status.json`, `storage_holdings.json`, `storage_inventory.csv`, every `*.html` file except
+`tools/page_template.html`, `*.tmp` and `out/`. A file you save outside `data/` under another name is
+not ignored.
+
+CI runs `tools/check-public-safe.sh` on tracked files. It looks for player handles (name and number),
+Player Portal server ids (any UUID), console API keys, private IPv4 addresses (including the
+100.64/10 range), IPv6 unique-local addresses, `*.ts.net` names and email addresses. It cannot
+recognise everything, a character or base name for instance.
 
 ## Tests
 
 ```sh
 python3 -I -m unittest discover -s tests
 ```
+
+The tests of the page's script need Playwright and its Chromium (see "Getting the feed" for the
+install command) and are skipped without them; with the environment variable `REQUIRE_PAGE_TESTS=1`
+they fail instead. `-I` does not see packages installed for your user only, so install into a virtual
+environment and run the tests with its Python.
 
 Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

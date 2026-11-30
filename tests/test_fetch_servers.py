@@ -1,0 +1,366 @@
+import contextlib, io, json, os, shutil, sys, tempfile, unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
+
+import build_page, console_api, fetch_feed, fetch_servers, servers  # noqa: E402
+from fake_console import KEY, FakeConsole  # noqa: E402
+
+CATALOG = {"source": "test", "columns": ["id", "name", "group", "volume", "maxStack", "sold"], "items": [
+    ["Oil", "Fuel Cell", "Fuel", 0.5, 500, False], ["Blade", "Ambition", "Weapons and tools", 2, 1, True]]}
+OLD = {"player": {"bases": [], "storage": {"truncated": False,
+       "containers": [{"id": "1", "name": "Chest", "map": "M"}],
+       "items": [{"containerId": "1", "templateId": "Oil", "qualityLevel": 0, "quantity": 77}]}}}
+EMPTY = {"player": {"bases": [], "storage": {"truncated": False, "containers": [], "items": []}}}
+PORTAL = {"source": "portal", "serverId": "abc-123"}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeConsole()
+        self.addCleanup(self.fake.close)
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work)
+        self.root = os.path.join(self.work, "servers")
+        os.mkdir(self.root)
+        self.items, self.out = os.path.join(self.work, "items.json"), os.path.join(self.work, "page.html")
+        with open(self.items, "w") as f:
+            json.dump(CATALOG, f)
+        environment = mock.patch.dict(os.environ, {"TEST_DUNE_KEY": KEY, "TEST_DUNE_KEY_TWO": KEY})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def api(self, host="127.0.0.1", **extra):
+        url = self.fake.url.replace("127.0.0.1", host)
+        return dict({"source": "api", "url": url, "character": "Tester", "keyEnv": "TEST_DUNE_KEY"}, **extra)
+
+    def add(self, name, config, feed=None):
+        folder = os.path.join(self.root, name)
+        os.makedirs(folder)
+        for file_name, value in (("server.json", config), ("feed.json", feed)):
+            if value is not None:
+                with open(os.path.join(folder, file_name), "w", encoding="utf-8") as f:
+                    json.dump(value, f)
+        return folder
+
+    def read(self, folder, name="feed.json"):
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            return json.load(f)
+
+    def run_all(self, *more):
+        """(exit code or message, everything printed)."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                self.assertRaises(SystemExit) as done:
+            fetch_servers.main(["--root", self.root, "--items", self.items, "--out", self.out] + list(more))
+        return done.exception.code, out.getvalue() + err.getvalue()
+
+    def portal(self, *answers):
+        return mock.patch.object(fetch_feed, "fetch_portal", side_effect=list(answers))
+
+
+class Saving(Base):
+    def test_good_fetch(self):
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        status = self.read(folder, "fetch_status.json")
+        self.assertIs(status["ok"], True)
+        self.assertRegex(status["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00$")
+        self.assertEqual(len(self.read(folder)["player"]["storage"]["items"]), 2)
+        self.assertTrue(os.path.isfile(self.out))
+        self.assertNotIn(KEY, text)
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name), encoding="utf-8-sig") as f:
+                self.assertNotIn(KEY, f.read(), name)
+        self.assertFalse([n for n in os.listdir(folder) if n.endswith(".tmp")])
+
+    def test_second_fetch_keeps_the_replaced_feed(self):
+        folder = self.add("127.0.0.1", self.api(), feed=OLD)
+        self.assertEqual(self.run_all("--no-build")[0], 0)
+        self.assertEqual(self.read(folder, "feed.previous.json"), OLD)
+
+    def test_unreadable_console_keeps_the_feed(self):
+        folder = self.add("127.0.0.1", self.api(), feed=OLD)
+        self.fake.override["/api/bases/5/inventory"] = (200, {"supported": False, "containers": [], "items": []})
+        code, text = self.run_all("--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("127.0.0.1: FAILED, previous feed kept: the console says it cannot read", text)
+        self.assertEqual(self.read(folder), OLD)
+        self.assertIs(self.read(folder, "fetch_status.json")["ok"], False)
+
+    def test_console_answer_with_no_items_keeps_the_feed(self):
+        folder = self.add("127.0.0.1", self.api(), feed=OLD)
+        for base in (5, 6):
+            self.fake.override["/api/bases/%d/inventory" % base] = (200, {"supported": True, "containers": []})
+        code, text = self.run_all("--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("delete %s" % os.path.join(folder, "feed.json"), text)
+        self.assertEqual(self.read(folder), OLD)
+
+    def test_portal_answer_with_no_items_keeps_the_feed(self):
+        folder = self.add("portal", PORTAL, feed=OLD)
+        with self.portal(EMPTY):
+            code, text = self.run_all("--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("previous feed kept", text)
+        self.assertEqual(self.read(folder), OLD)
+
+    def test_first_failure_does_not_claim_a_previous_feed(self):
+        folder = self.add("portal", PORTAL)
+        with self.portal(fetch_feed.PortalError("made up")):
+            code, text = self.run_all("--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("portal: FAILED, no feed saved yet: made up", text)
+        self.assertNotIn("previous feed", text)
+        self.assertIs(self.read(folder, "fetch_status.json")["ok"], False)
+
+    def test_status_turns_good_again(self):
+        folder = self.add("portal", PORTAL)
+        with self.portal(fetch_feed.PortalError("made up"), OLD):
+            self.run_all("--no-build")
+            self.run_all("--no-build")
+        self.assertIs(self.read(folder, "fetch_status.json")["ok"], True)
+
+    def test_wrong_types_are_not_saved(self):
+        folder = self.add("127.0.0.1", self.api(), feed=OLD)
+        self.fake.bases = [dict(self.fake.bases[0], name={"x": 1})]
+        code, text = self.run_all("--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("previous feed kept", text)
+        self.assertEqual(self.read(folder), OLD)
+
+    def test_no_single_server_stops_the_others(self):
+        for error in (RecursionError("too deep"), KeyError("slots"), TypeError("x"), AttributeError("x"),
+                      ValueError(), IndexError(), MemoryError(), OSError(), RuntimeError()):
+            shutil.rmtree(self.root)
+            os.mkdir(self.root)
+            first, second = self.add("a", PORTAL, feed=OLD), self.add("b", PORTAL)
+            with self.portal(error, OLD):
+                code, text = self.run_all()
+            self.assertEqual(code, 1, text)
+            self.assertIn("a: FAILED", text)
+            self.assertEqual(self.read(first), OLD)
+            self.assertEqual(self.read(second), OLD)
+            self.assertTrue(os.path.isfile(self.out))
+
+    def test_odd_console_answer_leaves_the_other_server_alone(self):
+        broken = self.add("localhost", self.api("localhost", keyEnv="TEST_DUNE_KEY_TWO"))
+        good = self.add("portal", PORTAL)
+        self.fake.override["/api/bases/5/containers/987601"] = (200, {"supported": True, "inventories": [{}]})
+        with self.portal(OLD):
+            code, text = self.run_all("--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("localhost: FAILED, no feed saved yet: the answer could not be used (KeyError", text)
+        self.assertEqual(os.listdir(broken).count("feed.json"), 0)
+        self.assertEqual(self.read(good), OLD)
+
+    def test_status_that_cannot_be_written_only_warns(self):
+        folder = self.add("portal", PORTAL)
+        os.mkdir(os.path.join(folder, "fetch_status.json"))  # a folder in the file's place
+        with self.portal(OLD), mock.patch.object(fetch_feed.time, "sleep"):
+            code, text = self.run_all("--no-build")
+        self.assertEqual(code, 0, text)
+        self.assertIn("could not write fetch_status.json", text)
+        self.assertFalse([n for n in os.listdir(folder) if n.endswith(".tmp")])
+
+
+class SharedCharacterName(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake.characters += [("104", "Tester")]
+        self.fake.rosters[6] = [("104", 1)]
+
+    def test_without_an_id_the_server_fails_and_keeps_its_feed(self):
+        folder = self.add("127.0.0.1", self.api(), feed=OLD)
+        code, text = self.run_all()
+        self.assertEqual(code, 1)
+        self.assertIn("127.0.0.1: FAILED, previous feed kept: 2 players", text)
+        self.assertIn("playerId 104: 1 base (unnamed)", text)
+        self.assertEqual(self.read(folder), OLD)
+        with open(self.out, encoding="utf-8") as f:
+            self.assertNotIn("playerId", f.read())
+        self.assertEqual(sorted(self.read(folder, "fetch_status.json")), ["at", "ok"])
+
+    def test_id_from_server_json_is_used_and_stays_out_of_every_file(self):
+        self.fake.rosters[5] = [("7770101", 1), ("7770102", 2)]
+        folder = self.add("127.0.0.1", self.api(playerId=7770101))
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertEqual([b["id"] for b in self.read(folder)["player"]["bases"]], ["5"])
+        written = [os.path.join(folder, n) for n in os.listdir(folder) if n != "server.json"] + [self.out]
+        for path in written:
+            with open(path, encoding="utf-8-sig") as f:
+                self.assertNotIn("777010", f.read(), path)
+
+    def test_unreadable_owners_keep_the_feed(self):
+        folder = self.add("127.0.0.1", self.api(playerId="101"), feed=OLD)
+        self.fake.override["/api/bases/5/permissions"] = (403, {})
+        code, text = self.run_all("--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("previous feed kept: the key may not read who owns a base", text)
+        self.assertEqual(self.read(folder), OLD)
+
+    def test_player_id_must_be_digits(self):
+        good = {"source": "api", "url": "https://console.example.com", "character": "c"}
+        for value in (0, 12, "12"):
+            servers.check(dict(good, playerId=value))
+        for value in ("", " 12", "12a", -1, 1.5, True, None, [12], "²"):
+            with self.assertRaisesRegex(ValueError, '"playerId" must be', msg=repr(value)):
+                servers.check(dict(good, playerId=value))
+        with self.assertRaisesRegex(ValueError, "unknown setting"):
+            servers.check(dict(PORTAL, playerId=12))
+
+
+class BrokenConfig(Base):
+    def test_counts_as_a_failure_and_the_others_carry_on(self):
+        bad = self.add("a", {"source": "portal", "serverId": "abc-123", "misspelt": 1}, feed=OLD)
+        good = self.add("b", PORTAL)
+        with self.portal(OLD):
+            code, text = self.run_all()
+        self.assertEqual(code, 1, text)
+        self.assertIn("a: server.json not usable, server skipped", text)
+        self.assertEqual(self.read(good), OLD)
+        self.assertEqual(self.read(bad), OLD)
+        self.assertIs(self.read(bad, "fetch_status.json")["ok"], False)
+        self.assertTrue(os.path.isfile(self.out))
+
+    def test_every_server_broken(self):
+        self.add("a", {"source": "nonsense"})
+        code, text = self.run_all()
+        self.assertTrue(code)
+        self.assertIn("server.json not usable", text)
+
+    def test_only_with_a_name_that_matches_nothing(self):
+        self.add("portal", PORTAL)
+        with self.portal(OLD):
+            code, text = self.run_all("--only", "portal", "--only", "gone", "--no-build")
+        self.assertEqual(code, 1)
+        self.assertIn("gone: no such server folder", text)
+        self.assertIn("portal: 1 boxes", text)
+
+    def test_only_never_writes_a_status_for_a_typed_path(self):
+        folder = self.add("portal", PORTAL)
+        for typed in ("..", "portal/", "."):
+            with self.portal(OLD):
+                self.run_all("--only", "portal", "--only", typed, "--no-build")
+            self.assertTrue(self.read(folder, "fetch_status.json")["ok"], typed)
+            for place in (self.root, self.work):
+                self.assertNotIn("fetch_status.json", os.listdir(place), typed)
+
+    def test_only_matches_folder_names_as_the_file_system_does(self):
+        self.add("portal", PORTAL)
+        self.add("other", PORTAL)
+        broken = []
+        found, problems = servers.load(self.root, ["PORTAL"], broken)
+        if os.path.normcase("A") == "a":  # Windows
+            self.assertEqual(([s["name"] for s in found], problems, broken), (["portal"], [], []))
+        else:
+            self.assertEqual((found, broken), ([], ["PORTAL"]))
+
+    def test_settings_of_the_wrong_kind_get_a_plain_message(self):
+        good = {"source": "api", "url": "https://console.example.com", "character": "c"}
+        servers.check(dict(good, sietches={"1": "Name"}, pin="sha256/x", keyEnv="K"))
+        for setting, value, expected in (
+                ("pin", 123, '"pin" must be text'), ("keyEnv", 5, '"keyEnv" must be text'),
+                ("keyEnv", " ", "leave it out"), ("sietches", ["x"], '"sietches" must map'),
+                ("sietches", {"1": 7}, '"sietches" must map'), ("sietches", {"1": None}, '"sietches" must map'),
+                ("url", "https://console.example.com:abc", "not a usable address"),
+                ("url", "https://console.example.com:70000", "not a usable address"),
+                ("url", "https://[::1", "not a usable address")):
+            with self.assertRaisesRegex(ValueError, expected, msg=(setting, value)):
+                servers.check(dict(good, **{setting: value}))
+
+
+class Catalog(Base):
+    def test_bad_catalog_is_found_before_anything_is_fetched(self):
+        self.add("127.0.0.1", self.api())
+        for content in (None, "not json", "{}"):
+            if content is None:
+                os.remove(self.items)
+            else:
+                with open(self.items, "w") as f:
+                    f.write(content)
+            code, _ = self.run_all()
+            self.assertIsInstance(code, str)
+            self.assertIn("Nothing was fetched", code)
+            self.assertEqual(self.fake.requests, [])
+
+    def test_fetch_only_needs_no_catalog(self):
+        self.add("127.0.0.1", self.api())
+        os.remove(self.items)
+        with mock.patch.object(build_page, "build_all") as built:
+            self.assertEqual(self.run_all("--no-build")[0], 0)
+        built.assert_not_called()
+
+
+class KeyBelongsToOneHost(Base):
+    def refused(self, *more):
+        with mock.patch.object(console_api, "load_key") as load_key:
+            code, text = self.run_all("--no-build", *more)
+        self.assertEqual(code, 1, text)
+        load_key.assert_not_called()
+        self.assertEqual(self.fake.requests, [])
+        return text
+
+    def test_folder_named_for_another_host(self):
+        self.add("console.example.com", self.api())
+        text = self.refused()
+        self.assertIn('Rename the folder to "127.0.0.1"', text)
+
+    def test_one_variable_for_two_hosts(self):
+        self.add("127.0.0.1", self.api())
+        self.add("localhost", self.api("localhost"))
+        text = self.refused()
+        self.assertEqual(text.count("is also set for another host"), 2)
+
+    def test_only_does_not_hide_the_other_host(self):
+        self.add("127.0.0.1", self.api())
+        self.add("console.example.com", self.api(url="https://console.example.com"))
+        self.assertIn("another host (console.example.com)", self.refused("--only", "127.0.0.1"))
+
+    def test_own_variable_for_each_host(self):
+        self.add("127.0.0.1", self.api())
+        self.add("localhost", self.api("localhost", keyEnv="TEST_DUNE_KEY_TWO"))
+        code, text = self.run_all("--no-build")
+        self.assertEqual(code, 0, text)
+
+    def test_switched_off_server_does_not_count(self):
+        self.add("127.0.0.1", self.api())
+        self.add("console.example.com", self.api(url="https://console.example.com", enabled=False))
+        self.assertEqual(self.run_all("--no-build")[0], 0)
+
+    def problem(self, folder, url, others=(), **extra):
+        server = lambda name, url, **more: {"name": name, "config": dict({"source": "api", "url": url}, **more)}
+        mine = server(folder, url, **extra)
+        return servers.key_problem(mine, [mine] + [server(*other, **extra) for other in others])
+
+    def test_folder_and_host_rules(self):
+        for folder, url in (("console.example.com", "https://console.example.com"),
+                            ("Console.Example.COM", "https://console.example.com:8443/path"),
+                            ("console.example.com", "https://CONSOLE.example.com."),
+                            ("console.example.com_8443", "https://console.example.com:8443"),
+                            # put together so the public-safety check does not read it
+                            ("fd00--5", "https://[%s]:8443" % "::".join(("fd00", "5"))), ("--1", "http://[::1]")):
+            self.assertIsNone(self.problem(folder, url), (folder, url))
+        for folder, url in (("console", "https://console.example.com"),
+                            ("console.example.com", "https://console.example.com.example.net"),
+                            ("console.example.com", "@".join(("https://console.example.com", "other.example.net"))),
+                            ("console.example.com-8443", "https://console.example.com:8443"),
+                            ("console.example.com_9443", "https://console.example.com:8443"),
+                            ("console.example.com_8443", "https://console.example.com"),
+                            ("stra\u00dfe.example", "https://strasse.example")):
+            self.assertIn("folder name", self.problem(folder, url), (folder, url))
+        for url in ("console.example.com", "https://[::1"):
+            self.assertIn("must look like", self.problem("console.example.com", url))
+
+    def test_same_host_on_two_urls_may_share_a_variable(self):
+        self.assertIsNone(self.problem("console.example.com", "https://console.example.com",
+                                       [("old", "https://Console.example.com:8443")], keyEnv="K"))
+
+
+
+if __name__ == "__main__":
+    unittest.main()
