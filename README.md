@@ -35,7 +35,14 @@ Then:
 ```sh
 python3 tools/fetch_servers.py          # fetch every server, then build data/smugglers-ledger.html
 python3 tools/build_page.py             # build the page from the feeds already saved
+python3 tools/serve_page.py             # show it at http://localhost:8080/ (this computer only)
 ```
+
+`serve_page.py` serves that one page file and nothing else, and reads it again on every visit, so
+reload after a fetch. It needs no sign-in because only this computer can reach it: it refuses other
+host names, and a host that is not this computer needs `--allow-network`, which lets everyone on
+your network read the page. Use `--port` for another port and `--page` for another file. Never
+forward its port to the internet.
 
 Graded items show one line with a count per grade. That includes items the game keeps as a
 separate item per grade, such as Schematic Pattern.
@@ -126,7 +133,8 @@ what you own and where. A copy you have sent, or that someone has saved, cannot 
 stay.
 
 Many phone file previews do not run scripts and show the page empty, so phone viewers need it served
-from a web address. Put that address behind a sign-in: each viewer has to prove who they are, and
+from a web address. `serve_page.py` gives one on this computer only; for anyone else it is not
+enough. Put that address behind a sign-in: each viewer has to prove who they are, and
 only the people you allow get in. A long or hard-to-guess address, an unlisted link or a request to
 search engines not to list the page is not a sign-in, and anything on a public website or in a public
 repository is open to everyone.
