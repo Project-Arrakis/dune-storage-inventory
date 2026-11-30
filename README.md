@@ -58,7 +58,10 @@ old or has no readable date. A new feed with no item rows never replaces one tha
 storage really is empty, delete that server's `feed.json` and fetch again. A replaced feed is kept as
 `feed.previous.json`, unless it holds the same rows as the new one or both were cut short.
 
-Optional settings: `label` (the name shown on the page; never the folder name), `enabled`,
+Each server is shown under its own name: the one in the feed (the Player Portal feed carries it; an
+`api` server gives it when the key may read the server status, see below). Without a name the page
+says "Server 1", "Server 2" and so on, never the folder name. Servers with the same name get " #2",
+" #3". Optional settings: `label` (the name shown on the page; it wins over the server's own name), `enabled`,
 a `container_bases.json` mapping in the folder, and for `api`: `grades` (`false` skips the one
 request per box that reads item grades), `sietches` (`{"1": "name"}`), `pin`, `allowHttp`, `keyEnv`,
 `playerId`.
@@ -85,6 +88,10 @@ this form, the tools stop with a message; `fetch_servers.py` does so before fetc
 
 In the console, under **Settings**, **API Keys**, create a key with **Read** on **Bases** and on
 **Sietches**, nothing else, and give it an expiry date (without one it never expires).
+
+Optionally add Read on **Server** so the page can show the game server's own name. The tool only
+reads the server's title from that answer and saves nothing else of it. Without it, set `label` in
+`server.json`.
 
 The key can do more than this tool does with it. Read on Bases lets whoever holds it read **every
 player's** bases on that server, with their owners and what is stored in them, so look after it
@@ -129,8 +136,8 @@ are checked, so `character` still has to be right.
 
 The page is one file, a snapshot, with no login. Anyone who has it sees everything in it, which says
 what you own and where. A copy you have sent, or that someone has saved, cannot be taken back.
-`--hide-names` leaves Sietch, base and box names out of the page; items, quantities and server labels
-stay.
+`--hide-names` leaves Sietch, base and box names out of the page, and a server's own name too
+("Server 1", "Server 2"); items, quantities and a `label` you wrote yourself stay.
 
 Many phone file previews do not run scripts and show the page empty, so phone viewers need it served
 from a web address. `serve_page.py` gives one on this computer only; for anyone else it is not

@@ -136,6 +136,26 @@ def label_items(items, catalog):
         item["label"] = label if used[label] == 1 else "%s %d" % (label, used[label])
 
 
+def server_name(feed):
+    """The game server's own name from a feed, tidied for display, or None."""
+    server = feed.get("server") if isinstance(feed, dict) else None
+    name = server.get("name") if isinstance(server, dict) else None
+    if not isinstance(name, str):
+        return None
+    return " ".join("".join(c if c.isprintable() else " " for c in name).split())[:60].strip() or None
+
+
+def unique_labels(entries):
+    """Servers with the same label get " #2", " #3" and so on."""
+    used = set()
+    for entry in entries:
+        label, number = entry["label"], 1
+        while entry["label"] in used:
+            number += 1
+            entry["label"] = "%s #%d" % (label, number)
+        used.add(entry["label"])
+
+
 def collect(root, catalog, failures=None, hide=False, problems=None, now=None):
     """The page's data for every server."""
     failures = failures or {}
@@ -146,7 +166,8 @@ def collect(root, catalog, failures=None, hide=False, problems=None, now=None):
     page_servers, items, rows = [], {}, []
     for number, server in enumerate(found):
         name, folder = server["name"], server["folder"]
-        entry = {"label": server["config"].get("label") or "Server %d" % (number + 1),
+        chosen = (server["config"].get("label") or "").strip()  # what the person wrote wins
+        entry = {"label": chosen or "Server %d" % (number + 1),
                  "observedAt": None, "warning": "No count", "notes": ["No count yet."]}
         page_servers.append(entry)
         feed_path = os.path.join(folder, "feed.json")
@@ -157,6 +178,8 @@ def collect(root, catalog, failures=None, hide=False, problems=None, now=None):
         try:
             feed = build_inventory.load(feed_path)
             build_inventory.check_feed(feed)
+            if not chosen and not hide:  # hidden names must not give the server away either
+                entry["label"] = server_name(feed) or entry["label"]
             mapping = os.path.join(folder, "container_bases.json")
             extra = build_inventory.load(mapping) if os.path.isfile(mapping) else {}
             result = build_inventory.build(feed, catalog, extra)
@@ -205,6 +228,7 @@ def collect(root, catalog, failures=None, hide=False, problems=None, now=None):
     for row in rows:
         row[4] = order[row[4]]
     page_items = [{k: items[i][k] for k in ("name", "label", "group", "volume")} for i in sorted(items)]
+    unique_labels(page_servers)
     return {"generated": now.isoformat(timespec="seconds"),
             "servers": page_servers, "items": page_items, "rows": rows}
 
