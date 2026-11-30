@@ -4,10 +4,10 @@ import json, os, re
 from urllib.parse import urlsplit
 
 SOURCES = ("api", "portal", "file")
-KEYS = {"api": {"url", "character", "playerId", "keyEnv", "pin", "allowHttp", "grades", "sietches"},
+KEYS = {"api": {"url", "character", "playerId", "keyEnv", "pin", "allowHttp", "grades", "sietches", "portal"},
         "portal": {"serverId"},
         "file": set()}
-COMMON = {"source", "enabled", "label"}
+COMMON = {"source", "enabled", "label", "person"}
 
 
 def load(root=os.path.join("data", "servers"), only=None, broken=None):
@@ -105,6 +105,15 @@ def check(config):
     for key in ("label", "keyEnv", "pin"):
         if key in config and not isinstance(config[key], str):
             raise ValueError('"%s" must be text' % key)
+    if "person" in config and (not isinstance(config["person"], str) or not 0 < len(config["person"].strip()) <= 40):
+        raise ValueError('"person" must be short text (1 to 40 characters) that names the same character on every server')
+    if "portal" in config:
+        portal = config["portal"]
+        if source != "api":
+            raise ValueError('"portal" only goes with source api; a portal or file server already has the whole feed')
+        if (not isinstance(portal, dict) or set(portal) - {"serverId"} or not isinstance(portal.get("serverId"), str)
+                or not re.fullmatch(r"[A-Za-z0-9-]{1,64}", portal["serverId"])):
+            raise ValueError('"portal" must be {"serverId": "..."}, the id may only hold letters, digits and dashes')
     if "playerId" in config and (type(config["playerId"]) not in (str, int)
                                  or not re.fullmatch(r"[0-9]+", str(config["playerId"]))):
         raise ValueError('"playerId" must be your player ID in digits, such as 12 or "12"')
@@ -119,3 +128,11 @@ def check(config):
         except ValueError:
             raise ValueError('"url" is not a usable address; write it like https://host or '
                              "https://host:port, with the port a number up to 65535")
+
+
+def portal_feed_path(server):
+    """Where this server's whole-player feed is saved, or None if it has only storage (api without portal)."""
+    config, folder = server["config"], server["folder"]
+    if config["source"] == "api":
+        return os.path.join(folder, "portal-feed.json") if "portal" in config else None
+    return os.path.join(folder, "feed.json")

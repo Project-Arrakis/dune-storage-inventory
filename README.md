@@ -4,6 +4,8 @@ Shows what you have stored in **Dune: Awakening**, across several servers, as on
 per item, the total, the grades you hold and where it is. Each server is read from a console API key
 or from the Player Portal feed.
 
+The same data also feeds a private **Player Portal** for all your characters, on this computer only: see [docs/PORTAL.md](docs/PORTAL.md).
+
 ## The Smuggler's Ledger (several servers, one page)
 
 Make one folder per server under `data/servers/`, named after its console's hostname, each with a

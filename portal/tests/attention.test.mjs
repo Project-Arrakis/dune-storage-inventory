@@ -1,0 +1,34 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { attention } from "../js/attention.js";
+
+const sample = JSON.parse(readFileSync(new URL("../sample/d1.json", import.meta.url), "utf8"));
+
+test("the sample raises low power and poor condition, each with a word", () => {
+  const items = attention(sample.player);
+  assert.deepEqual(items.map((i) => i.label).sort(), ["Low power", "Poor condition"]);
+  assert.ok(items.every((i) => i.label && i.text && i.tab));
+});
+
+test("a healthy player raises nothing", () => {
+  const healthy = { bases: [{ name: "B", generatorCount: 1, generatorRuntimeSeconds: 90000, waterContainers: [{ percent: 80 }] }],
+    vehicles: [{ type: "Buggy", condition_percent: 90, fuel_percent: 90 }] };
+  assert.deepEqual(attention(healthy), []);
+});
+
+test("water is low only when every container is under 25 percent", () => {
+  const mixed = { bases: [{ name: "B", generatorCount: 0, waterContainers: [{ percent: 10 }, { percent: 60 }] }] };
+  assert.deepEqual(attention(mixed), []);
+  const low = { bases: [{ name: "B", generatorCount: 0, waterContainers: [{ percent: 10 }, { percent: 20 }] }] };
+  assert.equal(attention(low)[0].label, "Low water");
+});
+
+test("a missing value is not a warning", () => {
+  assert.deepEqual(attention({ vehicles: [{ type: "Buggy" }], bases: [{ name: "B" }] }), []);
+});
+
+test("at most eight items", () => {
+  const many = { vehicles: Array.from({ length: 20 }, () => ({ type: "Buggy", condition_percent: 1, fuel_percent: 1 })) };
+  assert.equal(attention(many).length, 8);
+});

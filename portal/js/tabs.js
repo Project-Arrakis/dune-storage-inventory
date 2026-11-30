@@ -1,0 +1,59 @@
+// The tab list: Tau's order, a real ARIA tab pattern (one tab stop, arrow keys, Home and End), one panel per tab.
+import { h } from "./dom.js";
+
+// `slice` says when the tab's contents arrive (docs/PORTAL.md); until then its panel says so.
+// One character's tabs (Tau's order); the guild lives in Guilds, in the All view.
+export const CHARACTER_TABS = [
+  { id: "landsraad", label: "Landsraad", slice: 5 },
+  { id: "skills", label: "Skills", slice: 4 },
+  { id: "specializations", label: "Specializations", slice: 4 },
+  { id: "bases", label: "Bases", slice: 3 },
+  { id: "vehicles", label: "Vehicles", slice: 3 },
+  { id: "map", label: "Live Map", slice: 7 },
+  { id: "market", label: "Market", slice: 6 },
+  { id: "server", label: "Server", slice: 7 },
+  { id: "activity", label: "Activity", slice: 7 },
+];
+// All characters on all servers.
+export const ALL_TABS = [
+  { id: "currency", label: "Currency", slice: 2 },
+  { id: "guilds", label: "Guilds", slice: 2 },
+];
+
+// Builds the tab row and its panels for `list`; call again to replace them (the view changed).
+export function buildTabs(tablist, panels, list) {
+  tablist.replaceChildren(...list.map((t, i) =>
+    h("button", { class: "tab", type: "button", role: "tab", id: `tab-${t.id}`, "aria-controls": `panel-${t.id}`, "aria-selected": i === 0 ? "true" : "false", tabindex: i === 0 ? "0" : "-1", "data-tab": t.id }, t.label)));
+  panels.replaceChildren(...list.map((t, i) =>
+    h("section", { class: "tab-panel stack", role: "tabpanel", id: `panel-${t.id}`, "aria-labelledby": `tab-${t.id}`, tabindex: "0", hidden: i !== 0 },
+      h("div", { class: "panel cut" },
+        h("p", { class: "eyebrow" }, "Coming soon"),
+        h("h2", { class: "heading" }, t.label),
+        h("p", { class: "dim" }, "This section is not built yet. The summary above shows what is available now.")))));
+  const buttons = [...tablist.querySelectorAll("[role=tab]")];
+  buttons.forEach((b, i) => {
+    b.addEventListener("click", () => select(b.dataset.tab, false));
+    b.addEventListener("keydown", (e) => {
+      const to = { ArrowRight: (i + 1) % buttons.length, ArrowLeft: (i + buttons.length - 1) % buttons.length, Home: 0, End: buttons.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      select(buttons[to].dataset.tab, true);
+    });
+  });
+  // Scrolls the tab row sideways only; scrollIntoView would also move the page up or down.
+  function reveal(b) {
+    if (b.offsetLeft < tablist.scrollLeft) tablist.scrollLeft = b.offsetLeft;
+    else if (b.offsetLeft + b.offsetWidth > tablist.scrollLeft + tablist.clientWidth) tablist.scrollLeft = b.offsetLeft + b.offsetWidth - tablist.clientWidth;
+  }
+  function select(id, focus) {
+    for (const b of buttons) {
+      const on = b.dataset.tab === id;
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+      if (on) reveal(b);
+    }
+    for (const p of panels.children) p.hidden = p.id !== `panel-${id}`;
+  }
+  return { select };
+}

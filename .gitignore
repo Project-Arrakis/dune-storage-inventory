@@ -15,6 +15,7 @@ container_bases.json
 player-portal*.json
 player_portal*.json
 feed*.json
+portal-feed*.json
 *.previous.json
 fetch_status.json
 *.patch
@@ -25,4 +26,5 @@ storage_inventory.csv
 # Built pages under any .html name (the only tracked page is the template), and keys.
 *.html
 !tools/page_template.html
+!portal/index.html
 *.key

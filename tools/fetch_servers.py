@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch every configured server, then build the web page.
+"""Fetch every configured server, then build the web page and the private portal data.
 
   python tools/fetch_servers.py                    all servers in data/servers/
   python tools/fetch_servers.py --only NAME        one server (repeatable); the page still holds all
@@ -16,7 +16,7 @@ import argparse, datetime, json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-import console_api, fetch_feed, servers  # noqa: E402
+import build_inventory, console_api, fetch_feed, servers  # noqa: E402
 
 
 def fetch_one(server, profile, everyone=None):
@@ -39,9 +39,23 @@ def fetch_one(server, profile, everyone=None):
                                          ", CUT OFF by the portal" if storage.get("truncated") else "")
 
 
-def record(server, ok):
+def fetch_portal_part(server, profile):
+    """The second feed of an api server that has a "portal" block: the whole player, from the portal."""
+    feed = fetch_feed.fetch_portal(server["config"]["portal"]["serverId"], profile)
+    try:  # not save_feed: its "no items, so keep the old one" rule is for the storage count, and this feed's storage is not used
+        build_inventory.check_feed(feed)
+        data = json.dumps(feed).encode("utf-8")
+    except (ValueError, RecursionError) as e:
+        raise fetch_feed.NotSaved("the answer is not a usable feed, so it was not saved: %s" % e)
+    fetch_feed.write_atomic(servers.portal_feed_path(server), data)
+    return "player feed saved (the console count is still the one used for storage)"
+
+
+def record(server, ok, portal_ok=None):
     """Note how the last fetch went, so that a later page build knows."""
     status = {"ok": ok, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
+    if portal_ok is not None:
+        status["portalOk"] = portal_ok
     try:
         fetch_feed.write_atomic(os.path.join(server["folder"], "fetch_status.json"),
                                 json.dumps(status).encode("utf-8"))
@@ -65,6 +79,7 @@ def main(argv=None):
     ap.add_argument("--profile", default=fetch_feed.default_profile())
     ap.add_argument("--items", default=os.path.join("data", "items.json"))
     ap.add_argument("--out", default=os.path.join("data", "smugglers-ledger.html"))
+    ap.add_argument("--portal-out", default=os.path.join("data", "portal"), help="where the private portal datasets go")
     ap.add_argument("--hide-names", action="store_true")
     ap.add_argument("--no-build", action="store_true")
     a = ap.parse_args(argv)
@@ -88,7 +103,7 @@ def main(argv=None):
             build_page.load_catalog(a.items)  # find out now, not after fetching
         except build_page.CatalogError as e:
             sys.exit("%s\nNothing was fetched. Fix the item catalog, or add --no-build to fetch only." % e)
-    failures = {}
+    failures, portal_failures = {}, {}
     for server in found:
         name = server["name"]
         if server["config"]["source"] == "file":
@@ -105,9 +120,28 @@ def main(argv=None):
             record(server, False)
         else:
             record(server, True)
+        if "portal" in server["config"]:  # kept apart: a failure here must not mark the storage count out of date
+            try:
+                print("%s: %s" % (name, fetch_portal_part(server, a.profile)))
+            except Exception as e:
+                portal_failures[name] = why(e)
+                kept = os.path.isfile(servers.portal_feed_path(server))
+                print("%s: player feed FAILED, %s: %s" % (name, "previous one kept" if kept else "none saved yet",
+                                                         portal_failures[name]), file=sys.stderr)
+                record(server, name not in failures, False)
+            else:
+                record(server, name not in failures, True)
     if not a.no_build:
         build_page.build_all(a.root, a.items, a.out, failures, a.hide_names)
-    sys.exit(1 if failures or broken else 0)
+        import build_portal
+        problems = []
+        try:
+            build_portal.build_all(a.root, a.portal_out, problems=problems)
+        except OSError as e:
+            problems.append("could not write the portal data to %s (%s)" % (a.portal_out, e))
+        for problem in problems:
+            print("WARNING (portal):", problem, file=sys.stderr)
+    sys.exit(1 if failures or portal_failures or broken else 0)
 
 
 if __name__ == "__main__":

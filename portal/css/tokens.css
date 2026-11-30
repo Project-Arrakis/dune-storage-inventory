@@ -1,0 +1,38 @@
+/* Design tokens: the Tau "Awakening" look (dark, "Arrakis night"), written for this viewer.
+   Colour, type, spacing and motion are defined here and nowhere else; the other stylesheets add layout, never a value.
+   No artwork, logo or font file of the game is used. Text colours are 4.5:1 or better on ground, panel and raised; --c-rule is 3:1 or better. */
+:root {
+  color-scheme: dark;
+
+  --c-ground: #0e0c0a;   /* the page behind everything */
+  --c-panel:  #16130f;   /* a panel, the header */
+  --c-raised: #211c16;   /* a tile, a card, a hovered control */
+  --c-sunken: #0a0908;   /* an input, a bar track */
+
+  --c-rule:   #94794a;   /* the edge of a control: etched bronze */
+  --c-hair:   #4a3b28;   /* a divider, a panel edge */
+  --c-bronze: #a88a52;   /* the top rule of a panel */
+
+  --c-text: #ece2cf;     /* pale bone */
+  --c-dim:  #ada08a;     /* quiet text: labels, captions */
+
+  --c-spice: #f0912f;    /* the active thing */
+  --c-gold:  #d9b873;    /* headings, eyebrows */
+  --c-glow:  rgba(240, 145, 47, .34);
+  --c-focus: #ffbe5c;
+
+  --c-ok:   #7fbf90;     /* status colours always come with a word */
+  --c-warn: #e8b64a;
+  --c-bad:  #ec7058;
+
+  --t-display: "Bahnschrift", "Segoe UI Semibold", "Arial Narrow", system-ui, sans-serif;
+  --t-body:    "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --t-serif:   Georgia, "Times New Roman", serif;
+  --t-xs: 11px; --t-sm: 12px; --t-md: 13px; --t-base: 14px; --t-lg: 15px; --t-xl: 18px; --t-2xl: 26px; --t-3xl: 40px;
+  --t-track-caps: .22em;
+
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+  --hit: 44px;           /* the smallest touch target on a phone */
+
+  --mo-fast: 120ms;
+}

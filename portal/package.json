@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Private Player Portal pages. No dependencies and no build step; `node --test tests/*.test.mjs` runs the tests."
+}

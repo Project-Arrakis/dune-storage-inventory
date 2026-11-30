@@ -1,0 +1,83 @@
+"""The portal page, run in headless Chromium against the real serve_page routes and the invented sample data.
+
+Skipped when playwright or its browser is missing, unless REQUIRE_PAGE_TESTS is set: then it fails.
+"""
+import os, sys, threading, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
+
+import serve_page  # noqa: E402
+
+
+class PortalPage(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+            playwright = sync_playwright().start()
+            cls.addClassCleanup(playwright.stop)
+            cls.browser = playwright.chromium.launch(timeout=60000)
+        except Exception as e:  # not installed, or no browser for it
+            if os.environ.get("REQUIRE_PAGE_TESTS"):
+                raise
+            raise unittest.SkipTest("no headless browser: %s" % str(e).strip().split("\n")[0])
+        cls.addClassCleanup(cls.browser.close)
+        server = serve_page.make_server(os.path.join(ROOT, "no-such-page.html"), port=0,
+                                        portal_data=os.path.join(ROOT, "no-such-folder"))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        cls.base = "http://localhost:%d/portal/" % server.server_port
+
+    def open(self, suffix="", width=1280):
+        page = self.browser.new_page(viewport={"width": width, "height": 900})
+        self.addCleanup(page.close)
+        self.problems, self.requests = [], []
+        page.on("console", lambda m: self.problems.append(m.text) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        page.on("request", lambda r: self.requests.append(r.url))
+        page.goto(self.base + suffix)
+        return page
+
+    def test_the_sample_shows_all_characters_and_switches_to_one(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertEqual(page.inner_text("#character-name"), "All characters")
+        self.assertEqual(page.eval_on_selector_all("[role=tab]", "els => els.map(e => e.textContent)"), ["Currency", "Guilds"])
+        pressed = "els => els.filter(e => e.getAttribute('aria-pressed') === 'true').map(e => e.dataset.pick)"
+        self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["all"])
+        page.click("#switch button[data-pick=d1]")
+        self.assertEqual(page.inner_text("#character-name"), "Test Wanderer")
+        self.assertEqual(page.locator("[role=tab]").count(), 9)
+        self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["d1"])
+        self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
+        self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
+
+    def test_an_alert_in_the_all_view_opens_that_characters_tab(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("button[data-go=vehicles] >> nth=0")
+        self.assertEqual(page.inner_text("#character-name"), "Test Wanderer")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "tab-vehicles")
+
+    def test_the_page_asks_only_its_own_server_for_files_it_ships_or_the_profile(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        own = self.base[:self.base.index("/portal/")]
+        self.assertTrue(all(u.startswith(own + "/portal/") for u in self.requests), self.requests)
+        self.assertEqual({u.rsplit("/", 1)[1] for u in self.requests if "/sample/" in u}, {"profile.json", "d1.json", "d2.json"})
+
+    def test_with_no_data_yet_it_says_what_to_run_and_is_not_an_error(self):
+        page = self.open()
+        page.wait_for_selector("#empty:not([hidden])")
+        self.assertIn("fetch_servers.py", page.inner_text("#empty"))
+        self.assertEqual(page.inner_text("#load-error"), "")
+        self.assertTrue(page.is_hidden("#viewer"))
+
+
+if __name__ == "__main__":
+    unittest.main()

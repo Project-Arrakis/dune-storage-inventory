@@ -54,11 +54,53 @@ class Base(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 self.assertRaises(SystemExit) as done:
-            fetch_servers.main(["--root", self.root, "--items", self.items, "--out", self.out] + list(more))
+            fetch_servers.main(["--root", self.root, "--items", self.items, "--out", self.out,
+                                "--portal-out", os.path.join(self.work, "portal")] + list(more))
         return done.exception.code, out.getvalue() + err.getvalue()
 
     def portal(self, *answers):
         return mock.patch.object(fetch_feed, "fetch_portal", side_effect=list(answers))
+
+
+class PortalFeed(Base):
+    WHOLE = {"observedAt": "2026-11-30T10:00:00Z", "player": {
+        "overview": {"characterName": "Tester"}, "wallet": {"solaris": 5},
+        "storage": {"truncated": True, "containers": [], "items": []}}}
+
+    def test_an_api_server_with_a_portal_block_also_saves_the_player_feed(self):
+        folder = self.add("127.0.0.1", self.api(portal={"serverId": "abc-123"}))
+        with self.portal(self.WHOLE):
+            code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.read(folder, "portal-feed.json")["player"]["wallet"], {"solaris": 5})
+        self.assertEqual(len(self.read(folder)["player"]["storage"]["items"]), 2)  # storage stays the console's
+        self.assertEqual(self.read(folder, "fetch_status.json")["portalOk"], True)
+        self.assertEqual(self.read(os.path.join(self.work, "portal"), "profile.json")["datasets"][0]["file"], "d1.json")
+
+    def test_a_failing_portal_part_keeps_the_storage_count_current(self):
+        folder = self.add("127.0.0.1", self.api(portal={"serverId": "abc-123"}))
+        with self.portal(fetch_feed.PortalError("made up")):
+            code, text = self.run_all()
+        self.assertEqual(code, 1)
+        self.assertIn("player feed FAILED, none saved yet: made up", text)
+        status = self.read(folder, "fetch_status.json")
+        self.assertEqual((status["ok"], status["portalOk"]), (True, False))
+        self.assertFalse(os.path.exists(os.path.join(folder, "portal-feed.json")))
+
+    def test_emptied_storage_does_not_stop_the_player_feed_refreshing(self):
+        folder = self.add("127.0.0.1", self.api(portal={"serverId": "abc-123"}))
+        with open(os.path.join(folder, "portal-feed.json"), "w", encoding="utf-8") as f:
+            json.dump(OLD, f)  # an earlier player feed that had item rows
+        with self.portal(self.WHOLE):  # the new one has none, the character emptied their boxes
+            code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.read(folder, "portal-feed.json")["player"]["wallet"], {"solaris": 5})
+
+    def test_without_a_portal_block_the_portal_is_not_asked(self):
+        self.add("127.0.0.1", self.api())
+        with self.portal() as fetch:  # no answers: any call would fail the test
+            self.assertEqual(self.run_all()[0], 0)
+        fetch.assert_not_called()
 
 
 class Saving(Base):

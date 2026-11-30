@@ -1,0 +1,117 @@
+{
+ "schema": 1,
+ "server": {
+  "name": "Example Sietch Server"
+ },
+ "person": null,
+ "observedAt": "2026-11-30T14:32:00Z",
+ "playtimeSeconds": 763200,
+ "mapEnabled": true,
+ "player": {
+  "overview": {
+   "characterName": "Test Wanderer",
+   "level": 62,
+   "faction": "Atreides",
+   "guild": "The Dust Walkers",
+   "online": true,
+   "lastSeen": "2026-11-30T14:30:00Z",
+   "homeSietch": {
+    "name": "Sietch Abbir"
+   },
+   "map": "Hagga Basin",
+   "x": -112400,
+   "y": 38950,
+   "z": 1200
+  },
+  "wallet": {
+   "solaris": 1284300,
+   "intel": 412
+  },
+  "specializations": {
+   "unspentSkillPoints": 3
+  },
+  "journeys": {
+   "completed": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
+   ],
+   "current": [],
+   "remaining": 17
+  },
+  "vehicles": [
+   {
+    "type": "Buggy",
+    "condition_percent": 20,
+    "fuel_percent": 40,
+    "map": "Hagga Basin"
+   },
+   {
+    "type": "Sandbike",
+    "condition_percent": 90,
+    "fuel_percent": 82,
+    "map": "Hagga Basin"
+   },
+   {
+    "type": "Ornithopter",
+    "condition_percent": 100,
+    "fuel_percent": 100,
+    "map": "Hagga Basin"
+   }
+  ],
+  "bases": [
+   {
+    "name": "Windtrap Ridge",
+    "type": "Permanent base",
+    "ownership": "Owned",
+    "buildingCount": 612,
+    "generatorCount": 4,
+    "generatorRuntimeSeconds": 20400,
+    "waterContainers": [
+     {
+      "stored": 1800,
+      "capacity": 3000,
+      "percent": 60
+     },
+     {
+      "stored": 600,
+      "capacity": 3000,
+      "percent": 20
+     }
+    ]
+   },
+   {
+    "name": "Sietch Annex",
+    "type": "Permanent base",
+    "ownership": "Owned",
+    "buildingCount": 244,
+    "generatorCount": 2,
+    "generatorRuntimeSeconds": 424500,
+    "waterContainers": [
+     {
+      "stored": 8100,
+      "capacity": 10000,
+      "percent": 81
+     }
+    ]
+   }
+  ],
+  "guild": {
+   "name": "The Dust Walkers"
+  },
+  "serverInfo": {
+   "name": "Example Sietch Server",
+   "transfers": {
+    "worldClosingSoon": false
+   }
+  }
+ },
+ "_note": "INVENTED sample data. No real player, server or base."
+}

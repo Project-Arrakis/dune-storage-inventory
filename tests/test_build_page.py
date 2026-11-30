@@ -489,7 +489,8 @@ class FetchAll(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
                 self.assertRaises(SystemExit) as done:
-            fetch_servers.main(["--root", self.folders.root, "--items", self.items, "--out", self.out])
+            fetch_servers.main(["--root", self.folders.root, "--items", self.items, "--out", self.out,
+                                "--portal-out", temp_dir(self)])
         return done.exception.code, out.getvalue() + err.getvalue(), read_text(self.out)
 
     def test_one_failure_keeps_the_old_feed_and_the_rest_carry_on(self):
