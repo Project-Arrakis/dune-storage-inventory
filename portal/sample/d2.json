@@ -1,0 +1,79 @@
+{
+ "schema": 1,
+ "server": {
+  "name": "Example Harko Server"
+ },
+ "person": null,
+ "observedAt": "2026-11-30T11:05:00Z",
+ "playtimeSeconds": 90000,
+ "mapEnabled": true,
+ "player": {
+  "overview": {
+   "characterName": "Test Scout",
+   "level": 31,
+   "faction": "Harkonnen",
+   "guild": "The Dust Walkers",
+   "online": false,
+   "lastSeen": "2026-11-30T10:50:00Z",
+   "homeSietch": {
+    "name": "Sietch Tabr"
+   },
+   "map": "Hagga Basin",
+   "x": -80100,
+   "y": 22400,
+   "z": 900
+  },
+  "wallet": {
+   "solaris": 96500,
+   "intel": 37
+  },
+  "specializations": {
+   "unspentSkillPoints": 0
+  },
+  "journeys": {
+   "completed": [
+    {},
+    {},
+    {},
+    {}
+   ],
+   "current": [],
+   "remaining": 23
+  },
+  "vehicles": [
+   {
+    "type": "Sandbike",
+    "condition_percent": 75,
+    "fuel_percent": 12,
+    "map": "Hagga Basin"
+   }
+  ],
+  "bases": [
+   {
+    "name": "Scout Lodge",
+    "type": "Permanent base",
+    "ownership": "Owned",
+    "buildingCount": 88,
+    "generatorCount": 1,
+    "generatorRuntimeSeconds": 90000,
+    "waterContainers": [
+     {
+      "stored": 200,
+      "capacity": 3000,
+      "percent": 7
+     }
+    ]
+   }
+  ],
+  "guild": {
+   "name": "The Dust Walkers"
+  },
+  "serverInfo": {
+   "name": "Example Harko Server",
+   "transfers": {
+    "worldClosingSoon": false
+   }
+  }
+ },
+ "_note": "INVENTED sample data. No real player, server or base."
+}

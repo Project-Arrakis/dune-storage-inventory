@@ -1,0 +1,33 @@
+// What needs the player's attention, worked out from the numbers the feed reports. Pure: no DOM.
+// Each item has a word (`label`) as well as a level, so colour is never the only signal.
+
+const SIX_HOURS = 6 * 3600;
+
+export function attention(player) {
+  const items = [];
+  for (const base of player.bases || []) {
+    const name = base.name || "A base";
+    if (Number(base.generatorCount) > 0 && Number(base.generatorRuntimeSeconds) < SIX_HOURS) {
+      items.push({ level: "warn", label: "Low power", text: `${name} has less than six hours of generator run time.`, tab: "bases" });
+    }
+    const water = Array.isArray(base.waterContainers) ? base.waterContainers : [];
+    if (water.length && water.every((w) => Number(w.percent) < 25)) {
+      items.push({ level: "warn", label: "Low water", text: `${name} is low on stored water.`, tab: "bases" });
+    }
+  }
+  for (const v of player.vehicles || []) {
+    const name = v.name || v.custom_name || v.type || "A vehicle";
+    const condition = v.condition_percent ?? v.conditionPercent;
+    const fuel = v.fuel_percent ?? v.fuelPercent;
+    if (condition != null && Number(condition) < 25) {
+      items.push({ level: "bad", label: "Poor condition", text: `${name} is in poor condition.`, tab: "vehicles" });
+    }
+    if (fuel != null && Number(fuel) < 15) {
+      items.push({ level: "warn", label: "Low fuel", text: `${name} is low on fuel.`, tab: "vehicles" });
+    }
+  }
+  if (player.serverInfo?.transfers?.worldClosingSoon) {
+    items.push({ level: "warn", label: "World closing", text: "The server reports that the world is closing soon.", tab: "server" });
+  }
+  return items.slice(0, 8);
+}

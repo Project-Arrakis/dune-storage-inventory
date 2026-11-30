@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Write the private portal's data: one file per character per server, and a profile listing them.
+
+  python tools/build_portal.py                  data/portal/profile.json, d1.json, d2.json, ...
+  python tools/build_portal.py --out DIR        another folder
+
+Each dataset holds one character on one server and nothing from any other. A field gets in only if
+it is named in ALLOW below, so a new field in a feed never reaches the page by itself, and no id
+(player, account, base, vehicle, container) and no permission list is ever copied. The profile is
+only the list of datasets the page may show. Nothing here is read by the Smuggler's Ledger, and the
+portal pages are served on this computer only (tools/serve_page.py).
+"""
+import argparse, datetime, json, os, re, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+
+import fetch_feed, servers  # noqa: E402
+
+SCHEMA = 1
+MAX_FEED = 64 << 20
+MAX_TEXT = 200
+MAX_ROWS = 2000
+
+# What the page may read, section by section. True keeps a text, number or yes/no; a dict keeps
+# those named fields; [spec] is a list whose rows are cut the same way; [{}] keeps only how many.
+ALLOW = {
+    "overview": {"characterName": True, "level": True, "faction": True, "guild": True, "online": True,
+                 "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True, "z": True},
+    "wallet": {"solaris": True, "intel": True},
+    "specializations": {"unspentSkillPoints": True, "unspentPoints": True},
+    "journeys": {"completed": [{}], "current": [{}], "remaining": True},
+    "vehicles": [{"type": True, "name": True, "condition_percent": True, "fuel_percent": True, "map": True}],
+    "bases": [{"name": True, "type": True, "ownership": True, "buildingCount": True, "generatorCount": True,
+               "generatorRuntimeSeconds": True,
+               "waterContainers": [{"stored": True, "capacity": True, "percent": True}]}],
+    "guild": {"name": True},
+    "serverInfo": {"name": True, "transfers": {"worldClosingSoon": True}},
+}
+
+
+def scrub(value, spec):
+    """value cut down to spec; None if nothing of it is allowed."""
+    if spec is True:
+        if isinstance(value, str):
+            return value[:MAX_TEXT]
+        return value if isinstance(value, (int, float, bool)) or value is None else None
+    if isinstance(spec, dict):
+        if not isinstance(value, dict):
+            return None
+        if not spec:
+            return {}
+        cut = {k: scrub(value[k], sub) for k, sub in spec.items() if k in value}
+        return {k: v for k, v in cut.items() if v is not None or value[k] is None}
+    if isinstance(spec, list):
+        if not isinstance(value, list):
+            return None
+        rows = [scrub(row, spec[0]) for row in value[:MAX_ROWS]]
+        return [row for row in rows if row is not None]
+    return None
+
+
+def dataset(feed, config, number, label):
+    """One character's dataset from its feed, or raise ValueError. feed may be wrapped ({player}) or bare."""
+    if not isinstance(feed, dict):
+        raise ValueError("the feed is not a JSON object")
+    wrapped = isinstance(feed.get("player"), dict)
+    player = feed["player"] if wrapped else feed
+    top = feed if wrapped else {}
+    cut = {name: scrub(player[name], spec) for name, spec in ALLOW.items() if name in player}
+    cut = {k: v for k, v in cut.items() if v is not None}
+    overview = cut.setdefault("overview", {})
+    character = overview.get("characterName") or (config.get("character") or "").strip()
+    overview["characterName"] = character or "Character %d" % number
+    server = top.get("server") if isinstance(top.get("server"), dict) else {}
+    name = (config.get("label") or "").strip() or str(server.get("name") or (cut.get("serverInfo") or {}).get("name") or "") or label
+    observed = top.get("observedAt")
+    playtime = top.get("playtimeSeconds")
+    return {"schema": SCHEMA,
+            "server": {"name": name[:MAX_TEXT]},
+            "person": (config.get("person") or "").strip()[:40] or None,
+            "observedAt": observed if isinstance(observed, str) else "",
+            "playtimeSeconds": playtime if isinstance(playtime, (int, float)) and not isinstance(playtime, bool) else None,
+            "mapEnabled": top.get("mapEnabled") is not False,
+            "player": cut}
+
+
+def build_all(root, out, now=None, problems=None):
+    """Write every usable server's dataset and the profile. Returns the number of datasets."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    found, bad = servers.load(root)
+    problems = [] if problems is None else problems
+    problems.extend(bad)
+    entries = []
+    for number, server in enumerate(found, 1):
+        path = servers.portal_feed_path(server)
+        # a storage-only server (api without a portal block) still shows up, with what the console gives
+        path = path or os.path.join(server["folder"], "feed.json")
+        if not os.path.isfile(path):
+            problems.append("%s: no feed saved yet, no portal data" % server["name"])
+            continue
+        try:
+            if os.path.getsize(path) > MAX_FEED:
+                raise ValueError("the feed is larger than %d MB" % (MAX_FEED >> 20))
+            with open(path, encoding="utf-8-sig") as f:
+                feed = json.load(f)
+            entries.append(dataset(feed, server["config"], number, "Server %d" % number))
+        except (OSError, ValueError, RecursionError) as e:
+            problems.append("%s: feed not usable for the portal (%s: %s)" % (server["name"], type(e).__name__, e))
+    os.makedirs(out, exist_ok=True)
+    keep = set()
+    listed = []
+    for n, entry in enumerate(entries, 1):
+        name = "d%d.json" % n
+        fetch_feed.write_atomic(os.path.join(out, name), json.dumps(entry, indent=1).encode("utf-8"))
+        keep.add(name)
+        listed.append({"id": "d%d" % n, "file": name})
+    profile = {"schema": SCHEMA, "generated": now.isoformat(timespec="seconds"), "datasets": listed}
+    fetch_feed.write_atomic(os.path.join(out, "profile.json"), json.dumps(profile, indent=1).encode("utf-8"))
+    for leftover in os.listdir(out):  # only files this tool names: d<number>.json
+        if re.fullmatch(r"d[0-9]+\.json", leftover) and leftover not in keep:
+            os.remove(os.path.join(out, leftover))
+    return len(listed)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=os.path.join("data", "servers"))
+    ap.add_argument("--out", default=os.path.join("data", "portal"))
+    a = ap.parse_args(argv)
+    problems = []
+    count = build_all(a.root, a.out, problems=problems)
+    for problem in problems:
+        print("WARNING:", problem, file=sys.stderr)
+    print("%d character%s written to %s" % (count, "" if count == 1 else "s", a.out))
+    sys.exit(0 if count else 1)
+
+
+if __name__ == "__main__":
+    main()

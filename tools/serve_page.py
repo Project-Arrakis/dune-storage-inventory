@@ -9,11 +9,16 @@
 It serves that one file and nothing else, and reads it again on every visit, so a new
 fetch_servers.py run shows up on a reload. Stop it with Ctrl+C.
 
+It also serves the private Player Portal at http://localhost:8080/portal/ : the page's own files from
+portal/ and the data tools/build_portal.py wrote to data/portal/ (--portal-data), by an exact list of
+names and nothing else. That data is about you personally (wallet, guild, bases), so the portal is
+answered only to this computer, also with --allow-network: other devices get "Not found".
+
 There is no sign-in. By default it only listens on this computer, so only you can open it. With
 --allow-network anyone on that network can read the page, which says what you own and where.
 Never forward its port to the internet; to share outside your home, put the page behind a sign-in.
 """
-import argparse, http.server, ipaddress, os, socket, sys
+import argparse, http.server, ipaddress, os, re, socket, sys
 from urllib.parse import urlsplit
 
 DEFAULT_PAGE = os.path.join("data", "smugglers-ledger.html")
@@ -22,6 +27,18 @@ LOCAL_NAMES = ("localhost", "127.0.0.1", "[::1]")
 # the page's own policy (see page_template.html), and nobody may frame it
 POLICY = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; "
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+# the portal: strict policy, because it is served and so needs no inline script or style
+PORTAL_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+                 "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+PORTAL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "portal")
+DEFAULT_PORTAL_DATA = os.path.join("data", "portal")
+PORTAL_FILE = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js|sample/(?:profile|d[0-9]+)\.json)")
+PORTAL_DATA = re.compile(r"/portal/data/(profile\.json|d[0-9]+\.json)")
+KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".js": "text/javascript; charset=utf-8", ".json": "application/json"}
+MAX_PORTAL_FILE = 32 << 20
 
 
 def is_local(host):
@@ -67,7 +84,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             return None
 
+    def portal(self, path):
+        """Answer a /portal/ request. Only this computer, never because of --allow-network."""
+        if host_name(self.headers.get("Host") or "") not in LOCAL_NAMES or not is_local(self.client_address[0]):
+            return self.send(404, b"Not found\n")
+        if path == "/portal":
+            return self.send(301, b"", extra=[("Location", "/portal/")])
+        if path == "/portal/":
+            path = "/portal/index.html"
+        match = PORTAL_FILE.fullmatch(path)
+        if match:
+            base, name = self.server.portal_dir, match.group(1)
+        else:
+            match = PORTAL_DATA.fullmatch(path)
+            if not match:
+                return self.send(404, b"Not found\n")
+            base, name = self.server.portal_data, match.group(1)
+        try:
+            full = os.path.join(base, *name.split("/"))
+            if os.path.getsize(full) > MAX_PORTAL_FILE:
+                raise OSError
+            with open(full, "rb") as f:
+                body = f.read()
+        except OSError:
+            return self.send(404, b"Not there yet. Run: python tools/fetch_servers.py\n" if "/data/" in path
+                             else b"Not found\n")
+        self.send(200, body, KINDS[os.path.splitext(name)[1]], [("Content-Security-Policy", PORTAL_POLICY),
+                                                              ("X-Frame-Options", "DENY")])
+
     def handle_request(self):
+        if urlsplit(self.path).path.startswith("/portal"):
+            return self.portal(urlsplit(self.path).path)
         # a page on the internet must not be able to read this one through a name that points here
         if not self.server.allow_network and host_name(self.headers.get("Host") or "") not in LOCAL_NAMES:
             return self.send(421, b"Open this at http://localhost:%d/\n" % self.server.server_port)
@@ -94,24 +141,27 @@ class Server(http.server.ThreadingHTTPServer):
     # on Windows this setting lets a second copy share the port, and the first one then gets only some visits
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, address, page, allow_network=False):
+    def __init__(self, address, page, allow_network=False, portal_dir=PORTAL_DIR, portal_data=DEFAULT_PORTAL_DATA):
         self.page, self.allow_network = page, allow_network
+        self.portal_dir, self.portal_data = portal_dir, portal_data
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(address, Handler)
 
 
-def make_server(page, host="127.0.0.1", port=8080, allow_network=False):
+def make_server(page, host="127.0.0.1", port=8080, allow_network=False, portal_dir=PORTAL_DIR,
+                portal_data=DEFAULT_PORTAL_DATA):
     """The server, not yet serving. Raises ValueError for a host that needs allow_network."""
     if not allow_network and not is_local(host):
         raise ValueError("%s is not this computer. Add --allow-network to let your network read the "
                          "page; it has no sign-in" % host)
-    return Server((host, port), page, allow_network)
+    return Server((host, port), page, allow_network, portal_dir, portal_data)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--page", default=DEFAULT_PAGE)
+    ap.add_argument("--portal-data", default=DEFAULT_PORTAL_DATA, help="folder tools/build_portal.py wrote")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--allow-network", action="store_true")
@@ -119,7 +169,7 @@ def main(argv=None):
     if not 0 < a.port < 65536:
         sys.exit("--port must be between 1 and 65535")
     try:
-        server = make_server(a.page, a.host, a.port, a.allow_network)
+        server = make_server(a.page, a.host, a.port, a.allow_network, PORTAL_DIR, a.portal_data)
     except ValueError as e:
         sys.exit(str(e))
     except OSError as e:
@@ -129,6 +179,7 @@ def main(argv=None):
         print("Note: %s does not exist yet. Run python tools/fetch_servers.py" % a.page, file=sys.stderr)
     shown = "localhost" if is_local(a.host) else a.host
     print("The Smuggler's Ledger: http://%s:%d/" % (shown, server.server_port))
+    print("The Player Portal (this computer only): http://localhost:%d/portal/" % server.server_port)
     if a.allow_network:
         print("WARNING: anyone on your network can read it, there is no sign-in.", file=sys.stderr)
     print("Press Ctrl+C to stop.", flush=True)

@@ -1,0 +1,14 @@
+{
+ "schema": 1,
+ "generated": "2026-11-30T14:40:00+00:00",
+ "datasets": [
+  {
+   "id": "d1",
+   "file": "d1.json"
+  },
+  {
+   "id": "d2",
+   "file": "d2.json"
+  }
+ ]
+}

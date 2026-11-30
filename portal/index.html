@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Player Portal</title>
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/portal.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wordmark">Smuggler's Ledger<small>Player Portal</small></div>
+    <span class="grow"></span>
+    <span class="pill ro cut">Read-only view</span>
+    <span class="pill cut" id="sample-pill" hidden>Invented sample data</span>
+    <span class="pill cut" id="snapshot-pill" hidden><span class="dot"></span><span id="snapshot-text"></span></span>
+  </header>
+
+  <p class="sr" id="live" role="status"></p>
+  <p class="wrap dim loading" id="loading" role="status" hidden>Loading your data&hellip;</p>
+  <noscript><p class="wrap loading">This page needs JavaScript to show your data. It runs only the files served with it and sends nothing anywhere.</p></noscript>
+
+  <main id="empty" hidden>
+    <div class="panel cut drop">
+      <p class="eyebrow">Private, on this computer only</p>
+      <h1 class="heading">Player Portal</h1>
+      <p class="dim">This page shows a copy of your own data, made by the Smuggler's Ledger tools. It cannot change your game or your characters.</p>
+      <p class="error-line" id="load-error" role="alert"></p>
+      <div id="empty-none">
+        <p class="lead">Nothing to show yet.</p>
+        <ol class="steps">
+          <li>Run <code>python tools/fetch_servers.py</code>. It also writes the portal data.</li>
+          <li>Reload this page.</li>
+        </ol>
+        <p class="dim">To look at invented data first, open <a href="./#sample">the sample</a>.</p>
+      </div>
+    </div>
+  </main>
+
+  <main id="viewer" hidden>
+    <div class="wrap band">
+      <p class="eyebrow" id="server-label"></p>
+      <h1 id="character-name"></h1>
+      <p class="readonly-line">This page shows a copy of your data. Nothing you do here changes your game or your characters.</p>
+    </div>
+    <p class="wrap notice" id="read-notice" role="status" hidden></p>
+    <div class="wrap switch" id="switch" role="group" aria-label="Show data for" hidden></div>
+    <div class="wrap summary" id="summary"></div>
+    <div class="tabs" id="tablist" role="tablist" aria-label="Player Portal sections"></div>
+    <div id="panels"></div>
+  </main>
+</body>
+</html>

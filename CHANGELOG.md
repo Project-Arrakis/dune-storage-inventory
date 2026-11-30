@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The Player Portal, slice 1 (see `docs/PORTAL.md`): a private, read-only page at `http://localhost:8080/portal/`, in the Tau Awakening look,
+  with a character switch (all characters, or one), a Player Summary with attention alerts, and a tab row; the tabs fill in over later slices.
+  `tools/build_portal.py` writes one dataset per character per server under `data/portal/` from an allow-list of fields, with no ids, and a
+  profile that only lists them. `server.json` takes an optional `portal` block (a second, whole-player feed saved as `portal-feed.json`) and a
+  `person` key. The portal is served to this computer only, also with `--allow-network`, under a strict page policy. A test fails if anything
+  personal reaches the Ledger.
 - Servers are shown under their own name: from the feed's `server.name` (the Player Portal feed has
   it), or for an `api` server from the console's server status when the key also has Read on
   Server. `label` still wins, `--hide-names` leaves the name out, and equal names get " #2".

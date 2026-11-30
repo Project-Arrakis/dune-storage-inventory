@@ -28,6 +28,9 @@ jobs:
           REQUIRE_PAGE_TESTS: "1" # the page tests fail, not skip, without a browser
         run: '"$RUNNER_TEMP/venv/bin/python" -I -m unittest discover -s tests -v'
 
+      - name: portal page tests (no packages needed)
+        run: node --test portal/tests/*.test.mjs
+
       - name: test the public-safety check
         run: ./tools/test-check-public-safe.sh
 

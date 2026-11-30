@@ -1,0 +1,80 @@
+// Wiring. The page reads the profile and the datasets it names from this same server (js/load.js) and makes no other
+// request; nothing here sends anything anywhere. `#sample` shows the invented sample data that ships with the page.
+import { replace } from "./dom.js";
+import { renderSummary, renderAllSummary } from "./summary.js";
+import { buildTabs, CHARACTER_TABS, ALL_TABS } from "./tabs.js";
+import { buildSwitch } from "./switch.js";
+import { loadAll } from "./load.js";
+import { ago, isOld, stamp } from "./format.js";
+
+const $ = (id) => document.getElementById(id);
+const sample = location.hash === "#sample";
+let datasets = [], tabs = null, picker = null;
+
+function snapshot(iso, prefix) {
+  const pill = $("snapshot-pill");
+  pill.dataset.age = isOld(iso) ? "old" : "fresh"; // the word changes with the colour, so colour is never the only signal
+  $("snapshot-text").textContent = `${isOld(iso) ? "Old snapshot" : prefix} ${stamp(iso)}, ${ago(iso)}`;
+}
+
+function show(id, tab) {
+  picker.pick(id);
+  const one = datasets.find((d) => d.id === id);
+  let announce;
+  if (one) {
+    const { feed } = one, name = feed.player.overview.characterName || "Unknown player";
+    document.title = `${name} | Player Portal`;
+    $("server-label").textContent = feed.server.name || "Server";
+    $("character-name").textContent = name;
+    if (feed.observedAt) snapshot(feed.observedAt, "Snapshot");
+    else $("snapshot-text").textContent = "Snapshot time not reported";
+    tabs = buildTabs($("tablist"), $("panels"), CHARACTER_TABS);
+    replace($("summary"), renderSummary(feed, (t) => tabs.select(t, true)));
+    announce = `Showing ${name}, ${feed.server.name || "Server"}`;
+  } else {
+    document.title = "All characters | Player Portal";
+    $("server-label").textContent = "All servers";
+    $("character-name").textContent = "All characters";
+    const times = datasets.map((d) => Date.parse(d.feed.observedAt)).filter(Number.isFinite);
+    if (times.length) snapshot(new Date(Math.min(...times)).toISOString(), "Oldest snapshot");
+    else $("snapshot-text").textContent = "Snapshot time not reported";
+    tabs = buildTabs($("tablist"), $("panels"), ALL_TABS);
+    replace($("summary"), renderAllSummary(datasets, (dataset, t) => show(dataset, t)));
+    announce = "Showing all characters";
+  }
+  $("live").textContent = announce; // the view changes silently otherwise
+  if (tab) tabs.select(tab, true);
+}
+
+function empty(message, isError) {
+  $("loading").hidden = true;
+  $("empty").hidden = false;
+  $("empty-none").hidden = isError;
+  $("load-error").textContent = isError ? message : "";
+}
+
+async function start() {
+  $("loading").hidden = false;
+  let loaded;
+  try {
+    loaded = await loadAll(sample ? "sample/" : "data/");
+  } catch (e) {
+    return e.missing && !sample ? empty("", false) : empty(sample ? "The sample data could not be loaded." : `Your data was found but could not be read: ${e.message}`, true);
+  }
+  datasets = loaded.datasets;
+  if (!datasets.length) return empty("Your data was found but none of it could be read. Run python tools/fetch_servers.py again.", true);
+  if (loaded.failed.length) {
+    $("read-notice").textContent = `${loaded.failed.length} of ${loaded.total} characters could not be read (${loaded.failed.join(", ")}). Run python tools/fetch_servers.py again.`;
+    $("read-notice").hidden = false;
+  }
+  picker = buildSwitch($("switch"), datasets, (id) => show(id));
+  $("snapshot-pill").hidden = false;
+  $("sample-pill").hidden = !sample;
+  $("loading").hidden = true;
+  $("viewer").hidden = false;
+  show(datasets.length > 1 ? "all" : datasets[0].id);
+}
+
+// The sample link only changes the address, so the page starts over. (Focus returns to the top; that is fine here.)
+window.addEventListener("hashchange", () => location.reload());
+start();
