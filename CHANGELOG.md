@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Servers are shown under their own name: from the feed's `server.name` (the Player Portal feed has
+  it), or for an `api` server from the console's server status when the key also has Read on
+  Server. `label` still wins, `--hide-names` leaves the name out, and equal names get " #2".
 - `tools/serve_page.py`: shows the page at `http://localhost:8080/`. It serves only that file, only
   to this computer unless `--allow-network` is given, refuses other host names and other methods
   than GET and HEAD, and sends the page's security policy as a header.

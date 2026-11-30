@@ -129,6 +129,38 @@ class Page(Case):
         self.folders.add("a", config={"source": "file", "label": "Home"}, feed=portal_feed([(1, "Oil", 0, 1)]))
         self.assertEqual(self.collect()["servers"][0]["label"], "Home")
 
+    def named(self, name, **more):
+        return dict(portal_feed([(1, "Oil", 0, 1)]), server={"id": "x", "name": name}, **more)
+
+    def test_label_from_the_servers_own_name(self):
+        self.folders.add("a", feed=self.named("  Example" + chr(10) + " Realm" + chr(7) + "  "))
+        self.folders.add("b", config={"source": "file", "label": "Mine"}, feed=self.named("Example Two"))
+        self.folders.add("c", feed=portal_feed([(1, "Oil", 0, 1)]))
+        self.folders.add("d", feed=self.named(["not text"]))
+        self.folders.add("e", feed=self.named("   "))
+        self.assertEqual([s["label"] for s in self.collect()["servers"]],
+                         ["Example Realm", "Mine", "Server 3", "Server 4", "Server 5"])
+
+    def test_the_servers_own_name_is_cut_and_stays_text(self):
+        self.folders.add("a", feed=self.named("<b>" + "x" * 100))
+        data = self.collect()
+        self.assertEqual(data["servers"][0]["label"], ("<b>" + "x" * 100)[:60])
+        self.assertNotIn("<b>x", build_page.render(data))  # the page escapes "<" in what it embeds
+
+    def test_hidden_names_do_not_use_the_servers_own_name(self):
+        self.folders.add("a", feed=self.named("Example Realm"))
+        self.folders.add("b", config={"source": "file", "label": "Mine"}, feed=self.named("Example Two"))
+        page = build_page.render(self.collect(hide=True))
+        self.assertNotIn("Example Realm", page)
+        self.assertEqual([s["label"] for s in data_of(page)["servers"]], ["Server 1", "Mine"])
+
+    def test_servers_with_the_same_label_stay_apart(self):
+        for name in ("a", "b", "c"):
+            self.folders.add(name, feed=self.named("Example Realm"))
+        self.folders.add("d", feed=self.named("Example Realm #2"))
+        self.assertEqual([s["label"] for s in self.collect()["servers"]],
+                         ["Example Realm", "Example Realm #2", "Example Realm #3", "Example Realm #2 #2"])
+
     def test_names_from_a_feed_cannot_become_markup(self):
         bad = "</script><img src=x onerror=alert(1)>"
         self.folders.add("a", feed=portal_feed([(1, "Oil", 0, 1)], containers=[{"id": 1, "name": bad, "map": "M"}]))

@@ -73,6 +73,11 @@ class Handler(BaseHTTPRequestHandler):
             wanted = query.get("q", "").lower()
             return self.reply(200, {"supported": True, "rows": [
                 {"playerId": player, "name": name} for player, name in console.characters if wanted in name.lower()]})
+        if url.path == "/api/server/status":
+            if console.title is None:
+                return self.reply(403, {"error": "This key may not do that."})
+            return self.reply(200, {"schemaVersion": 1, "ok": True, "stdout": "",
+                                    "data": {"summary": {"title": console.title}}})
         if url.path == "/api/sietches/dimensions":
             # row for row: the table's names belong to partitions 1 and 2
             return self.reply(200, {"exitCode": 0, "stderr": "",
@@ -102,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
 class FakeConsole:
     def __init__(self, certificate=None, key_file=None):
         self.requests, self.override, self.limit_once, self.bases = [], {}, False, list(BASES)
-        self.connections, self.hang_up = 0, False
+        self.connections, self.hang_up, self.title = 0, False, None  # title: what the status answer says
         self.characters = [("101", "Tester"), ("102", "Other"), ("103", "Tester Two")]
         # who may use each base: (player id, rank), rank 1 being the owner
         self.rosters = {5: [("101", 1), ("102", 2)], 6: [("101", 1)], 7: [("101", 1)], 8: [("102", 1)]}

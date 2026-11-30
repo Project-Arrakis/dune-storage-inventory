@@ -43,6 +43,31 @@ class Fetch(unittest.TestCase):
         for leaked in ("SomeoneElse", "Neighbour", "'x'"):
             self.assertNotIn(leaked, repr(feed))
 
+    def test_the_servers_own_name_is_read_when_the_key_may(self):
+        shown = []
+        self.assertNotIn("server", console_api.fetch(self.console(), "Tester", progress=shown.append))
+        self.assertTrue([line for line in shown if "server:read" in line])
+        self.fake.title = "  Example Realm  "
+        shown.clear()
+        feed = console_api.fetch(self.console(), "Tester", progress=shown.append)
+        self.assertEqual(feed["server"], {"name": "Example Realm"})
+        self.assertFalse([line for line in shown if "server:read" in line])
+        self.assertEqual({method for method, _ in self.fake.requests}, {"GET"})
+
+    def test_a_status_answer_that_cannot_be_used_only_leaves_the_name_out(self):
+        for answer in ((200, {"data": {}}), (200, {"data": {"summary": {"title": 7}}}), (200, [1]),
+                       (200, {"data": {"summary": {"title": "  "}}}), (500, {}), (404, {})):
+            self.fake.override["/api/server/status"] = answer
+            feed = console_api.fetch(self.console(), "Tester")
+            self.assertNotIn("server", feed, answer)
+            self.assertEqual(len(feed["player"]["bases"]), 2, answer)
+
+    def test_a_status_call_that_keeps_failing_does_not_fail_the_fetch(self):
+        self.fake.override["/api/server/status"] = (429, {}, [("retry-after", "1")])
+        feed = console_api.fetch(self.console(), "Tester")
+        self.assertNotIn("server", feed)
+        self.assertEqual(len(feed["player"]["bases"]), 2)
+
     def test_unnamed_bases_are_numbered_in_id_order_without_the_console_id(self):
         row = {"map": "HaggaBasin", "owner_name": "Tester", "partition_id": 1, "partitionMap": "Survival_1"}
         self.fake.bases = [dict(row, base_id=412, name=""), dict(row, base_id=31, name="Totem_Patent"),

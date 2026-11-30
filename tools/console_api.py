@@ -378,6 +378,24 @@ def fetch(console, character, grades=True, sietch_override=None, progress=lambda
         console.close()
 
 
+def server_title(console, progress):
+    """The game server's own name, or None. It needs a key that may read the server status
+    (scope server:read); without one the page uses the label from server.json. Everything else is
+    already read, so a failure here only leaves the name out."""
+    try:
+        status, data = console.get("/api/server/status")
+    except ConsoleError:
+        return None
+    if status in (403, 404):
+        progress('  Server name: the key may not read it (it needs server:read); the page uses "label"')
+        return None
+    try:
+        title = data["data"]["summary"]["title"]
+    except (KeyError, TypeError):
+        return None
+    return title.strip()[:200] or None if isinstance(title, str) else None
+
+
 def _fetch(console, character, grades, sietch_override, progress, player_id):
     warnings = []
     character = character.strip()  # the console trims its search, so compare the same way
@@ -441,7 +459,9 @@ def _fetch(console, character, grades, sietch_override, progress, player_id):
                              "stackCount": count})
     if not grades:
         warnings.append("Item grades were not read (grades is false in server.json).")
+    title = server_title(console, progress)
     return {"observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "source": "console-api", "grades": grades, "warnings": warnings,
+            **({"server": {"name": title}} if title else {}),
             "player": {"overview": {"characterName": character}, "bases": bases, "skippedBases": skipped,
                        "storage": {"truncated": False, "containers": containers, "items": rows}}}
