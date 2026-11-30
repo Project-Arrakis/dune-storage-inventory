@@ -21,8 +21,8 @@ export function tilesFor(feed) {
     ["Faction", "faction" in o ? text(o.faction, "Unassigned") : NOT_REPORTED, "main"],
     ["Level", number(o.level), "main"],
     ["Skill points", unspent == null ? NOT_REPORTED : `${number(unspent)} unspent`, "main"],
-    ["Solaris", number(w.solaris), "more"],
     ["Intel", number(w.intel), "more"],
+    ["Solaris in wallet", number(w.solaris), "more"],
     ["Journeys", Array.isArray(j.completed) ? `${j.completed.length} done, ${number(j.remaining)} left` : NOT_REPORTED, "more"],
     ["Guild", text(typeof o.guild === "string" ? o.guild : p.guild?.name), "more"],
     ["Home", text(o.homeSietch?.name), "more"],
@@ -33,6 +33,7 @@ export function tilesFor(feed) {
   // A tile with nothing to say is left out and named in one line instead of repeating "Not reported".
   const shown = all.filter(([, value]) => value !== NOT_REPORTED);
   return {
+    all: shown, // in Tau's order, every tile visible
     main: shown.filter((t) => t[2] === "main"),
     more: shown.filter((t) => t[2] === "more"),
     missing: all.filter(([, value]) => value === NOT_REPORTED).map(([label]) => label),
@@ -41,18 +42,15 @@ export function tilesFor(feed) {
 
 // `onGo(tabId)` is called when an alert's button is chosen; the alert only moves between tabs.
 export function renderSummary(feed, onGo) {
-  const { main, more, missing } = tilesFor(feed);
+  const { all, missing } = tilesFor(feed);
   const alerts = attention(feed.player);
   const snap = Number.isFinite(Date.parse(feed.observedAt)) ? `${stamp(feed.observedAt)}, ${ago(feed.observedAt)}` : NOT_REPORTED;
   return h("section", { class: "panel cut", "aria-labelledby": "summary-h" },
-    h("h2", { class: "eyebrow", id: "summary-h" }, "Player summary"),
-    h("div", { class: "tiles" }, main.map(([l, v]) => tile(l, v))),
+    h("h2", { class: "eyebrow rule", id: "summary-h" }, "Player summary"),
+    h("div", { class: "tiles summary-grid" }, all.map(([l, v]) => tile(l, v))),
     h("p", { class: "note" }, `Status and balances are as of the snapshot: ${snap}. Skill points are spent in the game.`),
     missing.length ? h("p", { class: "note" }, `Not reported in this copy: ${missing.join(", ")}.`) : null,
-    alertList(alerts.map((a) => ({ a, go: () => onGo(a.tab) })), checked(feed.player) ? "Nothing needs attention." : NOT_CHECKED),
-    more.length ? h("details", { class: "disclosure" },
-      h("summary", null, `More about you: ${more.map((t) => t[0].toLowerCase()).join(", ")}`),
-      h("div", { class: "tiles" }, more.map(([l, v]) => tile(l, v)))) : null);
+    alertList(alerts.map((a) => ({ a, go: () => onGo(a.tab) })), checked(feed.player) ? "Nothing needs attention." : NOT_CHECKED));
 }
 
 // A list, so a screen reader hears how many there are. `who` is a character's name in the All view.

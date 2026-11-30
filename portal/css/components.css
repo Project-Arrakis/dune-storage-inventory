@@ -47,6 +47,12 @@ a { color: var(--c-gold); }
 /* A tile: a small label over a value (the Player Summary of Tau) */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin-top: var(--s-3); }
 .tiles { align-items: start; }
+.summary-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; }
+@media (max-width: 1000px) { .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.eyebrow.rule { display: flex; align-items: center; gap: 10px; }
+.eyebrow.rule::before { content: ""; width: 9px; border-top: 2px solid var(--c-gold); }
+.eyebrow.rule::after { content: ""; flex: 1; border-top: 1px dashed var(--c-bronze); }
 .tile.wide { grid-column: span 2; }
 .tile.big .tile-value { font: 400 var(--t-2xl)/1.2 var(--t-serif); white-space: nowrap; overflow-wrap: normal; }
 .tiles:has(.tile.big) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }

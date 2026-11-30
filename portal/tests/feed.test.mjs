@@ -48,7 +48,7 @@ test("a tile with nothing to say is left out and named, never shown as a made-up
   assert.deepEqual(labels(sparse.main), ["Character", "Status"]);
   assert.equal(sparse.main[1][1], "Offline");
   assert.deepEqual(labels(sparse.more), []);
-  assert.ok(["Map", "Faction", "Level", "Skill points", "Solaris", "Playtime"].every((l) => sparse.missing.includes(l)));
+  assert.ok(["Map", "Faction", "Level", "Skill points", "Solaris in wallet", "Playtime"].every((l) => sparse.missing.includes(l)));
   // an unknown online state is not "Offline", and a missing faction is not "Unassigned"
   const bare = tilesFor(parseFeed(JSON.stringify({ player: { overview: { characterName: "Bare" } } })).feed);
   assert.ok(bare.missing.includes("Status") && bare.missing.includes("Faction"));
