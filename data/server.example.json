@@ -1,5 +1,5 @@
 {
-  "_readme": "Copy to data/servers/<console hostname>/server.json. Keys starting with _ are ignored. source is api (needs url and character), portal (needs serverId) or file (you save feed.json yourself).",
+  "_readme": "Copy to data/servers/<console hostname>/server.json; for api the folder name must be the host name in url. Keys starting with _ are ignored. source is api (needs url and character), portal (needs serverId) or file (you save feed.json yourself). For api, add playerId (digits, the console's own player id, not a Steam id) only if the tool asks for it because several players share your character name.",
   "source": "api",
   "label": "My server",
   "url": "https://console.example.com",

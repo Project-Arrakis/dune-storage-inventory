@@ -35,7 +35,10 @@ nav .badge { background: var(--bg); }
 main { min-width: 0; padding: clamp(14px, 1.5vw, 28px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--surface-f); padding-bottom: 16px; }
 .topbar h2 { font-size: clamp(1.35rem, 1.1rem + .75vw, 2rem); }
+.topbar > div { min-width: 0; }
 .topbar p { margin: 4px 0 0; color: var(--muted); }
+.topbar p:empty { display: none; }
+#counted { font-size: 13px; overflow-wrap: anywhere; }
 #notices { display: grid; gap: 8px; }
 #notices:empty { display: none; }
 .notice { margin: 0; border: 1px solid var(--warning); border-radius: 8px; padding: 10px 14px; background: var(--panel-soft); }
@@ -58,6 +61,20 @@ th, td { border-bottom: 1px solid var(--border); padding: 9px 10px; text-align: 
 th { color: var(--title); background: var(--panel); position: sticky; top: 0; z-index: 1; white-space: nowrap; font-size: 13px; }
 th button, .rowtoggle { border: 0; background: transparent; padding: 0; color: inherit; font-weight: inherit; border-radius: 3px; }
 .flag { display: block; color: var(--warning); font-size: 12px; font-weight: 400; }
+/* in these themes --warning is too faint on --panel for small text, so it is mixed toward the heading color */
+:is([data-ledger-theme="swatch-choam"], [data-ledger-theme="swatch-ixian-garment"], [data-ledger-theme="house-alexin"],
+  [data-ledger-theme="house-atreides"], [data-ledger-theme="house-ecaz"], [data-ledger-theme="house-richese"],
+  [data-ledger-theme="house-taligari"]) .flag { color: color-mix(in srgb, var(--warning) 40%, var(--text-strong)); }
+/* set only when a table does not fit: columns then close up and long server names wrap, so the Total
+   column stays in view */
+.panel.tight th, .panel.tight tr.item > td { padding-left: 6px; padding-right: 6px; }
+.panel.tight th.num { white-space: normal; }
+.panel.tight th.num button span:first-child { max-width: max(6em, 10vw - 2em); overflow-wrap: break-word; }
+.panel.tight tr.detail td { overflow-wrap: anywhere; }
+/* if it still has to scroll sideways, the Total column stays pinned at the right edge */
+.panel.wide > div > table > thead th:last-child, .panel.wide tr.item > td.total { position: sticky; right: 0; }
+.panel.wide tr.item > td.total { background: var(--panel); }
+.panel.wide tr.item:hover > td.total, .panel.wide tr.item.open > td.total { background: var(--panel-soft); }
 .rowtoggle { text-align: left; justify-content: flex-start; align-items: flex-start; min-height: 24px; }
 .grades { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .chip { border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 8px; color: var(--title); font-size: 12px; white-space: nowrap; }
@@ -129,7 +146,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
   </aside>
   <main>
     <div class="topbar">
-      <div><h2 id="title"></h2><p id="subtitle"></p></div>
+      <div><h2 id="title"></h2><p id="subtitle"></p><p id="counted"></p></div>
       <button type="button" id="theme-open">Theme</button>
     </div>
     <div id="notices"></div>
@@ -166,7 +183,10 @@ const NARROW = window.matchMedia("(max-width: 760px)");
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => n.toLocaleString("en-US");
 const count = (n, one, many) => fmt(n) + " " + (n === 1 ? one : many || one + "s");
-const when = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "never";
+const timeText = (iso, options) => !iso ? "never" : Number.isNaN(Date.parse(iso)) ? "date unknown"
+  : new Date(iso).toLocaleString(undefined, options);
+const when = (iso) => timeText(iso, { dateStyle: "medium", timeStyle: "short" });
+const countedDay = (iso) => timeText(iso, { dateStyle: "medium" }).replace(/ /g, "\u00a0"); /* a date stays on one line */
 const sum = (list, f) => list.reduce((a, x) => a + f(x), 0);
 const grade = (r) => r.grade ? String(r.grade) : "–";
 
@@ -269,6 +289,8 @@ function drawHead() {
   const server = state.view === "hold" ? null : DATA.servers[state.view];
   $("title").textContent = server ? server.label : "The hold";
   $("subtitle").textContent = server ? "Last counted " + when(server.observedAt) : "Everything you're sitting on, across every server.";
+  $("counted").textContent = server ? "" : "Last counted: " +
+    DATA.servers.map((s) => s.label + " (" + countedDay(s.observedAt) + ")").join(" · ");
   const affected = (server ? [server] : DATA.servers).filter((s) => s.notes.length);
   $("notices").replaceChildren(...affected.map((s) => el("p", { class: "notice" }, el("strong", null, s.label + ": "), s.notes.join(" "))));
   const all = inView();
@@ -411,8 +433,11 @@ function emptyMessage() {
 /* A table wider than its panel scrolls inside it; otherwise the headings stay put while the page scrolls. */
 function fit() {
   const view = $("view");
-  view.classList.remove("wide");
-  view.classList.toggle("wide", view.scrollWidth > view.clientWidth + 1);
+  const over = () => view.scrollWidth > view.clientWidth + 1;
+  view.classList.remove("wide", "tight");
+  if (!over()) return;
+  view.classList.add("tight");
+  view.classList.toggle("wide", over());
 }
 
 function drawView() {

@@ -27,23 +27,31 @@ SLOTS = {
                {"templateId": "Oil", "quantity": 5, "qualityLevel": 0}],
     "987603": [{"templateId": "Blade", "quantity": 1, "qualityLevel": 3}],
 }
-TABLE = ("DIMENSION  NAME            PASSWORD\n"
+TABLE = ("DIMENSION  DISPLAY NAME    PASSWORD\n"
          "0          Sietch Example  (unset)\n"
          "1          Sietch Sample   (set)\n")
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # connections stay open, as on a real console
+
+    def setup(self):
+        super().setup()
+        self.server.console.connections += 1
+
     def log_message(self, *args):
         pass
 
     def reply(self, status, body, headers=()):
-        raw = json.dumps(body).encode()
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(status)
         for name, value in headers:
             self.send_header(name, value)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+        if self.server.console.hang_up:  # close without saying so, like an idle timeout
+            self.close_connection = True
 
     def do_GET(self):
         console = self.server.console
@@ -52,19 +60,30 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {"error": "Invalid API key."})
         url = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
-        if url.path in console.override:
-            return self.reply(*console.override[url.path])
+        for key in (self.path, url.path):  # one exact request, or every request to a path
+            if key in console.override:
+                return self.reply(*console.override[key])
         if console.limit_once:
             console.limit_once = False
             return self.reply(429, {}, [("retry-after", "3")])
         if url.path == "/api/bases":  # two to a page, and no total count
             page = int(query["page"])
-            return self.reply(200, {"rows": console.bases[page * 2:page * 2 + 2]})
+            return self.reply(200, {"capabilities": {"bases": True}, "rows": console.bases[page * 2:page * 2 + 2]})
+        if url.path == "/api/bases/permission-candidates":  # every character whose name holds q
+            wanted = query.get("q", "").lower()
+            return self.reply(200, {"supported": True, "rows": [
+                {"playerId": player, "name": name} for player, name in console.characters if wanted in name.lower()]})
         if url.path == "/api/sietches/dimensions":
             # row for row: the table's names belong to partitions 1 and 2
             return self.reply(200, {"exitCode": 0, "stderr": "",
                                     "stdout": "1\n2\n" if query.get("ids") else TABLE})
         parts = url.path.strip("/").split("/")
+        if parts[:2] == ["api", "bases"] and parts[3:] == ["permissions"]:
+            base_id = int(parts[2])
+            entries = [{"playerId": player, "name": "Made Up", "rank": rank, "label": "x", "canonical": True}
+                       for player, rank in console.rosters.get(base_id, [])]
+            return self.reply(200, {"supported": True, "baseId": base_id, "claimed": bool(entries),
+                                    "entries": entries})
         if parts[:2] == ["api", "bases"] and parts[3] == "inventory":
             return self.reply(200, {"supported": True, "containers": BOXES.get(int(parts[2]), [])})
         if parts[:2] == ["api", "bases"] and parts[3] == "containers":
@@ -83,6 +102,10 @@ class Handler(BaseHTTPRequestHandler):
 class FakeConsole:
     def __init__(self, certificate=None, key_file=None):
         self.requests, self.override, self.limit_once, self.bases = [], {}, False, list(BASES)
+        self.connections, self.hang_up = 0, False
+        self.characters = [("101", "Tester"), ("102", "Other"), ("103", "Tester Two")]
+        # who may use each base: (player id, rank), rank 1 being the owner
+        self.rosters = {5: [("101", 1), ("102", 2)], 6: [("101", 1)], 7: [("101", 1)], 8: [("102", 1)]}
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.console = self
         self.server.handle_error = lambda *args: None

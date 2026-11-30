@@ -14,8 +14,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a failing server keeps its previous feed.
 - Console API source (`tools/console_api.py`): reads your own bases and boxes with a read-only key,
   saved encrypted or taken from the environment.
+- Optional `playerId` for a console API server: the console's own player id (not a Steam id), to
+  tell apart players who share a character name. Only bases whose owner has that id are read. It
+  needs no further key scope, and no player id is written to the feed, the page or the table files.
 - Mapping key `baseNames`; boxes carry their base's Sietch; a warning when the feed lists owned
   bases that are in no Sietch.
+- Warnings, and a note on the page, for console bases left out because they are in no Sietch; a
+  warning when Sietch names do not pair up with partition numbers.
+- The combined view shows when each server was last counted.
+- A replaced feed is kept as `feed.previous.json`; `fetch_status.json` records whether each server's
+  last fetch worked.
 - `build_inventory.py`: builds JSON and CSV inventories from the Player Portal feed and the game
   item catalog, with stacks recalculated from the catalog's max stack.
 - Container-to-base mapping (`data/container_bases.json`) so bases can be added without code changes.
@@ -27,6 +35,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   listed only if it is owned.
 - `tools/fetch_feed.py`: fetches the signed-in player's own feed once per run via a persistent browser profile.
 - CI: unit tests, public-safety check and its test, shared security scan and link check.
+- Tests that run the page's script in headless Chromium; CI requires them.
+- Dependabot updates for the Python dependency.
+
+### Changed
+
+- `storage_holdings.json` has new keys: `flags`; `sietch` and `baseId` on containers and locations;
+  `gradeLevel` on graded locations.
+- `storage_inventory.csv` starts with a byte-order mark, so Excel reads it as UTF-8.
+- `tools/fetch_feed.py` opens your player page (`/player.html?id=<server>`) instead of the front
+  page, and may therefore make more than one request for the feed per run. Failures end with a
+  one-line message: exit code 1 for missing Playwright or an unwritable file, 2 for an expired
+  session (also when the portal redirects a signed-out visit), 3 for an unexpected or unusable
+  answer. Another site is never asked for the feed.
+- A server is also marked "Out of date" when its count is more than 3 days old or has no readable
+  date, and a plain page rebuild keeps the mark after a failed fetch (except for `file` servers).
+- A missing or bad item catalog stops with a plain message, in `tools/fetch_servers.py` before
+  anything is fetched (not needed with `--no-build`).
+- `server.json` is checked more strictly; a server with an unusable one is left off the page. It, or
+  an `--only` name that matches no folder, now ends `tools/fetch_servers.py` with exit code 1. A
+  folder without `server.json` stays a warning. `--only` ignores case on Windows.
+- Bases with the same name stay apart on the page ("Home", "Home #2"), and `--hide-names` keeps
+  "Base not known".
+- A box that `container_bases.json` moves to another base takes that base's Sietch.
+- A Sietch the console calls "(unset)" is shown as "Partition N".
+- The character name in `server.json` is trimmed, and pins in standard base64 are accepted.
+- One connection per console server is kept open and reused; the pin is checked on every new one.
+- Feeds saved by hand are checked too: wrong types, negative or fractional quantities show "The last
+  count could not be read."
+- `.gitignore` covers keys, the built page and, in any folder, `server.json`, `fetch_status.json`,
+  previous feeds, `.tmp` files and every `.html` file but the page template.
+- Third-party notices carry the console's NOTICE text and say where the color values come from.
 
 ### Fixed
 
@@ -36,8 +75,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   warning.
 - Items missing from the catalog have no stack count or volume, instead of counting one stack per
   unit and zero volume.
-
 - `tools/check-public-safe.sh` matches every RFC1918 range as four-part addresses, including 10/8
   and addresses that end a sentence.
 - Examples and tests use placeholder base names and container ids.
 - Saved feeds and generated inventories are git-ignored in any folder.
+- A console that says it cannot read a base's inventory or the base list now fails that server,
+  instead of saving fewer items as a good count.
+- A new feed with no item rows no longer replaces one that has some.
+- A feed with wrong types is not saved; saving retries a locked file for a few seconds and leaves no
+  temporary copy of the feed behind.
+- One server's error no longer stops the others, and the failure message says whether a previous
+  feed was kept.
+- A table file that cannot be written (open in another program) is a warning; the page is still
+  built.
+- An IPv6 console address without a port connects to the right host.
+- The Total column stays visible with many servers.
+- The warning flag under a column heading has enough contrast in every theme.
+
+### Security
+
+- A console API key is only used when the server's folder name matches the host in `url`, and one
+  `keyEnv` variable is refused for two hosts.
+- Plain `http` without `allowHttp` is accepted only for this machine; home-network and Tailscale
+  addresses now need `allowHttp`.
+- A server where two or more players share your character name fails until `playerId` says which one
+  you are, so another player's bases are not counted as yours.
+- Unnamed bases are numbered 1, 2, ... instead of carrying the console's database id.
+- CSV cells that a spreadsheet could run as a formula start with an apostrophe.
+- Console answers over 20 MB are refused, and answers nested too deeply fail only that server.
+- CI pins the shared workflows to a commit and Playwright to a version.
+- The public-safety check also catches console API keys, 100.64/10 and IPv6 unique-local addresses,
+  `*.ts.net` names and UUIDs (Player Portal server ids).

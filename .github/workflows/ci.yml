@@ -16,8 +16,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # A virtual environment, because python3 -I does not see packages installed for the user only.
+      - name: install the headless browser for the page tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -I -m pip install --disable-pip-version-check -r requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -I -m playwright install --with-deps chromium
+
       - name: unit tests
-        run: python3 -I -m unittest discover -s tests -v
+        env:
+          REQUIRE_PAGE_TESTS: "1" # the page tests fail, not skip, without a browser
+        run: '"$RUNNER_TEMP/venv/bin/python" -I -m unittest discover -s tests -v'
 
       - name: test the public-safety check
         run: ./tools/test-check-public-safe.sh
@@ -25,12 +34,14 @@ jobs:
       - name: no PII or internal addresses in tracked files
         run: ./tools/check-public-safe.sh
 
+  # Both shared workflows are pinned to the commit that was Project-Arrakis/.github main on
+  # 2026-11-29. To take later changes, update both commit ids here.
   security-scan:
-    uses: Project-Arrakis/.github/.github/workflows/reusable-security-scan.yml@main
+    uses: Project-Arrakis/.github/.github/workflows/reusable-security-scan.yml@2b8bd347453e032e6085cd42fafcdf659245a7dd # main, 2026-11-29
     secrets:
       SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
 
   link-check:
-    uses: Project-Arrakis/.github/.github/workflows/reusable-link-check.yml@main
+    uses: Project-Arrakis/.github/.github/workflows/reusable-link-check.yml@2b8bd347453e032e6085cd42fafcdf659245a7dd # main, 2026-11-29
     with:
       paths: "README.md CHANGELOG.md"

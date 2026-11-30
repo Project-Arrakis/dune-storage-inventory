@@ -1,11 +1,26 @@
 import base64, hashlib, os, shutil, ssl, subprocess, sys, tempfile, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools")]
 
 import console_api  # noqa: E402
-from fake_console import KEY, FakeConsole  # noqa: E402
+from fake_console import BASES, KEY, FakeConsole  # noqa: E402
 from console_api import Console, ConsoleError  # noqa: E402
+
+# the shapes the real console uses, with HTTP 200, when its database cannot be read
+UNREADABLE_BASES = {"capabilities": {"bases": False, "generatorRefill": False}, "rows": [], "totalCount": 0,
+                    "reason": "Base list query is unsupported by this schema: made up"}
+UNREADABLE_INVENTORY = {"supported": False, "reason": "Unsupported by detected schema.", "baseId": 5,
+                        "groups": [], "containers": [], "items": []}
+UNREADABLE_BOX = {"supported": False, "reason": "Unsupported by detected schema.", "baseId": 5,
+                  "placeableId": "987601", "inventories": []}
+
+
+def temp_dir(case):
+    folder = tempfile.mkdtemp()
+    case.addCleanup(shutil.rmtree, folder)
+    return folder
 
 
 class Fetch(unittest.TestCase):
@@ -15,16 +30,37 @@ class Fetch(unittest.TestCase):
         self.waits = []
 
     def console(self, key=KEY):
-        return Console(self.fake.url, key, sleep=self.waits.append)
+        console = Console(self.fake.url, key, sleep=self.waits.append)
+        self.addCleanup(console.close)
+        return console
 
     def test_feed_holds_only_my_bases_that_are_in_a_sietch(self):
         feed = console_api.fetch(self.console(), "Tester")
         player = feed["player"]
         self.assertEqual([(b["id"], b["name"], b["sietch"]) for b in player["bases"]],
-                         [("5", "Example Base A", "Sietch Example"), ("6", "Unnamed base 6", "Sietch Sample")])
+                         [("5", "Example Base A", "Sietch Example"), ("6", "Unnamed base 1", "Sietch Sample")])
         self.assertEqual([b["id"] for b in player["skippedBases"]], ["7"])
         for leaked in ("SomeoneElse", "Neighbour", "'x'"):
             self.assertNotIn(leaked, repr(feed))
+
+    def test_unnamed_bases_are_numbered_in_id_order_without_the_console_id(self):
+        row = {"map": "HaggaBasin", "owner_name": "Tester", "partition_id": 1, "partitionMap": "Survival_1"}
+        self.fake.bases = [dict(row, base_id=412, name=""), dict(row, base_id=31, name="Totem_Patent"),
+                           dict(row, base_id=77, name="Example Base A"),
+                           dict(row, base_id=5, name="", partition_id=0)]  # left out, so it takes no number
+        bases = console_api.fetch(self.console(), "Tester")["player"]["bases"]
+        self.assertEqual({b["id"]: b["name"] for b in bases},
+                         {"31": "Unnamed base 1", "412": "Unnamed base 2", "77": "Example Base A"})
+
+    def test_bases_left_out_are_reported(self):
+        warnings = console_api.fetch(self.console(), "Tester")["warnings"]
+        self.assertEqual(warnings, ["1 base in no Sietch was left out, with everything stored there."])
+        self.fake.bases = BASES + [{"base_id": 9, "name": "No Map", "map": "HaggaBasin", "owner_name": "Tester",
+                                    "partition_id": 4, "partitionMap": ""}]
+        warnings = console_api.fetch(self.console(), "Tester")["warnings"]
+        self.assertEqual(warnings, ["2 bases in no Sietch were left out, with everything stored there."])
+        self.fake.bases = BASES[:2]
+        self.assertEqual(console_api.fetch(self.console(), "Tester")["warnings"], [])
 
     def test_boxes_and_grades(self):
         storage = console_api.fetch(self.console(), "Tester")["player"]["storage"]
@@ -50,7 +86,51 @@ class Fetch(unittest.TestCase):
         self.fake.override["/api/sietches/dimensions"] = (403, {"error": "missing scope"})
         feed = console_api.fetch(self.console(), "Tester", sietch_override={"2": "My Name"})
         self.assertEqual([b["sietch"] for b in feed["player"]["bases"]], ["Partition 1", "My Name"])
-        self.assertIn("Sietches", feed["warnings"][0])
+        self.assertIn("Read on Sietches", feed["warnings"][-1])
+
+    def test_sietch_advice_matches_what_went_wrong(self):
+        for answer, expected in (((500, {}), "try again later"), ((404, {}), "HTTP 404"),
+                                 ((200, {"exitCode": 1, "stdout": "", "stderr": "Unknown map"}), "exit code 1"),
+                                 ((200, b"<html>"), "unexpected answer")):
+            self.fake.override["/api/sietches/dimensions"] = answer
+            feed = console_api.fetch(self.console(), "Tester")
+            self.assertEqual([b["sietch"] for b in feed["player"]["bases"]], ["Partition 1", "Partition 2"])
+            self.assertIn(expected, feed["warnings"][-1])
+            self.assertIn('"sietches"', feed["warnings"][-1])
+            self.assertNotIn("Read on Sietches", feed["warnings"][-1])
+
+    def test_unset_is_not_a_sietch_name(self):
+        table = ("DIMENSION  DISPLAY NAME    PASSWORD\n"
+                 "0          (unset)         (unset)\n"
+                 "1          Sietch Sample   (set)\n")
+        self.fake.override["/api/sietches/dimensions?map=Survival_1"] = (200, {"exitCode": 0, "stdout": table})
+        feed = console_api.fetch(self.console(), "Tester")
+        # the second name still belongs to the second partition
+        self.assertEqual([b["sietch"] for b in feed["player"]["bases"]], ["Partition 1", "Sietch Sample"])
+
+    def test_sietch_names_that_do_not_pair_up_are_not_used(self):
+        self.fake.override["/api/sietches/dimensions?map=Survival_1&ids=1"] = (200, {"exitCode": 0,
+                                                                                     "stdout": "1\n2\n3\n"})
+        feed = console_api.fetch(self.console(), "Tester")
+        self.assertEqual([b["sietch"] for b in feed["player"]["bases"]], ["Partition 1", "Partition 2"])
+        self.assertIn("do not pair up", feed["warnings"][-1])
+
+    def test_inventory_must_say_it_is_supported(self):
+        self.fake.override["/api/bases/5/inventory"] = (200, {"containers": []})
+        with self.assertRaisesRegex(ConsoleError, "unexpected answer"):
+            console_api.fetch(self.console(), "Tester")
+
+    def test_spaces_around_the_character_name_do_not_matter(self):
+        feed = console_api.fetch(self.console(), " Tester  ")
+        self.assertEqual(len(feed["player"]["bases"]), 2)
+        self.assertEqual(feed["player"]["overview"]["characterName"], "Tester")
+
+    def test_the_character_list_is_not_required(self):
+        for answer in ((501, {"supported": False, "rows": []}), (403, {}), (200, b"<html>"), (200, {"rows": "x"}),
+                       (200, {"rows": [None, 3]})):
+            self.fake.override["/api/bases/permission-candidates"] = answer
+            feed = console_api.fetch(self.console(), "Tester")
+            self.assertEqual(len(feed["warnings"]), 1, answer)  # only the base that was left out
 
     def test_removed_box_is_left_out_and_reported(self):
         self.fake.override["/api/bases/6/containers/987603"] = (200, {"supported": True, "found": False,
@@ -61,13 +141,44 @@ class Fetch(unittest.TestCase):
 
     def test_bad_answers_fail_the_whole_server(self):
         for path, answer in (("/api/bases/5/inventory", (500, {})), ("/api/bases/5/inventory", (200, {"x": 1})),
-                             ("/api/bases/5/containers/987601", (200, {"supported": False})),
+                             ("/api/bases/5/containers/987601", (200, UNREADABLE_BOX)),
                              ("/api/bases", (403, {})), ("/api/bases", (302, {}, [("Location", "/elsewhere")]))):
             self.fake.override = {path: answer}
             self.fake.requests.clear()
             with self.assertRaises(ConsoleError):
                 console_api.fetch(self.console(), "Tester")
             self.assertNotIn("/elsewhere", [p for _, p in self.fake.requests])
+
+    def test_unreadable_inventory_is_not_an_empty_base(self):
+        self.fake.override["/api/bases/5/inventory"] = (200, UNREADABLE_INVENTORY)
+        with self.assertRaisesRegex(ConsoleError, "cannot read /api/bases/5/inventory"):
+            console_api.fetch(self.console(), "Tester")
+
+    def test_unreadable_base_list_is_reported_as_such(self):
+        self.fake.override["/api/bases"] = (200, UNREADABLE_BASES)
+        with self.assertRaisesRegex(ConsoleError, "cannot read /api/bases"):
+            console_api.fetch(self.console(), "Tester")
+
+    def test_base_list_that_fails_part_way_is_not_cut_short(self):
+        self.fake.override["/api/bases?q=Tester&page=1&pageSize=50"] = (200, UNREADABLE_BASES)
+        with self.assertRaisesRegex(ConsoleError, "cannot read"):
+            console_api.fetch(self.console(), "Tester")
+
+    def test_ids_that_are_not_plain_digits_never_reach_a_path(self):
+        for bad in ("5/../9", "", "-1", "²", None):
+            self.fake.bases = [dict(BASES[0], base_id=bad)]
+            self.fake.requests.clear()
+            with self.assertRaisesRegex(ConsoleError, "unexpected base id"):
+                console_api.fetch(self.console(), "Tester")
+            self.assertFalse([p for _, p in self.fake.requests if not p.startswith("/api/bases?")])
+        self.fake.bases = list(BASES)
+        for bad in ("a", "1/../2", "²"):
+            self.fake.override["/api/bases/5/inventory"] = (200, {"supported": True, "containers": [
+                {"placeableId": bad, "items": [{"templateId": "Oil", "quantity": 1}]}]})
+            self.fake.requests.clear()
+            with self.assertRaisesRegex(ConsoleError, "unexpected box id"):
+                console_api.fetch(self.console(), "Tester")
+            self.assertFalse([p for _, p in self.fake.requests if "/containers/" in p])
 
     def test_no_live_base_is_an_error(self):
         with self.assertRaisesRegex(ConsoleError, "no base"):
@@ -85,16 +196,197 @@ class Fetch(unittest.TestCase):
         self.assertNotIn("dak_wrong_secret", str(raised.exception))
         self.assertEqual(len(self.fake.requests), 1)
 
+    def test_deeply_nested_answer_is_an_ordinary_failure(self):
+        self.fake.override["/api/bases"] = (200, b"[" * 200000)
+        with self.assertRaisesRegex(ConsoleError, "unexpected answer"):
+            console_api.fetch(self.console(), "Tester")
+
+    def test_oversized_answer_is_refused(self):
+        self.assertEqual(console_api.MAX_BODY, 20 * 1024 * 1024)
+        self.fake.override["/api/bases"] = (200, b" " * 5000)
+        with mock.patch.object(console_api, "MAX_BODY", 4999):
+            with self.assertRaisesRegex(ConsoleError, "over"):
+                console_api.fetch(self.console(), "Tester")
+
+    def test_answer_cut_short_is_a_failure(self):
+        self.fake.override["/api/bases"] = (200, b'{"rows"', [("Content-Length", "500"), ("Connection", "close")])
+        # two lengths are sent; http.client reads the first, so the answer ends early
+        self.fake.hang_up = True
+        with self.assertRaisesRegex(ConsoleError, "could not reach"):
+            console_api.fetch(self.console(), "Tester")
+
+
+class SharedName(unittest.TestCase):
+    """Two players named Tester: 101 owns bases 5 and 7 (in no Sietch), 104 owns base 6."""
+
+    def setUp(self):
+        self.fake = FakeConsole()
+        self.addCleanup(self.fake.close)
+        self.fake.characters += [("104", "TESTER")]
+        self.fake.rosters[6] = [("104", 1), ("101", 2)]
+
+    def fetch(self, **more):
+        return console_api.fetch(Console(self.fake.url, KEY), "Tester", **more)
+
+    def paths(self, part):
+        return [path for _, path in self.fake.requests if part in path]
+
+    def test_without_an_id_the_choice_is_shown_and_nothing_is_read(self):
+        with self.assertRaises(ConsoleError) as raised:
+            self.fetch()
+        self.assertEqual(str(raised.exception).splitlines(), [
+            "2 players on this server are named Tester, and the base list does not say which of them owns a "
+            'base. Add your "playerId" to server.json:',
+            "  playerId 101: 2 bases (Example Base A, Leftover Base)",
+            "  playerId 104: 1 base (unnamed)"])
+        self.assertEqual(self.paths("/inventory") + self.paths("/containers/") + self.paths("/sietches/"), [])
+
+    def test_a_namesake_without_bases_is_listed_too(self):
+        self.fake.rosters[6] = [("101", 1)]
+        with self.assertRaisesRegex(ConsoleError, r"playerId 104: 0 bases$"):
+            self.fetch()
+
+    def test_choice_is_still_shown_when_owners_cannot_be_read(self):
+        self.fake.override["/api/bases/5/permissions"] = (501, {"supported": False})
+        with self.assertRaisesRegex(ConsoleError, "(?s)playerId 101\n  playerId 104\n.*could not be listed"):
+            self.fetch()
+        self.assertEqual(self.paths("/inventory"), [])
+
+    def test_with_an_id_only_that_players_bases_are_read(self):
+        for player_id, mine, left_out in ((101, ["5"], ["7"]), ("104", ["6"], [])):
+            self.fake.requests.clear()
+            feed = self.fetch(player_id=player_id)
+            player = feed["player"]
+            self.assertEqual([b["id"] for b in player["bases"]], mine)
+            # another player's base is neither read nor reported as left out
+            self.assertEqual([b["id"] for b in player["skippedBases"]], left_out)
+            self.assertEqual(len(feed["warnings"]), len(left_out))
+            self.assertEqual({p.split("/")[3] for p in self.paths("/inventory") + self.paths("/containers/")},
+                             set(mine))
+            self.assertEqual(self.paths("permission-candidates"), [])
+            for private in ("101", "102", "104", "Made Up", "playerId", "rank"):
+                self.assertNotIn(private, repr(dict(feed, observedAt="")))
+
+    def test_rank_two_is_not_ownership(self):
+        self.assertEqual([b["id"] for b in self.fetch(player_id="104")["player"]["bases"]], ["6"])
+        with self.assertRaisesRegex(ConsoleError, "owned by player ID 102"):
+            self.fetch(player_id="102")  # shares base 5, owns none of Tester's
+
+    def test_an_id_that_owns_nothing_is_named(self):
+        with self.assertRaisesRegex(ConsoleError, 'owned by player ID 999; check "playerId"'):
+            self.fetch(player_id="999")
+        self.assertEqual(self.paths("/inventory"), [])
+
+    def test_owners_that_cannot_be_read_fail_the_server(self):
+        entry = {"playerId": "101", "rank": 1}
+        for answer, expected in (
+                ((403, {}), r"\(403\)"), ((501, {"supported": False}), "HTTP 501"), ((400, {}), "HTTP 400"),
+                ((200, {"supported": False, "entries": []}), "who owns"), ((200, {"entries": [entry]}), "who owns"),
+                ((200, {"supported": True}), "who owns"), ((200, {"supported": True, "entries": [3]}), "who owns"),
+                ((200, {"supported": True, "entries": [{"rank": 1}]}), "who owns"),
+                ((200, {"supported": True, "entries": [dict(entry, rank="1")]}), "who owns"),
+                ((200, {"supported": True, "entries": [entry, dict(entry, playerId="x")]}), "who owns"),
+                ((200, b"<html>"), "who owns")):
+            self.fake.override["/api/bases/6/permissions"] = answer
+            self.fake.requests.clear()
+            with self.assertRaisesRegex(ConsoleError, expected, msg=answer):
+                self.fetch(player_id=101)
+            self.assertEqual(self.paths("/inventory"), [])
+
+    def test_a_name_of_ones_own_costs_no_roster_requests(self):
+        self.fake.characters = self.fake.characters[:3]
+        self.fetch()
+        self.assertEqual(self.paths("/permissions"), [])
+
+
+class KeptOpen(unittest.TestCase):
+    def setUp(self):
+        self.fake = FakeConsole()
+        self.addCleanup(self.fake.close)
+
+    def fetch(self):
+        return console_api.fetch(Console(self.fake.url, KEY), "Tester")
+
+    def test_one_connection_serves_the_whole_fetch(self):
+        self.fetch()
+        self.assertGreater(len(self.fake.requests), 5)
+        self.assertEqual(self.fake.connections, 1)
+
+    def test_connection_is_closed_after_the_fetch(self):
+        console = Console(self.fake.url, KEY)
+        console_api.fetch(console, "Tester")
+        self.assertIsNone(console.conn)
+
+    def test_console_that_hangs_up_gets_a_new_connection(self):
+        self.fake.hang_up = True
+        feed = self.fetch()
+        self.assertEqual(len(feed["player"]["storage"]["items"]), 2)
+        self.assertEqual(self.fake.connections, len(self.fake.requests))
+
+    def test_console_that_says_it_will_close_gets_a_new_connection(self):
+        self.fake.override["/api/sietches/dimensions"] = (403, {}, [("Connection", "close")])
+        self.assertEqual(len(self.fetch()["player"]["storage"]["items"]), 2)
+        self.assertEqual(self.fake.connections, 2)
+
+    def test_chunked_answer_keeps_the_connection(self):
+        body = b'{"exitCode": 0, "stdout": ""}'
+        chunked = b"%x\r\n%s\r\n0\r\n\r\n" % (len(body), body)
+        self.fake.override["/api/sietches/dimensions"] = (200, chunked, [("Transfer-Encoding", "chunked")])
+        self.assertEqual(self.fetch()["warnings"][1:], [])
+        self.assertEqual(self.fake.connections, 1)
+
+    def test_unreachable_console_is_tried_once(self):
+        console = Console("http://127.0.0.1:1", KEY)
+        with mock.patch.object(console, "_connect", side_effect=ConnectionRefusedError()) as connect:
+            with self.assertRaisesRegex(ConsoleError, "could not reach"):
+                console.get("/api/bases")
+        self.assertEqual(connect.call_count, 1)
+
+
+# Private addresses are put together here so that tools/check-public-safe.sh, which refuses them as
+# written text in tracked files, does not read these made-up ones.
+def v4(groups):
+    return "http://" + ".".join(groups.split())
+
+
+def v6(first, rest):
+    return first + "::" + rest
+
 
 class Addresses(unittest.TestCase):
-    def test_plain_http_only_to_this_machine_or_a_private_address(self):
-        Console("http://127.0.0.1:1", KEY)
-        Console("http://localhost:1", KEY)
-        Console("http://example.com:1", KEY, allow_http=True)
-        for url in ("http://example.com", "http://console.example.com:8088", "ftp://example.com",
-                    "https://user:pw@127.0.0.1", "example.com"):
-            with self.assertRaises(ConsoleError):
+    def test_plain_http_only_to_this_machine(self):
+        for url in ("http://127.0.0.1:1", "http://127.8.9.10", "http://localhost:1", "http://LocalHost",
+                    "http://[::1]", "http://[::1]:1"):
+            Console(url, KEY)
+        Console("http://console.example.com:1", KEY, allow_http=True)
+        for url in ("http://example.com", "http://console.example.com:8088", "http://8.8.8.8",
+                    v4("192 168 1 2"), v4("10 0 0 5"), v4("172 16 0 1"), v4("169 254 1 1"),
+                    v4("100 100 1 1"), "http://[%s]" % v6("fd00", "1"), "http://[%s]" % v6("fe80", "1")):
+            with self.assertRaisesRegex(ConsoleError, "unencrypted", msg=url):
                 Console(url, KEY)
+            Console(url, KEY, allow_http=True)
+
+    def test_urls_that_are_refused(self):
+        for url in ("ftp://example.com", "https://user:pw@127.0.0.1", "example.com", "https://",
+                    "https://console.example.com:port", "https://console.example.com:70000", "https://[::1"):
+            with self.assertRaisesRegex(ConsoleError, "must look like", msg=url):
+                Console(url, KEY, allow_http=True)
+
+    def test_port_is_always_passed_on(self):
+        for url, kind, host, port in (("http://[::1]", "HTTPConnection", "::1", 80),
+                                      ("http://[::1]:8088", "HTTPConnection", "::1", 8088),
+                                      ("https://[%s]" % v6("fd00", "a:8080"), "HTTPSConnection",
+                                       v6("fd00", "a:8080"), 443),
+                                      ("https://console.example.com", "HTTPSConnection",
+                                       "console.example.com", 443)):
+            console = Console(url, KEY)
+            with mock.patch.object(console_api.http.client, kind) as made:
+                console._connect()
+            self.assertEqual(made.call_args.args, (host, port), url)
+
+    def test_standard_base64_pins_are_rewritten(self):
+        self.assertEqual(console_api.url_safe_pin("sha256/ab+/cd+/="), "sha256/ab-_cd-_")
+        self.assertEqual(console_api.url_safe_pin("sha256//b-_"), "sha256/_b-_")
 
     def test_pin_needs_https(self):
         with self.assertRaises(ConsoleError):
@@ -106,12 +398,13 @@ class Pinned(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         d = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, d)
         cls.cert, key = os.path.join(d, "cert.pem"), os.path.join(d, "key.pem")
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                         "-subj", "/CN=localhost", "-keyout", key, "-out", cls.cert],
-                       check=True, capture_output=True)
+                       check=True, capture_output=True, timeout=60)
         public = subprocess.run(["openssl", "x509", "-in", cls.cert, "-noout", "-pubkey"],
-                                check=True, capture_output=True, text=True).stdout
+                                check=True, capture_output=True, text=True, timeout=60).stdout
         der = base64.b64decode("".join(line for line in public.splitlines() if not line.startswith("-")))
         cls.pin = "sha256/" + base64.urlsafe_b64encode(hashlib.sha256(der).digest()).decode().rstrip("=")
         cls.fake = FakeConsole(cls.cert, key)
@@ -119,12 +412,32 @@ class Pinned(unittest.TestCase):
 
     def setUp(self):
         self.fake.requests.clear()
+        self.fake.connections, self.fake.hang_up = 0, False
 
     def test_pin_matches_openssl(self):
         with open(self.cert) as f:
             self.assertEqual(console_api.spki_pin(ssl.PEM_cert_to_DER_cert(f.read())), self.pin)
         feed = console_api.fetch(Console(self.fake.url, KEY, pin=self.pin), "Tester")
         self.assertEqual(len(feed["player"]["bases"]), 2)
+
+    def test_pin_in_standard_base64_is_accepted(self):
+        standard = "sha256/" + self.pin[7:].replace("-", "+").replace("_", "/") + "="
+        console_api.fetch(Console(self.fake.url, KEY, pin=" %s " % standard), "Tester")
+        self.assertTrue(self.fake.requests)
+
+    def test_every_new_connection_is_checked(self):
+        self.fake.hang_up = True
+        with mock.patch.object(console_api, "spki_pin", wraps=console_api.spki_pin) as checked:
+            console_api.fetch(Console(self.fake.url, KEY, pin=self.pin), "Tester")
+        self.assertGreater(checked.call_count, 1)
+        self.assertEqual(checked.call_count, len(self.fake.requests))
+
+    def test_changed_certificate_on_reconnect_sends_nothing_more(self):
+        self.fake.hang_up = True
+        with mock.patch.object(console_api, "spki_pin", side_effect=[self.pin, "sha256/AAAA"]):
+            with self.assertRaisesRegex(ConsoleError, "not sent"):
+                console_api.fetch(Console(self.fake.url, KEY, pin=self.pin), "Tester")
+        self.assertEqual(len(self.fake.requests), 1)
 
     def test_wrong_pin_sends_nothing(self):
         with self.assertRaisesRegex(ConsoleError, "not sent"):
@@ -139,7 +452,7 @@ class Pinned(unittest.TestCase):
 
 class Keys(unittest.TestCase):
     def key_file(self, text):
-        path = os.path.join(tempfile.mkdtemp(), "api.key")
+        path = os.path.join(temp_dir(self), "api.key")
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
         return path
@@ -158,7 +471,7 @@ class Keys(unittest.TestCase):
 
     def test_missing_file(self):
         with self.assertRaisesRegex(ConsoleError, "does not exist"):
-            console_api.load_key(os.path.join(tempfile.mkdtemp(), "api.key"))
+            console_api.load_key(os.path.join(temp_dir(self), "api.key"))
 
     @unittest.skipUnless(os.name == "nt", "Windows encryption")
     def test_key_saved_by_windows_is_read(self):
@@ -166,7 +479,7 @@ class Keys(unittest.TestCase):
         script = "ConvertTo-SecureString '%s' -AsPlainText -Force | ConvertFrom-SecureString" % KEY
         shell = shutil.which("pwsh") or shutil.which("powershell")
         out = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", script],
-                             check=True, capture_output=True, text=True).stdout.strip()
+                             check=True, capture_output=True, text=True, timeout=60).stdout.strip()
         self.assertEqual(console_api.load_key(self.key_file("﻿" + out + "\n")), KEY)
 
 

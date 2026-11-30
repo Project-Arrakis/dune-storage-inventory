@@ -29,8 +29,49 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The House and outfit palettes are derived from armor dye color values that the console took from
-the community wiki data module `https://awakening.wiki/Module:Swatches/data`.
+The console's `NOTICE` file reads as follows. The file path it mentions is in the console's
+repository, not in this one.
+
+```
+Dune Awakening Self-Host Docker
+
+Original project by RedBlink.
+
+This is an unofficial community project. It is not affiliated with,
+endorsed by, sponsored by, or supported by Funcom.
+
+Dune: Awakening, DUNE, Funcom, Legendary, and related names, logos,
+characters, and marks are property of their respective owners.
+
+This project does not grant any rights to Funcom, Legendary, or DUNE
+intellectual property. Users are responsible for following Funcom's
+applicable terms, EULA, rules, and self-hosting requirements.
+
+Do not redistribute Funcom game files, Docker image tarballs, tokens,
+secrets, or proprietary assets with this project.
+
+Please keep the LICENSE and NOTICE files intact when redistributing or
+modifying this project.
+
+Catalog image credits and the separate license for generated wiki-derived
+swatch previews are recorded in console/web/public/images/items/ATTRIBUTION.md.
+```
+
+## Color values from the community wiki
+
+The themes in the groups "Houses" and "Outfits and dyes" are derived from armor dye color values.
+According to the console's source (`console/web/src/themes/houseSwatches.ts` and
+`docs/console/themes.md`), the console took them, color values only, from the data module of the
+Dune: Awakening Community Wiki, `https://awakening.wiki/Module:Swatches/data`.
+
+What the console's repository states about licenses:
+
+- `docs/console/themes.md` says that the wiki's text is licensed CC BY-NC-SA 4.0.
+- `console/web/public/images/items/ATTRIBUTION.md` credits the wiki's contributors for the palette
+  information behind the console's swatch preview images, and licenses those images under
+  [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Those images are not
+  included here.
+- Neither of those files, nor `houseSwatches.ts`, states a license for the color values themselves.
 
 ## Dune: Awakening
 

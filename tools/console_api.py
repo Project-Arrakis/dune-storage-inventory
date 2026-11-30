@@ -2,8 +2,9 @@
 """Read YOUR storage from a Dune console that issued you an API key.
 
 Sends GET requests only. The key travels in the Authorization header over HTTPS (or plain http to
-this machine or a private address), is never printed or saved, and redirects are not followed.
+this machine, or wherever allowHttp says), is never printed or saved, and redirects are not followed.
 The key needs Read on Bases, plus Read on Sietches if Sietch names should be filled in.
+Bases are matched to you by character name, and by player ID where server.json gives one.
 
 Returns the same shape as the Player Portal feed, so build_inventory.py handles both.
 """
@@ -11,7 +12,9 @@ import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, jso
 from urllib.parse import urlencode, urlsplit
 
 MAX_WAIT = 120  # longest single pause after "too many requests", seconds
+MAX_BODY = 20 * 1024 * 1024  # largest answer read, bytes
 UNNAMED = ("", "Totem_Patent")
+UNSET = "(unset)"  # what the console prints for a Sietch with no name
 
 
 class ConsoleError(Exception):
@@ -91,32 +94,53 @@ def spki_pin(der):
     return "sha256/" + base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
-def is_private(host):
+def url_safe_pin(pin):
+    """A pin in the form spki_pin makes, also when it was written in standard base64."""
+    pin = pin.strip().rstrip("=")
+    if pin.startswith("sha256/"):
+        pin = pin[:7] + pin[7:].translate(str.maketrans("+/", "-_"))
+    return pin
+
+
+def is_loopback(host):
     if host == "localhost":
         return True
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_private or ip in ipaddress.ip_network("100.64.0.0/10")  # includes Tailscale
+    return ip.is_loopback
 
 
 class Console:
     def __init__(self, url, key, pin=None, allow_http=False, sleep=time.sleep):
-        u = urlsplit(url)
+        bad_url = "the url must look like https://host or https://host:port"
+        try:
+            u = urlsplit(url)
+            port = u.port
+        except ValueError:
+            raise ConsoleError(bad_url)
         if u.scheme not in ("http", "https") or not u.hostname or u.username:
-            raise ConsoleError("the url must look like https://host or https://host:port")
-        if u.scheme == "http" and not allow_http and not is_private(u.hostname):
+            raise ConsoleError(bad_url)
+        if u.scheme == "http" and not allow_http and not is_loopback(u.hostname):
             raise ConsoleError("plain http to this address would send the key unencrypted. Use https, "
                                "or set allowHttp if the path to it is already encrypted")
         if pin and u.scheme != "https":
             raise ConsoleError("pin only applies to an https url")
         self.u, self.key, self.sleep = u, key, sleep
-        self.pin = pin.rstrip("=") if pin else None
+        # always given to http.client, which would otherwise read the end of an IPv6 address as a port
+        self.port = port if port is not None else (443 if u.scheme == "https" else 80)
+        self.pin = url_safe_pin(pin) if pin else None
+        self.conn = None
+
+    def close(self):
+        if self.conn is not None:
+            self.conn.close()
+            self.conn = None
 
     def _connect(self):
         if self.u.scheme == "http":
-            conn = http.client.HTTPConnection(self.u.hostname, self.u.port, timeout=60)
+            conn = http.client.HTTPConnection(self.u.hostname, self.port, timeout=60)
         else:
             if self.pin:  # self-signed certificate: trust only the pinned key, checked below
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -126,30 +150,48 @@ class Console:
                 ctx = ssl.create_default_context()
             # The rule warns that old Pythons skipped certificate checks. Here the context is explicit:
             # full verification, or the pin check below before anything is sent.
-            conn = http.client.HTTPSConnection(self.u.hostname, self.u.port, timeout=60, context=ctx)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
-        conn.connect()
-        if self.pin and not hmac.compare_digest(spki_pin(conn.sock.getpeercert(binary_form=True)), self.pin):
+            conn = http.client.HTTPSConnection(self.u.hostname, self.port, timeout=60, context=ctx)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+        try:
+            conn.connect()
+            if self.pin and not hmac.compare_digest(spki_pin(conn.sock.getpeercert(binary_form=True)), self.pin):
+                raise ConsoleError("the server's fingerprint does not match pin; the key was not sent")
+        except BaseException:
             conn.close()
-            raise ConsoleError("the server's fingerprint does not match pin; the key was not sent")
+            raise
         conn.auto_open = 0  # never reconnect without the check above
         return conn
+
+    def _send(self, target):
+        """One GET on the kept-open connection. Returns (response, body)."""
+        while True:
+            reused = self.conn is not None
+            try:
+                if not reused:
+                    self.conn = self._connect()
+                self.conn.request("GET", target, headers={"Authorization": "Bearer " + self.key,
+                                                          "Accept": "application/json",
+                                                          "User-Agent": "dune-storage-inventory"})
+                res = self.conn.getresponse()
+                body = res.read(MAX_BODY + 1)
+                if len(body) <= MAX_BODY and res.length:  # fewer bytes than announced
+                    raise http.client.IncompleteRead(body, res.length)
+            except (OSError, http.client.HTTPException) as e:
+                self.close()
+                if reused:  # the console may have closed an idle connection: once more on a new one
+                    continue
+                raise ConsoleError("could not reach the console (%s: %s)" % (type(e).__name__, e))
+            if len(body) > MAX_BODY:
+                self.close()
+                raise ConsoleError("the console's answer is over %d MB; nothing was saved" % (MAX_BODY >> 20))
+            if res.will_close or not res.isclosed():
+                self.close()
+            return res, body
 
     def get(self, path, params=None):
         """Return (status, parsed JSON or None). Waits when the console asks us to slow down."""
         target = self.u.path.rstrip("/") + path + ("?" + urlencode(params) if params else "")
         for _ in range(20):
-            try:
-                conn = self._connect()
-                try:
-                    conn.request("GET", target, headers={"Authorization": "Bearer " + self.key,
-                                                         "Accept": "application/json",
-                                                         "User-Agent": "dune-storage-inventory"})
-                    res = conn.getresponse()
-                    body = res.read()
-                finally:
-                    conn.close()
-            except (OSError, http.client.HTTPException) as e:
-                raise ConsoleError("could not reach the console (%s: %s)" % (type(e).__name__, e))
+            res, body = self._send(target)
             if res.status == 429:
                 wait = res.getheader("retry-after", "")
                 self.sleep(min(int(wait) if wait.isdigit() else 60, MAX_WAIT))
@@ -158,21 +200,33 @@ class Console:
                 raise ConsoleError("the console refused the key (401): wrong, disabled or expired")
             try:
                 return res.status, json.loads(body)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested too deeply to read
                 return res.status, None
         raise ConsoleError("the console kept asking to slow down; try again later")
 
-    def read(self, path, want, params=None):
-        """GET that must succeed and hold a list under `want`."""
+    def read(self, path, want, params=None, need_supported=False):
+        """GET that must succeed and hold a list under `want`; with need_supported, also say so."""
         status, data = self.get(path, params)
         if status == 403:
             raise ConsoleError("the key may not read %s (403)" % path)
-        if status != 200 or not isinstance(data, dict) or not isinstance(data.get(want), list):
+        if status == 200 and isinstance(data, dict):
+            # the console answers 200 with an empty list when its database cannot be read
+            can = data.get("capabilities")
+            if data.get("supported") is False or (isinstance(can, dict) and can.get("bases") is False):
+                raise ConsoleError("the console says it cannot read %s (database query failed or not "
+                                   "supported); try again later, or update the console" % path)
+        if (status != 200 or not isinstance(data, dict) or not isinstance(data.get(want), list)
+                or (need_supported and data.get("supported") is not True)):
             raise ConsoleError("unexpected answer from %s (HTTP %s)" % (path, status))
         return data[want]
 
 
 # ---------- what we read ----------
+
+def is_id(value):
+    """Plain digits only: ids go into request paths."""
+    return re.fullmatch(r"[0-9]+", str(value)) is not None
+
 
 def owned_bases(console, character):
     found, page = {}, 0
@@ -187,7 +241,7 @@ def owned_bases(console, character):
     else:
         raise ConsoleError("the base list did not end")
     mine = [b for b in found.values() if str(b.get("owner_name", "")).casefold() == character.casefold()]
-    if any(not str(b.get("base_id", "")).isdigit() for b in mine):
+    if not all(is_id(b.get("base_id")) for b in mine):
         raise ConsoleError("unexpected base id from the console")
     return mine
 
@@ -198,12 +252,32 @@ def in_game(base):
 
 
 def parse_sietches(table, ids):
-    """Pair the console's `sietches dimensions` table with its --ids output: {partition id: name}."""
+    """Pair the console's `sietches dimensions` table with its --ids output: {partition id: name}.
+
+    The two are paired by position, so None if they do not have the same number of rows."""
     clean = lambda text: re.sub(r"\x1b\[[0-9;]*m", "", str(text or ""))
     numbers = [line.strip() for line in clean(ids).splitlines() if line.strip().isdigit()]
     names = [m.group(1).strip() for m in (re.match(r"^\s*\d+\s+(.+?)\s+\((?:un)?set\)\s*$", line, re.I)
                                           for line in clean(table).splitlines()) if m]
-    return dict(zip(numbers, names))
+    if len(numbers) != len(names):
+        return None
+    # paired row for row first; a row with no name is dropped only afterwards
+    return {number: name for number, name in zip(numbers, names) if name.lower() != UNSET}
+
+
+def sietch_advice(status, data):
+    """Why a Sietch lookup failed and what to do, or None if the answer is usable."""
+    by_hand = 'set "sietches" in server.json'
+    if status == 403:
+        return "(HTTP 403); give the key Read on Sietches, or " + by_hand
+    if status >= 500:
+        return "(HTTP %s, an error in the console); try again later, or %s" % (status, by_hand)
+    if status != 200 or not isinstance(data, dict):
+        return "(unexpected answer, HTTP %s); %s" % (status, by_hand)
+    if data.get("exitCode") not in (0, None):
+        return "(the console's Sietch command failed, exit code %s); check it on the console, or %s" % (
+            data.get("exitCode"), by_hand)
+    return None
 
 
 def sietch_names(console, partition_maps, warnings):
@@ -212,15 +286,69 @@ def sietch_names(console, partition_maps, warnings):
         outputs = []
         for params in ({"map": partition_map}, {"map": partition_map, "ids": "1"}):
             status, data = console.get("/api/sietches/dimensions", params)
-            if status != 200 or not isinstance(data, dict) or data.get("exitCode") not in (0, None):
-                warnings.append("Sietch names for %s not available (HTTP %s); give the key Read on Sietches, "
-                                'or set "sietches" in server.json' % (partition_map, status))
+            advice = sietch_advice(status, data)
+            if advice:
+                warnings.append("Sietch names for %s not available %s" % (partition_map, advice))
                 break
             outputs.append(data.get("stdout", ""))
         if len(outputs) == 2:
-            for partition, name in parse_sietches(*outputs).items():
+            paired = parse_sietches(*outputs)
+            if paired is None:
+                warnings.append("Sietch names for %s not available (the console's names and partition numbers "
+                                'do not pair up); set "sietches" in server.json' % partition_map)
+                continue
+            for partition, name in paired.items():
                 names[(partition_map, partition)] = name
     return names
+
+
+def base_owners(console, base_id):
+    """The player ids that own a base (rank 1 on its permission list). Nothing else from the list is kept."""
+    status, data = console.get("/api/bases/%s/permissions" % base_id)
+    if status == 403:
+        raise ConsoleError("the key may not read who owns a base (403); give it Read on Bases")
+    entries = data.get("entries") if (status == 200 and isinstance(data, dict)
+                                      and data.get("supported") is True) else None
+    if not isinstance(entries, list) or not all(
+            isinstance(e, dict) and is_id(e.get("playerId")) and type(e.get("rank")) is int for e in entries):
+        raise ConsoleError("the console could not say who owns a base (HTTP %s); try again later, or "
+                           "update the console" % status)
+    return {str(int(str(e["playerId"]))) for e in entries if e["rank"] == 1}
+
+
+def players_named(console, character):
+    """The ids of the players whose character has exactly this name, ignoring case. Empty if the console
+    cannot say: a fetch without "playerId" does not depend on this list."""
+    status, data = console.get("/api/bases/permission-candidates", {"q": character, "limit": 100})
+    rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return []
+    found = {str(row.get("playerId")) for row in rows if isinstance(row, dict) and is_id(row.get("playerId"))
+             and str(row.get("name", "")).casefold() == character.casefold()}
+    return sorted(found, key=int)
+
+
+def refuse_shared_name(console, character, mine):
+    """A base list names an owner without an id, so with two players of one name the user has to choose."""
+    players = players_named(console, character)
+    if len(players) < 2:
+        return
+    owned = {player: [] for player in players}
+    try:
+        for b in mine:
+            name = b.get("name") or ""
+            for owner in base_owners(console, str(b["base_id"])):
+                if owner in owned:
+                    owned[owner].append("unnamed" if name in UNNAMED else str(name))
+        lines = ["  playerId %s: %d base%s%s" % (
+            player, len(names), "" if len(names) == 1 else "s", " (%s)" % ", ".join(names) if names else "")
+            for player, names in owned.items()]
+    except ConsoleError as e:
+        lines = ["  playerId %s" % player for player in players]
+        lines.append("  Their bases could not be listed: %s" % e)
+    raise ConsoleError("%d players on this server are named %s, and the base list does not say which of "
+                       'them owns a base. Add your "playerId" to server.json:\n%s'
+                       % (len(players), character, "\n".join(lines)))
 
 
 def stacks_by_grade(console, base_id, box_id):
@@ -240,16 +368,40 @@ def stacks_by_grade(console, base_id, box_id):
     return found
 
 
-def fetch(console, character, grades=True, sietch_override=None, progress=lambda text: None):
-    """Everything the character owns on this server, as a feed. All or nothing."""
+def fetch(console, character, grades=True, sietch_override=None, progress=lambda text: None, player_id=None):
+    """Everything the character owns on this server, as a feed. All or nothing.
+
+    player_id tells apart players who share the character name. It is not put in the feed."""
+    try:
+        return _fetch(console, character, grades, sietch_override, progress, player_id)
+    finally:
+        console.close()
+
+
+def _fetch(console, character, grades, sietch_override, progress, player_id):
     warnings = []
+    character = character.strip()  # the console trims its search, so compare the same way
     mine = owned_bases(console, character)
+    # whose bases these are is settled here, before anything inside them is read
+    if player_id is not None:
+        player_id = str(int(player_id))
+        mine = [b for b in mine if player_id in base_owners(console, str(b["base_id"]))]
+        if not mine:
+            raise ConsoleError('no base listed for %s is owned by player ID %s; check "playerId" and '
+                               '"character" in server.json' % (character, player_id))
+    elif mine:
+        refuse_shared_name(console, character, mine)
     live = [b for b in mine if in_game(b)]
     skipped = [{"id": str(b["base_id"]), "name": b.get("name"), "reason": "no Sietch"}
                for b in mine if not in_game(b)]
     if not live:
         raise ConsoleError("no base owned by %s is in a Sietch (%d owned without one); check the "
                            "character name" % (character, len(skipped)))
+    if skipped:
+        warnings.append("%d base%s in no Sietch %s left out, with everything stored there." % (
+            len(skipped), "" if len(skipped) == 1 else "s", "was" if len(skipped) == 1 else "were"))
+    unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
+    numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
     override = {str(k): str(v) for k, v in (sietch_override or {}).items()}
     wanted = {b["partitionMap"] for b in live if str(b["partition_id"]) not in override}
     names = sietch_names(console, wanted, warnings)
@@ -259,17 +411,16 @@ def fetch(console, character, grades=True, sietch_override=None, progress=lambda
         base_id, partition = str(b["base_id"]), str(b["partition_id"])
         sietch = (override.get(partition) or names.get((b["partitionMap"], partition))
                   or "Partition %s" % partition)
-        name = b.get("name") or ""
-        name = "Unnamed base %s" % base_id if name in UNNAMED else name
+        name = numbered.get(base_id) or b.get("name")
         bases.append({"id": base_id, "name": name, "map": b.get("map"), "ownership": "Owned",
                       "partitionId": b["partition_id"], "sietch": sietch})
-        boxes = console.read("/api/bases/%s/inventory" % base_id, "containers")
+        boxes = console.read("/api/bases/%s/inventory" % base_id, "containers", need_supported=True)
         filled = sum(1 for c in boxes if c.get("items"))
         progress("  %s (%s): %d boxes%s" % (name, sietch, len(boxes),
                                              ", reading %d for item grades" % filled if grades else ""))
         for box in boxes:
             box_id = str(box.get("placeableId", ""))
-            if not box_id.isdigit():
+            if not is_id(box_id):
                 raise ConsoleError("unexpected box id from the console")
             items = box.get("items") or []
             if not items:
