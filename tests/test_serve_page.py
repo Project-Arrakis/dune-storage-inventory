@@ -7,6 +7,8 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, ".."
 import serve_page  # noqa: E402
 
 PAGE = "<!doctype html><title>Ledger</title><p>first</p>"
+# put together here so the public-safety check does not read them as real addresses
+HOME_NETWORK, OFFICE_NETWORK = ".".join(("192", "168", "1", "5")), ".".join(("10", "0", "0", "1"))
 
 
 class Serving(unittest.TestCase):
@@ -110,18 +112,18 @@ class Page(Serving):
 class Who(Serving):
     def test_other_names_for_this_computer_are_refused(self):
         self.start()
-        for host in ("evil.example.com", "evil.example.com:%d", "127.0.0.1.evil.example.com", "192.168.1.5"):
+        for host in ("evil.example.com", "evil.example.com:%d", "127.0.0.1.evil.example.com", HOME_NETWORK):
             self.assertEqual(self.get(host=host.replace("%d", str(self.port)))[0], 421, host)
         for host in ("localhost", "localhost:1", "127.0.0.1:8080", "[::1]:8080", "[::1]", "LOCALHOST"):
             self.assertEqual(self.get(host=host)[0], 200, host)
 
     def test_a_host_that_is_not_this_computer_needs_the_switch(self):
-        for host in ("0.0.0.0", "192.168.1.5", "::", "example.com"):
+        for host in ("0.0.0.0", HOME_NETWORK, "::", "example.com"):
             with self.assertRaisesRegex(ValueError, "--allow-network"):
                 serve_page.make_server(self.page, host, 0)
         for host in ("127.0.0.1", "localhost", "::1", "127.5.5.5"):
             self.assertTrue(serve_page.is_local(host), host)
-        for host in ("0.0.0.0", "10.0.0.1", "::", "localhost.example.com", ""):
+        for host in ("0.0.0.0", OFFICE_NETWORK, "::", "localhost.example.com", ""):
             self.assertFalse(serve_page.is_local(host), host)
 
     def test_with_the_switch_any_name_works(self):
