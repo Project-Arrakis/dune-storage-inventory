@@ -184,6 +184,12 @@ class Fetch(unittest.TestCase):
         with self.assertRaisesRegex(ConsoleError, "no base"):
             console_api.fetch(self.console(), "Nobody")
 
+    def test_a_wait_that_is_not_a_number_of_seconds(self):
+        self.fake.override["/api/bases"] = (429, {}, [("retry-after", "²")])
+        with self.assertRaisesRegex(console_api.ConsoleError, "slow down"):
+            Console(self.fake.url, KEY, sleep=self.waits.append).get("/api/bases", {"page": 0})
+        self.assertEqual(set(self.waits), {60})
+
     def test_waits_when_asked_to_slow_down(self):
         self.fake.limit_once = True
         console_api.fetch(self.console(), "Tester")

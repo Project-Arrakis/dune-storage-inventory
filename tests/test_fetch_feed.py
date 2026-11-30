@@ -45,6 +45,25 @@ class Save(Folder):
         self.assertEqual(self.read(self.path), feed(3))
         self.assertEqual(self.read(self.previous), feed(2))
 
+    def test_the_same_rows_again_keep_the_earlier_count(self):
+        ff.save_feed(feed(1, 2), self.path)
+        ff.save_feed(feed(1), self.path)
+        again = dict(feed(1), observedAt="2026-11-28T09:00:00Z")
+        ff.save_feed(again, self.path)
+        self.assertEqual(self.read(self.path), again)
+        self.assertEqual(self.read(self.previous), feed(1, 2))
+
+    def test_cut_short_answers_keep_the_last_complete_count(self):
+        def short(quantity):
+            answer = feed(quantity)
+            answer["player"]["storage"]["truncated"] = True
+            return answer
+
+        ff.save_feed(feed(1, 2), self.path)
+        ff.save_feed(short(3), self.path)
+        ff.save_feed(short(4), self.path)
+        self.assertEqual(self.read(self.previous), feed(1, 2))
+
     def test_no_items_never_replaces_some_items(self):
         ff.save_feed(feed(7), self.path)
         with self.assertRaisesRegex(ff.NotSaved, "delete .*feed.json"):
@@ -147,8 +166,14 @@ class Portal(Folder):
         self.assertIsNone(self.page.path)
 
     def test_redirect_within_the_portal(self):
-        for status, text in ((404, ""), (200, "<html>")):
-            self.signed_out(status, text, lands_on=ff.ORIGIN + "/")
+        self.signed_out(200, "<html>", lands_on=ff.ORIGIN + "/")
+        self.signed_out(403, lands_on=ff.ORIGIN + "/")
+
+    def test_an_error_after_a_redirect_is_not_called_signed_out(self):
+        for status in (404, 503):
+            with self.assertRaisesRegex(ff.PortalError, "HTTP %d" % status) as raised:
+                self.fetch(status, lands_on=ff.ORIGIN + "/maintenance")
+            self.assertEqual(raised.exception.code, 3)
 
     def test_redirect_while_the_request_is_running(self):
         self.signed_out(RuntimeError("Execution context was destroyed"), moves_to=ff.ORIGIN + "/login")

@@ -22,8 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Warnings, and a note on the page, for console bases left out because they are in no Sietch; a
   warning when Sietch names do not pair up with partition numbers.
 - The combined view shows when each server was last counted.
-- A replaced feed is kept as `feed.previous.json`; `fetch_status.json` records whether each server's
-  last fetch worked.
+- A replaced feed is kept as `feed.previous.json` (not when it holds the same rows as the new one,
+  or both were cut short); `fetch_status.json` records whether each server's last fetch worked.
+- Two consoles on one host: name the second folder `host_port`.
 - `build_inventory.py`: builds JSON and CSV inventories from the Player Portal feed and the game
   item catalog, with stacks recalculated from the catalog's max stack.
 - Container-to-base mapping (`data/container_bases.json`) so bases can be added without code changes.
@@ -101,6 +102,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A server where two or more players share your character name fails until `playerId` says which one
   you are, so another player's bases are not counted as yours.
 - Unnamed bases are numbered 1, 2, ... instead of carrying the console's database id.
+  A mapping file that names "Unnamed base <id>" needs the new name.
 - CSV cells that a spreadsheet could run as a formula start with an apostrophe.
 - Console answers over 20 MB are refused, and answers nested too deeply fail only that server.
 - CI pins the shared workflows to a commit and Playwright to a version.

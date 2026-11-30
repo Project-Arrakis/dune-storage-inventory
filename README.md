@@ -15,8 +15,9 @@ data/servers/console.example.com/api.key
 ```
 
 For `api`, the folder name must be the host name in `url`, without `https://` or the port (for an
-IPv6 address, write `-` for each `:`), so a key only goes to its own console. Two hosts cannot share
-one `keyEnv` variable.
+IPv6 address, write `-` for each `:`), so a key only goes to its own console. For a second console on
+the same host, add `_` and the port from `url`, such as `console.example.com_8443`. Two hosts cannot
+share one `keyEnv` variable.
 
 | `source` | Needs | How the feed arrives |
 |---|---|---|
@@ -48,7 +49,7 @@ A server that fails keeps its previous feed and the others carry on. The page sh
 was counted, and marks it "Out of date" when its last fetch failed or its count is more than 3 days
 old or has no readable date. A new feed with no item rows never replaces one that has some; if the
 storage really is empty, delete that server's `feed.json` and fetch again. A replaced feed is kept as
-`feed.previous.json`.
+`feed.previous.json`, unless it holds the same rows as the new one or both were cut short.
 
 Optional settings: `label` (the name shown on the page; never the folder name), `enabled`,
 a `container_bases.json` mapping in the folder, and for `api`: `grades` (`false` skips the one
@@ -180,8 +181,9 @@ python3 tools/fetch_feed.py --server-id <uuid> --build data/items.json
 
 Exit code 2 means the session expired; run `--login` again. Code 3 means the answer was unexpected
 or was not saved, and code 1 that Playwright is missing or the file could not be written. A saved
-feed that gets replaced is kept as `feed.previous.json` (named after `--out`), and a feed with no
-item rows never replaces one that has some. On Windows, schedule the second command with Task
+feed that gets replaced is kept as `feed.previous.json` (named after `--out`), unless it holds the
+same rows as the new one or both were cut short, and a feed with no item rows never replaces one that
+has some. On Windows, schedule the second command with Task
 Scheduler. The profile folder holds session cookies: keep it out of git and cloud sync.
 
 ## Known limits of the feed

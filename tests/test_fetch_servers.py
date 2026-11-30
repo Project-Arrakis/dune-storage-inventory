@@ -241,6 +241,15 @@ class BrokenConfig(Base):
         self.assertIn("gone: no such server folder", text)
         self.assertIn("portal: 1 boxes", text)
 
+    def test_only_never_writes_a_status_for_a_typed_path(self):
+        folder = self.add("portal", PORTAL)
+        for typed in ("..", "portal/", "."):
+            with self.portal(OLD):
+                self.run_all("--only", "portal", "--only", typed, "--no-build")
+            self.assertTrue(self.read(folder, "fetch_status.json")["ok"], typed)
+            for place in (self.root, self.work):
+                self.assertNotIn("fetch_status.json", os.listdir(place), typed)
+
     def test_only_matches_folder_names_as_the_file_system_does(self):
         self.add("portal", PORTAL)
         self.add("other", PORTAL)
@@ -332,6 +341,7 @@ class KeyBelongsToOneHost(Base):
         for folder, url in (("console.example.com", "https://console.example.com"),
                             ("Console.Example.COM", "https://console.example.com:8443/path"),
                             ("console.example.com", "https://CONSOLE.example.com."),
+                            ("console.example.com_8443", "https://console.example.com:8443"),
                             # put together so the public-safety check does not read it
                             ("fd00--5", "https://[%s]:8443" % "::".join(("fd00", "5"))), ("--1", "http://[::1]")):
             self.assertIsNone(self.problem(folder, url), (folder, url))
@@ -339,6 +349,8 @@ class KeyBelongsToOneHost(Base):
                             ("console.example.com", "https://console.example.com.example.net"),
                             ("console.example.com", "@".join(("https://console.example.com", "other.example.net"))),
                             ("console.example.com-8443", "https://console.example.com:8443"),
+                            ("console.example.com_9443", "https://console.example.com:8443"),
+                            ("console.example.com_8443", "https://console.example.com"),
                             ("stra\u00dfe.example", "https://strasse.example")):
             self.assertIn("folder name", self.problem(folder, url), (folder, url))
         for url in ("console.example.com", "https://[::1"):

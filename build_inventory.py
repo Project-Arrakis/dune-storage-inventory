@@ -220,7 +220,7 @@ def build(feed, cat, extra=None):
             record = only_named(base)
         sietch = (record.get("sietch") or "") if record else ""
         base_id = record.get("id") if record else None
-        cont[c["id"]] = {
+        cont[str(c["id"])] = {
             "containerId": c["id"], "container": c.get("name"), "map": c.get("map"),
             "base": base or "unassigned", "baseSource": how, "sietch": sietch,
             "baseId": None if base_id is None else str(base_id),  # tells same-named bases apart
@@ -235,10 +235,10 @@ def build(feed, cat, extra=None):
     unlisted = []
     for r in rows:
         cid = r["containerId"]
-        if cid not in cont:
+        if str(cid) not in cont:
             unlisted.append(cid)
             if add_container({"id": cid, "name": r.get("containerName"), "map": r.get("map")}) is None:
-                cont[cid]["baseSource"] = "missing-container"
+                cont[str(cid)]["baseSource"] = "missing-container"
     if unlisted:
         warnings.append(
             "Containers that hold items but are not listed in the feed (included in the totals): "
@@ -255,13 +255,14 @@ def build(feed, cat, extra=None):
         h = hold.setdefault(key, {
             "id": tid,
             "name": (cr[ix["name"]] if cr and cr[ix["name"]] else tid),
-            "group": cr[ix["group"]] if cr else "UNKNOWN",
+            "group": (cr[ix["group"]] or "Other") if cr else "UNKNOWN",
             "maxStack": cr[ix["maxStack"]] if cr else None,
             "unitVolume": cr[ix["volume"]] if cr else None,
             "quantity": 0, "locations": defaultdict(int)})
         q = r["quantity"]
         h["quantity"] += q
-        h["locations"][(r["containerId"], r.get("qualityLevel", 0))] += q
+        # ids may be numbers or text, and an ungraded row may say null or 0
+        h["locations"][(str(r["containerId"]), r.get("qualityLevel") or 0)] += q
     if unknown:
         warnings.append("Items missing from catalog (volume and stack size unknown, left out of "
                         "the stack and volume totals): " + ", ".join(sorted(unknown)))
@@ -288,9 +289,9 @@ def build(feed, cat, extra=None):
     cq = defaultdict(int)
     for h in out:
         for l in h["locations"]:
-            cq[l["containerId"]] += l["quantity"]
-    for c in cont.values():
-        c["totalQuantity"] = cq[c["containerId"]]
+            cq[str(l["containerId"])] += l["quantity"]
+    for cid, c in cont.items():
+        c["totalQuantity"] = cq[cid]
     base_roll = defaultdict(lambda: {"containers": 0, "quantity": 0})
     for c in cont.values():
         k = (c["base"], c["map"])
@@ -384,6 +385,10 @@ def main():
     except CatalogError as e:
         sys.exit(str(e))
     feed = load(a.feed)
+    try:
+        check_feed(feed)
+    except ValueError as e:
+        sys.exit("%s: %s" % (a.feed, e))
     bases_file = a.bases or (DEFAULT_BASES if os.path.isfile(DEFAULT_BASES) else None)
     result = build(feed, cat, load(bases_file) if bases_file else {})
     try:

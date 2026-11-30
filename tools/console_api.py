@@ -194,7 +194,7 @@ class Console:
             res, body = self._send(target)
             if res.status == 429:
                 wait = res.getheader("retry-after", "")
-                self.sleep(min(int(wait) if wait.isdigit() else 60, MAX_WAIT))
+                self.sleep(min(int(wait) if re.fullmatch(r"[0-9]{1,6}", wait) else 60, MAX_WAIT))
                 continue
             if res.status == 401:
                 raise ConsoleError("the console refused the key (401): wrong, disabled or expired")

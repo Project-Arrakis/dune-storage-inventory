@@ -82,6 +82,18 @@ def _has_items(saved):
         return False  # not a readable feed, so there is no count to protect
 
 
+def _replaces_count(saved, new):
+    """False when keeping saved as the previous feed would only push out a better earlier one: it holds
+    the same rows as the new feed, or both were cut short."""
+    try:
+        feed = json.loads(saved.decode("utf-8-sig"))
+        old = feed.get("player", feed)["storage"]
+        storage = new.get("player", new)["storage"]
+        return old["items"] != storage["items"] and not (old.get("truncated") and storage.get("truncated"))
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return True  # keep a copy of anything that cannot be compared
+
+
 def previous_path(path):
     stem, extension = os.path.splitext(path)
     return stem + ".previous" + extension
@@ -98,7 +110,7 @@ def save_feed(feed, path):
     if not feed.get("player", feed)["storage"]["items"] and old is not None and _has_items(old):
         raise NotSaved("the new answer has no items but the saved feed does, so it was not saved. If the "
                        "storage really is empty, delete %s and fetch again" % path)
-    if old is not None:
+    if old is not None and _replaces_count(old, feed):
         write_atomic(previous_path(path), old)
     write_atomic(path, data)
 
@@ -163,7 +175,7 @@ def fetch_portal(server_id, profile):
                 except Exception:
                     if _on_player_page(page.url):
                         raise
-            moved = not _on_player_page(page.url)
+            moved, away = not _on_player_page(page.url), not _on_portal(page.url)
             ctx.close()
     except Exception as e:  # the browser library raises its own error types
         raise PortalError("browser step failed: %s" % (str(e).splitlines() or [type(e).__name__])[0])
@@ -176,7 +188,8 @@ def fetch_portal(server_id, profile):
     except (ValueError, RecursionError):  # not JSON, or nested too deeply to read
         feed = None
     bad = "HTTP %s" % res["status"] if res["status"] != 200 else (validate(feed) if feed else "not JSON")
-    if bad and moved:  # sent away from the player page, and no feed: signed out
+    # sent to another site, or from the player page to some other page, instead of the feed
+    if bad and (away or (moved and res["status"] == 200)):
         raise signed_out
     if bad:
         raise PortalError("Unexpected response: %s" % bad)

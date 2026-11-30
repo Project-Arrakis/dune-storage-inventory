@@ -62,9 +62,17 @@ def key_problem(server, everyone):
     if not host:
         return "the url must look like https://host or https://host:port"
     folder = host.replace(":", "-")  # an IPv6 address: ':' cannot be in a Windows folder name
-    if server["name"].lower() not in (host, folder):
+    names = {host, folder}
+    try:
+        port = urlsplit(config["url"]).port
+    except ValueError:
+        port = None
+    if port:  # "_" is in no host name, so this form cannot be read as another host
+        names.add("%s_%d" % (folder, port))
+    if server["name"].lower() not in names:
         return ('the key was not used: the folder name must be the host name in "url", so a key only goes '
-                'to its own console. Rename the folder to "%s", or correct "url" in server.json' % folder)
+                'to its own console. Rename the folder to "%s" (add _port for a second console on the same '
+                'host), or correct "url" in server.json' % folder)
     variable = config.get("keyEnv")
     if variable:
         same = os.path.normcase  # environment variable names ignore case on Windows

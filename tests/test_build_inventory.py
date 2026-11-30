@@ -45,6 +45,17 @@ class BuildInventory(TempFolders):
         self.assertEqual(p.returncode, 0, p.stderr)
         return build_inventory.load(os.path.join(d, "storage_holdings.json")), p
 
+    def test_a_feed_with_a_wrong_value_is_refused_by_the_command(self):
+        d = self.temp_dir()
+        bad = feed([{"templateId": "Oil", "containerId": 1, "quantity": -5}], [{"id": 1}], [])
+        paths = [write_json(os.path.join(d, n + ".json"), o) for n, o in (("feed", bad), ("cat", CATALOG))]
+        p = subprocess.run([sys.executable, "-I", "-B", SCRIPT] + paths + ["--out", d],
+                           capture_output=True, text=True, cwd=d, timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("the feed is not usable", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertNotIn("storage_holdings.json", os.listdir(d))
+
     def test_stacks_use_catalog_max_stack_not_portal_rows(self):
         f = feed([{"templateId": "MelangeSpice", "containerId": 1, "quantity": 250000, "qualityLevel": 0}],
                  [{"id": 1, "map": "HaggaBasin", "name": "Chest"}], [])
@@ -211,6 +222,24 @@ def portal_shape():
                                     "totalQuantity": 4}],
                     "items": [{"containerId": "987601", "containerName": "Storage", "map": "M", "templateId": "Oil",
                                "qualityLevel": 0, "stackCount": 1, "quantity": 4}]}}}
+
+
+class SameBoxAndGrade(unittest.TestCase):
+    def test_ids_as_numbers_or_text_are_one_box(self):
+        made = build_inventory.build(feed(
+            [{"containerId": "1", "templateId": "Oil", "quantity": 5, "qualityLevel": None},
+             {"containerId": 1, "templateId": "Oil", "quantity": 5, "qualityLevel": 0}],
+            [{"id": 1, "name": "Chest", "map": "M", "baseId": "5"}], [{"id": "5", "name": "Home"}]), CATALOG)
+        oil = made["holdings"][0]
+        self.assertEqual((oil["stacks"], len(oil["locations"]), made["totalQuantity"]), (1, 1, 10))
+        self.assertEqual([(c["base"], c["totalQuantity"]) for c in made["containers"]], [("Home", 10)])
+        self.assertEqual(made["warnings"], [])
+
+    def test_a_known_item_without_a_group(self):
+        catalog = dict(CATALOG, items=[["Oil", "Fuel Cell", None, 0.2, 500, False]])
+        made = build_inventory.build(feed([{"containerId": "1", "templateId": "Oil", "quantity": 1}],
+                                          [{"id": "1"}], []), catalog)
+        self.assertEqual(made["holdings"][0]["group"], "Other")
 
 
 class CheckFeed(unittest.TestCase):

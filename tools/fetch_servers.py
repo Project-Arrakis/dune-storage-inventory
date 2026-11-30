@@ -73,9 +73,10 @@ def main(argv=None):
     found, problems = servers.load(a.root, a.only, broken)
     for problem in problems:
         print("WARNING:", problem, file=sys.stderr)
+    here = set(os.listdir(a.root)) if os.path.isdir(a.root) else set()
     for name in broken:
         folder = os.path.join(a.root, name)
-        if os.path.isdir(folder):
+        if name in here and os.path.isdir(folder):  # never a path typed after --only
             record({"name": name, "folder": folder}, False)
     if not found:
         sys.exit("No usable server in %s" % a.root)
