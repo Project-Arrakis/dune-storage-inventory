@@ -36,6 +36,7 @@ One server folder is one character on one server; a second character on the same
 
 - The portal is served only to this computer. It ignores `--allow-network`: with that switch the Ledger is open to your network, the portal still is not. There is no save or export control, and nothing is uploaded.
 - A field reaches a dataset only if `ALLOW` in `tools/build_portal.py` names it. No id (player, account, base, vehicle, container), no permission list and no other player's data is copied, and a new field in a feed never gets in by itself. Each slice adds the fields its tab shows.
+- `--hide-names` changes the Ledger only; the portal data is built unchanged (a Hide names switch for the portal comes in slice 7).
 - The Ledger never receives any of it; `tests/test_build_portal.py` builds both from one feed full of marker values and fails if a marker reaches the Ledger.
 - The page runs under a strict policy (`script-src 'self'`, `style-src 'self'`, no inline script or style) and builds its elements from text only, never from HTML strings. `portal/tests/hygiene.test.mjs` checks that.
 - `data/` is git-ignored. Tracked files hold only invented sample data (`portal/sample/`), and `tools/check-public-safe.sh` runs in CI.

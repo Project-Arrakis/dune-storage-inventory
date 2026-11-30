@@ -10,7 +10,7 @@ it is named in ALLOW below, so a new field in a feed never reaches the page by i
 only the list of datasets the page may show. Nothing here is read by the Smuggler's Ledger, and the
 portal pages are served on this computer only (tools/serve_page.py).
 """
-import argparse, datetime, json, os, re, sys
+import argparse, datetime, json, math, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -44,6 +44,8 @@ def scrub(value, spec):
     if spec is True:
         if isinstance(value, str):
             return value[:MAX_TEXT]
+        if isinstance(value, float) and not math.isfinite(value):
+            return None  # NaN and Infinity are not JSON, and the page could not read them
         return value if isinstance(value, (int, float, bool)) or value is None else None
     if isinstance(spec, dict):
         if not isinstance(value, dict):
@@ -76,6 +78,8 @@ def dataset(feed, config, number, label):
     name = (config.get("label") or "").strip() or str(server.get("name") or (cut.get("serverInfo") or {}).get("name") or "") or label
     observed = top.get("observedAt")
     playtime = top.get("playtimeSeconds")
+    if isinstance(playtime, float) and not math.isfinite(playtime):
+        playtime = None
     return {"schema": SCHEMA,
             "server": {"name": name[:MAX_TEXT]},
             "person": (config.get("person") or "").strip()[:40] or None,
@@ -95,7 +99,8 @@ def build_all(root, out, now=None, problems=None):
     for number, server in enumerate(found, 1):
         path = servers.portal_feed_path(server)
         # a storage-only server (api without a portal block) still shows up, with what the console gives
-        path = path or os.path.join(server["folder"], "feed.json")
+        if not path or not os.path.isfile(path):  # no player feed (yet): the console's feed.json still gives a character
+            path = os.path.join(server["folder"], "feed.json")
         if not os.path.isfile(path):
             problems.append("%s: no feed saved yet, no portal data" % server["name"])
             continue
@@ -112,7 +117,7 @@ def build_all(root, out, now=None, problems=None):
     listed = []
     for n, entry in enumerate(entries, 1):
         name = "d%d.json" % n
-        fetch_feed.write_atomic(os.path.join(out, name), json.dumps(entry, indent=1).encode("utf-8"))
+        fetch_feed.write_atomic(os.path.join(out, name), json.dumps(entry, indent=1, allow_nan=False).encode("utf-8"))
         keep.add(name)
         listed.append({"id": "d%d" % n, "file": name})
     profile = {"schema": SCHEMA, "generated": now.isoformat(timespec="seconds"), "datasets": listed}

@@ -26,7 +26,7 @@ function show(id, tab) {
     document.title = `${name} | Player Portal`;
     $("server-label").textContent = feed.server.name || "Server";
     $("character-name").textContent = name;
-    if (feed.observedAt) snapshot(feed.observedAt, "Snapshot");
+    if (Number.isFinite(Date.parse(feed.observedAt))) snapshot(feed.observedAt, "Snapshot");
     else $("snapshot-text").textContent = "Snapshot time not reported";
     tabs = buildTabs($("tablist"), $("panels"), CHARACTER_TABS);
     replace($("summary"), renderSummary(feed, (t) => tabs.select(t, true)));

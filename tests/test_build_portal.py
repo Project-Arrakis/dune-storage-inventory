@@ -151,6 +151,24 @@ class Building(Folders):
         self.assertEqual(self.build()[0], 1)
         self.assertEqual(self.read("d1.json")["player"]["wallet"]["solaris"], 90817263)
 
+    def test_a_server_whose_player_feed_is_missing_still_gets_its_console_character(self):
+        self.add("console.example.com", {"source": "api", "url": "https://console.example.com", "character": "From Config",
+                                         "portal": {"serverId": "abc-123"}},
+                 **{"feed.json": {"player": {"storage": whole_feed()["player"]["storage"]}}})
+        self.assertEqual(self.build()[0], 1)
+        self.assertEqual(self.read("d1.json")["player"]["overview"]["characterName"], "From Config")
+
+    def test_nan_and_infinity_never_reach_the_file(self):
+        feed = whole_feed()
+        feed["playtimeSeconds"] = float("nan")
+        feed["player"]["wallet"]["solaris"] = float("inf")
+        self.add("a", {"source": "file"}, **{"feed.json": feed})
+        self.assertEqual(self.build()[0], 1)
+        with open(os.path.join(self.out, "d1.json"), encoding="utf-8") as f:
+            text = f.read()
+        json.loads(text, parse_constant=lambda c: self.fail("not JSON: " + c))
+        self.assertNotIn("solaris", text)
+
     def test_label_wins_then_the_servers_own_name_then_a_number(self):
         self.add("a", {"source": "file", "label": "My Label"}, **{"feed.json": whole_feed()})
         bare = whole_feed()

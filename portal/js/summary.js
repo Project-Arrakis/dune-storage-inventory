@@ -43,7 +43,7 @@ export function tilesFor(feed) {
 export function renderSummary(feed, onGo) {
   const { main, more, missing } = tilesFor(feed);
   const alerts = attention(feed.player);
-  const snap = feed.observedAt ? `${stamp(feed.observedAt)}, ${ago(feed.observedAt)}` : NOT_REPORTED;
+  const snap = Number.isFinite(Date.parse(feed.observedAt)) ? `${stamp(feed.observedAt)}, ${ago(feed.observedAt)}` : NOT_REPORTED;
   return h("section", { class: "panel cut", "aria-labelledby": "summary-h" },
     h("h2", { class: "eyebrow", id: "summary-h" }, "Player summary"),
     h("div", { class: "tiles" }, main.map(([l, v]) => tile(l, v))),

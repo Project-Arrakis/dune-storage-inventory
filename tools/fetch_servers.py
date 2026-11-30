@@ -16,7 +16,7 @@ import argparse, datetime, json, os, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-import console_api, fetch_feed, servers  # noqa: E402
+import build_inventory, console_api, fetch_feed, servers  # noqa: E402
 
 
 def fetch_one(server, profile, everyone=None):
@@ -42,7 +42,12 @@ def fetch_one(server, profile, everyone=None):
 def fetch_portal_part(server, profile):
     """The second feed of an api server that has a "portal" block: the whole player, from the portal."""
     feed = fetch_feed.fetch_portal(server["config"]["portal"]["serverId"], profile)
-    fetch_feed.save_feed(feed, servers.portal_feed_path(server))
+    try:  # not save_feed: its "no items, so keep the old one" rule is for the storage count, and this feed's storage is not used
+        build_inventory.check_feed(feed)
+        data = json.dumps(feed).encode("utf-8")
+    except (ValueError, RecursionError) as e:
+        raise fetch_feed.NotSaved("the answer is not a usable feed, so it was not saved: %s" % e)
+    fetch_feed.write_atomic(servers.portal_feed_path(server), data)
     return "player feed saved (the console count is still the one used for storage)"
 
 
@@ -129,7 +134,13 @@ def main(argv=None):
     if not a.no_build:
         build_page.build_all(a.root, a.items, a.out, failures, a.hide_names)
         import build_portal
-        build_portal.build_all(a.root, a.portal_out)
+        problems = []
+        try:
+            build_portal.build_all(a.root, a.portal_out, problems=problems)
+        except OSError as e:
+            problems.append("could not write the portal data to %s (%s)" % (a.portal_out, e))
+        for problem in problems:
+            print("WARNING (portal):", problem, file=sys.stderr)
     sys.exit(1 if failures or portal_failures or broken else 0)
 
 

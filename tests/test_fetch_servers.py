@@ -87,6 +87,15 @@ class PortalFeed(Base):
         self.assertEqual((status["ok"], status["portalOk"]), (True, False))
         self.assertFalse(os.path.exists(os.path.join(folder, "portal-feed.json")))
 
+    def test_emptied_storage_does_not_stop_the_player_feed_refreshing(self):
+        folder = self.add("127.0.0.1", self.api(portal={"serverId": "abc-123"}))
+        with open(os.path.join(folder, "portal-feed.json"), "w", encoding="utf-8") as f:
+            json.dump(OLD, f)  # an earlier player feed that had item rows
+        with self.portal(self.WHOLE):  # the new one has none, the character emptied their boxes
+            code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.read(folder, "portal-feed.json")["player"]["wallet"], {"solaris": 5})
+
     def test_without_a_portal_block_the_portal_is_not_asked(self):
         self.add("127.0.0.1", self.api())
         with self.portal() as fetch:  # no answers: any call would fail the test
