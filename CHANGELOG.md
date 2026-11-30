@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The Player Portal, slice 2: the All characters view gets **Currency** (Solaris and Intel per character, per server, per person and combined; the two
+  currencies are never added together, and items are not valued) and **Guilds** (one card per guild, told apart by server and name, with your
+  characters and roles, member count and role breakdown; other players' names stay in a closed section). `tools/build_portal.py` now also keeps
+  the guild's role, member count and member list (name, role, level, status, nothing else) and `person` reaches the page.
 - The Player Portal, slice 1 (see `docs/PORTAL.md`): a private, read-only page at `http://localhost:8080/portal/`, in the Tau Awakening look,
   with a character switch (all characters, or one), a Player Summary with attention alerts, and a tab row; the tabs fill in over later slices.
   `tools/build_portal.py` writes one dataset per character per server under `data/portal/` from an allow-list of fields, with no ids, and a

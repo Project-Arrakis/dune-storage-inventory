@@ -34,7 +34,10 @@ ALLOW = {
     "bases": [{"name": True, "type": True, "ownership": True, "buildingCount": True, "generatorCount": True,
                "generatorRuntimeSeconds": True,
                "waterContainers": [{"stored": True, "capacity": True, "percent": True}]}],
-    "guild": {"name": True},
+    # Other members' names, roles, levels and status are what the portal itself shows the player; nothing else
+    # about them (no id, last seen, position) is read.
+    "guild": {"name": True, "role": True, "membershipCount": True,
+              "members": [{"name": True, "role": True, "level": True, "status": True}], "onlineMembers": [True]},
     "serverInfo": {"name": True, "transfers": {"worldClosingSoon": True}},
 }
 

@@ -44,7 +44,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: 
   .disclosure > summary { min-height: var(--hit); }
   .site-header { gap: var(--s-2) var(--s-3); }
   .site-header { padding: 10px 14px; }
-  .wrap, .tabs, main { padding-left: 14px; padding-right: 14px; }
+  .wrap, .tabs, #panels, #empty { padding-left: 14px; padding-right: 14px; }
+  .panel { padding: var(--s-4) 14px; }
+  .phone-hide { display: none; }
+  .scroll-hint { display: block; }
   .btn, .tab { min-height: var(--hit); }
   .tabs { flex-wrap: nowrap; overflow-x: auto; }
   .tab { flex: none; }

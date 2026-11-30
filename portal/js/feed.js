@@ -6,7 +6,7 @@ export const MAX_BYTES = 20 * 1024 * 1024;
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 // Returns { ok: true, feed } or { ok: false, error }. The feed is normalised to
-// { server: { name }, observedAt, playtimeSeconds, mapEnabled, player }.
+// { server: { name }, person, observedAt, playtimeSeconds, mapEnabled, player }.
 export function parseFeed(text) {
   if (typeof text !== "string" || !text.trim()) return fail("The file is empty.");
   if (text.length > MAX_BYTES) return fail("The file is larger than 20 MB, so it is not a portal feed.");
@@ -26,6 +26,7 @@ export function parseFeed(text) {
     ok: true,
     feed: {
       server: { name: str(wrapped && isObject(body.server) ? body.server.name : player.serverInfo?.name) },
+      person: str(wrapped ? body.person : "").slice(0, 40), // the owner's own key for one character across servers
       observedAt: str(wrapped ? body.observedAt : ""),
       playtimeSeconds: Number.isFinite(Number(body.playtimeSeconds)) ? Number(body.playtimeSeconds) : null,
       mapEnabled: wrapped ? body.mapEnabled !== false : true,

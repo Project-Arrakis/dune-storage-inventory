@@ -1,7 +1,7 @@
 // The tab list: Tau's order, a real ARIA tab pattern (one tab stop, arrow keys, Home and End), one panel per tab.
 import { h } from "./dom.js";
 
-// `slice` says when the tab's contents arrive (docs/PORTAL.md); until then its panel says so.
+// `slice` says when the tab's contents arrive (docs/PORTAL.md); until then its panel says so. A tab with `render()` shows what it returns.
 // One character's tabs (Tau's order); the guild lives in Guilds, in the All view.
 export const CHARACTER_TABS = [
   { id: "landsraad", label: "Landsraad", slice: 5 },
@@ -26,7 +26,7 @@ export function buildTabs(tablist, panels, list) {
     h("button", { class: "tab", type: "button", role: "tab", id: `tab-${t.id}`, "aria-controls": `panel-${t.id}`, "aria-selected": i === 0 ? "true" : "false", tabindex: i === 0 ? "0" : "-1", "data-tab": t.id }, t.label)));
   panels.replaceChildren(...list.map((t, i) =>
     h("section", { class: "tab-panel stack", role: "tabpanel", id: `panel-${t.id}`, "aria-labelledby": `tab-${t.id}`, tabindex: "0", hidden: i !== 0 },
-      h("div", { class: "panel cut" },
+      t.render ? t.render() : h("div", { class: "panel cut" },
         h("p", { class: "eyebrow" }, "Coming soon"),
         h("h2", { class: "heading" }, t.label),
         h("p", { class: "dim" }, "This section is not built yet. The summary above shows what is available now.")))));

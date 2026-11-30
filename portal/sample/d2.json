@@ -3,7 +3,7 @@
  "server": {
   "name": "Example Harko Server"
  },
- "person": null,
+ "person": "Wanderer family",
  "observedAt": "2026-11-30T11:05:00Z",
  "playtimeSeconds": 90000,
  "mapEnabled": true,
@@ -12,7 +12,7 @@
    "characterName": "Test Scout",
    "level": 31,
    "faction": "Harkonnen",
-   "guild": "The Dust Walkers",
+   "guild": "Harko Raiders",
    "online": false,
    "lastSeen": "2026-11-30T10:50:00Z",
    "homeSietch": {
@@ -66,7 +66,13 @@
    }
   ],
   "guild": {
-   "name": "The Dust Walkers"
+   "name": "Harko Raiders",
+   "role": "Member",
+   "membershipCount": 12,
+   "onlineMembers": [
+    "Sample Raider",
+    "Sample Scout"
+   ]
   },
   "serverInfo": {
    "name": "Example Harko Server",

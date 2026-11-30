@@ -26,7 +26,7 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 | Bases (water, power, generators) | portal feed | names, Sietches and boxes only | portal feed |
 | Storage under each base | console (complete) | console (complete) | portal feed, flagged when the portal cut it at 750 rows |
 
-Only slice 1 exists so far (the Player Summary and the tab row); the tabs fill in over the slices below.
+Slices 1 and 2 exist so far (the Player Summary, the tab row, and the All characters tabs Currency and Guilds); the character tabs fill in over the slices below.
 
 ## Characters and servers
 
@@ -43,8 +43,8 @@ One server folder is one character on one server; a second character on the same
 
 ## Slices
 
-1. Foundation (this one): look, character switch, Player Summary, tab row, data writer, serving.
-2. Currency (Solaris and Intel per character per server and combined; items are not valued until a market-price source is chosen) and Guilds (each guild once, with your role, the member count and a role breakdown; other members' names and status stay in a folded section, off by default).
+1. Foundation (done): look, character switch, Player Summary, tab row, data writer, serving.
+2. Currency and Guilds (this one, in the All characters view). Currency: Solaris and Intel per character, per server, per person and in all; the two are never added together, items are not valued (no market prices are used), and a missing wallet is shown as not reported, never as 0. The same character on several servers is the `person` key, else the same name. Guilds: one card per guild and server, with your role, your characters in it, the member count, a role breakdown and who was online at the snapshot. Other players' names, roles, levels and status sit in a folded list, closed by default; nothing else about them (ids, last seen, positions) is read from the feed. The character switch now shows even with one character, so All characters can always be reached.
 3. Bases and Vehicles.
 4. Skills and Specializations.
 5. Landsraad.
