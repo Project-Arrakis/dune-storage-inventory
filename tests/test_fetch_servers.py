@@ -234,6 +234,57 @@ class CharacterTabs(Base):
         self.assertEqual(player["landsraad"]["rewards"], [])
         self.assertIn("vehicles", player)
 
+    def test_the_exchange_is_read_by_item_and_no_listing_is_claimed_as_yours(self):
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        player = self.read(folder, "console-portal.json")["player"]
+        self.assertEqual(player["exchangeStats"], {"totalListings": 40, "playerListings": 31, "botListings": 9, "uniqueItems": 3})
+        self.assertEqual([i["displayName"] for i in player["exchangeOverview"]["items"]], ["Item 0", "Item 1", "Item 2"])
+        self.assertEqual(player["marketBot"]["buybackPercent"], 60)
+        self.assertEqual(player["marketBot"]["evaluatedAt"], "2026-11-30T08:30:00+00:00")
+        self.assertNotIn("listings", player["marketBot"])  # the console cannot say which are yours
+        self.assertTrue(all(method == "GET" for method, path in self.fake.requests))
+        market = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]["market"]
+        self.assertIsNone(market.get("yours"))
+        self.assertEqual(market["bot"]["percent"], 60)
+        dataset = json.dumps(market)
+        for never in ("NOT-COPIED", "template", "icon", "exchangeId"):
+            self.assertNotIn(never, dataset)
+
+    def test_a_long_exchange_is_cut_at_250_items_and_says_how_many_there_are(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.exchange_items = 400
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        market = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]["market"]
+        self.assertEqual(len(market["items"]), 250)
+        self.assertEqual(market["itemsTotal"], 400)
+        self.assertEqual(len([q for name, q in self.fake.tab_queries if name == "exchange-items"]), 5)  # never walks the whole list
+
+    def test_a_key_that_may_not_read_the_exchange_leaves_only_the_market_out(self):
+        folder = self.add("127.0.0.1", self.api())
+        for path in ("/api/exchange/stats", "/api/exchange/items", "/api/exchange/market"):
+            self.fake.override[path] = (403, {"error": "no"})
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("exchange could not be read", text)
+        player = self.read(folder, "console-portal.json")["player"]
+        self.assertFalse(any(k in player for k in ("exchangeStats", "exchangeOverview", "marketBot")))
+        self.assertIn("vehicles", player)
+        self.assertNotIn("market", self.read(os.path.join(self.work, "portal"), "d1.json")["player"])
+
+    def test_a_malformed_exchange_answer_leaves_only_that_part_out(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.override["/api/exchange/items"] = (200, {"capabilities": {"exchange": True}, "rows": {"not": "a list"}})
+        self.fake.override["/api/exchange/market"] = (200, {"capabilities": {"exchangeMarket": True}, "buyback": ["x"]})
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        player = self.read(folder, "console-portal.json")["player"]
+        self.assertIn("exchangeStats", player)
+        self.assertNotIn("exchangeOverview", player)
+        self.assertNotIn("marketBot", player)
+
     def test_a_key_that_may_not_read_landsraad_leaves_only_the_board_out(self):
         folder = self.add("127.0.0.1", self.api())
         self.fake.override["/api/admin/landsraad"] = (403, {"error": "no"})

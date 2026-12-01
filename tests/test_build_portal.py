@@ -243,6 +243,34 @@ class Building(Folders):
             {"task_id": "1", "threshold": "500", "amount": 2}, {"task_id": "1", "threshold": 250, "amount": "1"}]})
         self.assertEqual([(t["threshold"], t["amount"]) for t in view["houses"][0]["tiers"]], [(250, 1), (500, 2)])
 
+    def test_market_keeps_named_fields_only_and_no_ids(self):
+        feed = whole_feed()
+        feed["player"]["exchangeOverview"] = {"available": True, "evaluatedAt": "2026-11-30T09:00:00Z", "extra": "NEW-KEY", "items": [
+            {"templateId": "NEW-TEMPLATE", "displayName": "A", "qualityLevel": 2, "listingCount": 2, "totalUnits": 10, "lowestPrice": 5, "maxUnitPrice": 9},
+            {"templateId": "NEW-TEMPLATE-2", "displayName": "B", "listingCount": 3, "totalUnits": 4, "lowestPrice": 7}]}
+        feed["player"]["marketBot"] = {"enabled": True, "buybackPercent": 60, "buybackPriceBasis": "lowest_price", "maxBuys": 5, "exchangeId": "NEW-EXCHANGE",
+            "listings": [{"orderId": "NEW-ORDER", "templateId": "NEW-T", "displayName": "Mine", "qualityLevel": 1, "itemPrice": 9, "stackSize": 3,
+                          "resultLabel": "Listed", "detail": "NEW-DETAIL"}], "history": []}
+        data = build_portal.dataset(feed, {}, 1, "S")["player"]["market"]
+        text = json.dumps(data)
+        for never in ("NEW-", "orderId", "templateId", "detail"):
+            self.assertNotIn(never, text)
+        self.assertEqual(data["exchange"], {"listings": 5, "uniqueItems": 2})  # a feed has no stats: added up from the items
+        self.assertEqual([(i["name"], i["lowest"]) for i in data["items"]], [("A", 5), ("B", 7)])
+        self.assertEqual(data["yours"]["listings"][0]["name"], "Mine")
+        self.assertEqual(data["bot"]["percent"], 60)
+
+    def test_market_never_turns_a_missing_number_into_zero_and_has_no_yours_without_a_list(self):
+        feed = whole_feed()
+        feed["player"]["exchangeOverview"] = {"items": [{"displayName": "A", "listingCount": 2}, {"displayName": "B"}]}
+        feed["player"]["marketBot"] = {"enabled": False}
+        data = build_portal.dataset(feed, {}, 1, "S")["player"]["market"]
+        self.assertNotIn("listings", data["exchange"] or {})  # B has no count: the sum is unknown, not 2
+        self.assertIsNone(data["items"][1]["listings"])
+        self.assertIsNone(data["bot"]["percent"])
+        self.assertNotIn("yours", data)  # not sent: not "you have none"
+        self.assertIsNone(build_portal.market_view({"exchangeOverview": {"items": []}, "marketBot": "x"}))
+
     def test_a_board_without_tasks_or_in_another_shape_gives_no_section(self):
         self.assertNotIn("landsraad", build_portal.dataset(whole_feed(), {}, 1, "S")["player"])  # whole_feed has {"board": [...]}
         self.assertIsNone(build_portal.landsraad_view({"tasks": []}))

@@ -24,7 +24,9 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 |---|---|---|---|
 | Landsraad: the board (term, houses, reward tiers) | portal feed | console (needs read on landsraad) | portal feed |
 | Landsraad: your contribution to each house | portal feed | not available | portal feed |
-| Server, Activity, Market, Live Map, Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
+| Market: the exchange (listings, items, lowest price) and the buyback bot | portal feed | console (needs read on exchange) | portal feed |
+| Market: your own listings and recent results | portal feed | not available | portal feed |
+| Server, Activity, Live Map, Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
 | Summary facts (faction, guild, online, map, position, last seen, playtime), Vehicles, Skills, Specializations, Guild | portal feed | console (needs `players:read`) | portal feed |
 | Bases: buildings, generators, generator runtime | portal feed | console | portal feed |
 | Bases: water | portal feed | not available | portal feed |
@@ -57,7 +59,7 @@ What the console cannot say, and the page therefore shows as not reported, never
 - Guild roles, member levels and who is online: the member list has names and a numeric role only.
 - Water in your bases, home Sietch, and the Sietch name of each base.
 - Journeys: the console counts four lists (story, contract, codex, tutorial) differently from the portal's done and left, so the tile is not filled from it.
-- Landsraad contributions: the console's Landsraad route (`/api/admin/landsraad`, GET) gives the world board (term, decree, the houses with goal and faction progress, reward tiers) but no route says what your character contributed. The tab shows the board and says so, and does not show your contribution, tiers reached or rewards waiting, because they would be guesses. Server, Activity, Market and Live Map are not read yet.
+- Landsraad contributions: the console's Landsraad route (`/api/admin/landsraad`, GET) gives the world board (term, decree, the houses with goal and faction progress, reward tiers) but no route says what your character contributed. The tab shows the board and says so, and does not show your contribution, tiers reached or rewards waiting, because they would be guesses. - Market: the console's exchange routes (`/api/exchange/stats`, `/api/exchange/items`, `/api/exchange/market`, all GET) give the exchange as a whole: listing counts, the first 250 items with listing count, units and lowest price, and the buyback bot's settings. They list by item and party (players or the market bot), never by seller, so no route says which listings are yours. The tab shows the exchange and says so, and shows no "Your listings" rather than an empty list. No template, order, seller or exchange id is kept. Server, Activity and Live Map are not read yet.
 
 ## Characters and servers
 
@@ -79,7 +81,7 @@ One server folder is one character on one server; a second character on the same
 3. Bases and Vehicles (done, for a portal feed and for a console).
 4. Skills and Specializations (done as plain tables, for both sources; the Specializations look may change when its redesign is shown).
 5. Landsraad (done): term and decree, a glance (top tier, in progress, not started, houses taken, tiers reached) when the source has your contributions, and the task board with each house's goal, faction progress, status and next reward. It is a read-only board in Tau's current layout; Tau's own Landsraad redesign is separate and may replace it. The page never keeps a task id: your contribution is joined to its house when the data is built.
-6. Market.
+6. Market (done): the exchange at a glance, the buyback bot, your own listings and recent results (a portal feed only), and the items on the exchange in a closed disclosure. A console gives at most 250 items and says how many there are.
 7. Server, Activity, Live Map, and a Hide names switch for screenshots.
 8. Hardening: accessibility pass, forced colours, performance.
 
