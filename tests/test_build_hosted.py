@@ -68,7 +68,14 @@ class Hosted(unittest.TestCase):
         return rows, out
 
     def test_two_players_never_see_a_trace_of_each_other(self):
-        self.add("alpha", feed("Aaa", 1), {"source": "file", "person": "Alt" + "Aaa"})
+        # the other player is INSIDE alpha's feed: a guild mate, a co-owner, the owner of a shared base, a care package kit name
+        alpha = feed("Aaa", 1)
+        alpha["player"]["guild"]["members"].append({"name": "CharBbb", "role": "OfficerBbb", "level": 99, "status": "OnlineBbb", "id": "Bbb-mid"})
+        alpha["player"]["guild"]["onlineMembers"].append("CharBbb")
+        alpha["player"]["bases"].append({"id": "Bbb-base", "name": "BaseBbb", "type": "Permanent base", "ownership": "Shared",
+                                         "x": 501, "y": 601, "permissions": ["Bbb-perm"], "shared_with": [{"name": "CharBbb"}]})
+        alpha["player"]["bases"][0]["shared_with"] = [{"name": "CharBbb"}]
+        self.add("alpha", alpha, {"source": "file", "person": "Alt" + "Aaa"})
         self.add("beta", feed("Bbb", 2), {"source": "file", "person": "Alt" + "Bbb"})
         count, problems = self.build(["alpha", "beta"])
         self.assertEqual((count, problems), (2, []))
@@ -76,6 +83,8 @@ class Hosted(unittest.TestCase):
         for mine, theirs in (("alpha", "Bbb"), ("beta", "Aaa")):
             for marker in markers(theirs):
                 self.assertNotIn(marker, text[mine], "%s's file holds %s" % (mine, marker))
+                self.assertNotIn(marker, " ".join(problems), "an error text names %s" % marker)
+        self.assertEqual([b["name"] for b in json.loads(text["alpha"])["player"]["bases"]], ["BaseAaa"])  # not the shared one
         # and a player's own file holds their own shown values (the check is not vacuous) but none of the forbidden ones
         data = json.loads(text["alpha"])
         self.assertIn("CharAaa", text["alpha"])
@@ -103,6 +112,17 @@ class Hosted(unittest.TestCase):
         self.assertEqual(json.loads(text["alpha"])["player"]["guild"]["membershipCount"], 2)
         self.assertNotIn("MateAAaa", text["alpha"])
 
+    def test_a_base_that_is_not_owned_or_says_nothing_about_ownership_is_dropped(self):
+        value = feed("Aaa", 1)
+        value["player"]["bases"] += [{"name": "BaseShared", "ownership": "Shared", "x": 1, "y": 2},
+                                     {"name": "BaseUnsaid", "x": 3, "y": 4},
+                                     {"name": "BaseLower", "ownership": "owned", "x": 5, "y": 6}]
+        self.add("alpha", value)
+        self.build(["alpha"])
+        _, text = self.files()
+        names = [b["name"] for b in json.loads(text["alpha"])["player"]["bases"]]
+        self.assertEqual(names, ["BaseAaa", "BaseLower"])
+
     def test_the_input_feed_is_not_changed(self):
         value = feed("Aaa", 1)
         del value["player"]["guild"]["membershipCount"]
@@ -114,15 +134,49 @@ class Hosted(unittest.TestCase):
         self.add("alpha", feed("Aaa", 1))
         self.add("beta", feed("Bbb", 2))
         self.build(["alpha", "beta"])
-        first, _ = self.files()
+        first = [{"label": r["label"], "file": r["file"]} for r in self.files()[0]]
         for row in first:
             self.assertRegex(row["file"], r"^[0-9a-f]{32}\.json$")
             for word in ("alpha", "beta", "Aaa", "Bbb"):
                 self.assertNotIn(word, row["file"])
         self.assertNotEqual(first[0]["file"], first[1]["file"])
         self.build(["alpha", "beta"])
-        again, _ = self.files()
-        self.assertEqual(first, [{"label": r["label"], "file": r["file"]} for r in again])
+        again = [{"label": r["label"], "file": r["file"]} for r in self.files()[0]]
+        self.assertEqual(first, again)
+
+    def test_a_folder_pointed_at_someone_else_gets_a_new_file_name(self):
+        self.add("alpha", feed("Aaa", 1), {"source": "api", "url": "https://console.example.com", "character": "One"})
+        self.build(["alpha"])
+        old = self.files()[0][0]["file"]
+        with open(os.path.join(self.root, "alpha", "server.json"), "w", encoding="utf-8") as f:
+            json.dump({"source": "api", "url": "https://console.example.com", "character": "Two"}, f)
+        self.build(["alpha"])
+        new = self.files()[0][0]["file"]
+        self.assertNotEqual(old, new)
+        self.assertFalse(os.path.exists(os.path.join(self.out, old)))
+
+    def test_an_index_that_names_one_file_twice_is_not_trusted(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.add("beta", feed("Bbb", 2))
+        self.build(["alpha", "beta"])
+        path = os.path.join(self.out, "index.json")
+        with open(path, encoding="utf-8") as f:
+            index = json.load(f)
+        index["players"][1]["file"] = index["players"][0]["file"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(index, f)
+        self.build(["alpha", "beta"])
+        rows, text = self.files()
+        self.assertNotEqual(rows[0]["file"], rows[1]["file"])
+        self.assertIn("CharAaa", text["alpha"])
+        self.assertNotIn("CharBbb", text["alpha"])
+        self.assertIn("CharBbb", text["beta"])
+
+    @unittest.skipUnless(os.path.normcase("A") == "a", "folder names are case-sensitive here")
+    def test_names_match_as_the_file_system_matches_them(self):
+        self.add("alpha", feed("Aaa", 1))
+        count, problems = self.build(["Alpha"])
+        self.assertEqual((count, problems), (1, []))
 
     def test_a_player_taken_off_the_list_loses_their_file(self):
         self.add("alpha", feed("Aaa", 1))
@@ -171,6 +225,16 @@ class Hosted(unittest.TestCase):
             json.dump({"players": ["a", " a ", "b"]}, f)
         self.assertEqual(build_hosted.read_players(path), ["a", "b"])  # no repeats
 
+    def test_an_output_folder_outside_data_gets_a_warning(self):
+        self.add("alpha", feed("Aaa", 1))
+        players = os.path.join(self.work, "players.json")
+        with open(players, "w", encoding="utf-8") as f:
+            json.dump({"players": ["alpha"]}, f)
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            build_hosted.main(["--players", players, "--root", self.root, "--out", self.out])
+        self.assertIn("outside data/", err.getvalue())
+
     def test_the_command_line_writes_and_says_nothing_is_hosted(self):
         self.add("alpha", feed("Aaa", 1))
         players = os.path.join(self.work, "players.json")
@@ -181,6 +245,22 @@ class Hosted(unittest.TestCase):
             build_hosted.main(["--players", players, "--root", self.root, "--out", self.out])
         self.assertEqual(stop.exception.code, 0)
         self.assertIn("nothing is hosted", out.getvalue())
+
+
+class Check(unittest.TestCase):
+    def test_key_names_are_compared_without_case_or_separators_and_any_id_key_is_refused(self):
+        for key in ("Members", "steam_id", "player_id", "ID", "base_id", "owner_id", "guildId", "steamID", "Shared-With", "permissions"):
+            self.assertEqual(len(build_hosted.forbidden_keys({key: 1})), 1, key)
+        for key in ("name", "x", "y", "membershipCount", "generatorRuntimeSeconds", "level", "role"):
+            self.assertEqual(build_hosted.forbidden_keys({key: 1}), [], key)
+        self.assertEqual(build_hosted.forbidden_keys({"person": None}), [])
+        self.assertEqual(len(build_hosted.forbidden_keys({"person": "Someone"})), 1)
+
+    def test_a_steam_id_shaped_text_is_refused_wherever_it_is(self):
+        shaped = "7656" + "1198000000001"
+        self.assertEqual(len(build_hosted.forbidden_keys({"vehicles": [{"name": shaped}]})), 1)
+        self.assertEqual(len(build_hosted.forbidden_keys({"a": {"b": ["x " + shaped + " y"]}})), 1)
+        self.assertEqual(build_hosted.forbidden_keys({"name": "76561198 is not long enough"}), [])
 
 
 class Allowlist(unittest.TestCase):
