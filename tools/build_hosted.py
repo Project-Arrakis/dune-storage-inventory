@@ -3,6 +3,7 @@
 
   python tools/build_hosted.py --players data/hosted-players.json     data/hosted/<random>.json and index.json
   python tools/build_hosted.py --players FILE --out DIR --root DIR    other folders
+  python tools/build_hosted.py --players FILE --revoked FILE           the pilot server's revoked list (see below)
 
 FILE is JSON: {"players": ["<server folder name>", ...]}, the names of the server folders (each is one
 character on one server) that the operator decides to build by hand. At most 10 players (the pilot's size,
@@ -18,6 +19,11 @@ What is different from tools/build_portal.py (docs/HOSTED-PORTAL-THREAT-MODEL.md
     Steam-id-shaped number in any text), and one that fails is not written at all;
   * the files are named by random tokens, never by a character, a server or a player, and index.json (kept on this
     computer, in data/, which git ignores) is the only place that says whose a file is.
+
+--revoked FILE is the revoked list the pilot server (tools/hosted_pilot.py) keeps, {"revoked": ["<token>.json", ...]}: the
+files of players who chose "unlink and delete my data". A player whose file name is on it is NOT written again (a warning names
+the server folder and says to take that player off the players list), and a revoked name is never given to anyone else. Without
+this, the next push would write a deleted player's data back. It defaults to data/hosted-revoked.json when that file exists.
 
 It reads only files already on this computer. It starts no server, calls neither Steam nor the console, and holds no key.
 """
@@ -138,10 +144,28 @@ def old_tokens(out):
             if files.count(r["file"]) == 1 and isinstance(r.get("fp"), str)}
 
 
-def build(root, out, wanted, now=None, problems=None):
-    """Write one hosted dataset per wanted server folder and index.json. Returns the number written."""
+def read_revoked(path):
+    """The set of revoked token file names in the pilot server's list. A file that is not there means none; one that is there
+    but cannot be read raises ValueError (writing on without knowing could write a deleted player's data back)."""
+    if not path or not os.path.exists(path):
+        return set()
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            value = json.load(f)
+        names = value.get("revoked") if isinstance(value, dict) else None
+        if not isinstance(names, list):
+            raise ValueError("no revoked list")
+    except (OSError, ValueError, RecursionError) as e:
+        raise ValueError("the revoked list %s cannot be read (%s)" % (path, type(e).__name__))
+    return {n for n in names if isinstance(n, str) and TOKEN_FILE.fullmatch(n)}
+
+
+def build(root, out, wanted, now=None, problems=None, revoked=frozenset()):
+    """Write one hosted dataset per wanted server folder and index.json. Returns the number written. A player whose last file
+    name is in `revoked` is skipped with a problem line, and no revoked name is ever used for a file."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
     problems = [] if problems is None else problems
+    revoked = set(revoked)
     found, bad = servers.load(root, only=wanted)  # a name in `wanted` that matches no folder is reported here
     problems.extend(bad)
     by_name = {os.path.normcase(s["name"]): s for s in found}
@@ -154,6 +178,11 @@ def build(root, out, wanted, now=None, problems=None):
             if not any(p.startswith(name + ":") for p in bad):  # not already explained by servers.load
                 problems.append("%s: server is disabled or unusable, skipped" % name)
             continue
+        fp = fingerprint(server["config"])
+        if previous.get((os.path.normcase(server["name"]), fp)) in revoked:
+            problems.append("%s: not written, this player deleted their data (the file name is on the revoked list); take this "
+                            "server folder off the players list to stop this warning" % name)
+            continue
         try:
             feed = build_portal.server_feed(server, problems)
             if feed is None:
@@ -163,9 +192,8 @@ def build(root, out, wanted, now=None, problems=None):
         except (OSError, ValueError, RecursionError) as e:
             problems.append("%s: not written (%s: %s)" % (name, type(e).__name__, e))
             continue
-        fp = fingerprint(server["config"])
         token = previous.get((os.path.normcase(server["name"]), fp))
-        while not token or token in keep:
+        while not token or token in keep or token in revoked:
             token = secrets.token_hex(16) + ".json"
         fetch_feed.write_atomic(os.path.join(out, token), json.dumps(data, indent=1, allow_nan=False).encode("utf-8"))
         keep.add(token)
@@ -183,15 +211,21 @@ def main(argv=None):
     ap.add_argument("--players", required=True, help='JSON file: {"players": ["<server folder name>", ...]}')
     ap.add_argument("--root", default=os.path.join("data", "servers"))
     ap.add_argument("--out", default=os.path.join("data", "hosted"))
+    ap.add_argument("--revoked", help="the pilot server's revoked list (default: data/hosted-revoked.json when it exists)")
     a = ap.parse_args(argv)
     try:
         wanted = read_players(a.players)
     except (OSError, ValueError) as e:
         sys.exit("players file: %s" % e)
+    default = os.path.join("data", "hosted-revoked.json")
+    try:
+        revoked = read_revoked(a.revoked or (default if os.path.exists(default) else None))
+    except ValueError as e:
+        sys.exit(str(e))
     problems = []
     if not os.path.abspath(a.out).startswith(os.path.abspath("data") + os.sep):
         problems.append("%s is outside data/, which git ignores: index.json names the characters, keep it out of any commit" % a.out)
-    count = build(a.root, a.out, wanted, problems=problems)
+    count = build(a.root, a.out, wanted, problems=problems, revoked=revoked)
     for problem in problems:
         print("WARNING:", problem, file=sys.stderr)
     print("%d hosted dataset%s written to %s (nothing is hosted; index.json says whose each file is)" % (count, "" if count == 1 else "s", a.out))

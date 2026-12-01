@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Phase C of the hosted Player Portal, as code only: a single-operator pilot server. Nothing is deployed.
 
-  python tools/hosted_pilot.py --datasets DIR --links FILE --state FILE        http://127.0.0.1:8090/ , this computer only
+  python tools/hosted_pilot.py --datasets DIR [--links FILE] [--state FILE]    http://127.0.0.1:8090/ , this computer only
+  python tools/hosted_pilot.py --datasets DIR --init-state                     the first run: creates the empty revoked list
   python tools/hosted_pilot.py ... --public-url https://portal.example.test --allow-network       behind the operator's own TLS front
 
 It serves the finished per-player datasets that tools/build_hosted.py wrote (one random-named file per player) to the player
@@ -67,6 +68,7 @@ MAX_QUERY = 4096
 MAX_DATASET = 8 << 20
 MAX_STATES = 2000
 MAX_SESSIONS = 5000
+MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
 MAX_NONCES = 5000
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
 DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0)}
@@ -280,8 +282,26 @@ class Pilot:
         what it should be gives nobody anything (it fails closed)."""
         with self.lock:
             signature = (self._stat(self.links_path), self._stat(self.state_path))
-            if signature == self._signature:
-                return
+            if signature != self._signature:
+                self._reload(signature)
+            self.sweep()
+
+    def sweep(self):
+        """Delete any dataset file whose token is on the revoked list, so a file pushed back after a player deleted their data
+        does not stay on the disk (it is never served either way)."""
+        for token in list(self._revoked):
+            path = os.path.join(self.datasets, token)
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                self.log.emit("sweep", 500, "00000000", err="SweepFailed")
+                continue
+            self.log.emit("sweep", 200, "00000000")
+
+    def _reload(self, signature):
+        with self.lock:
             self._signature = signature
             rows, revoked = [], set()
             try:
@@ -299,9 +319,10 @@ class Pilot:
                 revoked = {t for t in value.get("revoked", []) if isinstance(t, str) and TOKEN_FILE.fullmatch(t)} \
                     if isinstance(value, dict) else set()
             except (OSError, ValueError, RecursionError):
-                if self._stat(self.state_path) is not None:  # present but damaged: serve nothing rather than guess
-                    rows = []
-                    self.log.emit("links", 500, "00000000", err="StateUnreadable")
+                # missing (a restart from another folder, a restore without it) or damaged: it could be hiding revoked
+                # datasets, so nobody is served until the operator puts it right
+                rows = []
+                self.log.emit("links", 500, "00000000", err="StateMissing" if self._stat(self.state_path) is None else "StateUnreadable")
             self._revoked = revoked
             self._links = Links(rows, self.key, revoked)
             for flag in self._links.flags:
@@ -425,6 +446,9 @@ class Pilot:
         now = self.clock()
         with self.lock:
             self.expire_sessions(now)
+            mine = sorted((v["created"], s) for s, v in self.sessions.items() if v["player"] == player)
+            while len(mine) >= MAX_PLAYER_SESSIONS:  # one Steam account cannot fill the table: its own oldest goes
+                del self.sessions[mine.pop(0)[1]]
             if len(self.sessions) >= MAX_SESSIONS:
                 return None
             sid = secrets.token_urlsafe(32)
@@ -504,6 +528,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     log_error = log_request = log_message
 
+    def send_error(self, code, message=None, explain=None):
+        """The library's own error pages (a bad request line, 414, 431, 501) would carry no security headers and no log line."""
+        self.started, self.rid, self.logged = time.monotonic(), secrets.token_hex(4), False
+        self.event, self.ref, self.err = "error", None, None
+        self.close_connection = True
+        self.request_version = "HTTP/1.0"  # an HTTP/0.9 request would otherwise get no status line and no headers at all
+        try:
+            phrase = http.HTTPStatus(code).phrase
+        except ValueError:
+            phrase = "Error"
+        self.plain(code, phrase)
+
     # -- plumbing ----------------------------------------------------------------------------------------------
     @property
     def app(self):
@@ -513,7 +549,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         peer = self.client_address[0]
         header = self.app.forwarded_header
         if header and is_local(peer):
-            value = self.headers.get(header, "").split(",")[-1].strip()
+            lines = self.headers.get_all(header) or []  # a proxy appends: the last line and its last value are the proxy's own
+            value = lines[-1].split(",")[-1].strip() if lines else ""
             if value:
                 return value[:64]
         return peer
@@ -602,6 +639,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (self.headers.get("Host") or "").strip().lower() != app.host:  # a name that points here but is not ours (rebinding)
             self.event = "host"
             return self.plain(421, "Misdirected request")
+        app.refresh()  # the link table and the revoked list, and any revoked file that has come back
         raw = self.path
         if len(raw) > MAX_QUERY or not raw.startswith("/") or "\\" in raw or "\x00" in raw:
             self.event = "path"
@@ -756,9 +794,25 @@ class Server(http.server.ThreadingHTTPServer):
             self.address_family = socket.AF_INET6
         super().__init__(address, Handler)
 
+    def handle_error(self, request, client_address):
+        """The standard version prints the client's address and a traceback to standard error, which is the log. One fixed-shape
+        line with the exception's class name instead."""
+        kind = sys.exc_info()[0]
+        name = re.sub(r"[^A-Za-z]", "", kind.__name__)[:40] if kind else ""
+        self.app.log.emit("conn", 499, secrets.token_hex(4), None, name or "Unknown", 0)
 
-def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=None, allow_network=False, **kw):
-    """The server, not yet serving. Listens on this computer unless allow_network, and then needs an https public_url."""
+
+def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=None, allow_network=False, init_state=False, **kw):
+    """The server, not yet serving. Listens on this computer unless allow_network, and then needs an https public_url.
+
+    The revoked list (state) must already exist: a missing one would serve every dataset a player deleted. init_state=True
+    creates an empty one, which is the operator's explicit word that nothing has been revoked yet."""
+    if not os.path.exists(state):
+        if not init_state:
+            raise ValueError("the revoked-datasets file %s does not exist. If this is the first run, start once with --init-state; "
+                             "if it should exist, restore it: without it every dataset a player deleted would be served again" % state)
+        os.makedirs(os.path.dirname(os.path.abspath(state)), exist_ok=True)
+        atomic_write(state, b'{"revoked": []}')
     if not allow_network and not is_local(host):
         raise ValueError("%s is not this computer. Add --allow-network only behind your own TLS front, with an https --public-url" % host)
     if allow_network and not (public_url or "").startswith("https://") and not is_local(host):
@@ -773,11 +827,21 @@ def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=
     return server
 
 
+def default_paths(datasets, links=None, state=None):
+    """Absolute paths of the datasets folder, the link table and the revoked list. The two files default to a place next to
+    the datasets folder, not to the working directory, so a restart from another folder finds the same files."""
+    datasets = os.path.abspath(datasets)
+    base = os.path.dirname(datasets)
+    return (datasets, os.path.abspath(links) if links else os.path.join(base, "hosted-links.json"),
+            os.path.abspath(state) if state else os.path.join(base, "hosted-revoked.json"))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Local-only pilot server for hosted Player Portal datasets (nothing is deployed).")
     ap.add_argument("--datasets", default=os.path.join("data", "hosted"), help="folder of <token>.json files from tools/build_hosted.py")
-    ap.add_argument("--links", default=os.path.join("data", "hosted-links.json"), help="the operator's hand-made link table")
-    ap.add_argument("--state", default=os.path.join("data", "hosted-revoked.json"), help="where unlinked datasets are recorded")
+    ap.add_argument("--links", help="the operator's hand-made link table (default: hosted-links.json next to the datasets folder)")
+    ap.add_argument("--state", help="where unlinked datasets are recorded (default: hosted-revoked.json next to the datasets folder)")
+    ap.add_argument("--init-state", action="store_true", help="create the empty revoked list; only for the very first run")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--public-url", help="the address players use, like https://portal.example.test (needed with --allow-network)")
@@ -786,8 +850,9 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if not 0 <= a.port < 65536:
         sys.exit("--port must be between 0 and 65535")
+    datasets, links, state = default_paths(a.datasets, a.links, a.state)
     try:
-        server = make_server(a.datasets, a.links, a.state, a.host, a.port, a.public_url, a.allow_network,
+        server = make_server(datasets, links, state, a.host, a.port, a.public_url, a.allow_network, a.init_state,
                              forwarded_header=a.forwarded_header)
     except ValueError as e:
         sys.exit(str(e))

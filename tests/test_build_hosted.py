@@ -2,7 +2,7 @@
 
 Every marker below is built from parts so that no public-safety scan reads it as real.
 """
-import contextlib, copy, io, json, os, shutil, sys, tempfile, unittest
+import contextlib, copy, io, json, os, secrets, shutil, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -122,6 +122,70 @@ class Hosted(unittest.TestCase):
         _, text = self.files()
         names = [b["name"] for b in json.loads(text["alpha"])["player"]["bases"]]
         self.assertEqual(names, ["BaseAaa", "BaseLower"])
+
+    def test_a_player_whose_file_was_revoked_is_not_written_again(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.add("beta", feed("Bbb", 2))
+        self.build(["alpha", "beta"])
+        rows, _ = self.files()
+        by = {r["label"]: r["file"] for r in rows}
+        problems = []
+        count = build_hosted.build(self.root, self.out, ["alpha", "beta"], problems=problems, revoked={by["alpha"]})
+        self.assertEqual(count, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.out, by["alpha"])))  # the old file is cleared away too
+        rows, text = self.files()
+        self.assertEqual({r["label"]: r["file"] for r in rows}, {"beta": by["beta"]})  # the other player keeps their file name
+        self.assertEqual(len(problems), 1)
+        self.assertIn("alpha", problems[0])  # the folder, never a person
+        self.assertIn("revoked", problems[0])
+        self.assertEqual([m for m in markers("Aaa") if m in problems[0]], [])
+        self.assertNotIn(by["alpha"], problems[0])
+
+    def test_a_revoked_name_is_never_given_to_anyone_else(self):
+        self.add("alpha", feed("Aaa", 1))
+        revoked = secrets.token_hex(16) + ".json"
+        names = iter([revoked[:-5], secrets.token_hex(16)])
+        real = build_hosted.secrets.token_hex
+        build_hosted.secrets.token_hex = lambda n: next(names)
+        self.addCleanup(setattr, build_hosted.secrets, "token_hex", real)
+        count = build_hosted.build(self.root, self.out, ["alpha"], revoked={revoked})
+        self.assertEqual(count, 1)
+        written = [r["file"] for r in self.files()[0]]
+        self.assertNotIn(revoked, written)
+        self.assertFalse(os.path.exists(os.path.join(self.out, revoked)))
+
+    def test_the_command_line_reads_the_revoked_list_and_warns_by_folder_name(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.add("beta", feed("Bbb", 2))
+        players = os.path.join(self.work, "players.json")
+        with open(players, "w", encoding="utf-8") as f:
+            json.dump({"players": ["alpha", "beta"]}, f)
+        self.build(["alpha", "beta"])
+        gone = [r["file"] for r in self.files()[0] if r["label"] == "alpha"][0]
+        revoked = os.path.join(self.work, "revoked.json")
+        with open(revoked, "w", encoding="utf-8") as f:
+            json.dump({"revoked": [gone, "not-a-token", 5]}, f)
+        err, out = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            build_hosted.main(["--players", players, "--root", self.root, "--out", self.out, "--revoked", revoked])
+        self.assertEqual(stop.exception.code, 0)  # one player was still written
+        self.assertIn("WARNING: alpha: not written", err.getvalue())
+        self.assertIn("1 hosted dataset written", out.getvalue())
+        self.assertEqual([r["label"] for r in self.files()[0]], ["beta"])
+
+    def test_the_revoked_list_is_read_strictly(self):
+        path = os.path.join(self.work, "revoked.json")
+        self.assertEqual(build_hosted.read_revoked(None), set())
+        self.assertEqual(build_hosted.read_revoked(path), set())  # no file: nothing revoked
+        good = secrets.token_hex(16) + ".json"
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"revoked": [good, "../x.json", 5, "A" * 32 + ".json"]}, f)
+        self.assertEqual(build_hosted.read_revoked(path), {good})
+        for bad in ("{ not json", "[]", '{"revoked": "x"}'):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(bad)
+            with self.assertRaises(ValueError):  # a list that cannot be read stops the build rather than guessing
+                build_hosted.read_revoked(path)
 
     def test_the_input_feed_is_not_changed(self):
         value = feed("Aaa", 1)

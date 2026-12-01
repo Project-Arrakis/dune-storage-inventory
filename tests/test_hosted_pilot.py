@@ -2,7 +2,7 @@
 
 Steam's answer is a stub; nothing here reaches the internet. Every marker is built from parts so no public-safety scan reads it as real.
 """
-import http.client, io, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,7 +51,7 @@ class Browser:
             conn.putheader("Host", host or self.env.host)
             if cookies and self.jar:
                 conn.putheader("Cookie", "; ".join("%s=%s" % kv for kv in self.jar.items()))
-            for k, v in (headers or {}).items():
+            for k, v in (headers.items() if isinstance(headers, dict) else (headers or [])):
                 conn.putheader(k, v)
             if body is not None:
                 conn.putheader("Content-Length", str(len(body)))
@@ -96,7 +96,7 @@ class Browser:
 
 
 class Env:
-    def __init__(self, test, https=False, limits=None, links=None, players=(("Aaa", 1, STEAM_A), ("Bbb", 2, STEAM_B))):
+    def __init__(self, test, https=False, limits=None, links=None, players=(("Aaa", 1, STEAM_A), ("Bbb", 2, STEAM_B)), verifier=None):
         self.test = test
         self.work = tempfile.mkdtemp()
         test.addCleanup(shutil.rmtree, self.work, True)
@@ -104,6 +104,8 @@ class Env:
         os.mkdir(self.datasets)
         self.links_path = os.path.join(self.work, "links.json")
         self.state_path = os.path.join(self.work, "revoked.json")
+        with open(self.state_path, "w", encoding="utf-8") as f:
+            json.dump({"revoked": []}, f)
         self.tokens, self.rows = {}, []
         for tag, n, sid in players:
             token = secrets.token_hex(16) + ".json"
@@ -117,7 +119,7 @@ class Env:
         limits = limits or dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0))
         self.server = hosted_pilot.make_server(self.datasets, self.links_path, self.state_path, port=0,
                                                public_url="https://portal.example.test" if https else None,
-                                               verifier=self.stub, clock=self.clock, limits=limits,
+                                               verifier=verifier or self.stub, clock=self.clock, limits=limits,
                                                log=hosted_pilot.Log(self.logbuf, self.clock))
         self.app, self.port = self.server.app, self.server.server_port
         self.host = self.app.host
@@ -238,6 +240,7 @@ class Isolation(unittest.TestCase):
     def test_a_session_replayed_after_sign_out_or_sign_out_everywhere_or_expiry_gets_nothing(self):
         old = self.a.sid()
         self.assertEqual(self.a.get("/portal/data/d1.json")[0], 200)
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)  # B's session is alive now; the week below ends it
         status, headers, _ = self.a.post("/logout")
         self.assertEqual(status, 303)
         thief = Browser(self.env)
@@ -261,8 +264,8 @@ class Isolation(unittest.TestCase):
             self.env.clock.now += 11 * 3600
             keep.get("/")
         self.assertEqual(keep.get("/portal/data/d1.json")[0], 404)
-        # B was never affected
-        self.assertEqual(self.b.get("/portal/data/d1.json")[0] in (200, 404), True)
+        # a week has passed: B's session is past its absolute limit too, exactly as A's were
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 404)
 
     def test_a_session_presented_before_sign_in_is_not_kept(self):
         old = self.a.sid()
@@ -682,19 +685,6 @@ class Surface(unittest.TestCase):
         env.clock.now += 86400
         self.assertNotEqual(today, lim.who("203.0.113.9"))
 
-    def test_a_forwarded_header_counts_only_from_this_computer_and_only_when_named(self):
-        env = Env(self)
-        self.assertIsNone(env.app.forwarded_header)
-        handler = hosted_pilot.Handler.__new__(hosted_pilot.Handler)
-        handler.server, handler.client_address = env.server, ("127.0.0.1", 1)
-        handler.headers = {"X-Real": "198.51.100.7", "X-Forwarded-For": "198.51.100.8"}
-        self.assertEqual(hosted_pilot.Handler.address(handler), "127.0.0.1")
-        env.app.forwarded_header = "X-Real"
-        self.assertEqual(hosted_pilot.Handler.address(handler), "198.51.100.7")
-        handler.client_address = ("198.51.100.99", 1)  # not this computer: the header is not believed
-        self.assertEqual(hosted_pilot.Handler.address(handler), "198.51.100.99")
-
-
 class PageFiles(unittest.TestCase):
     def test_the_page_script_is_served_with_the_session_cookie_allowed_and_only_that_changed(self):
         env = Env(self)
@@ -728,7 +718,7 @@ class PageFiles(unittest.TestCase):
             b.get("/login")
         self.assertGreaterEqual(env.app.limiter.buckets[("all", "*")][0], 7)
 
-    def test_a_new_push_replaces_the_cached_dataset_and_unlink_records_before_it_deletes(self):
+    def test_a_new_push_replaces_the_cached_dataset(self):
         env = Env(self)
         a = Browser(env)
         env.sign_in(a, STEAM_A)
@@ -740,11 +730,30 @@ class PageFiles(unittest.TestCase):
                 json.dump(data, f)
             self.assertEqual(json.loads(a.get("/portal/data/d1.json")[2])["player"]["overview"]["level"], 10 + n)
         self.assertEqual(len(env.app.cache), 1)
-        # the state file cannot be written (its folder is a file): nothing is deleted
-        env.app.state_path = os.path.join(env.links_path, "revoked.json")
-        with self.assertRaises(OSError):
-            env.app.unlink(env.app.player_for(STEAM_A))
-        self.assertTrue(os.path.exists(path))
+
+    def test_when_the_revoked_record_cannot_be_written_nothing_is_deleted_and_the_player_stays_linked(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        path = os.path.join(env.datasets, env.tokens["Aaa"])
+        with open(env.state_path, "rb") as f:
+            before = f.read()
+        calls = []
+
+        def failing(target, data):
+            calls.append(target)
+            raise OSError("disk full")
+        real = hosted_pilot.atomic_write
+        hosted_pilot.atomic_write = failing
+        self.addCleanup(setattr, hosted_pilot, "atomic_write", real)
+        status, _, _ = a.post("/unlink", {"confirm": "delete"})
+        self.assertEqual(status, 500)
+        self.assertEqual(calls, [env.state_path])  # it did fail at the write of the record
+        self.assertTrue(os.path.exists(path))  # and nothing was deleted
+        with open(env.state_path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)  # still signed in and still linked
+        self.assertIn("err=OSError", env.logbuf.getvalue())
 
     def test_the_log_reference_is_per_session(self):
         env = Env(self)
@@ -802,6 +811,191 @@ class RealPage(unittest.TestCase):
         self.assertIn("Sign in with Steam", page.inner_text("body"))
 
 
+class Hardening(unittest.TestCase):
+    def reset(self, env, payload):
+        """Connect, send `payload`, then drop the connection with a reset (RST), as a client that crashes or is cut does."""
+        s = socket.create_connection(("127.0.0.1", env.port))
+        s.sendall(payload)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        s.close()
+
+    def wait_for(self, env, text, count=1):
+        for _ in range(100):
+            if env.logbuf.getvalue().count(text) >= count:
+                return True
+            time.sleep(0.05)
+        return False
+
+    def raw(self, env, data):
+        s = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+        try:
+            try:
+                s.sendall(data)
+            except OSError:
+                pass  # the server may answer and close before a very long request is all sent
+            out = b""
+            try:
+                while True:
+                    chunk = s.recv(65536)
+                    if not chunk:
+                        break
+                    out += chunk
+            except OSError:
+                pass
+            return out
+        finally:
+            s.close()
+
+    def test_a_connection_reset_mid_request_leaves_one_fixed_shape_line_and_nothing_on_standard_error(self):
+        env = Env(self)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.reset(env, b"GET /portal/data/d1.json HTTP/1.1\r\nHost: " + env.host.encode())  # cut inside the headers
+            self.assertTrue(self.wait_for(env, "event=conn"), env.logbuf.getvalue())
+            self.reset(env, b"POST /logout HTTP/1.0\r\nHost: " + env.host.encode() + b"\r\nContent-Length: 500\r\n"
+                       b"Content-Type: application/x-www-form-urlencoded\r\n\r\ncsrf=")  # cut inside the body
+            self.assertTrue(self.wait_for(env, "ConnectionResetError", 2), env.logbuf.getvalue())
+        text = env.logbuf.getvalue()
+        self.assertEqual(err.getvalue(), "")  # no "Exception occurred during processing of request from ..." and no traceback
+        for word in ("Traceback", "Exception occurred", "127.0.0.1", str(env.port), "File \"", "socketserver"):
+            self.assertNotIn(word, text + err.getvalue())
+        lines = [l for l in text.strip().splitlines()]
+        for line in lines:
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+        self.assertRegex(text, r"event=conn status=499 rid=[0-9a-f]{8} ref=- err=Connection(Reset|Aborted)Error ms=0")
+        self.assertEqual(Browser(env).get("/")[0], 200)  # and the server carries on
+
+    def test_the_library_error_pages_carry_the_security_headers_and_are_logged(self):
+        env = Env(self)
+        host = b"Host: " + env.host.encode() + b"\r\n"
+        cases = [(400, b"GARBAGE\r\n\r\n"), (501, b"FOO / HTTP/1.1\r\n" + host + b"\r\n"),
+                 (414, b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n" + host + b"\r\n"),
+                 (431, b"GET / HTTP/1.1\r\n" + host + b"X: " + b"a" * 70000 + b"\r\n\r\n")]
+        for code, data in cases:
+            answer = self.raw(env, data)
+            head, _, body = answer.partition(b"\r\n\r\n")
+            lines = head.decode("latin-1").split("\r\n")
+            self.assertIn(" %d " % code, lines[0], lines[0])
+            headers = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+            for name in ("cache-control", "x-content-type-options", "referrer-policy", "cross-origin-resource-policy",
+                         "x-frame-options", "content-security-policy"):
+                self.assertIn(name, headers, "%d lacks %s" % (code, name))
+            self.assertIn("default-src 'none'", headers["content-security-policy"])
+            self.assertNotIn(b"Error response", body)  # the library's own page
+            self.assertNotIn("Python", headers.get("server", ""))
+            self.assertTrue(self.wait_for(env, "event=error status=%d" % code), env.logbuf.getvalue())
+        for line in env.logbuf.getvalue().strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+
+    def test_a_forwarded_header_takes_the_last_line_and_last_value_over_a_real_socket(self):
+        env = Env(self)
+        browser = Browser(env)
+        browser.get("/")  # not named yet: the header is ignored
+        lim = env.app.limiter
+        self.assertIn(("read", lim.who("127.0.0.1")), lim.buckets)
+        env.app.forwarded_header = "X-Real"
+        lim.buckets.clear()
+        status, _, _, _ = browser.request("GET", "/", headers=[("X-Real", "198.51.100.1"), ("X-Real", "198.51.100.2, 198.51.100.3")])
+        self.assertEqual(status, 200)
+        seen = {who for (name, who) in lim.buckets if name == "read"}
+        self.assertEqual(seen, {lim.who("198.51.100.3")})  # the last line's last value: the one the proxy itself added
+        # the same name given by a client in front of the proxy is not believed over the proxy's own
+        lim.buckets.clear()
+        browser.request("GET", "/", headers=[("X-Real", "203.0.113.5"), ("X-Real", "198.51.100.9")])
+        self.assertEqual({who for (name, who) in lim.buckets if name == "read"}, {lim.who("198.51.100.9")})
+
+    def test_a_forwarded_header_is_not_believed_from_another_address(self):
+        env = Env(self)
+        env.app.forwarded_header = "X-Real"
+        handler = hosted_pilot.Handler.__new__(hosted_pilot.Handler)
+        handler.server, handler.client_address = env.server, ("198.51.100.99", 1)
+        message = http.client.HTTPMessage()
+        message["X-Real"] = "203.0.113.5"
+        handler.headers = message
+        self.assertEqual(hosted_pilot.Handler.address(handler), "198.51.100.99")
+
+    def test_one_steam_account_cannot_fill_the_session_table(self):
+        env = Env(self)
+        other = Browser(env)
+        env.sign_in(other, STEAM_B)
+        browsers = []
+        for _ in range(hosted_pilot.MAX_PLAYER_SESSIONS + 2):
+            b = Browser(env)
+            env.sign_in(b, STEAM_A)
+            browsers.append(b)
+            env.clock.now += 1
+        mine = [v for v in env.app.sessions.values() if v["player"] == env.app.player_for(STEAM_A)]
+        self.assertEqual(len(mine), hosted_pilot.MAX_PLAYER_SESSIONS)
+        statuses = [b.get("/portal/data/d1.json")[0] for b in browsers]
+        self.assertEqual(statuses, [404, 404] + [200] * hosted_pilot.MAX_PLAYER_SESSIONS)  # the two oldest went
+        self.assertEqual(other.get("/portal/data/d1.json")[0], 200)  # another player's session is not touched
+
+    def test_a_revoked_file_that_comes_back_is_deleted_on_the_next_request_and_never_served(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        path = os.path.join(env.datasets, env.tokens["Aaa"])
+        self.assertEqual(a.post("/unlink", {"confirm": "delete"})[0], 303)
+        self.assertFalse(os.path.exists(path))
+        with open(path, "w", encoding="utf-8") as f:  # the operator's next push writes it back
+            json.dump(build_hosted.hosted_dataset(feed("Aaa", 1), {}, 1, "S1"), f)
+        self.assertTrue(os.path.exists(path))
+        again = Browser(env)
+        self.assertEqual(again.get("/")[0], 200)  # any request: the pilot looks at its revoked list
+        self.assertFalse(os.path.exists(path))
+        env.sign_in(again, STEAM_A)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)
+        self.assertTrue(os.path.exists(os.path.join(env.datasets, env.tokens["Bbb"])))  # only the revoked one
+
+    def test_the_server_will_not_start_without_its_revoked_list_unless_told_to_make_one(self):
+        env = Env(self)
+        missing = os.path.join(env.work, "elsewhere", "revoked.json")
+        with self.assertRaises(ValueError) as caught:
+            hosted_pilot.make_server(env.datasets, env.links_path, missing, port=0)
+        self.assertIn("--init-state", str(caught.exception))
+        self.assertFalse(os.path.exists(missing))
+        server = hosted_pilot.make_server(env.datasets, env.links_path, missing, port=0, init_state=True)
+        server.server_close()
+        with open(missing, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"revoked": []})
+        hosted_pilot.make_server(env.datasets, env.links_path, missing, port=0).server_close()  # now it starts without the flag
+        with self.assertRaises(SystemExit) as stop:
+            hosted_pilot.main(["--datasets", env.datasets, "--links", env.links_path, "--state", os.path.join(env.work, "nope.json"),
+                               "--port", "0"])
+        self.assertIn("--init-state", str(stop.exception.code))
+
+    def test_a_revoked_list_that_goes_missing_while_running_serves_nobody_until_it_is_back(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
+        os.rename(env.state_path, env.state_path + ".moved")
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 404)
+        self.assertIn("err=StateMissing", env.logbuf.getvalue())
+        os.rename(env.state_path + ".moved", env.state_path)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
+
+    def test_the_default_files_hang_off_the_datasets_folder_not_the_working_directory(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.mkdir(os.path.join(work, "hosted"))
+        os.chdir(work)
+        datasets, links, state = hosted_pilot.default_paths("hosted")
+        real = os.path.realpath(work)
+        self.assertEqual(os.path.realpath(datasets), os.path.join(real, "hosted"))
+        self.assertEqual(os.path.realpath(links), os.path.join(real, "hosted-links.json"))
+        self.assertEqual(os.path.realpath(state), os.path.join(real, "hosted-revoked.json"))
+        for p in (datasets, links, state):
+            self.assertTrue(os.path.isabs(p))
+        other = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, other, True)
+        os.chdir(other)  # a restart from another folder finds the same files
+        self.assertEqual(hosted_pilot.default_paths(os.path.join(real, "hosted")), (datasets, links, state))
+        self.assertEqual(hosted_pilot.default_paths("hosted", "L.json", "S.json")[1:], (os.path.abspath("L.json"), os.path.abspath("S.json")))
+
+
 class Logging(unittest.TestCase):
     def test_a_whole_session_leaves_no_personal_data_in_the_log(self):
         env = Env(self)
@@ -843,20 +1037,49 @@ class Logging(unittest.TestCase):
 
 
 class Outbound(unittest.TestCase):
-    def test_the_whole_flow_makes_no_outbound_connection(self):
-        class Boom:
-            def __init__(self, *a, **k):
-                raise AssertionError("an outbound connection was opened")
-        real = hosted_pilot.http.client.HTTPSConnection
-        hosted_pilot.http.client.HTTPSConnection = Boom
-        self.addCleanup(setattr, hosted_pilot.http.client, "HTTPSConnection", real)
-        env = Env(self)
+    def test_the_whole_flow_with_the_real_verifier_connects_only_to_steam(self):
+        steam, plain = [], []
+
+        class Answer:
+            status = 200
+
+            def read(self, n=None):
+                return b"ns:http://specs.openid.net/auth/2.0\nis_valid:true\n"
+
+        class Conn:  # what SteamVerifier opens: recorded, never connected
+            def __init__(self, host, port, timeout, context):
+                steam.append({"host": host, "port": port})
+
+            def request(self, method, path, body, headers):
+                steam[-1].update(method=method, path=path, body=body.decode())
+
+            def getresponse(self):
+                return Answer()
+
+            def close(self):
+                pass
+        real_https, real_create = hosted_pilot.http.client.HTTPSConnection, socket.create_connection
+
+        def spy(address, *a, **k):
+            plain.append(address)
+            return real_create(address, *a, **k)
+        hosted_pilot.http.client.HTTPSConnection, socket.create_connection = Conn, spy
+        self.addCleanup(setattr, hosted_pilot.http.client, "HTTPSConnection", real_https)
+        self.addCleanup(setattr, socket, "create_connection", real_create)
+        env = Env(self, verifier=hosted_pilot.SteamVerifier())  # the real class, not the stub
         a = Browser(env)
-        env.sign_in(a, STEAM_A)
+        (status, _, _), _, _ = env.sign_in(a, STEAM_A, register=False)
+        self.assertEqual(status, 303)  # the real verifier asked (the stubbed) Steam and was told yes
         for path in ("/", "/portal/", "/portal/data/d1.json", "/nothing"):
             a.get(path)
         a.post("/unlink", {"confirm": "delete"})
-        self.assertNotIn("AssertionError", env.logbuf.getvalue())
+        self.assertEqual(len(steam), 1)
+        self.assertEqual({(c["host"], c["port"], c["method"], c["path"]) for c in steam}, {("steamcommunity.com", 443, "POST", "/openid/login")})
+        self.assertIn("openid.mode=check_authentication", steam[0]["body"])
+        self.assertEqual(set(plain), {("127.0.0.1", env.port)})  # every other connection is the test's own client to the server
+        self.assertEqual(env.stub.calls, 0)  # the stub was never asked
+        for line in env.logbuf.getvalue().splitlines():
+            self.assertNotIn("steamcommunity", line)
 
     def test_the_source_holds_no_console_key_or_console_call_and_one_connection_class(self):
         with open(os.path.join(ROOT, "tools", "hosted_pilot.py"), encoding="utf-8") as f:
