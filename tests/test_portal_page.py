@@ -91,7 +91,25 @@ class PortalPage(unittest.TestCase):
         text = page.inner_text("#panel-specializations")
         for expected in ("Combat", "4 of 41", "5,400", "UNSPENT SKILL POINTS"):
             self.assertIn(expected, text)
-        self.assertEqual(page.locator("#panel-landsraad").inner_text().count("Coming soon"), 1)  # the rest is still to come
+        self.assertEqual(page.locator("#panel-market").inner_text().count("Coming soon"), 1)  # the rest is still to come
+        self.assertEqual(self.problems, [])
+
+    def test_the_landsraad_tab_shows_the_board_and_says_when_it_cannot_know_your_part(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-landsraad")
+        text = page.inner_text("#panel-landsraad")
+        for expected in ("TERM 52, AT A GLANCE", "TOP TIER", "TIERS REACHED", "Example Atrea", "Taken: Atreides", "2,600", "3 of 5", "ENDS", "(300 to go)"):
+            self.assertIn(expected, text)
+        page.click("#switch button[data-pick=d3]")
+        page.click("#tab-landsraad")
+        text = page.inner_text("#panel-landsraad")
+        self.assertIn("Not available from this server", text)
+        self.assertIn("has no way to say what your character contributed", text)
+        self.assertNotIn("TOP TIER", text)
+        self.assertIn("5 tiers, top 2,000", text)
+        self.assertNotIn("NEXT REWARD", text)  # nothing to count a reward against
         self.assertEqual(self.problems, [])
 
     def test_a_console_only_character_says_what_its_source_does_not_report(self):

@@ -233,6 +233,241 @@
    "houseCredit": 74000,
    "solarisBackpack": 5200,
    "observedAt": "2026-11-30T14:32:00Z"
+  },
+  "landsraad": {
+   "term": {
+    "number": "52",
+    "startsAt": "2026-11-24T09:55:00+00:00",
+    "endsAt": "2026-12-08T09:55:00+00:00",
+    "reigningFaction": "Atreides",
+    "activeDecree": "SpecialVendorActive_Armor",
+    "electedDecree": null
+   },
+   "houses": [
+    {
+     "name": "Example Atrea",
+     "board": 0,
+     "goal": 7000,
+     "progress": 7000,
+     "completed": true,
+     "winner": "Atreides",
+     "special": false,
+     "mine": 2600,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SpiceMelange"
+      }
+     ]
+    },
+    {
+     "name": "Example Harkon",
+     "board": 1,
+     "goal": 7000,
+     "progress": 7000,
+     "completed": true,
+     "winner": "Harkonnen",
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Example Corrin",
+     "board": 2,
+     "goal": 9000,
+     "progress": 2400,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 1200,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SpiceMelange"
+      }
+     ]
+    },
+    {
+     "name": "Example Vernis",
+     "board": 3,
+     "goal": 5000,
+     "progress": 0,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Example Ordoss",
+     "board": 4,
+     "goal": 8000,
+     "progress": 5200,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 300,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SpiceMelange"
+      }
+     ]
+    },
+    {
+     "name": "Example Fenring",
+     "board": 5,
+     "goal": 6000,
+     "progress": 600,
+     "completed": false,
+     "winner": null,
+     "special": true,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    }
+   ],
+   "contributionsKnown": true
   }
  },
  "_note": "INVENTED sample data. No real player, server or base."

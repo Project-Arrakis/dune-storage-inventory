@@ -52,6 +52,80 @@ CONSOLE = {"xp": True, "level": True, "unspentSkillPoints": True, "totalSkillPoi
            "solarisBackpack": True, "observedAt": True}
 
 
+# The Landsraad board as a feed or the console gives it. It is read with this list, then rebuilt as the dataset's own
+# "landsraad" section below, where no task id is kept: the ids only join your contribution to its house.
+LANDSRAAD_RAW = {
+    "term": {"term_id": True, "termId": True, "start_time": True, "end_time": True, "reigning_faction": True,
+             "active_decree": True, "elected_decree": True, "winning_faction": True},
+    "tasks": [{"task_id": True, "board_index": True, "display_name": True, "goal_amount": True, "faction_progress": True,
+               "completed": True, "winning_faction": True, "sysselraad": True}],
+    "rewards": [{"task_id": True, "threshold": True, "template_id": True, "amount": True}],
+    "contributions": [{"taskId": True, "task_id": True, "amount": True}],
+}
+MAX_HOUSES = 100
+
+
+def _key(value):
+    """A task id as plain digits, or None (an id that is not, or is missing, never joins another row)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    text = str(value) if isinstance(value, (int, str)) else ""
+    return text if re.fullmatch(r"[0-9]{1,20}", text) else None
+
+
+def _number(value):
+    """A number from a number or a numeric text, else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,18}(\.[0-9]{1,6})?", value.strip()):
+        value = float(value)
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return int(value) if float(value).is_integer() else value
+    return None
+
+
+def landsraad_view(raw):
+    """The Landsraad section of a dataset from a feed's or console's board, or None when there is no board.
+
+    mine is your contribution to a house; None when the source cannot say (the console has no such route), 0 when it
+    can say and you gave nothing."""
+    board = scrub(raw, LANDSRAAD_RAW) if isinstance(raw, dict) else None
+    if not board or not board.get("tasks"):
+        return None
+    term = board.get("term") or {}
+    rows = board.get("contributions") or []
+    given = {}
+    for row in rows:
+        key, amount = _key(row.get("taskId", row.get("task_id"))), _number(row.get("amount"))
+        if key is not None and amount is not None:
+            given[key] = given.get(key, 0) + amount
+    # known only when the source really sent your contributions: a list that is empty, or has rows we could read
+    known = isinstance(raw.get("contributions"), list) and (not raw["contributions"] or bool(given))
+    tiers = {}
+    for r in board.get("rewards") or []:
+        key = _key(r.get("task_id"))
+        if key is not None:
+            tiers.setdefault(key, []).append({"threshold": _number(r.get("threshold")), "amount": _number(r.get("amount")), "item": r.get("template_id")})
+    houses = []
+    for t in sorted(board["tasks"], key=lambda t: t.get("board_index") if isinstance(t.get("board_index"), (int, float)) else 10 ** 9)[:MAX_HOUSES]:
+        key = _key(t.get("task_id"))
+        if key is None:
+            continue
+        houses.append({"name": t.get("display_name"), "board": t.get("board_index"), "goal": t.get("goal_amount"),
+                       "progress": t.get("faction_progress"), "completed": t.get("completed") is True,
+                       "winner": t.get("winning_faction") or None, "special": t.get("sysselraad") is True,
+                       "mine": (given.get(key, 0) if known else None),
+                       "tiers": sorted(({k: v for k, v in x.items() if v is not None} for x in tiers.get(key, [])),
+                                       key=lambda x: x.get("threshold", 0) if isinstance(x.get("threshold"), (int, float)) else 0)[:20]})
+    return {"term": {"number": term.get("term_id") if term.get("term_id") is not None else term.get("termId"),
+                     "startsAt": term.get("start_time"), "endsAt": term.get("end_time"),
+                     "reigningFaction": term.get("reigning_faction") or None, "activeDecree": term.get("active_decree") or None,
+                     "electedDecree": term.get("elected_decree") or None, "winningFaction": term.get("winning_faction") or None},
+            "houses": houses, "contributionsKnown": known}
+
+
 def scrub(value, spec):
     """value cut down to spec; None if nothing of it is allowed."""
     if spec is True:
@@ -104,6 +178,9 @@ def dataset(feed, config, number, label, console=None):
     top = feed if wrapped else {}
     cut = {name: scrub(player[name], spec) for name, spec in ALLOW.items() if name in player}
     cut = {k: v for k, v in cut.items() if v is not None}
+    board = landsraad_view(player.get("landsraad"))
+    if board:
+        cut["landsraad"] = board
     own = scrub(console, CONSOLE) if isinstance(console, dict) else None
     if own:
         cut["console"] = own
