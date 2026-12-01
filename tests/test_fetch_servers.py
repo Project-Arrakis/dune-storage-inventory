@@ -295,6 +295,40 @@ class CharacterTabs(Base):
         self.assertNotIn("exchangeOverview", player)
         self.assertNotIn("marketBot", player)
 
+    def test_the_server_status_gives_what_a_player_sees_and_never_an_address(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.title = "Example Realm"
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        info = self.read(folder, "console-portal.json")["player"]["serverInfo"]
+        self.assertEqual(info["name"], "Example Realm")
+        self.assertEqual(info["status"], {"overall": "Ready", "region": "Europe", "mode": "Survival", "playersOnline": 3, "capacity": 40,
+                                          "maps": [{"name": "Survival_1", "status": "Ready", "uptime": "2d 4h"}, {"name": "DeepDesert_1", "status": "Starting"}]})
+        self.assertTrue(all(method == "GET" for method, path in self.fake.requests))
+        dataset = json.dumps(self.read(os.path.join(self.work, "portal"), "d1.json")["player"]["serverInfo"])
+        for never in ("NOT-COPIED", "serverIp", "battlegroup", "listeners", "containers"):
+            self.assertNotIn(never, dataset)
+        self.assertNotIn("NOT-COPIED", self.everything())
+
+    def test_a_key_that_may_not_read_the_server_status_leaves_only_it_out(self):
+        folder = self.add("127.0.0.1", self.api())  # the fake answers 403 while it has no title
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("server status could not be read", text)
+        player = self.read(folder, "console-portal.json")["player"]
+        self.assertNotIn("serverInfo", player)
+        self.assertIn("vehicles", player)
+
+    def test_positions_of_bases_and_vehicles_are_kept_without_height(self):
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        player = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]
+        self.assertEqual([(v["x"], v["y"]) for v in player["vehicles"]], [(5000.5, 6000)])
+        self.assertEqual((player["bases"][0]["x"], player["bases"][0]["y"]), (-98000.25, 45000))
+        self.assertNotIn("x", player["bases"][1])  # a base with no position says nothing, not 0
+        self.assertFalse(any("z" in item for item in player["vehicles"] + player["bases"]))  # height is not kept
+
     def test_a_key_that_may_not_read_landsraad_leaves_only_the_board_out(self):
         folder = self.add("127.0.0.1", self.api())
         self.fake.override["/api/admin/landsraad"] = (403, {"error": "no"})

@@ -1,11 +1,15 @@
 // One character's tabs: Bases, Vehicles, Skills and Specializations. Everything is text; nothing here changes anything.
 // What a dataset does not carry is said so, never shown as zero.
 import { h } from "./dom.js";
-import { number, runtime, stamp, NOT_REPORTED } from "./format.js";
+import { number, runtime, stamp, coordinates, NOT_REPORTED } from "./format.js";
 import { table, tile } from "./views.js";
 import { bases, vehicles, skills, tracks, kind } from "./character.js";
 import { landsraad } from "./landsraad.js";
 import { market } from "./market.js";
+import { server } from "./server.js";
+import { activity } from "./activity.js";
+import { livemap, frame } from "./livemap.js";
+import { s } from "./svg.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
 const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
@@ -145,3 +149,93 @@ export function renderMarket(feed) {
         m.items.map((i) => [[i.name + quality(i.quality)], [count(i.listings), true], [count(i.units), true], [price(i.lowest), true]]))) : null);
 }
 
+
+const yesNo = (b, yes, no) => (b === null ? NOT_REPORTED : b ? yes : no);
+const when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
+
+export function renderServer(feed) {
+  const v = server(feed.player, feed.server && feed.server.name);
+  if (!v) return missing("Server", "This copy has no server information for this server.");
+  const players = v.players === null ? NOT_REPORTED : v.capacity === null ? number(v.players) : `${number(v.players)} of ${number(v.capacity)}`;
+  const r = v.restart, t = v.transfers;
+  const restartText = !r || r.enabled === null ? NOT_REPORTED : r.enabled ? `Daily at ${r.at}${r.notify !== null ? `, warns ${number(r.notify)} min before` : ""}` : "Not scheduled";
+  return h("div", { class: "stack" },
+    h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, "Server, at a glance"),
+      h("div", { class: "tiles" }, tile("Server", v.name || NOT_REPORTED, "wide"), tile("State", v.state || NOT_REPORTED), tile("Players online", players),
+        v.region ? tile("Region", v.region) : null, v.mode ? tile("Mode", v.mode) : null, v.version ? tile("Version", v.version) : null,
+        v.sietches !== null ? tile("Sietches", number(v.sietches)) : null)),
+    v.maps.length ? h("section", { class: "panel cut" },
+      table("Maps", [["Map"], ["Status"], ["Up for", true]], v.maps.map((m) => [[m.name], [m.status || NOT_REPORTED], [m.uptime || NOT_REPORTED, true]]))) : null,
+    v.motd ? h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, v.motd.title || "Message of the day"),
+      h("p", { class: "motd" }, v.motd.message || NOT_REPORTED),
+      v.motd.cut ? h("p", { class: "note" }, "This copy keeps the first 200 characters of the message.") : null) : null,
+    r || t ? h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, "Restarts and transfers"),
+      h("div", { class: "tiles" }, tile("Scheduled restart", restartText, "wide"),
+        t ? tile("Transfers out", yesNo(t.outgoing, "Allowed", "Not allowed")) : null, t ? tile("Transfers in", t.incoming || NOT_REPORTED, "wide") : null,
+        t ? tile("Free to transfer from", yesNo(t.freeFrom, "Yes", "No")) : null, t ? tile("Free to transfer to", yesNo(t.freeTo, "Yes", "No")) : null,
+        t ? tile("World", t.world || NOT_REPORTED) : null),
+      v.motdOff ? h("p", { class: "note" }, "The server has no message of the day set.") : null)
+      : missing("Restarts and transfers", "Not available from this server: the message of the day, the restart schedule and the transfer rules come from a portal feed."));
+}
+
+export function renderActivity(feed) {
+  const a = activity(feed.player);
+  const care = a.care;
+  return h("div", { class: "stack" },
+    h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, "Activity, at a glance"),
+      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", when(a.lastSeen), "wide"))),
+    care === null ? missing("Care packages", "Not available from this server: the care package history comes from a portal feed.")
+      : h("section", { class: "panel cut" },
+        care.history.length
+          ? table("Care packages", [["When"], ["Kit"], ["Status"], ["Summary", false, "phone-hide"]],
+            care.history.map((r) => [[when(r.at)], [r.kit], [r.status ? kind(r.status) : NOT_REPORTED], [r.summary || "", false, "phone-hide"]]))
+          : h("div", null, h("h2", { class: "eyebrow" }, "Care packages"),
+            h("p", { class: "dim" }, care.enabled === false ? "Care packages are off on this server." : "You have not received a care package."))));
+}
+
+const SHAPES = {
+  You: (p) => s("circle", { cx: p.x, cy: p.y, r: 7, class: "pt you" }),
+  Base: (p) => s("rect", { x: p.x - 6, y: p.y - 6, width: 12, height: 12, class: "pt base" }),
+  Vehicle: (p) => s("polygon", { points: `${p.x},${p.y - 8} ${p.x + 8},${p.y} ${p.x},${p.y + 8} ${p.x - 8},${p.y}`, class: "pt vehicle" }),
+};
+
+function plot(name, points) {
+  const f = frame(points), inner = { w: f.width - 2 * f.pad, h: f.height - 2 * f.pad };
+  const lines = [0, 1, 2, 3].flatMap((i) => [
+    s("line", { x1: f.pad + (inner.w * i) / 3, y1: f.pad, x2: f.pad + (inner.w * i) / 3, y2: f.height - f.pad, class: "plot-grid" }),
+    s("line", { x1: f.pad, y1: f.pad + (inner.h * i) / 3, x2: f.width - f.pad, y2: f.pad + (inner.h * i) / 3, class: "plot-grid" }),
+    s("text", { x: f.pad + (inner.w * i) / 3, y: f.height - f.pad + 16, class: "plot-axis", "text-anchor": i === 0 ? "start" : i === 3 ? "end" : "middle" }, number(f.gridX[i])),
+    s("text", { x: f.pad - 6, y: f.height - f.pad - (inner.h * i) / 3 + 4, class: "plot-axis", "text-anchor": "end" }, number(f.gridY[i])),
+  ]);
+  const marks = points.map((p) => {
+    const shape = SHAPES[p.kind](f.at(p));
+    shape.append(s("title", null, `${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`));
+    return shape;
+  });
+  return s("svg", { viewBox: `0 0 ${f.width} ${f.height}`, class: "plot", role: "img", focusable: "false",
+    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. The table below lists them.` },
+    s("rect", { x: f.pad, y: f.pad, width: inner.w, height: inner.h, class: "plot-frame" }), ...lines, ...marks);
+}
+
+export function renderLiveMap(feed) {
+  const m = livemap(feed.player);
+  if (!m) return missing("Live Map", "This copy has no positions for this character.");
+  const notes = [m.youUnplaced ? "Your character's position is not reported." : "",
+    m.unplaced.bases ? `${number(m.unplaced.bases)} ${m.unplaced.bases === 1 ? "base has" : "bases have"} no position in this copy.` : "",
+    m.unplaced.vehicles ? `${number(m.unplaced.vehicles)} ${m.unplaced.vehicles === 1 ? "vehicle has" : "vehicles have"} no position in this copy.` : ""].filter(Boolean);
+  return h("div", { class: "stack" },
+    h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, "Live Map, last known positions"),
+      h("p", { class: "dim" }, "Positions as of the snapshot, in game units, drawn on a plain grid with the Y axis up. This is not a picture of the map and it is not turned to match the in-game map."),
+      h("p", { class: "legend" }, h("span", { class: "key you" }, "● You"), h("span", { class: "key base" }, "■ Base"), h("span", { class: "key vehicle" }, "◆ Vehicle")),
+      ...notes.map((n) => h("p", { class: "note" }, n)),
+      m.maps.length ? null : h("p", { class: "dim" }, "No position can be shown.")),
+    ...m.maps.map((g) => h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, g.name),
+      plot(g.name, g.points),
+      table(`Positions on ${g.name}`, [["Kind"], ["Name"], ["X / Y", true]], g.points.map((p) => [[p.kind], [p.name], [coordinates(p.x, p.y), true]])))));
+}

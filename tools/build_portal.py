@@ -33,15 +33,25 @@ ALLOW = {
                         "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
-                  "fuel_percent": True, "map": True}],
-    "bases": [{"name": True, "type": True, "ownership": True, "map": True, "buildingCount": True,
+                  "fuel_percent": True, "map": True, "x": True, "y": True}],
+    "bases": [{"name": True, "type": True, "ownership": True, "map": True, "x": True, "y": True, "buildingCount": True,
                "placeableCount": True, "generatorCount": True, "fuelCells": True, "generatorRuntimeSeconds": True,
                "waterContainers": [{"stored": True, "capacity": True, "percent": True}]}],
     # Other members' names, roles, levels and status are what the portal itself shows the player; nothing else
     # about them (no id, last seen, position) is read.
     "guild": {"name": True, "role": True, "membershipCount": True,
               "members": [{"name": True, "role": True, "level": True, "status": True}], "onlineMembers": [True]},
-    "serverInfo": {"name": True, "transfers": {"worldClosingSoon": True}},
+    # What the server tells every player: its state, the message of the day, the restart schedule and the transfer rules.
+    # The console's address, ports, containers and battlegroup are never named here.
+    "serverInfo": {"name": True,
+                   "status": {"running": True, "ready": True, "playersOnline": True, "capacity": True, "sietches": True, "version": True,
+                              "overall": True, "region": True, "mode": True, "maps": [{"name": True, "status": True, "uptime": True}]},
+                   "messageOfTheDay": {"enabled": True, "title": True, "message": True},
+                   "restart": {"enabled": True, "localTime": True, "notifyMinutes": True},
+                   "transfers": {"outgoingAllowed": True, "incomingPolicy": True, "freeFrom": True, "freeTo": True,
+                                 "worldClosed": True, "worldClosingSoon": True}},
+    # Your own care packages (no id): when, which kit and how it went.
+    "carePackages": {"enabled": True, "history": [{"timestamp": True, "status": True, "kitName": True, "summary": True}]},
 }
 
 # The character's own numbers that fetch_servers.py reads from the console (console_api.player_status): the same

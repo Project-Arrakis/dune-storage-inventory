@@ -91,7 +91,7 @@ class PortalPage(unittest.TestCase):
         text = page.inner_text("#panel-specializations")
         for expected in ("Combat", "4 of 41", "5,400", "UNSPENT SKILL POINTS"):
             self.assertIn(expected, text)
-        self.assertEqual(page.locator("#panel-server").inner_text().count("Coming soon"), 1)  # the rest is still to come
+        self.assertFalse(any("Coming soon" in t for t in page.locator(".tab-panel").all_inner_texts()))  # every tab is built now
         self.assertEqual(self.problems, [])
 
     def test_the_landsraad_tab_shows_the_board_and_says_when_it_cannot_know_your_part(self):
@@ -128,6 +128,83 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Not available from this server", text)
         self.assertIn("NOT REPORTED", text.upper())  # the bot's settings are not reported on this sample
         self.assertIn("Items on the exchange: showing 6 of 300", text)
+        self.assertEqual(self.problems, [])
+
+    def test_the_server_activity_and_live_map_tabs(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-server")
+        text = page.inner_text("#panel-server")
+        for expected in ("SERVER, AT A GLANCE", "Ready", "7 of 40", "WELCOME TO THE EXAMPLE SERVER", "The worm does not care", "Daily at 04:30, warns 15 min before", "Open to everyone"):
+            self.assertIn(expected, text)
+        page.click("#tab-activity")
+        text = page.inner_text("#panel-activity")
+        for expected in ("ACTIVITY, AT A GLANCE", "Online", "Example Starter Kit", "Delivered", "Backpack was full"):
+            self.assertIn(expected, text)
+        page.click("#tab-map")
+        text = page.inner_text("#panel-map")
+        for expected in ("LIVE MAP, LAST KNOWN POSITIONS", "not a picture of the map", "1 base has no position", "HAGGA BASIN", "Windtrap Ridge", "-98,000 / 45,000"):
+            self.assertIn(expected, text)
+        self.assertEqual(page.locator("#panel-map svg.plot").count(), 1)
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)  # you, one base, three vehicles
+        page.click("#switch button[data-pick=d3]")
+        page.click("#tab-server")
+        text = page.inner_text("#panel-server")
+        for expected in ("Europe", "3 of 40", "Deep Desert 1", "Not available from this server"):
+            self.assertIn(expected, text)
+        self.assertNotIn("WELCOME", text)
+        page.click("#tab-activity")
+        text = page.inner_text("#panel-activity")
+        self.assertIn("Not available from this server", text)
+        self.assertIn("Offline", text)
+        page.click("#tab-map")
+        self.assertEqual(page.locator("#panel-map svg.plot").count(), 2)  # Hagga Basin and Deep Desert
+        page.click("#switch button[data-pick=d2]")
+        page.click("#tab-activity")
+        self.assertIn("Care packages are off on this server", page.inner_text("#panel-activity"))
+        page.click("#tab-server")
+        self.assertIn("Starting", page.inner_text("#panel-server"))
+        self.assertIn("Closing soon", page.inner_text("#panel-server"))
+        self.assertEqual(self.problems, [])
+
+    def test_hide_names_replaces_names_everywhere_and_restores_them(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        names = ("Test Wanderer", "Test Scout", "Test Alt", "The Dust Walkers", "Windtrap Ridge", "Abbir")
+        everywhere = lambda: page.evaluate("""() => {
+            const out = [document.title, document.body.innerText];
+            for (const el of document.querySelectorAll("[aria-label],[title]")) out.push(el.getAttribute("aria-label"), el.getAttribute("title"));
+            for (const t of document.querySelectorAll("svg title")) out.push(t.textContent);
+            return out.filter(Boolean).join("\\n");
+        }""")
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-bases")
+        before = everywhere()
+        for name in names:
+            self.assertIn(name, before)
+        self.assertEqual(page.get_attribute("#hide-names", "aria-pressed"), "false")
+        page.click("#hide-names")
+        self.assertEqual(page.get_attribute("#hide-names", "aria-pressed"), "true")
+        hidden = everywhere()
+        for name in names:
+            self.assertNotIn(name, hidden)
+        self.assertIn("Character 1", hidden)
+        self.assertIn("Base 1", hidden)
+        page.click("#tab-map")  # a tab drawn while hidden is hidden too
+        self.assertNotIn("Windtrap Ridge", everywhere())
+        self.assertIn("Base 1", page.inner_text("#panel-map"))
+        page.click("#switch button[data-pick=d3]")  # so is another character, and its page title
+        for name in names + ("Alt's Outpost", "Sample Hopper"):
+            self.assertNotIn(name, everywhere())
+        page.click("#switch button[data-pick=all]")
+        page.click("#tab-guilds")
+        for name in names:
+            self.assertNotIn(name, everywhere())
+        page.click("#hide-names")
+        self.assertEqual(page.get_attribute("#hide-names", "aria-pressed"), "false")
+        self.assertIn("Test Wanderer", page.inner_text("#switch"))  # the switch row is drawn again with real names
+        self.assertIn("The Dust Walkers", everywhere())
         self.assertEqual(self.problems, [])
 
     def test_a_console_only_character_says_what_its_source_does_not_report(self):

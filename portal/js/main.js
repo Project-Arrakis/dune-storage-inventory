@@ -5,13 +5,14 @@ import { renderSummary, renderAllSummary } from "./summary.js";
 import { buildTabs, CHARACTER_TABS, ALL_TABS } from "./tabs.js";
 import { buildSwitch } from "./switch.js";
 import { renderCurrency, renderGuilds } from "./views.js";
-import { renderBases, renderVehicles, renderSkills, renderSpecializations, renderLandsraad, renderMarket } from "./charviews.js";
+import { renderBases, renderVehicles, renderSkills, renderSpecializations, renderLandsraad, renderMarket, renderServer, renderActivity, renderLiveMap } from "./charviews.js";
 import { loadAll } from "./load.js";
 import { ago, isOld, stamp } from "./format.js";
+import { register, setHidden, namesHidden, maskText } from "./names.js";
 
 const $ = (id) => document.getElementById(id);
 const sample = location.hash === "#sample";
-let datasets = [], tabs = null, picker = null;
+let datasets = [], tabs = null, picker = null, current = null;
 
 function snapshot(iso, prefix) {
   const pill = $("snapshot-pill");
@@ -19,18 +20,19 @@ function snapshot(iso, prefix) {
   $("snapshot-text").textContent = `${isOld(iso) ? "Old snapshot" : prefix} ${stamp(iso)}, ${ago(iso)}`;
 }
 
-function show(id, tab) {
+function show(id, tab, focus = true) {
+  current = id;
   picker.pick(id);
   const one = datasets.find((d) => d.id === id);
   let announce;
   if (one) {
     const { feed } = one, name = feed.player.overview.characterName || "Unknown player";
-    document.title = `${name} | Player Portal`;
+    document.title = maskText(`${name} | Player Portal`);
     $("server-label").textContent = feed.server.name || "Server";
     $("character-name").textContent = name;
     if (Number.isFinite(Date.parse(feed.observedAt))) snapshot(feed.observedAt, "Snapshot");
     else $("snapshot-text").textContent = "Snapshot time not reported";
-    const drawn = { landsraad: renderLandsraad, market: renderMarket, bases: renderBases, vehicles: renderVehicles, skills: renderSkills, specializations: renderSpecializations };
+    const drawn = { landsraad: renderLandsraad, market: renderMarket, server: renderServer, activity: renderActivity, map: renderLiveMap, bases: renderBases, vehicles: renderVehicles, skills: renderSkills, specializations: renderSpecializations };
     tabs = buildTabs($("tablist"), $("panels"), CHARACTER_TABS.map((t) => (drawn[t.id] ? { ...t, render: () => drawn[t.id](feed) } : t)));
     replace($("summary"), renderSummary(feed, (t) => tabs.select(t, true)));
     announce = `Showing ${name}, ${feed.server.name || "Server"}`;
@@ -47,7 +49,15 @@ function show(id, tab) {
     announce = "Showing all characters";
   }
   $("live").textContent = announce; // the view changes silently otherwise
-  if (tab) tabs.select(tab, true);
+  if (tab) tabs.select(tab, focus);
+}
+
+// The names switch is for screenshots: on, the names in view are replaced in place; off, everything is drawn again
+// from the datasets, so no real name has to be kept while they are hidden.
+function redraw() {
+  const tab = document.querySelector("[role=tab][aria-selected=true]")?.dataset.tab;
+  picker = buildSwitch($("switch"), datasets, (id) => show(id));
+  show(current, tab, false);
 }
 
 function empty(message, isError) {
@@ -72,6 +82,13 @@ async function start() {
     $("read-notice").hidden = false;
   }
   picker = buildSwitch($("switch"), datasets, (id) => show(id));
+  register(datasets);
+  const hide = $("hide-names");
+  hide.hidden = false;
+  hide.addEventListener("click", () => {
+    setHidden(!namesHidden(), document.body, redraw);
+    hide.setAttribute("aria-pressed", String(namesHidden()));
+  });
   $("snapshot-pill").hidden = false;
   $("sample-pill").hidden = !sample;
   $("loading").hidden = true;

@@ -20,7 +20,7 @@
    },
    "map": "Hagga Basin",
    "x": -80100,
-   "y": 22400,
+   "y": 20500,
    "z": 900
   },
   "wallet": {
@@ -62,7 +62,10 @@
       "capacity": 3000,
       "percent": 7
      }
-    ]
+    ],
+    "map": "Hagga Basin",
+    "x": -79000,
+    "y": 22000
    }
   ],
   "guild": {
@@ -76,9 +79,34 @@
   },
   "serverInfo": {
    "name": "Example Harko Server",
+   "status": {
+    "running": true,
+    "ready": false,
+    "playersOnline": 0,
+    "capacity": 20
+   },
+   "messageOfTheDay": {
+    "enabled": false,
+    "title": "",
+    "message": ""
+   },
+   "restart": {
+    "enabled": false,
+    "localTime": "",
+    "notifyMinutes": 15
+   },
    "transfers": {
-    "worldClosingSoon": false
+    "outgoingAllowed": false,
+    "incomingPolicy": "Closed",
+    "freeFrom": false,
+    "freeTo": false,
+    "worldClosed": false,
+    "worldClosingSoon": true
    }
+  },
+  "carePackages": {
+   "enabled": false,
+   "history": []
   }
  },
  "_note": "INVENTED sample data. No real player, server or base."

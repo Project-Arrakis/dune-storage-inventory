@@ -54,13 +54,13 @@ TAB_ROUTES = {
                          {"module_id": "../NOT-COPIED", "level": 1, "max_level": 1}]},
     "vehicles": {"capabilities": {"vehicles": True}, "rows": [
         {"id": "NOT-COPIED", "name": "Sand Hopper", "type": "Buggy", "owner": "Tester", "relationship": "Owner", "condition_percent": 90,
-         "condition_estimated": True, "fuel_percent": None, "map": "HaggaBasin", "x": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
+         "condition_estimated": True, "fuel_percent": None, "map": "HaggaBasin", "x": "5000.5", "y": 6000, "z": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
         {"id": "NOT-COPIED", "name": "Borrowed", "type": "Scout Ornithopter", "owner": "SomeoneElse", "relationship": "Co-owner",
          "condition_percent": 10, "fuel_percent": 5, "map": "HaggaBasin"}]},
     "bases": {"capabilities": {"bases": True}, "rows": [
         {"base_id": "5", "name": "Example Base A", "base_type": "Advanced Sub-Fief", "owner_name": "NOT-COPIED", "relationship": "Owner",
          "map": "HaggaBasin", "partition_id": 1, "partitionMap": "Survival_1", "piece_count": 1192, "placeable_count": 120,
-         "generatorCount": 16, "fuelCells": 5882, "generatorRuntimeSeconds": 1303200, "shared_with": [{"name": "NOT-COPIED"}]},
+         "generatorCount": 16, "fuelCells": 5882, "generatorRuntimeSeconds": 1303200, "x": "-98000.25", "y": 45000, "z": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
         {"base_id": "9", "name": "Totem_Patent", "base_type": "Fief", "relationship": "Owner", "map": "HaggaBasin",
          "partition_id": 2, "partitionMap": "Survival_1", "piece_count": 4},
         {"base_id": "7", "name": "Leftover Base", "relationship": "Owner", "partition_id": 0, "partitionMap": ""},
@@ -141,7 +141,13 @@ class Handler(BaseHTTPRequestHandler):
             if console.title is None:
                 return self.reply(403, {"error": "This key may not do that."})
             return self.reply(200, {"schemaVersion": 1, "ok": True, "stdout": "",
-                                    "data": {"summary": {"title": console.title}}})
+                                    "data": {"summary": {"title": console.title, "overall": "Ready", "region": "Europe", "mode": "Survival",
+                                                         "serverIp": "NOT-COPIED-IP", "battlegroup": "NOT-COPIED-BG",
+                                                         "population": {"current": 3, "capacity": 40}},
+                                             "listeners": [{"name": "NOT-COPIED-LISTENER", "port": 7777}],
+                                             "containers": [{"name": "NOT-COPIED-CONTAINER", "status": "up"}],
+                                             "gameServers": [{"map": "Survival_1", "status": "Ready", "uptime": "2d 4h"},
+                                                             {"map": "DeepDesert_1", "status": "Starting", "uptime": ""}]}})
         if url.path == "/api/sietches/dimensions":
             # row for row: the table's names belong to partitions 1 and 2
             return self.reply(200, {"exitCode": 0, "stderr": "",

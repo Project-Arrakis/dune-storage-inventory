@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The Player Portal's **Server**, **Activity** and **Live Map** tabs and a **Hide names** switch (slice 7). Server shows the state, players, maps that
+  are up, message of the day, restart schedule and transfer rules; Activity shows online state, last seen and care packages; Live Map plots the
+  known positions of the character, bases and vehicles on a plain grid (no map picture). A console gives less (no message of the day, restart
+  schedule, transfer rules or care packages) and the tabs say so. Hide names swaps names for aliases for screenshots and stores nothing.
+  The console's address, battlegroup, listeners and containers are never read into any file. See `docs/PORTAL.md`.
 - The Player Portal's **Market** tab (slice 6): the exchange at a glance, the buyback bot's settings, and the items on the exchange with listing
   count, units and lowest price. A portal feed also gives your own listings and recent results; a console cannot say which listings are yours
   (its exchange routes list by item, not by seller), so that tab says so and shows no listings rather than an empty list. See `docs/PORTAL.md`.
