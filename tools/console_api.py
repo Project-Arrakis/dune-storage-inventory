@@ -597,7 +597,7 @@ def portal_player(console, character, progress=lambda text: None):
         vehicles = _read_capable(console, base + "/vehicles", "vehicles", {"access": "owner"})
         mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None
         if mine is not None:
-            player["vehicles"] = [{"type": _text(v.get("type")) or "Vehicle", "name": _text(v.get("name")) or "",
+            player["vehicles"] = [{"type": _text(v.get("type")) or "Vehicle", "name": _text(v.get("name")) or "", "ownership": "Owned",
                                    "condition_percent": _num(v.get("condition_percent")),
                                    "condition_estimated": v.get("condition_estimated") is True,
                                    "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map")),
