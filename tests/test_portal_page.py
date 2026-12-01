@@ -136,7 +136,7 @@ class PortalPage(unittest.TestCase):
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-server")
         text = page.inner_text("#panel-server")
-        for expected in ("SERVER, AT A GLANCE", "Ready", "7 of 40", "WELCOME TO THE EXAMPLE SERVER", "The worm does not care", "Daily at 04:30, warns 15 min before", "Open to everyone"):
+        for expected in ("SERVER, AT A GLANCE", "Ready", "7 of 40", "MESSAGE OF THE DAY", "Welcome to the example server", "The worm does not care", "As of the snapshot", "Daily at 04:30, warns 15 min before", "Open to everyone", "LEAVING HERE IS FREE"):
             self.assertIn(expected, text)
         page.click("#tab-activity")
         text = page.inner_text("#panel-activity")
@@ -144,16 +144,18 @@ class PortalPage(unittest.TestCase):
             self.assertIn(expected, text)
         page.click("#tab-map")
         text = page.inner_text("#panel-map")
-        for expected in ("LIVE MAP, LAST KNOWN POSITIONS", "not a picture of the map", "1 base has no position", "HAGGA BASIN", "Windtrap Ridge", "-98,000 / 45,000"):
+        for expected in ("LIVE MAP, LAST KNOWN POSITIONS", "not a picture of the map", "1 base has no position", "HAGGA BASIN", "Windtrap Ridge", "-98,000 / 45,000", "Grid lines every"):
             self.assertIn(expected, text)
         self.assertEqual(page.locator("#panel-map svg.plot").count(), 1)
         self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)  # you, one base, three vehicles
+        self.assertEqual(page.locator("#panel-map svg.plot .plot-num").count(), 5)  # each marker carries its row number
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-server")
         text = page.inner_text("#panel-server")
         for expected in ("Europe", "3 of 40", "Deep Desert 1", "Not available from this server"):
             self.assertIn(expected, text)
-        self.assertNotIn("WELCOME", text)
+        self.assertNotIn("MESSAGE OF THE DAY", text)
         page.click("#tab-activity")
         text = page.inner_text("#panel-activity")
         self.assertIn("Not available from this server", text)
@@ -171,7 +173,7 @@ class PortalPage(unittest.TestCase):
     def test_hide_names_replaces_names_everywhere_and_restores_them(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")
-        names = ("Test Wanderer", "Test Scout", "Test Alt", "The Dust Walkers", "Windtrap Ridge", "Abbir")
+        names = ("Test Wanderer", "Test Scout", "Test Alt", "The Dust Walkers", "Windtrap Ridge", "Abbir", "Example Sietch Server", "Example Harko Server")
         everywhere = lambda: page.evaluate("""() => {
             const out = [document.title, document.body.innerText];
             for (const el of document.querySelectorAll("[aria-label],[title]")) out.push(el.getAttribute("aria-label"), el.getAttribute("title"));
@@ -189,11 +191,17 @@ class PortalPage(unittest.TestCase):
         hidden = everywhere()
         for name in names:
             self.assertNotIn(name, hidden)
-        self.assertIn("Character 1", hidden)
-        self.assertIn("Base 1", hidden)
+        self.assertIn("Character #1", hidden)
+        self.assertIn("Base #1", hidden)
+        self.assertIn("Server #1", hidden)
         page.click("#tab-map")  # a tab drawn while hidden is hidden too
         self.assertNotIn("Windtrap Ridge", everywhere())
-        self.assertIn("Base 1", page.inner_text("#panel-map"))
+        self.assertIn("Base #1", page.inner_text("#panel-map"))
+        page.click("#tab-server")
+        panel = page.inner_text("#panel-server")
+        self.assertNotIn("Welcome to the example server", panel)  # the message of the day may name anyone
+        self.assertNotIn("The worm does not care", panel)
+        self.assertIn("Hidden while names are hidden.", panel)
         page.click("#switch button[data-pick=d3]")  # so is another character, and its page title
         for name in names + ("Alt's Outpost", "Sample Hopper"):
             self.assertNotIn(name, everywhere())

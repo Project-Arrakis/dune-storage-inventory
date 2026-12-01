@@ -23,7 +23,7 @@ export function server(player, serverName) {
     state, players: st ? num(st.playersOnline) : null, capacity: st ? num(st.capacity) : null,
     region: st ? text(st.region) : "", mode: st ? text(st.mode) : "", version: st ? text(st.version) : "", sietches: st ? num(st.sietches) : null,
     maps,
-    motd: motd && flag(motd.enabled) === true && (message || text(motd.title)) ? { title: text(motd.title), message, cut: message.length >= 200 } : null,
+    motd: motd && flag(motd.enabled) === true && (message || text(motd.title)) ? { title: text(motd.title), message, cut: motd.messageCut === true } : null,
     motdOff: motd ? flag(motd.enabled) === false : false,
     restart: restart ? { enabled: flag(restart.enabled), at: text(restart.localTime), notify: num(restart.notifyMinutes) } : null,
     transfers: tr ? {

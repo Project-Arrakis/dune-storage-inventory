@@ -249,6 +249,10 @@ def dataset(feed, config, number, label, console=None):
     market = market_view(player)
     if market:
         cut["market"] = market
+    motd = ((player.get("serverInfo") or {}).get("messageOfTheDay") if isinstance(player.get("serverInfo"), dict) else None)
+    kept = (cut.get("serverInfo") or {}).get("messageOfTheDay") if isinstance(cut.get("serverInfo"), dict) else None
+    if isinstance(motd, dict) and isinstance(motd.get("message"), str) and len(motd["message"]) > MAX_TEXT and isinstance(kept, dict):
+        kept["messageCut"] = True  # the page says the message was cut, not that it ends here
     own = scrub(console, CONSOLE) if isinstance(console, dict) else None
     if own:
         cut["console"] = own

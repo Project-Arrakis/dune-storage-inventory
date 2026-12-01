@@ -31,7 +31,8 @@ test("server: a message of the day shows only when it is on, restart and transfe
   assert.deepEqual(on.motd, { title: "T", message: "M", cut: false });
   assert.equal(server({ serverInfo: { messageOfTheDay: { enabled: false, message: "M" } } }, "").motd, null);
   assert.equal(server({ serverInfo: { messageOfTheDay: { enabled: false } } }, "").motdOff, true);
-  assert.equal(server({ serverInfo: { messageOfTheDay: { enabled: true, message: "x".repeat(200) } } }, "").motd.cut, true);
+  assert.equal(server({ serverInfo: { messageOfTheDay: { enabled: true, message: "x".repeat(200) } } }, "").motd.cut, false); // 200 long is not proof of a cut
+  assert.equal(server({ serverInfo: { messageOfTheDay: { enabled: true, message: "x", messageCut: true } } }, "").motd.cut, true);
   const t = server({ serverInfo: { transfers: { worldClosingSoon: true }, restart: { enabled: true } } }, "");
   assert.equal(t.transfers.world, "Closing soon");
   assert.equal(t.transfers.outgoing, null); // not said: not "not allowed"
@@ -46,7 +47,8 @@ test("activity: online is only true or false when the source said so; care packa
     { timestamp: "2026-11-01T00:00:00Z", kitName: "Old", status: "ok" }, { timestamp: "2026-11-20T00:00:00Z", status: "failed" }, 4] } });
   assert.equal(a.online, false);
   assert.deepEqual(a.care.history.map((r) => r.kit), ["Care Package", "Old"]); // newest first, a missing kit name has a default
-  assert.equal(activity({ carePackages: { history: "no" } }).care, null);
+  assert.equal(activity({ carePackages: "no" }).care, null);
+  assert.deepEqual(activity({ carePackages: { enabled: false } }).care, { enabled: false, history: [] }); // a feed with no history says none, not "not available"
   assert.deepEqual(activity({ carePackages: { enabled: false, history: [] } }).care, { enabled: false, history: [] });
 });
 
@@ -63,40 +65,63 @@ test("livemap: groups points by map, counts what has no position and never puts 
   assert.equal(livemap({ overview: { characterName: "A" } }), null); // no bases or vehicles section and no position: nothing to say
 });
 
-test("livemap frame: equal scale, centred, Y up, and a lone point does not divide by zero", () => {
-  const f = frame([{ x: 0, y: 0 }, { x: 100, y: 100 }]);
-  const a = f.at({ x: 0, y: 0 }), b = f.at({ x: 100, y: 100 });
-  assert.equal(b.x - a.x, a.y - b.y); // same scale on both axes, and higher Y is higher up the page
+test("livemap frame: equal scale, centred, Y up, round grid lines, and a lone point does not look precise", () => {
+  const f = frame([{ x: 0, y: 0 }, { x: 100000, y: 100000 }]);
+  const a = f.at({ x: 0, y: 0 }), b = f.at({ x: 100000, y: 100000 });
+  assert.ok(Math.abs((b.x - a.x) - (a.y - b.y)) < 0.2); // same scale on both axes, and higher Y is higher up the page
   assert.ok(b.y < a.y);
-  assert.ok(a.x >= f.pad && b.x <= f.width - f.pad);
+  assert.ok(a.x >= f.left && b.x <= f.width - f.right && b.y >= f.top && a.y <= f.height - f.bottom);
+  assert.ok(f.ticksX.length >= 2 && f.ticksX.every((t) => t.v % f.step === 0)); // grid lines on round numbers
   const one = frame([{ x: 5000, y: -5000 }]);
-  assert.deepEqual(one.at({ x: 5000, y: -5000 }), { x: one.width / 2, y: one.height / 2 });
-  assert.ok(one.gridX.every(Number.isFinite));
+  assert.deepEqual(one.at({ x: 5000, y: -5000 }), { x: one.left + (one.width - one.left - one.right) / 2, y: one.top + (one.height - one.top - one.bottom) / 2 });
+  assert.ok(one.step >= 2500); // never zoomed in as if the position were exact to the metre
+  assert.ok(one.ticksX.every((t) => Number.isFinite(t.v) && Number.isFinite(t.at)));
+  const huge = frame([{ x: -9999999, y: 0 }, { x: 9999999, y: 0 }]);
+  assert.ok(Number.isFinite(huge.scale) && huge.scale > 0 && huge.ticksX.length > 0);
+});
+
+test("livemap: a coordinate beyond any real map is not a position", () => {
+  const m = livemap({ overview: { characterName: "A", x: 1e308, y: 0 }, bases: [], vehicles: [] });
+  assert.equal(m.youUnplaced, true);
+  assert.deepEqual(m.maps, []);
 });
 
 test("names: characters first, then the rest; whole words only; case ignored; longest name wins", () => {
   const datasets = [
-    { feed: { person: "Pat", player: { overview: { characterName: "Mara", guild: "The Dust Walkers", homeSietch: { name: "Abbir" } },
+    { feed: { person: "Pat", server: { name: "Realm One" }, player: { overview: { characterName: "Mara", guild: "The Dust Walkers", homeSietch: { name: "Abbir" } },
       guild: { name: "The Dust Walkers", members: [{ name: "Rhea" }, { name: "Mara" }], onlineMembers: ["Rhea"] },
-      bases: [{ name: "Windtrap" }, { name: "Windtrap Ridge" }], vehicles: [{ name: "Hopper" }, {}] } } },
+      bases: [{ name: "Windtrap" }, { name: "Windtrap Ridge" }], vehicles: [{ name: "Hopper", type: "BP_Buggy" }, { name: "Buggy", type: "BP_Buggy" }, {}] } } },
     { feed: { player: { overview: { characterName: "Rhea" } } } },
   ];
   const aliases = collect(datasets);
-  assert.equal(aliases.get("mara"), "Character 1");
-  assert.equal(aliases.get("rhea"), "Character 2"); // a character, though first seen in a roster
-  assert.equal(aliases.get("the dust walkers"), "Guild 1");
-  assert.equal(aliases.get("abbir"), "Sietch 1");
-  assert.equal(aliases.get("pat"), "Person 1");
+  assert.equal(aliases.get("mara"), "Character #1");
+  assert.equal(aliases.get("rhea"), "Character #2"); // a character, though first seen in a roster
+  assert.equal(aliases.get("the dust walkers"), "Guild #1");
+  assert.equal(aliases.get("abbir"), "Sietch #1");
+  assert.equal(aliases.get("pat"), "Person #1");
+  assert.equal(aliases.get("realm one"), "Server #1");
+  assert.equal(aliases.has("buggy"), false); // a vehicle named like its own type is just the type
   const mask = masker(aliases);
-  assert.equal(mask("Windtrap Ridge has low power; windtrap too"), "Base 2 has low power; Base 1 too");
-  assert.equal(mask("Marathon and Mara's camp"), "Marathon and Character 1's camp");
-  assert.equal(mask("Sietch Abbir, THE DUST WALKERS"), "Sietch Sietch 1, Guild 1");
+  assert.equal(mask("Windtrap Ridge has low power; windtrap too"), "Base #2 has low power; Base #1 too");
+  assert.equal(mask("Marathon and Mara's camp"), "Marathon and Character #1's camp");
+  assert.equal(mask("Sietch Abbir, THE DUST WALKERS"), "Sietch Sietch #1, Guild #1");
   assert.equal(masker(new Map())("nothing to hide"), "nothing to hide");
 });
 
-test("names: one-letter names and odd characters are handled", () => {
-  const aliases = collect([{ feed: { player: { overview: { characterName: "A" }, bases: [{ name: "Fort (North) [2]" }, { name: "x.y*z" }] } } }]);
-  assert.equal(aliases.has("a"), false); // too short to mask safely
+test("names: hiding twice gives the same text, so the page's observer can never loop", () => {
+  const aliases = collect([{ feed: { player: { overview: { characterName: "Base #1" }, bases: [{ name: "Base" }, { name: "Base #1" }, { name: "Fort" }], vehicles: [{ name: "Vehicle" }] } } }]);
   const mask = masker(aliases);
-  assert.equal(mask("at Fort (North) [2] and x.y*z, not xyyz"), "at Base 1 and Base 2, not xyyz");
+  for (const text of ["Base #1 and Base and Fort", "◆ Vehicle", "Character #1 Base #2 fort FORT"]) {
+    const once = mask(text);
+    assert.equal(mask(once), once, text);
+  }
+  assert.equal(aliases.has("base"), false); // a name that is one of the page's own words is not hidden
+});
+
+test("names: names that do not fold back to themselves, one-letter names and odd characters", () => {
+  const aliases = collect([{ feed: { player: { overview: { characterName: "A" }, bases: [{ name: "İpek" }, { name: "Fort (North) [2]" }, { name: "x.y*z" }] } } }]);
+  const mask = masker(aliases);
+  assert.ok(!mask("İpek | Player Portal").includes("İpek")); // a capital dotted I does not leak
+  assert.equal(mask("at Fort (North) [2] and x.y*z, not xyyz"), "at Base #2 and Base #3, not xyyz");
+  assert.equal(mask("A and ABC"), "Character #1 and ABC"); // one-letter names are hidden too, as whole words
 });

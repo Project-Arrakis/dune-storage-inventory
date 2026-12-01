@@ -1,20 +1,28 @@
-// Hide names, for screenshots. Character, guild, member, base, Sietch, vehicle and person names found in the datasets are
-// replaced by plain aliases ("Character 1", "Base 2") in the text and in the labels of the page, and the page is drawn
-// again from the datasets when the switch goes off, so no real name has to be kept anywhere while they are hidden.
-// Nothing is stored: a reload shows names again.
+// Hide names, for screenshots. Character, guild, member, base, Sietch, vehicle, server and person names found in the
+// datasets are replaced by plain aliases ("Character #1", "Base #2") in the text and in the labels of the page, and the page
+// is drawn again from the datasets when the switch goes off, so no real name has to be kept anywhere while they are hidden.
+// Text marked data-private (the server's message of the day, which may name anyone) is replaced as a whole.
+// Nothing is stored: a reload shows names again. Coordinates are not names and are not hidden.
+import { kind as pretty } from "./character.js";
 
-const KINDS = { person: "Person", character: "Character", guild: "Guild", member: "Member", sietch: "Sietch", base: "Base", vehicle: "Vehicle" };
+const KINDS = { person: "Person", character: "Character", guild: "Guild", member: "Member", sietch: "Sietch", base: "Base", vehicle: "Vehicle", server: "Server" };
+// Words the page itself uses: a thing that is named like one of these is not hidden (it would rewrite the page's own text).
+const GENERIC = new Set(["base", "vehicle", "you", "server", "character", "guild", "member", "sietch", "person"]);
+export const PRIVATE = "Hidden while names are hidden.";
 
-const nameOf = (v) => (typeof v === "string" && v.trim().length >= 2 ? v.trim() : "");
+const nameOf = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
 
-// The names in `datasets` ([{ feed }]) as Map(lower-case name -> alias). The first sight of a name decides its alias.
+// The names in `datasets` ([{ feed }]) as Map(name -> alias), under the name as written and in lower case. The first sight
+// of a name decides its alias, and an alias is never also a name, so hiding twice gives the same text.
 export function collect(datasets) {
   const aliases = new Map(), counts = {};
-  const add = (kind, value) => {
+  const add = (kind, value, own) => {
     const name = nameOf(value), key = name.toLowerCase();
-    if (!name || aliases.has(key)) return;
-    counts[kind] = (counts[kind] || 0) + 1;
-    aliases.set(key, `${KINDS[kind]} ${counts[kind]}`);
+    if (!name || GENERIC.has(key) || (own && own.has(key)) || aliases.has(key)) return;
+    let alias;
+    do { counts[kind] = (counts[kind] || 0) + 1; alias = `${KINDS[kind]} #${counts[kind]}`; } while (aliases.has(alias.toLowerCase()));
+    aliases.set(key, alias);
+    aliases.set(name, alias);
   };
   // The characters of every dataset first, so a character who is also in someone's guild roster is still a character.
   for (const d of datasets) {
@@ -23,33 +31,48 @@ export function collect(datasets) {
   }
   for (const d of datasets) {
     const feed = d?.feed || {}, p = feed.player || {}, o = p.overview || {}, g = p.guild && typeof p.guild === "object" ? p.guild : {};
+    add("server", feed.server?.name);
+    add("server", p.serverInfo?.name);
     add("guild", typeof o.guild === "string" ? o.guild : null);
     add("guild", g.name);
     for (const m of Array.isArray(g.members) ? g.members : []) add("member", m?.name);
     for (const m of Array.isArray(g.onlineMembers) ? g.onlineMembers : []) add("member", m);
     add("sietch", o.homeSietch?.name);
     for (const b of Array.isArray(p.bases) ? p.bases : []) add("base", b?.name);
-    for (const v of Array.isArray(p.vehicles) ? p.vehicles : []) add("vehicle", v?.name);
+    for (const v of Array.isArray(p.vehicles) ? p.vehicles : []) {
+      const type = nameOf(v?.type).toLowerCase(), shown = pretty(nameOf(v?.type)).toLowerCase();
+      add("vehicle", v?.name, new Set([type, shown])); // a vehicle named like its own type is just the type
+    }
   }
   return aliases;
 }
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// A function that swaps every whole-word occurrence of a name for its alias, longest names first.
+// A function that swaps every whole-word occurrence of a name for its alias, longest first. Aliases are in the pattern
+// too and map to themselves, so a second pass over already hidden text changes nothing.
 export function masker(aliases) {
-  const keys = [...aliases.keys()].sort((a, b) => b.length - a.length);
+  const aliasOf = new Set([...aliases.values()].map((a) => a.toLowerCase()));
+  const keys = [...new Set([...aliases.keys(), ...aliases.values()])].sort((a, b) => b.length - a.length);
   if (!keys.length) return (text) => text;
   const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${keys.map(escape).join("|")})(?![\\p{L}\\p{N}_])`, "giu");
-  return (text) => String(text).replace(re, (m) => aliases.get(m.toLowerCase()) ?? m);
+  return (text) => String(text).replace(re, (m) => aliases.get(m) ?? aliases.get(m.toLowerCase()) ?? (aliasOf.has(m.toLowerCase()) ? m : "Hidden name"));
 }
 
-const LABELS = ["aria-label", "title"];
+const IDREFS = new Set(["aria-labelledby", "aria-controls", "aria-describedby", "aria-owns", "aria-activedescendant", "aria-flowto", "aria-details", "aria-errormessage"]);
 let mask = null, observer = null, hidden = false, known = new Map();
 
 export const namesHidden = () => hidden;
 // A string for a place the page cannot mask by itself (the document title).
 export const maskText = (text) => (hidden && mask ? mask(text) : text);
+
+function maskAttributes(el) {
+  for (const attr of [...el.attributes]) {
+    if (attr.name !== "title" && !(attr.name.startsWith("aria-") && !IDREFS.has(attr.name))) continue;
+    const next = mask(attr.value);
+    if (next !== attr.value) el.setAttribute(attr.name, next);
+  }
+}
 
 function maskNode(node) {
   if (node.nodeType === Node.TEXT_NODE) {
@@ -58,12 +81,10 @@ function maskNode(node) {
     return;
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return;
-  for (const name of LABELS) {
-    const value = node.getAttribute(name);
-    if (value) {
-      const next = mask(value);
-      if (next !== value) node.setAttribute(name, next);
-    }
+  maskAttributes(node);
+  if (node.hasAttribute("data-private")) {
+    if (node.textContent !== PRIVATE) node.textContent = PRIVATE;
+    return;
   }
   for (const child of node.childNodes) maskNode(child);
 }
@@ -72,7 +93,7 @@ function changed(mutations) {
   for (const m of mutations) {
     if (m.type === "childList") m.addedNodes.forEach(maskNode);
     else if (m.type === "characterData") maskNode(m.target);
-    else if (m.type === "attributes") maskNode(m.target);
+    else if (m.type === "attributes") maskAttributes(m.target);
   }
 }
 
@@ -90,7 +111,7 @@ export function setHidden(on, root, redraw) {
     maskNode(root);
     document.title = mask(document.title);
     observer = new MutationObserver(changed); // anything drawn later is masked as it appears
-    observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: LABELS });
+    observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
   } else {
     observer?.disconnect();
     observer = null;

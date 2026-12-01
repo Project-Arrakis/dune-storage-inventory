@@ -106,10 +106,12 @@ th.num, td.num { text-align: right; }
 }
 
 /* Live Map: a plain plot of positions. Shapes differ as well as colours, so colour is never the only signal. */
-.plot { display: block; width: 100%; height: auto; max-height: 420px; margin: var(--s-3) 0; background: var(--c-sunken); }
+.plot { display: block; width: 100%; max-width: 640px; height: auto; margin: var(--s-3) 0; background: var(--c-sunken); }
 .plot-frame { fill: none; stroke: var(--c-hair); stroke-width: 1; }
 .plot-grid { stroke: var(--c-hair); stroke-width: 1; stroke-dasharray: 2 4; }
-.plot-axis { fill: var(--c-dim); font: 400 var(--t-xs) var(--t-body); }
+.plot-axis { fill: var(--c-dim); font: 400 10px var(--t-body); }
+.plot-num { fill: var(--c-text); font: 700 10px var(--t-body); }
+@media (max-width: 600px) { .plot-axis, .plot-num { font-size: 16px; } }
 .pt { stroke: var(--c-ground); stroke-width: 1.5; }
 .pt.you { fill: var(--c-spice); }
 .pt.base { fill: var(--c-gold); }
@@ -119,3 +121,5 @@ th.num, td.num { text-align: right; }
 .legend .base { color: var(--c-gold); }
 .legend .vehicle { color: var(--c-ok); }
 .motd { white-space: pre-line; overflow-wrap: anywhere; margin-top: var(--s-2); }
+.motd-title { font: 600 var(--t-lg)/1.3 var(--t-body); margin-top: var(--s-2); }
+@media (max-width: 600px) { .site-header .btn { min-height: var(--hit); } }

@@ -297,6 +297,10 @@ class Building(Folders):
             self.assertNotIn(never, text)
         self.assertEqual(player["serverInfo"]["status"]["maps"], [{"name": "M", "status": "up"}])
         self.assertEqual(player["carePackages"]["history"][0]["kitName"], "K")
+        self.assertNotIn("messageCut", player["serverInfo"]["messageOfTheDay"])
+        feed["player"]["serverInfo"]["messageOfTheDay"]["message"] = "m" * 500
+        cut = build_portal.dataset(feed, {}, 1, "S")["player"]["serverInfo"]["messageOfTheDay"]
+        self.assertEqual((len(cut["message"]), cut.get("messageCut")), (200, True))  # the page can say it was cut
 
     def test_positions_are_kept_for_bases_and_vehicles_but_not_height_or_ids(self):
         feed = whole_feed()

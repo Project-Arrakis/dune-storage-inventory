@@ -3,24 +3,38 @@
 // points as a table. A thing without a position is counted, never put at 0, 0.
 import { kind } from "./character.js";
 
-const num = (v) => ((typeof v === "number" || (typeof v === "string" && v.trim() !== "")) && Number.isFinite(Number(v)) ? Number(v) : null);
+const num = (v) => ((typeof v === "number" || (typeof v === "string" && v.trim() !== "")) && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= LIMIT ? Number(v) : null);
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
 const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : []);
 
 export const NO_MAP = "Map not reported";
+const LIMIT = 1e7; // a coordinate beyond this is not a position, and would break the arithmetic below
+const MIN_SPAN = 20000; // the plot never zooms in closer than this many units across, so one point does not look precise
 
-// The plot box: padding around the points, equal scale on both axes, the Y axis up. Returns the SVG size and a function
-// from a point to its place in the box, plus four grid values on each axis.
-export function frame(points, width = 640, height = 360, pad = 40) {
+const niceStep = (span) => {
+  const raw = span / 4, p = 10 ** Math.floor(Math.log10(raw)), f = raw / p;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
+};
+
+// The plot box: padding around the points, equal scale on both axes, the Y axis up, grid lines on round numbers.
+// Returns the SVG size, a function from a point to its place in the box, the grid step and the lines with their values.
+export function frame(points, width = 480, height = 300, box = { left: 70, right: 24, top: 34, bottom: 44 }) {
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
-  let minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  const spanX = Math.max(maxX - minX, 1), spanY = Math.max(maxY - minY, 1);
-  const lone = (maxX - minX < 1 && maxY - minY < 1);
-  const scale = lone ? 1 : Math.min((width - 2 * pad) / spanX, (height - 2 * pad) / spanY);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const innerW = width - box.left - box.right, innerH = height - box.top - box.bottom;
+  const scale = Math.min(innerW / Math.max((maxX - minX) * 1.15, MIN_SPAN), innerH / Math.max((maxY - minY) * 1.15, MIN_SPAN));
   const midX = (minX + maxX) / 2, midY = (minY + maxY) / 2;
-  const at = (p) => ({ x: Math.round((width / 2 + (p.x - midX) * scale) * 10) / 10, y: Math.round((height / 2 - (p.y - midY) * scale) * 10) / 10 });
-  const grid = (lo, hi) => [0, 1, 2, 3].map((i) => Math.round(lo + ((hi - lo) * i) / 3));
-  return { width, height, pad, at, gridX: grid(midX - (width / 2 - pad) / scale, midX + (width / 2 - pad) / scale), gridY: grid(midY - (height / 2 - pad) / scale, midY + (height / 2 - pad) / scale), scale };
+  const cx = box.left + innerW / 2, cy = box.top + innerH / 2;
+  const halfX = innerW / 2 / scale, halfY = innerH / 2 / scale;
+  const step = niceStep(Math.max(halfX, halfY) * 2);
+  const px = (x) => Math.round((cx + (x - midX) * scale) * 10) / 10, py = (y) => Math.round((cy - (y - midY) * scale) * 10) / 10;
+  const lines = (lo, hi, place) => {
+    const out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push({ v: Math.round(v), at: place(v) });
+    return out;
+  };
+  return { width, height, ...box, step, scale, at: (p) => ({ x: px(p.x), y: py(p.y) }),
+    ticksX: lines(midX - halfX, midX + halfX, px), ticksY: lines(midY - halfY, midY + halfY, py) };
 }
 
 export function livemap(player) {
