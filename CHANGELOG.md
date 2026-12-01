@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - `docs/HOSTED-PORTAL-DECISIONS.md`: the operator's decisions on all ten open questions of the hosted portal threat model (manual linking, key stays put, own servers only, guild count and own role only, operator-run host, 10 players every 30 minutes, freeze disputed links, plain notice, own positions only).
+- `tools/build_hosted.py`: Phase B of the hosted portal design. Builds one hosted-style dataset per player the operator names, with a stricter allow-list (guild: name, member count and the viewer's own role only), no `person`, random file names, and a fail-closed check, plus a two-player leak test. Local only: nothing is hosted, no Steam, no console.
 
 - `docs/HOSTED-PORTAL-THREAT-MODEL.md`: a threat model and design for a hosted, Steam-linked, multi-player Player Portal (design only, nothing built):
   actors, assets, data flow, Steam sign-in and character-linking weaknesses, key handling, authorization, STRIDE, open questions and a phase plan.

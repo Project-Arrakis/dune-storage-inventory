@@ -99,7 +99,7 @@ Not done: a light theme (the page is dark only; the browser's own colours are us
 
 ## Later (not planned in detail, nothing built)
 
-Letting other players link their Steam id and see only their own data needs a hosted service with Steam sign-in, a server-side key (the console key can read every player's bases), and a threat model and security review before any build. The threat model and design are in [`HOSTED-PORTAL-THREAT-MODEL.md`](HOSTED-PORTAL-THREAT-MODEL.md); nothing in it is built, and it lists the questions the operator must decide first. The one-character-per-dataset rule above is there so that step does not need a rewrite.
+Letting other players link their Steam id and see only their own data needs a hosted service with Steam sign-in, a server-side key (the console key can read every player's bases), and a threat model and security review before any build. The threat model and design are in [`HOSTED-PORTAL-THREAT-MODEL.md`](HOSTED-PORTAL-THREAT-MODEL.md); nothing hosted is built. Its Phase B exists as a local tool: `python tools/build_hosted.py --players FILE` writes one hosted-style dataset per player the operator names (at most 10), with a stricter allow-list (the guild is cut to its name, the member count and your own role; no `person` key; no other player's name, role, level or status), random file names, a check that fails closed on a forbidden key, and a two-player leak test. It starts no server and calls neither Steam nor the console. The one-character-per-dataset rule above is there so that step does not need a rewrite.
 
 ## Tests
 
