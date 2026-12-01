@@ -20,6 +20,8 @@ export const ALL_TABS = [
   { id: "guilds", label: "Guilds", slice: 2 },
 ];
 
+const cues = new WeakMap(); // the size watcher of each tab row, so building the row again does not stack them
+
 // Builds the tab row and its panels for `list`; call again to replace them (the view changed).
 export function buildTabs(tablist, panels, list) {
   tablist.replaceChildren(...list.map((t, i) =>
@@ -45,6 +47,20 @@ export function buildTabs(tablist, panels, list) {
     if (b.offsetLeft < tablist.scrollLeft) tablist.scrollLeft = b.offsetLeft;
     else if (b.offsetLeft + b.offsetWidth > tablist.scrollLeft + tablist.clientWidth) tablist.scrollLeft = b.offsetLeft + b.offsetWidth - tablist.clientWidth;
   }
+  // Says which side of the tab row has more tabs out of sight (a fade on a phone), so a cut-off row is not read as complete.
+  function cue() {
+    const max = tablist.scrollWidth - tablist.clientWidth;
+    tablist.dataset.moreLeft = String(tablist.scrollLeft > 2);
+    tablist.dataset.moreRight = String(max > 2 && tablist.scrollLeft < max - 2);
+  }
+  tablist.onscroll = cue;
+  cues.get(tablist)?.disconnect();
+  if (typeof ResizeObserver === "function") {
+    const watch = new ResizeObserver(cue);
+    watch.observe(tablist);
+    cues.set(tablist, watch);
+  }
+  cue();
   function select(id, focus) {
     for (const b of buttons) {
       const on = b.dataset.tab === id;

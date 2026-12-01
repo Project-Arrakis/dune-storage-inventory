@@ -3,7 +3,7 @@
 // The SVG namespace is an identifier, not an address anything is fetched from; it is spelled in parts so that the
 // "no external address" test can stay strict.
 const NS = ["http:", "", "www.w3.org", "2000", "svg"].join("/");
-const ALLOWED = new Set(["viewBox", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "width", "height", "points", "class", "role", "focusable", "preserveAspectRatio", "text-anchor"]);
+const ALLOWED = new Set(["viewBox", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "width", "height", "points", "class", "role", "focusable", "tabindex", "preserveAspectRatio", "text-anchor"]);
 
 export function s(tag, props, ...children) {
   const node = document.createElementNS(NS, tag);

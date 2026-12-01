@@ -38,7 +38,7 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 | Level, XP, Health, Hydration, Spice addiction, Intel, Solaris in wallet and backpack, House credit | console (needs `players:read`) | console (needs `players:read`) | not in the portal feed |
 | Storage under each base | console (complete) | console (complete) | portal feed, flagged when the portal cut it at 750 rows |
 
-Slices 1 to 4 exist so far (the Player Summary, the tab row, the All characters tabs Currency and Guilds, and the character tabs Bases, Vehicles, Skills and Specializations); the other character tabs fill in over the slices below.
+Every slice below is built: the Player Summary, the tab row, the All characters tabs Currency and Guilds, and the character tabs Landsraad, Skills, Specializations, Bases, Vehicles, Live Map, Market, Server and Activity.
 
 ## Your character's numbers from the console
 
@@ -51,7 +51,7 @@ A server with only a console (an `api` server without a `portal` block) is fille
 | Tab or tile | Console route | What is kept |
 |---|---|---|
 | Summary: faction, guild, online, map, last seen, playtime | player profile and `/api/players/search` | the words and numbers only |
-| Summary: position | `/api/players/<id>/position` | map, x, y, z |
+| Summary: position | `/api/players/<id>/position` | map, x, y (never the height) |
 | Vehicles | `/vehicles?access=owner` | type, name, condition (and whether the console estimated it), fuel, map; only rows the console marks Owner |
 | Bases | `/bases?access=owner` | name, type, map, buildings, placeables, generators, fuel cells, generator runtime; only your Owner bases that are in a Sietch |
 | Specializations | `/specs` | your five tracks (level, XP, keystones) and unspent points |
@@ -76,6 +76,9 @@ One server folder is one character on one server; a second character on the same
 
 - The portal is served only to this computer. It ignores `--allow-network`: with that switch the Ledger is open to your network, the portal still is not. There is no save or export control, and nothing is uploaded.
 - A field reaches a dataset only if `ALLOW` in `tools/build_portal.py` names it. No id (player, account, base, vehicle, container), no permission list and no other player's data is copied, and a new field in a feed never gets in by itself. Each slice adds the fields its tab shows.
+- A position is kept as `x` and `y` only. The height (`z`) is neither read from the console nor allowed into a dataset, because no tab shows it.
+- The page makes GET requests to the portal's own address only (one `fetch` call, in `portal/js/load.js`, which `hygiene.test.mjs` checks), keeps nothing in the browser (no storage, no cookie) and loads no font, script, picture or style from anywhere else.
+- Hide names (the page header) is for screenshots: it replaces the names it knows from the datasets, in text, labels, titles and plot markers, and the server's message of the day as a whole. It does not remove anything from the data files or from the page's memory (browser developer tools still show them), it does not hide coordinates, and a name it has never seen (typed by someone into the message of the day, for example) is only covered because that message is hidden whole. Check a screenshot before you share it.
 - `--hide-names` changes the Ledger only; the portal data is built unchanged (the portal has its own Hide names switch, below).
 - The Ledger never receives any of it; `tests/test_build_portal.py` builds both from one feed full of marker values and fails if a marker reaches the Ledger.
 - The page runs under a strict policy (`script-src 'self'`, `style-src 'self'`, no inline script or style) and builds its elements from text only, never from HTML strings. `portal/tests/hygiene.test.mjs` checks that.
@@ -90,7 +93,9 @@ One server folder is one character on one server; a second character on the same
 5. Landsraad (done): term and decree, a glance (top tier, in progress, not started, houses taken, tiers reached) when the source has your contributions, and the task board with each house's goal, faction progress, status and next reward. It is a read-only board in Tau's current layout; Tau's own Landsraad redesign is separate and may replace it. The page never keeps a task id: your contribution is joined to its house when the data is built.
 6. Market (done): the exchange at a glance, the buyback bot, your own listings and recent results (a portal feed only), and the items on the exchange in a closed disclosure. A console gives at most 250 items and says how many there are.
 7. Server, Activity, Live Map, and a Hide names switch for screenshots (done). Hide names, in the page header, replaces character, guild, guild member, base, Sietch, vehicle, server and person names with aliases ("Character #1", "Base #2") in the text, labels and plot titles, and hides the server's message of the day as a whole (it may name anyone), for screenshots. Coordinates are not names and stay visible. Nothing is stored: a reload shows names again, and switching it off draws the page again from the datasets.
-8. Hardening: accessibility pass, forced colours, performance.
+8. Hardening (done). Forced-colour (Windows high contrast) rules for the plot, buttons, tiles and panels; plot frame and grid lines now reach 3:1 and the smallest text is 12 px, with a test that holds the colour tokens to those ratios; every Live Map marker can be reached with the Tab key and says which one is selected; the phone tab row fades at the side that has more tabs; tiles in a row are one height; activity dates carry the year; a skill group longer than 12 is closed until opened. The page tests no longer fail one run in three: the local server's connection queue was too short for the thirty files the page loads at once, so a visit sometimes got a refused connection (it could blank the page for you too); it now holds 128. Hide names matched every name against every word and took many seconds on a large character; it now takes a fraction of a second. A test opens an invented character with 400 bases, 1,600 vehicles and 800 skills and holds every tab, and Hide names, to a time budget. The height was dropped from the allow-list.
+
+Not done: a light theme (the page is dark only; the browser's own colours are used in forced-colour mode), and map pictures.
 
 ## Later (not planned in detail, nothing built)
 

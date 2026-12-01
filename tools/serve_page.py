@@ -138,6 +138,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    # The portal page loads about thirty module files at once. The default queue of five refused some of those connections
+    # (on Windows at once), and a module that fails to load leaves the page blank. One visit at a time is still all it serves.
+    request_queue_size = 128
     # on Windows this setting lets a second copy share the port, and the first one then gets only some visits
     allow_reuse_address = os.name != "nt"
 

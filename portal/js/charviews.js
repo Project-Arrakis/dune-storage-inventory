@@ -1,7 +1,7 @@
 // One character's tabs: Bases, Vehicles, Skills and Specializations. Everything is text; nothing here changes anything.
 // What a dataset does not carry is said so, never shown as zero.
 import { h } from "./dom.js";
-import { number, runtime, stamp, ago, coordinates, NOT_REPORTED } from "./format.js";
+import { number, runtime, stamp, ago, dated, coordinates, NOT_REPORTED } from "./format.js";
 import { table, tile } from "./views.js";
 import { bases, vehicles, skills, tracks, kind } from "./character.js";
 import { landsraad } from "./landsraad.js";
@@ -50,6 +50,8 @@ export function renderVehicles(feed) {
       list.some((v) => v.fuel === null) ? h("p", { class: "note" }, "Fuel not reported means the source gave no fuel figure for that vehicle (some, such as a container, have no fuel tank).") : null));
 }
 
+const LONG_GROUP = 12; // a skill group longer than this starts closed
+
 export function renderSkills(feed) {
   const s = skills(feed.player);
   if (!s) return missing("Skills", "This copy has no skill list for this character.");
@@ -58,9 +60,15 @@ export function renderSkills(feed) {
       h("h2", { class: "eyebrow" }, "Skills"),
       h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent)))),
     s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null,
-    s.groups.map((g) => h("section", { class: "panel cut" },
-      table(`${g.type} skills`, [["Skill"], ["Rank", true]],
-        g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]])))));
+    s.groups.map((g) => {
+      const grid = table(`${g.type} skills`, [["Skill"], ["Rank", true]],
+        g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]]));
+      // a long list is shut until asked for, with a count, so the tab does not run to many screens
+      if (g.skills.length <= LONG_GROUP) return h("section", { class: "panel cut" }, grid);
+      const learned = g.skills.filter((k) => k.rank !== null && k.rank > 0).length;
+      return h("details", { class: "panel cut disclosure" },
+        h("summary", null, `${g.type} skills: ${number(g.skills.length)} skills, ${number(learned)} with a rank`), grid);
+    }));
 }
 
 export function renderSpecializations(feed) {
@@ -150,6 +158,7 @@ export function renderMarket(feed) {
 }
 
 
+const dated2 = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? dated(iso) : NOT_REPORTED);
 const yesNo = (b, yes, no) => (b === null ? NOT_REPORTED : b ? yes : no);
 const when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
 const sentence = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : "");
@@ -194,12 +203,12 @@ export function renderActivity(feed) {
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Activity, at a glance"),
-      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", when(a.lastSeen), "wide"))),
+      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", dated2(a.lastSeen), "wide"))),
     care === null ? missing("Care packages", "Not available from this server: the care package history comes from the server's portal data, which this one does not have.")
       : h("section", { class: "panel cut" },
         care.history.length
           ? table("Care packages", [["When"], ["Kit"], ["Status"]],
-            care.history.map((r) => [[when(r.at)], [h("div", null, r.kit, r.summary ? h("div", { class: "dim" }, r.summary) : null)], [r.status ? sentence(kind(r.status)) : NOT_REPORTED]]))
+            care.history.map((r) => [[dated2(r.at)], [h("div", null, r.kit, r.summary ? h("div", { class: "dim" }, r.summary) : null)], [r.status ? sentence(kind(r.status)) : NOT_REPORTED]]))
           : h("div", null, h("h2", { class: "eyebrow" }, "Care packages"),
             h("p", { class: "dim" }, care.enabled === false ? "Care packages are off on this server." : "You have not received a care package."))));
 }
@@ -212,7 +221,7 @@ const SHAPES = {
 };
 const key = (kindName) => h("span", { class: `key ${kindName.toLowerCase()}` }, `${GLYPH[kindName]} ${kindName}`);
 
-function plot(name, points) {
+function plot(name, points, onSelect) {
   const f = frame(points), right = f.width - f.right, bottom = f.height - f.bottom;
   const grid = [
     ...f.ticksX.flatMap((t) => [s("line", { x1: t.at, y1: f.top, x2: t.at, y2: bottom, class: "plot-grid" }),
@@ -221,12 +230,17 @@ function plot(name, points) {
       s("text", { x: f.left - 6, y: t.at + 4, class: "plot-axis", "text-anchor": "end" }, number(t.v))]),
   ];
   const marks = points.flatMap((p, i) => {
-    const at = f.at(p), shape = SHAPES[p.kind](at);
-    shape.append(s("title", null, `${i + 1}. ${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`));
+    const at = f.at(p), shape = SHAPES[p.kind](at), label = `${i + 1}. ${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`;
+    shape.setAttribute("tabindex", "0");
+    shape.setAttribute("role", "img");
+    shape.setAttribute("aria-label", label);
+    shape.addEventListener("focus", () => onSelect(label));
+    shape.addEventListener("click", () => { shape.focus(); onSelect(label); });
+    shape.append(s("title", null, label));
     return [shape, s("text", { x: at.x + 11, y: at.y - 8, class: "plot-num" }, i + 1)];
   });
-  return s("svg", { viewBox: `0 0 ${f.width} ${f.height}`, class: "plot", role: "img", focusable: "false",
-    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. The table below lists them with the same numbers.` },
+  return s("svg", { viewBox: `0 0 ${f.width} ${f.height}`, class: "plot", role: "group",
+    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. Each marker can be reached with the Tab key. The table below lists them with the same numbers.` },
     s("rect", { x: f.left, y: f.top, width: right - f.left, height: bottom - f.top, class: "plot-frame" }), ...grid, ...marks,
     s("text", { x: right, y: bottom + 34, class: "plot-axis", "text-anchor": "end" }, "X"),
     s("text", { x: 4, y: 14, class: "plot-axis", "text-anchor": "start" }, "Y (up)"));
@@ -244,11 +258,15 @@ export function renderLiveMap(feed) {
       h("p", { class: "dim" }, "Positions as of the snapshot, in game units, drawn on a plain grid with the Y axis up. This is not a picture of the map and it is not turned to match the in-game map. Each plot is zoomed to its own points, so compare the grid steps, not the sizes."),
       ...notes.map((n) => h("p", { class: "note" }, n)),
       m.maps.length ? null : h("p", { class: "dim" }, "No position can be shown.")),
-    ...m.maps.map((g) => h("section", { class: "panel cut" },
+    ...m.maps.map((g) => {
+      const selected = h("p", { class: "note plot-selected", "aria-live": "polite" }, "Press Tab to move between the markers, or click one, to see its details here.");
+      return h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, g.name),
       h("p", { class: "legend" }, key("You"), key("Base"), key("Vehicle")),
-      plot(g.name, g.points),
+      plot(g.name, g.points, (label) => { selected.textContent = `Selected: ${label}`; }),
+      selected,
       h("p", { class: "note" }, `Grid lines every ${number(frame(g.points).step)} units.`),
       table(`Positions on ${g.name}`, [["#", true], ["Kind"], ["Name"], ["X / Y", true]],
-        g.points.map((p, i) => [[number(i + 1), true], [key(p.kind)], [p.name], [coordinates(p.x, p.y), true]])))));
+        g.points.map((p, i) => [[number(i + 1), true], [key(p.kind)], [p.name], [coordinates(p.x, p.y), true]])));
+    }));
 }

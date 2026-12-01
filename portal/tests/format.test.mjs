@@ -54,3 +54,10 @@ test("isOld means more than a day", () => {
   assert.equal(isOld("2026-11-29T13:00:00Z", now), false);
   assert.equal(isOld("2026-11-29T11:00:00Z", now), true);
 });
+
+test("dated shows the day with its year, for events that may be old", async () => {
+  const { dated } = await import("../js/format.js");
+  assert.match(dated("2026-11-28T10:12:00Z"), /^\d{1,2} Nov 2026, \d{2}:\d{2}$/);
+  assert.equal(dated("not a time"), NOT_REPORTED);
+  assert.equal(dated(""), NOT_REPORTED);
+});

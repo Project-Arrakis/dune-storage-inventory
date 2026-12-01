@@ -36,4 +36,7 @@ test("a missing value is not a warning", () => {
 test("at most eight items", () => {
   const many = { vehicles: Array.from({ length: 20 }, () => ({ type: "Buggy", condition_percent: 1, fuel_percent: 1 })) };
   assert.equal(attention(many).length, 8);
+  const last = attention(many)[7];
+  assert.equal(last.label, "More");
+  assert.equal(last.text, "33 more things need attention."); // 40 found, 7 shown
 });
