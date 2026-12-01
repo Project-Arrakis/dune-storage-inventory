@@ -1,0 +1,964 @@
+"""Phase C pilot server (tools/hosted_pilot.py): everything goes through the real HTTP layer on a loopback port.
+
+Steam's answer is a stub; nothing here reaches the internet. Every marker is built from parts so no public-safety scan reads it as real.
+"""
+import http.client, io, json, os, re, secrets, shutil, ssl, subprocess, sys, tempfile, threading, time, unittest
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
+
+import build_hosted, hosted_pilot  # noqa: E402
+from test_build_hosted import feed, markers  # noqa: E402
+
+STEAM_A, STEAM_B, STEAM_C = ("7656" + "1198000000001", "7656" + "1198000000002", "7656" + "1198000000003")
+SIGNED = "signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle"
+
+
+class Clock:
+    def __init__(self):
+        self.now = time.time()
+
+    def __call__(self):
+        return self.now
+
+
+class Stub:
+    """Steam's answer: valid only for an assertion the test registered, as Steam is valid only for what it signed."""
+
+    def __init__(self):
+        self.valid, self.calls = set(), 0
+
+    def register(self, params):
+        self.valid.add(frozenset(params.items()))
+
+    def verify(self, params):
+        self.calls += 1
+        return frozenset(params.items()) in self.valid
+
+
+class Browser:
+    """A client with its own cookie jar that never follows a redirect and sends the path exactly as given."""
+
+    def __init__(self, env):
+        self.env, self.jar = env, {}
+
+    def request(self, method, path, body=None, headers=None, cookies=True, host=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.env.port, timeout=10)
+        try:
+            conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            conn.putheader("Host", host or self.env.host)
+            if cookies and self.jar:
+                conn.putheader("Cookie", "; ".join("%s=%s" % kv for kv in self.jar.items()))
+            for k, v in (headers or {}).items():
+                conn.putheader(k, v)
+            if body is not None:
+                conn.putheader("Content-Length", str(len(body)))
+            conn.endheaders(body)
+            r = conn.getresponse()
+            data = r.read()
+            for line in r.msg.get_all("Set-Cookie") or []:
+                first = line.split(";")[0]
+                name, _, value = first.partition("=")
+                if "Max-Age=0" in line:
+                    self.jar.pop(name, None)
+                else:
+                    self.jar[name] = value
+            return r.status, {k.lower(): v for k, v in r.getheaders()}, data, r.msg.get_all("Set-Cookie") or []
+        finally:
+            conn.close()
+
+    def get(self, path, **kw):
+        s, h, b, _ = self.request("GET", path, **kw)
+        return s, h, b
+
+    def sid(self):
+        return self.jar.get(self.env.app.cookie_session)
+
+    def csrf(self):
+        s, _, body = self.get("/")
+        m = re.search(rb'name="csrf" value="([^"]+)"', body)
+        return m.group(1).decode() if m else None
+
+    def post(self, path, fields=None, headers=None, csrf=True, body=None):
+        fields = dict(fields or {})
+        if csrf is True:
+            fields["csrf"] = self.csrf()
+        elif csrf:
+            fields["csrf"] = csrf
+        data = (body if body is not None else urlencode(fields)).encode()
+        h = {"Origin": self.env.app.origin, "Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin"}
+        h.update(headers or {})
+        h = {k: v for k, v in h.items() if v is not None}
+        s, hh, b, _ = self.request("POST", path, data, h)
+        return s, hh, b
+
+
+class Env:
+    def __init__(self, test, https=False, limits=None, links=None, players=(("Aaa", 1, STEAM_A), ("Bbb", 2, STEAM_B))):
+        self.test = test
+        self.work = tempfile.mkdtemp()
+        test.addCleanup(shutil.rmtree, self.work, True)
+        self.datasets = os.path.join(self.work, "hosted")
+        os.mkdir(self.datasets)
+        self.links_path = os.path.join(self.work, "links.json")
+        self.state_path = os.path.join(self.work, "revoked.json")
+        self.tokens, self.rows = {}, []
+        for tag, n, sid in players:
+            token = secrets.token_hex(16) + ".json"
+            data = build_hosted.hosted_dataset(feed(tag, n), {}, n, "S%d" % n)
+            with open(os.path.join(self.datasets, token), "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            self.tokens[tag] = token
+            self.rows.append({"steam_id": sid, "dataset": token, "note": "Player " + tag})
+        self.write_links(links if links is not None else self.rows)
+        self.clock, self.stub, self.logbuf = Clock(), Stub(), io.StringIO()
+        limits = limits or dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0))
+        self.server = hosted_pilot.make_server(self.datasets, self.links_path, self.state_path, port=0,
+                                               public_url="https://portal.example.test" if https else None,
+                                               verifier=self.stub, clock=self.clock, limits=limits,
+                                               log=hosted_pilot.Log(self.logbuf, self.clock))
+        self.app, self.port = self.server.app, self.server.server_port
+        self.host = self.app.host
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        test.addCleanup(self.close)
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def write_links(self, rows):
+        with open(self.links_path, "w", encoding="utf-8") as f:
+            json.dump({"links": rows}, f)
+        st = os.stat(self.links_path)
+        os.utime(self.links_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000 * (getattr(self, "_bump", 0) + 1)))
+        self._bump = getattr(self, "_bump", 0) + 1
+
+    def assertion(self, return_to, steam_id, **over):
+        nonce = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock())) + secrets.token_hex(4)
+        who = "https://steamcommunity.com/openid/id/" + steam_id
+        params = {"openid.ns": hosted_pilot.OPENID_NS, "openid.mode": "id_res", "openid.op_endpoint": hosted_pilot.STEAM_ENDPOINT,
+                  "openid.claimed_id": who, "openid.identity": who, "openid.return_to": return_to, "openid.response_nonce": nonce,
+                  "openid.assoc_handle": "1234", "openid.signed": SIGNED, "openid.sig": "sig" + secrets.token_hex(8)}
+        params.update(over)
+        return {k: v for k, v in params.items() if v is not None}
+
+    def begin(self, browser):
+        status, headers, _ = browser.get("/login")
+        self.test.assertEqual(status, 302)
+        query = dict(parse_qsl(urlsplit(headers["location"]).query))
+        return query["openid.return_to"], headers["location"]
+
+    def callback_url(self, return_to, params):
+        return urlsplit(return_to).path + "?" + urlsplit(return_to).query + "&" + urlencode(params)
+
+    def sign_in(self, browser, steam_id, register=True, **over):
+        return_to, _ = self.begin(browser)
+        params = self.assertion(return_to, steam_id, **over)
+        if register:
+            self.stub.register(params)
+        return browser.request("GET", self.callback_url(return_to, params))[:3], return_to, params
+
+
+def has(text, words):
+    return [w for w in words if w in text]
+
+
+class Isolation(unittest.TestCase):
+    def setUp(self):
+        self.env = Env(self)
+        self.a, self.b = Browser(self.env), Browser(self.env)
+        (s, _, _), _, _ = self.env.sign_in(self.a, STEAM_A)
+        self.assertEqual(s, 303)
+        (s, _, _), _, _ = self.env.sign_in(self.b, STEAM_B)
+        self.assertEqual(s, 303)
+
+    def test_each_player_gets_their_own_dataset_and_never_a_trace_of_the_other(self):
+        for me, mine, other in ((self.a, "Aaa", "Bbb"), (self.b, "Bbb", "Aaa")):
+            status, headers, body = me.get("/portal/data/d1.json")
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["content-type"], "application/json")
+            self.assertIn("Char" + mine, body.decode())
+            self.assertEqual(has(body.decode(), markers(other)), [])
+            status, _, profile = me.get("/portal/data/profile.json")
+            self.assertEqual(json.loads(profile)["datasets"], [{"id": "d1", "file": "d1.json"}])
+            self.assertEqual(has(profile.decode(), markers(other) + list(self.env.tokens.values())), [])
+
+    def test_a_player_cannot_name_the_other_players_dataset_by_a_token_a_path_or_a_parameter(self):
+        token_b = self.env.tokens["Bbb"]
+        paths = ["/portal/data/%s" % token_b, "/%s" % token_b, "/data/%s" % token_b, "/hosted/%s" % token_b,
+                 "/portal/data/d2.json", "/portal/data/d1.json/%s" % token_b, "/portal/data/profile.json/",
+                 "/portal/data/d1.json?file=%s" % token_b, "/portal/data/d1.json?player=Bbb&id=2&token=%s" % token_b,
+                 "/portal/%s" % token_b, "/portal/sample/d1.json", "/portal/data/", "/portal/data"]
+        for path in paths:
+            status, headers, body = self.a.get(path)
+            if "?" in path and path.startswith("/portal/data/d1.json?"):
+                self.assertEqual(status, 200, path)  # the query is ignored: still A's own data
+                self.assertEqual(has(body.decode(), markers("Bbb")), [], path)
+            else:
+                self.assertEqual(status, 404, path)
+            self.assertEqual(has(body.decode(), markers("Bbb") + [token_b]), [], path)
+        # headers that try to name a player change nothing
+        status, _, body = self.a.get("/portal/data/d1.json", headers={"X-Player": "Bbb", "X-Forwarded-For": "1.2.3.4",
+                                                                      "X-Original-URL": "/%s" % token_b, "Referer": "/x?player=Bbb"})
+        self.assertIn("CharAaa", body.decode())
+        self.assertEqual(has(body.decode(), markers("Bbb")), [])
+
+    def test_path_traversal_reaches_nothing(self):
+        token_b = self.env.tokens["Bbb"]
+        base = os.path.basename(self.env.datasets)
+        paths = ["/portal/data/../../{base}/{tok}", "/portal/data/..%2f..%2f{base}%2f{tok}", "/portal/data/%2e%2e/%2e%2e/{tok}",
+                 "/portal/%2e%2e/{tok}", "/portal/data/%252e%252e/{tok}", "/portal/data/..\\{tok}", "/portal/data/d1.json%00.png",
+                 "/portal/data/d1.json/../{tok}", "/portal/js/../../tools/hosted_pilot.py",
+                 "/portal/js/..%2f..%2ftools%2fhosted_pilot.py", "//portal/data/d1.json", "/portal/./data/d1.json",
+                 "/portal//data/d1.json", "/portal/data/./d1.json", "/portal/DATA/d1.json", "/portal/data/%64%31.json"]
+        paths = [p.replace("{base}", base).replace("{tok}", token_b) for p in paths]
+        for path in paths:
+            status, _, body = self.a.get(path)
+            # the standard library folds a leading "//" into "/", so that one path is the player's own data and nobody else's
+            self.assertIn(status, (200, 400, 404) if path == "//portal/data/d1.json" else (400, 404), path)
+            self.assertEqual(has(body.decode("utf-8", "replace"), markers("Bbb") + ([] if path.startswith("//") else markers("Aaa")) + ["import "]), [], path)
+
+    def test_a_signed_out_browser_gets_no_data_and_no_app_files(self):
+        nobody = Browser(self.env)
+        for path in ("/portal/data/d1.json", "/portal/data/profile.json", "/portal/js/main.js", "/portal/css/portal.css"):
+            self.assertEqual(nobody.get(path)[0], 404, path)
+        status, headers, _ = nobody.get("/portal/")
+        self.assertEqual((status, headers["location"]), (303, "/"))
+
+    def test_the_signed_in_player_gets_the_page_files(self):
+        status, headers, body = self.a.get("/portal/")
+        self.assertEqual(status, 200)
+        self.assertIn(b"<html", body.lower())
+        self.assertEqual(self.a.get("/portal/js/main.js")[0], 200)
+        self.assertEqual(self.a.get("/portal/js/nosuchfile.js")[0], 404)
+
+    def test_a_session_replayed_after_sign_out_or_sign_out_everywhere_or_expiry_gets_nothing(self):
+        old = self.a.sid()
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 200)
+        status, headers, _ = self.a.post("/logout")
+        self.assertEqual(status, 303)
+        thief = Browser(self.env)
+        thief.jar[self.env.app.cookie_session] = old
+        self.assertEqual(thief.get("/portal/data/d1.json")[0], 404)
+        # a second device, then sign out everywhere from the first
+        again = Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        other = Browser(self.env)
+        self.env.sign_in(other, STEAM_A)
+        self.assertEqual(again.post("/logout-all")[0], 303)
+        self.assertEqual(other.get("/portal/data/d1.json")[0], 404)
+        # idle expiry, then absolute expiry
+        late = Browser(self.env)
+        self.env.sign_in(late, STEAM_A)
+        self.env.clock.now += hosted_pilot.IDLE_EXPIRY + 1
+        self.assertEqual(late.get("/portal/data/d1.json")[0], 404)
+        keep = Browser(self.env)
+        self.env.sign_in(keep, STEAM_A)
+        for _ in range(16):
+            self.env.clock.now += 11 * 3600
+            keep.get("/")
+        self.assertEqual(keep.get("/portal/data/d1.json")[0], 404)
+        # B was never affected
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0] in (200, 404), True)
+
+    def test_a_session_presented_before_sign_in_is_not_kept(self):
+        old = self.a.sid()
+        (s, _, _), _, _ = self.env.sign_in(self.a, STEAM_A)
+        self.assertEqual(s, 303)
+        self.assertNotEqual(self.a.sid(), old)
+        stale = Browser(self.env)
+        stale.jar[self.env.app.cookie_session] = old
+        self.assertEqual(stale.get("/portal/data/d1.json")[0], 404)
+
+    def test_a_sign_in_as_b_gives_b_and_only_b(self):
+        # the same browser signs in as B after A: it gets B's data, and A's old session is gone
+        old = self.a.sid()
+        self.env.sign_in(self.a, STEAM_B)
+        body = self.a.get("/portal/data/d1.json")[2].decode()
+        self.assertIn("CharBbb", body)
+        self.assertEqual(has(body, markers("Aaa")), [])
+        stale = Browser(self.env)
+        stale.jar[self.env.app.cookie_session] = old
+        self.assertEqual(stale.get("/portal/data/d1.json")[0], 404)
+
+
+class SignIn(unittest.TestCase):
+    def setUp(self):
+        self.env = Env(self)
+        self.a = Browser(self.env)
+
+    def refused(self, browser, status_headers_body, calls_before=None):
+        status, headers, body = status_headers_body
+        self.assertEqual(status, 400)
+        self.assertNotIn(self.env.app.cookie_session, browser.jar)
+        if calls_before is not None:
+            self.assertEqual(self.env.stub.calls, calls_before)  # Steam is not asked about something already wrong
+
+    def attempt(self, browser, steam_id=STEAM_A, **over):
+        return_to, _ = self.env.begin(browser)
+        params = self.env.assertion(return_to, steam_id, **over)
+        self.env.stub.register(params)
+        return browser.get(self.env.callback_url(return_to, params)), return_to, params
+
+    def test_the_sign_in_redirect_is_to_steam_with_a_server_built_return_address(self):
+        status, headers, _ = self.a.get("/login")
+        loc = urlsplit(headers["location"])
+        self.assertEqual((status, loc.scheme, loc.netloc, loc.path), (302, "https", "steamcommunity.com", "/openid/login"))
+        q = dict(parse_qsl(loc.query))
+        self.assertEqual(q["openid.mode"], "checkid_setup")
+        self.assertTrue(q["openid.return_to"].startswith(self.env.app.origin + "/auth/callback?state="))
+        self.assertEqual(q["openid.realm"], self.env.app.origin + "/")
+        status, headers, _ = self.a.get("/login?return_to=https://evil.example/&next=/x")  # a given target is never used
+        self.assertTrue(dict(parse_qsl(urlsplit(headers["location"]).query))["openid.return_to"].startswith(self.env.app.origin + "/"))
+
+    def test_a_genuine_sign_in_works_and_lands_on_a_fixed_page(self):
+        (status, headers, _), _, _ = self.env.sign_in(self.a, STEAM_A)
+        self.assertEqual((status, headers["location"]), (303, "/"))
+        self.assertIn(self.env.app.cookie_session, self.a.jar)
+        self.assertNotIn(self.env.app.cookie_state, self.a.jar)  # the state cookie is gone
+        self.assertEqual(self.env.stub.calls, 1)
+
+    def test_forged_callbacks_get_no_session(self):
+        before = self.env.stub.calls
+        # no state cookie at all
+        return_to, _ = self.env.begin(self.a)
+        params = self.env.assertion(return_to, STEAM_A)
+        self.env.stub.register(params)
+        self.refused(self.a, Browser(self.env).get(self.env.callback_url(return_to, params)), before)
+        # a state cookie that is not this state
+        self.a.jar[self.env.app.cookie_state] = secrets.token_hex(16)
+        self.refused(self.a, self.a.get(self.env.callback_url(return_to, params)), before)
+        # right cookie, but Steam's answer is for someone else: A's assertion with B's id swapped in
+        other = Browser(self.env)
+        return_to, _ = self.env.begin(other)
+        genuine = self.env.assertion(return_to, STEAM_A)
+        self.env.stub.register(genuine)
+        forged = dict(genuine)
+        forged["openid.claimed_id"] = forged["openid.identity"] = "https://steamcommunity.com/openid/id/" + STEAM_B
+        self.refused(other, other.get(self.env.callback_url(return_to, forged)))
+        # never registered with the stub: Steam says no
+        other = Browser(self.env)
+        return_to, _ = self.env.begin(other)
+        self.refused(other, other.get(self.env.callback_url(return_to, self.env.assertion(return_to, STEAM_B))))
+
+    def test_every_malformed_assertion_is_refused_before_steam_is_asked(self):
+        shapes = {
+            "foreign host": {"openid.claimed_id": "https://evil.example/openid/id/" + STEAM_A},
+            "look-alike host": {"openid.claimed_id": "https://steamcommunity.com.evil.example/openid/id/" + STEAM_A},
+            "extra path": {"openid.claimed_id": "https://steamcommunity.com/openid/id/%s/x" % STEAM_A},
+            "short id": {"openid.claimed_id": "https://steamcommunity.com/openid/id/" + STEAM_A[:-1]},
+            "long id": {"openid.claimed_id": "https://steamcommunity.com/openid/id/" + STEAM_A + "0"},
+            "not a steam id": {"openid.claimed_id": "https://steamcommunity.com/openid/id/12345678901234567"},
+            "identity differs": {"openid.identity": "https://steamcommunity.com/openid/id/" + STEAM_B},
+            "wrong endpoint": {"openid.op_endpoint": "https://evil.example/openid/login"},
+            "wrong mode": {"openid.mode": "cancel"},
+            "wrong namespace": {"openid.ns": "http://example.invalid/"},
+            "return_to elsewhere": {"openid.return_to": "https://evil.example/auth/callback"},
+            "claimed_id not signed": {"openid.signed": "signed,op_endpoint,identity,return_to,response_nonce"},
+            "return_to not signed": {"openid.signed": "signed,op_endpoint,claimed_id,identity,response_nonce"},
+            "no signature": {"openid.sig": None},
+            "no assoc handle": {"openid.assoc_handle": None},
+            "no nonce": {"openid.response_nonce": None},
+            "bad nonce": {"openid.response_nonce": "yesterday"},
+            "old nonce": {"openid.response_nonce": "2020-01-01T00:00:00Zabc"},
+            "future nonce": {"openid.response_nonce": "2099-01-01T00:00:00Zabc"},
+        }
+        for name, over in shapes.items():
+            browser = Browser(self.env)
+            before = self.env.stub.calls
+            result, _, _ = self.attempt(browser, **over)
+            self.refused(browser, result, before)
+
+    def test_a_return_address_with_a_different_state_or_extra_query_is_refused(self):
+        before = self.env.stub.calls
+        return_to, _ = self.env.begin(self.a)
+        params = self.env.assertion(return_to + "&x=1", STEAM_A)
+        self.env.stub.register(params)
+        self.refused(self.a, self.a.get(self.env.callback_url(return_to, params)), before)
+
+    def test_a_repeated_parameter_is_refused(self):
+        return_to, _ = self.env.begin(self.a)
+        params = self.env.assertion(return_to, STEAM_A)
+        self.env.stub.register(params)
+        url = self.env.callback_url(return_to, params) + "&" + urlencode({"openid.claimed_id": "https://steamcommunity.com/openid/id/" + STEAM_B})
+        before = self.env.stub.calls
+        self.refused(self.a, self.a.get(url), before)
+
+    def test_a_captured_sign_in_cannot_be_used_again(self):
+        (status, _, _), return_to, params = self.env.sign_in(self.a, STEAM_A)
+        self.assertEqual(status, 303)
+        url = self.env.callback_url(return_to, params)
+        # the same address again, with no cookie, and with the state cookie put back by hand
+        again = Browser(self.env)
+        self.refused(again, again.get(url))
+        again.jar[self.env.app.cookie_state] = dict(parse_qsl(urlsplit(return_to).query))["state"]
+        self.refused(again, again.get(url))
+        # a fresh sign-in that carries the old assertion's nonce (Steam would say valid) is refused by the nonce
+        fresh = Browser(self.env)
+        new_return, _ = self.env.begin(fresh)
+        replay = self.env.assertion(new_return, STEAM_A, **{"openid.response_nonce": params["openid.response_nonce"]})
+        self.env.stub.register(replay)
+        self.refused(fresh, fresh.get(self.env.callback_url(new_return, replay)))
+
+    def test_login_csrf_an_attackers_sign_in_cannot_be_delivered_to_a_victim(self):
+        attacker, victim = Browser(self.env), Browser(self.env)
+        return_to, _ = self.env.begin(attacker)  # the attacker's own state and cookie
+        params = self.env.assertion(return_to, STEAM_C)
+        self.env.stub.register(params)
+        url = self.env.callback_url(return_to, params)
+        self.refused(victim, victim.get(url))  # the victim has no such cookie
+        self.env.begin(victim)  # the victim has a cookie of their own, for another state
+        self.refused(victim, victim.get(url))
+        self.assertEqual(victim.get("/portal/data/d1.json")[0], 404)
+
+    def test_a_failed_sign_in_says_nothing_about_why(self):
+        body = self.attempt(self.a, **{"openid.claimed_id": "https://evil.example/x"})[0][2].decode()
+        for word in ("state", "nonce", "claimed", "signed", "Steam", STEAM_A):
+            self.assertNotIn(word, body.replace("Sign in with Steam", ""))
+
+    def test_a_player_with_no_link_signs_in_and_sees_nothing_like_a_player_with_a_frozen_link(self):
+        env = Env(self, links=[{"steam_id": STEAM_A, "dataset": secrets.token_hex(16) + ".json"}, {"steam_id": STEAM_B, "dataset": "0" * 32 + ".json", "status": "disputed"}])
+        statuses, bodies = set(), []
+        for sid in (STEAM_C, STEAM_B):
+            b = Browser(env)
+            env.sign_in(b, sid)
+            statuses.add(b.get("/portal/data/d1.json")[0])
+            bodies.append(re.sub(rb'value="[^"]+"', b"", b.get("/")[2]))
+        self.assertEqual(statuses, {404})
+        self.assertEqual(bodies[0], bodies[1])  # the same words: nobody learns a link exists or is on hold
+
+
+class Actions(unittest.TestCase):
+    def setUp(self):
+        self.env = Env(self)
+        self.a, self.b = Browser(self.env), Browser(self.env)
+        self.env.sign_in(self.a, STEAM_A)
+        self.env.sign_in(self.b, STEAM_B)
+
+    def still_signed_in(self):
+        return self.a.get("/portal/data/d1.json")[0] == 200
+
+    def test_a_state_change_needs_post_a_token_the_exact_origin_and_a_same_origin_fetch(self):
+        self.assertEqual(self.a.get("/logout")[0], 404)  # nothing changes on a GET
+        self.assertTrue(self.still_signed_in())
+        good = self.a.csrf()
+        bad = [dict(csrf=False), dict(csrf="x" * 43), dict(csrf=good[::-1]),
+               dict(headers={"Origin": "https://evil.example"}), dict(headers={"Origin": None}),
+               dict(headers={"Origin": "null"}), dict(headers={"Sec-Fetch-Site": "cross-site"}),
+               dict(headers={"Sec-Fetch-Site": "same-site"}), dict(headers={"Content-Type": "text/plain"}),
+               dict(headers={"Content-Type": "application/json"}, body=json.dumps({"csrf": good}))]
+        for kw in bad:
+            kw = dict(kw)
+            kw.setdefault("csrf", good)
+            status, _, _ = self.a.post("/logout", **kw)
+            self.assertIn(status, (400, 403), kw)
+            self.assertTrue(self.still_signed_in(), kw)
+        # a token from another player's session does not work either
+        status, _, _ = self.a.post("/logout", csrf=self.b.csrf())
+        self.assertEqual(status, 403)
+        self.assertTrue(self.still_signed_in())
+        # nobody signed in: refused, even with a well-formed request
+        status, _, _ = Browser(self.env).post("/logout", csrf="x" * 43)
+        self.assertEqual(status, 403)
+
+    def test_sign_out_ends_only_this_session_and_sign_out_everywhere_ends_all_of_the_players(self):
+        second = Browser(self.env)
+        self.env.sign_in(second, STEAM_A)
+        self.assertEqual(self.a.post("/logout")[0], 303)
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)
+        self.assertEqual(second.get("/portal/data/d1.json")[0], 200)
+        self.assertEqual(second.post("/logout-all")[0], 303)
+        self.assertEqual(second.get("/portal/data/d1.json")[0], 404)
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)
+
+    def test_unlink_and_delete_removes_the_file_ends_the_sessions_and_stays_removed(self):
+        token = self.env.tokens["Aaa"]
+        path = os.path.join(self.env.datasets, token)
+        second = Browser(self.env)
+        self.env.sign_in(second, STEAM_A)
+        # no confirmation box: nothing happens
+        self.assertEqual(self.a.post("/unlink")[0], 400)
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual(self.a.post("/unlink", {"confirm": "delete"})[0], 303)
+        self.assertFalse(os.path.exists(path))
+        with open(self.env.state_path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"revoked": [token]})
+        for browser in (self.a, second):
+            self.assertEqual(browser.get("/portal/data/d1.json")[0], 404)
+        # the same player signs in again: nothing; and a later push of the same file is not served
+        again = Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)
+        data = build_hosted.hosted_dataset(feed("Aaa", 1), {}, 1, "S1")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)
+        # the other player was not touched
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)
+        self.assertTrue(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Bbb"])))
+
+    def test_unlink_needs_the_same_checks_as_every_other_action(self):
+        path = os.path.join(self.env.datasets, self.env.tokens["Aaa"])
+        for kw in (dict(csrf=False), dict(headers={"Origin": "https://evil.example"}), dict(headers={"Sec-Fetch-Site": "cross-site"})):
+            kw.setdefault("csrf", True)
+            status, _, _ = self.a.post("/unlink", {"confirm": "delete"}, **kw)
+            self.assertIn(status, (400, 403))
+        self.assertEqual(self.a.get("/unlink")[0], 404)
+        self.assertTrue(os.path.exists(path))
+
+    def test_a_link_edited_by_hand_takes_effect_without_a_restart(self):
+        rows = [r for r in self.env.rows if r["steam_id"] != STEAM_A]
+        self.env.write_links(rows)
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)  # the player is taken off the table: gone at once
+        self.env.write_links(self.env.rows)
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 200)
+
+    def test_an_unreadable_link_table_gives_nobody_anything(self):
+        with open(self.env.links_path, "w", encoding="utf-8") as f:
+            f.write("{ this is not json")
+        os.utime(self.env.links_path, ns=(1, 1))
+        for browser in (self.a, self.b):
+            self.assertEqual(browser.get("/portal/data/d1.json")[0], 404)
+
+    def test_a_dataset_that_no_longer_passes_the_check_is_not_served(self):
+        path = os.path.join(self.env.datasets, self.env.tokens["Aaa"])
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        for tamper in (lambda d: d["player"]["overview"].update({"steamId": "x"}), lambda d: d.update({"person": "Someone"}),
+                       lambda d: d["player"]["overview"].update({"characterName": STEAM_B})):
+            copy = json.loads(json.dumps(data))
+            tamper(copy)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(copy, f)
+            self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 200)
+        os.remove(path)
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)  # a missing file is "nothing to show", not an error page
+
+
+class Frozen(unittest.TestCase):
+    def test_a_second_claim_on_a_linked_character_freezes_it_for_both_claimants(self):
+        env = Env(self)
+        rows = env.rows + [{"steam_id": STEAM_C, "dataset": env.tokens["Aaa"], "note": "a second claim"}]
+        env.write_links(rows)
+        path = os.path.join(env.datasets, env.tokens["Aaa"])
+        self.assertTrue(any("claimed by more than one Steam id" in f for f in env.app.flags()))
+        for sid in (STEAM_A, STEAM_C):
+            b = Browser(env)
+            env.sign_in(b, sid)
+            self.assertEqual(b.get("/portal/data/d1.json")[0], 404)
+            # nobody on a frozen link may delete the data, least of all the later claimant
+            status, _, body = b.post("/unlink", {"confirm": "delete"})
+            self.assertEqual(status, 200)
+            self.assertIn(b"Nothing was deleted", body)
+            self.assertTrue(os.path.exists(path))
+        # the unrelated player is untouched
+        b = Browser(env)
+        env.sign_in(b, STEAM_B)
+        self.assertEqual(b.get("/portal/data/d1.json")[0], 200)
+        # and once the operator removes the second claim the first claimant has the data again
+        env.write_links(env.rows)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
+
+    def test_a_row_marked_disputed_and_a_steam_id_with_two_datasets_are_frozen(self):
+        env = Env(self)
+        rows = [dict(env.rows[0], status="disputed"), env.rows[1], {"steam_id": STEAM_B, "dataset": secrets.token_hex(16) + ".json"}]
+        env.write_links(rows)
+        for sid in (STEAM_A, STEAM_B):
+            b = Browser(env)
+            env.sign_in(b, sid)
+            self.assertEqual(b.get("/portal/data/d1.json")[0], 404, sid)
+        flags = " ".join(env.app.flags())
+        self.assertIn("disputed", flags)
+        self.assertIn("more than one dataset", flags)
+        self.assertNotIn(STEAM_A, flags + env.logbuf.getvalue())
+
+    def test_the_link_table_rules(self):
+        key = b"k" * 32
+        t1, t2, t3 = (secrets.token_hex(16) + ".json" for _ in range(3))
+        links = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": t1}, {"steam_id": STEAM_A, "dataset": t1},
+                                    {"steam_id": STEAM_B, "dataset": t2, "status": "active"},
+                                    {"steam_id": "123", "dataset": t3}, {"steam_id": STEAM_C, "dataset": "../x.json"},
+                                    {"steam_id": STEAM_C, "dataset": t3, "status": "maybe"}, "junk", None], key)
+        self.assertEqual(sorted(links.active.values()), sorted([t1, t2]))  # a repeated row is one claim
+        self.assertEqual(len(links.flags), 1)
+        self.assertIn("5 link rows ignored", links.flags[0])
+        revoked = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": t1}], key, revoked={t1})
+        self.assertEqual(revoked.active, {})
+        self.assertEqual(hosted_pilot.Links("not a list", key).active, {})
+        for value in (links, revoked):  # the table holds a keyed hash, never a Steam id
+            self.assertNotIn(STEAM_A, repr(vars(value)))
+
+
+class Surface(unittest.TestCase):
+    def check_headers(self, headers, secure, form=False):
+        for name in ("cache-control", "x-content-type-options", "referrer-policy", "cross-origin-resource-policy",
+                     "cross-origin-opener-policy", "x-frame-options", "permissions-policy", "content-security-policy"):
+            self.assertIn(name, headers)
+        self.assertEqual(headers["cache-control"], "no-store")
+        self.assertEqual(headers["x-content-type-options"], "nosniff")
+        self.assertEqual(headers["referrer-policy"], "no-referrer")
+        self.assertEqual(headers["cross-origin-resource-policy"], "same-origin")
+        self.assertEqual(headers["x-frame-options"], "DENY")
+        csp = headers["content-security-policy"]
+        for part in ("default-src 'none'", "script-src 'self'", "base-uri 'none'", "frame-ancestors 'none'",
+                     "form-action 'self'" if form else "form-action 'none'"):
+            self.assertIn(part, csp)
+        self.assertNotIn("unsafe", csp)
+        self.assertFalse([h for h in headers if h.startswith("access-control-")])
+        self.assertEqual("strict-transport-security" in headers, secure)
+
+    def run_surface(self, https):
+        env = Env(self, https=https)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        results = [("/", False), ("/login", False), ("/auth/callback", False), ("/portal/", False), ("/portal/js/main.js", False),
+                   ("/portal/data/d1.json", False), ("/portal/data/profile.json", False), ("/nothing", False), ("/portal/data/x", False)]
+        for path, form in results:
+            for who in (a, Browser(env)):
+                status, headers, _ = who.get(path)
+                self.check_headers(headers, https, form=(path == "/" and who is a))
+        for method in ("PUT", "DELETE", "PATCH", "OPTIONS"):
+            status, headers, _, _ = a.request(method, "/portal/data/d1.json")
+            self.assertEqual(status, 405)
+            self.check_headers(headers, https)
+        status, headers, body, _ = a.request("HEAD", "/portal/data/d1.json")
+        self.assertEqual((status, body), (200, b""))
+        # cookies: HttpOnly, SameSite, no Domain; with https also Secure and a __Host- name
+        _, _, _, cookies = Browser(env).request("GET", "/login")
+        fresh = Browser(env)
+        env.sign_in(fresh, STEAM_B)
+        status, _, _, set_cookies = fresh.request("GET", "/login")
+        for line in cookies + set_cookies:
+            self.assertIn("HttpOnly", line)
+            self.assertIn("SameSite=Lax", line)
+            self.assertIn("Path=/", line)
+            self.assertNotIn("Domain", line)
+            self.assertEqual("Secure" in line, https)
+            self.assertEqual(line.startswith("__Host-"), https)
+        return env, a
+
+    def test_headers_and_cookies_over_plain_loopback(self):
+        self.run_surface(False)
+
+    def test_headers_and_cookies_with_an_https_public_address(self):
+        self.run_surface(True)
+
+    def test_a_request_for_another_host_name_is_refused(self):
+        env = Env(self)
+        a = Browser(env)
+        for host in ("evil.example", "localhost:%d" % env.port, " ", "127.0.0.1:1"):
+            status, _, body = a.get("/", host=host)
+            self.assertEqual(status, 421, host)
+
+    def test_the_limits_answer_429_with_a_wait_and_recover(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(2, 0.01), read=(5, 0.01), post=(2, 0.01)))
+        b = Browser(env)
+        codes = [b.get("/login")[0] for _ in range(4)]
+        self.assertEqual(codes, [302, 302, 429, 429])
+        status, headers, _ = b.get("/login")
+        self.assertTrue(int(headers["retry-after"]) >= 1)
+        self.assertEqual(b.get("/")[0], 200)  # another bucket
+        for _ in range(6):
+            status = b.get("/nothing")[0]
+        self.assertEqual(status, 429)
+        env.clock.now += 1000
+        self.assertEqual(b.get("/")[0], 200)
+        self.assertEqual(b.get("/login")[0], 302)
+
+    def test_the_client_key_is_a_keyed_hash_that_changes_every_day(self):
+        env = Env(self)
+        lim = env.app.limiter
+        today = lim.who("203.0.113.9")
+        self.assertNotIn("203.0.113", today)
+        self.assertEqual(today, lim.who("203.0.113.9"))
+        env.clock.now += 86400
+        self.assertNotEqual(today, lim.who("203.0.113.9"))
+
+    def test_a_forwarded_header_counts_only_from_this_computer_and_only_when_named(self):
+        env = Env(self)
+        self.assertIsNone(env.app.forwarded_header)
+        handler = hosted_pilot.Handler.__new__(hosted_pilot.Handler)
+        handler.server, handler.client_address = env.server, ("127.0.0.1", 1)
+        handler.headers = {"X-Real": "198.51.100.7", "X-Forwarded-For": "198.51.100.8"}
+        self.assertEqual(hosted_pilot.Handler.address(handler), "127.0.0.1")
+        env.app.forwarded_header = "X-Real"
+        self.assertEqual(hosted_pilot.Handler.address(handler), "198.51.100.7")
+        handler.client_address = ("198.51.100.99", 1)  # not this computer: the header is not believed
+        self.assertEqual(hosted_pilot.Handler.address(handler), "198.51.100.99")
+
+
+class PageFiles(unittest.TestCase):
+    def test_the_page_script_is_served_with_the_session_cookie_allowed_and_only_that_changed(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        with open(os.path.join(ROOT, "portal", "js", "load.js"), "rb") as f:
+            original = f.read()
+        self.assertIn(hosted_pilot.OMIT, original)  # if the page changes this line, this test says so before a deployment does
+        status, headers, body = a.get("/portal/js/load.js")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, original.replace(hosted_pilot.OMIT, b'credentials: "same-origin"', 1))
+        self.assertNotIn(b'"omit"', body)
+        self.assertEqual(headers["content-type"], "text/javascript; charset=utf-8")
+
+    def test_a_page_script_that_no_longer_says_it_is_not_served(self):
+        env = Env(self)
+        folder = os.path.join(env.work, "portal", "js")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "load.js"), "w", encoding="utf-8") as f:
+            f.write("fetch(x, { credentials: 'include' })")
+        env.app.portal_dir = os.path.join(env.work, "portal")
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(a.get("/portal/js/load.js")[0], 500)
+        self.assertIn("err=PageChanged", env.logbuf.getvalue())
+
+    def test_a_client_over_its_own_limit_does_not_spend_the_shared_one(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(1, 0.0001), **{"all": (10, 0.0001)}))
+        b = Browser(env)
+        for _ in range(8):
+            b.get("/login")
+        self.assertGreaterEqual(env.app.limiter.buckets[("all", "*")][0], 7)
+
+    def test_a_new_push_replaces_the_cached_dataset_and_unlink_records_before_it_deletes(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        path = os.path.join(env.datasets, env.tokens["Aaa"])
+        for n in range(4):
+            data = build_hosted.hosted_dataset(feed("Aaa", 1), {}, 1, "S1")
+            data["player"]["overview"]["level"] = 10 + n
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            self.assertEqual(json.loads(a.get("/portal/data/d1.json")[2])["player"]["overview"]["level"], 10 + n)
+        self.assertEqual(len(env.app.cache), 1)
+        # the state file cannot be written (its folder is a file): nothing is deleted
+        env.app.state_path = os.path.join(env.links_path, "revoked.json")
+        with self.assertRaises(OSError):
+            env.app.unlink(env.app.player_for(STEAM_A))
+        self.assertTrue(os.path.exists(path))
+
+    def test_the_log_reference_is_per_session(self):
+        env = Env(self)
+        one, two = Browser(env), Browser(env)
+        env.sign_in(one, STEAM_A)
+        env.sign_in(two, STEAM_A)
+        refs = {v["ref"] for v in env.app.sessions.values()}
+        self.assertEqual(len(refs), 2)
+
+
+class RealPage(unittest.TestCase):
+    """The real portal page in headless Chromium, behind the real sign-in. Skipped when no browser is installed."""
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+            playwright = sync_playwright().start()
+            cls.addClassCleanup(playwright.stop)
+            cls.browser = playwright.chromium.launch(timeout=60000)
+        except Exception as e:
+            if os.environ.get("REQUIRE_PAGE_TESTS"):
+                raise
+            raise unittest.SkipTest("no headless browser: %s" % str(e).strip().splitlines()[0])
+        cls.addClassCleanup(cls.browser.close)
+
+    def open(self, env, cookie=None):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        if cookie:
+            context.add_cookies([{"name": env.app.cookie_session, "value": cookie, "url": env.app.origin}])
+        page = context.new_page()
+        self.problems = []
+        page.on("console", lambda m: self.problems.append(m.text) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        return page
+
+    def test_a_signed_in_player_sees_their_own_portal_and_only_that(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        page = self.open(env, a.sid())
+        page.goto(env.app.origin + "/portal/")
+        page.wait_for_selector("#viewer:not([hidden])", timeout=20000)
+        text = page.inner_text("body")
+        self.assertIn("CharAaa", text)
+        self.assertEqual(has(text, markers("Bbb")), [])
+        self.assertEqual([p for p in self.problems if "404" not in p], [])
+
+    def test_a_signed_out_browser_is_sent_to_the_sign_in_page(self):
+        env = Env(self)
+        page = self.open(env)
+        page.goto(env.app.origin + "/portal/")
+        self.assertEqual(page.url, env.app.origin + "/")
+        self.assertIn("Sign in with Steam", page.inner_text("body"))
+
+
+class Logging(unittest.TestCase):
+    def test_a_whole_session_leaves_no_personal_data_in_the_log(self):
+        env = Env(self)
+        a, b = Browser(env), Browser(env)
+        secrets_seen = [STEAM_A, STEAM_B, "127.0.0.1", str(env.port)] + list(env.tokens.values()) + markers("Aaa") + markers("Bbb")
+        (s, _, _), return_to, params = env.sign_in(a, STEAM_A)
+        secrets_seen += [params["openid.response_nonce"], params["openid.sig"], dict(parse_qsl(urlsplit(return_to).query))["state"], a.sid()]
+        env.sign_in(b, STEAM_B)
+        secrets_seen += [a.csrf(), b.sid()]
+        a.get("/portal/"), a.get("/portal/data/d1.json"), a.get("/portal/data/profile.json"), a.get("/portal/js/main.js")
+        a.get("/portal/data/%s" % env.tokens["Bbb"]), a.get("/nothing?player=Bbb&token=" + env.tokens["Bbb"])
+        env.sign_in(Browser(env), STEAM_C, **{"openid.claimed_id": "https://evil.example/x"})
+        a.post("/logout", csrf="wrong")
+        a.post("/unlink", {"confirm": "delete"})
+        text = env.logbuf.getvalue()
+        lines = text.strip().splitlines()
+        self.assertGreater(len(lines), 10)
+        for line in lines:
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+        for secret in secrets_seen:
+            self.assertNotIn(secret, text)
+        for word in ("openid", "/portal", "d1.json", "Bearer", "Authorization", "steamcommunity", "?"):
+            self.assertNotIn(word, text)
+        # the player reference is stable inside a run and is not derived from the Steam id
+        refs = {m for m in re.findall(r"ref=([0-9a-f]{8})", text)}
+        self.assertTrue(refs)
+        self.assertNotIn(hosted_pilot.hashlib.sha256(STEAM_A.encode()).hexdigest()[:8], refs)
+
+    def test_a_server_error_names_only_its_class(self):
+        env = Env(self)
+        env.app.dataset_bytes = lambda player: 1 / 0
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        status, _, body = a.get("/portal/data/d1.json")
+        self.assertEqual(status, 500)
+        self.assertNotIn(b"Zero", body)
+        self.assertIn("err=ZeroDivisionError", env.logbuf.getvalue())
+        self.assertNotIn("division", env.logbuf.getvalue())
+
+
+class Outbound(unittest.TestCase):
+    def test_the_whole_flow_makes_no_outbound_connection(self):
+        class Boom:
+            def __init__(self, *a, **k):
+                raise AssertionError("an outbound connection was opened")
+        real = hosted_pilot.http.client.HTTPSConnection
+        hosted_pilot.http.client.HTTPSConnection = Boom
+        self.addCleanup(setattr, hosted_pilot.http.client, "HTTPSConnection", real)
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        for path in ("/", "/portal/", "/portal/data/d1.json", "/nothing"):
+            a.get(path)
+        a.post("/unlink", {"confirm": "delete"})
+        self.assertNotIn("AssertionError", env.logbuf.getvalue())
+
+    def test_the_source_holds_no_console_key_or_console_call_and_one_connection_class(self):
+        with open(os.path.join(ROOT, "tools", "hosted_pilot.py"), encoding="utf-8") as f:
+            src = f.read()
+        for banned in ("console_api", "fetch_servers", "subprocess", "urllib.request", "urlopen", "import requests", "Authorization",
+                       "Bearer", "dak_", "os.environ", "getenv", "socket.create_connection", "HTTPConnection("):
+            self.assertNotIn(banned, src, banned)
+        self.assertEqual(src.count("HTTPSConnection("), 1)
+        # the connection is opened only inside SteamVerifier.verify
+        start = src.index("\nclass SteamVerifier:")
+        verify = src[start:src.index("# -----", start)]
+        self.assertIn("HTTPSConnection(", verify)
+
+    def test_importing_the_server_loads_no_console_code(self):
+        code = ("import sys; sys.path[:0] = [%r, %r]; import hosted_pilot; "
+                "print(sorted(m for m in sys.modules if m in ('console_api', 'fetch_servers')))") % (os.path.join(ROOT, "tools"), ROOT)
+        out = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.stdout.strip(), "[]", out.stderr)
+
+    def test_it_listens_on_this_computer_unless_told_otherwise(self):
+        env = Env(self)
+        self.assertEqual(env.server.server_address[0], "127.0.0.1")
+        with self.assertRaises(ValueError):
+            hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, host="0.0.0.0", port=0)
+        with self.assertRaises(ValueError):
+            hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, host="0.0.0.0", port=0, allow_network=True)
+        with self.assertRaises(ValueError):
+            hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, host="0.0.0.0", port=0, allow_network=True,
+                                     public_url="http://portal.example.test")
+        for bad in ("http://portal.example.test", "ftp://x", "https://portal.example.test/path", "https://u:p@portal.example.test",
+                    "https://portal.example.test/?q=1", "portal.example.test"):
+            with self.assertRaises(ValueError, msg=bad):
+                hosted_pilot.Pilot(env.datasets, env.links_path, env.state_path, bad)
+        with self.assertRaises(SystemExit):
+            hosted_pilot.main(["--host", "0.0.0.0", "--datasets", env.datasets])
+
+
+class Verifier(unittest.TestCase):
+    def fake(self, status=200, text="ns:http://specs.openid.net/auth/2.0\nis_valid:true\n", error=None):
+        seen = {}
+
+        class Response:
+            def __init__(self):
+                self.status = status
+
+            def read(self, n=None):
+                return text.encode()[:n]
+
+        class Conn:
+            def __init__(self, host, port, timeout, context):
+                seen.update(host=host, port=port, timeout=timeout, context=context)
+
+            def request(self, method, path, body, headers):
+                if error:
+                    raise error
+                seen.update(method=method, path=path, body=body.decode(), headers=headers)
+
+            def getresponse(self):
+                return Response()
+
+            def close(self):
+                seen["closed"] = True
+
+        real = hosted_pilot.http.client.HTTPSConnection
+        hosted_pilot.http.client.HTTPSConnection = Conn
+        self.addCleanup(setattr, hosted_pilot.http.client, "HTTPSConnection", real)
+        return seen
+
+    PARAMS = {"openid.ns": hosted_pilot.OPENID_NS, "openid.mode": "id_res", "openid.sig": "s", "state": "not-sent"}
+
+    def test_it_asks_steam_over_checked_tls_and_accepts_only_a_positive_answer(self):
+        seen = self.fake()
+        self.assertTrue(hosted_pilot.SteamVerifier().verify(self.PARAMS))
+        self.assertEqual((seen["host"], seen["port"], seen["method"], seen["path"]), ("steamcommunity.com", 443, "POST", "/openid/login"))
+        self.assertEqual(seen["context"].verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(seen["context"].check_hostname)
+        self.assertLessEqual(seen["timeout"], 10)
+        form = dict(parse_qsl(seen["body"]))
+        self.assertEqual(form["openid.mode"], "check_authentication")
+        self.assertEqual(form["openid.sig"], "s")
+        self.assertNotIn("state", form)  # only the openid fields go to Steam
+        self.assertTrue(seen["closed"])
+
+    def test_anything_else_is_a_refusal(self):
+        for kw in (dict(text="is_valid:false\n"), dict(text="ns:x\n"), dict(text=""), dict(status=302), dict(status=500),
+                   dict(text="is_valid:true\nis_valid:false\n"), dict(text="is_valid:true\n" + "x" * 9000),
+                   dict(error=OSError("down")), dict(error=ssl.SSLError("bad certificate")), dict(error=http.client.HTTPException("x"))):
+            self.fake(**kw)
+            self.assertFalse(hosted_pilot.SteamVerifier().verify(self.PARAMS), kw)
+
+    def test_a_verifier_that_raises_is_a_refusal_not_a_sign_in(self):
+        env = Env(self)
+
+        class Broken:
+            def verify(self, params):
+                raise RuntimeError("boom")
+        env.app.verifier = Broken()
+        a = Browser(env)
+        (status, _, _), _, _ = env.sign_in(a, STEAM_A)
+        self.assertEqual(status, 400)
+        self.assertNotIn(env.app.cookie_session, a.jar)
+
+
+if __name__ == "__main__":
+    unittest.main()

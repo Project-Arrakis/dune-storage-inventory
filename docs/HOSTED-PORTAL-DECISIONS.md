@@ -43,5 +43,5 @@ A second check that stays open: vehicles and care packages in a portal feed are 
 
 - Phase A is finished: every question is answered. Only the Q1 fact check remains, and it does not block Phase B or Phase C.
 - Phase B (a non-hosted per-player output with the stricter allow-list and the two-player leak test) is unchanged and needs no further decision. It must implement the Q5 guild rule: count and own role only.
-- Phase C is a single-operator pilot with manual linking and the key kept on the operator's machine.
+- Phase C is a single-operator pilot with manual linking and the key kept on the operator's machine. It exists as code and tests only (`tools/hosted_pilot.py`), listening on this computer; nothing is deployed, and [`HOSTED-PORTAL-DEPLOYMENT.md`](HOSTED-PORTAL-DEPLOYMENT.md) lists the steps and, apart, the choices only the operator can make.
 - Phases D and F are dropped from the plan for now. Phase E (self-service linking) waits on Q1's fact check.
