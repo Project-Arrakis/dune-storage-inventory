@@ -19,8 +19,8 @@ def feed(tag, n):
                 "overview": {"characterName": "Char" + tag, "level": 5, "faction": "Atreides", "guild": "Guild" + tag, "online": True,
                              "map": "Hagga Basin", "x": 100 + n, "y": 200 + n, "z": 7000 + n, "steamId": tag + "-steam"},
                 "wallet": {"solaris": 1000 + n, "intel": 10 + n},
-                "vehicles": [{"id": tag + "-veh", "type": "Buggy", "name": "Veh" + tag, "condition_percent": 50, "fuel_percent": 60,
-                              "map": "Hagga Basin", "x": 300 + n, "y": 400 + n, "z": 1}],
+                "vehicles": [{"id": tag + "-veh", "type": "Buggy", "name": "Veh" + tag, "ownership": "Owned", "condition_percent": 50,
+                              "fuel_percent": 60, "map": "Hagga Basin", "x": 300 + n, "y": 400 + n, "z": 1}],
                 "bases": [{"id": tag + "-base", "name": "Base" + tag, "type": "Permanent base", "ownership": "Owned", "buildingCount": 10,
                            "x": 500 + n, "y": 600 + n, "z": 2, "permissions": [tag + "-perm"], "shared_with": [{"name": "Friend" + tag}]}],
                 "guild": {"name": "Guild" + tag, "role": "Leader", "membershipCount": 3,
@@ -75,16 +75,21 @@ class Hosted(unittest.TestCase):
         alpha["player"]["bases"].append({"id": "Bbb-base", "name": "BaseBbb", "type": "Permanent base", "ownership": "Shared",
                                          "x": 501, "y": 601, "permissions": ["Bbb-perm"], "shared_with": [{"name": "CharBbb"}]})
         alpha["player"]["bases"][0]["shared_with"] = [{"name": "CharBbb"}]
+        alpha["player"]["vehicles"] += [{"id": "Bbb-veh", "type": "Buggy", "name": "VehBbb", "ownership": "Shared", "x": 1, "y": 2},
+                                        {"id": "Bbb-veh2", "type": "Buggy", "name": "VehBbb2", "x": 3, "y": 4}]
         self.add("alpha", alpha, {"source": "file", "person": "Alt" + "Aaa"})
         self.add("beta", feed("Bbb", 2), {"source": "file", "person": "Alt" + "Bbb"})
         count, problems = self.build(["alpha", "beta"])
-        self.assertEqual((count, problems), (2, []))
+        self.assertEqual(count, 2)
+        self.assertEqual(problems, ["alpha: 2 vehicle rows dropped: the row does not say the viewer owns it"])  # counts, no names
         rows, text = self.files()
         for mine, theirs in (("alpha", "Bbb"), ("beta", "Aaa")):
             for marker in markers(theirs):
                 self.assertNotIn(marker, text[mine], "%s's file holds %s" % (mine, marker))
                 self.assertNotIn(marker, " ".join(problems), "an error text names %s" % marker)
         self.assertEqual([b["name"] for b in json.loads(text["alpha"])["player"]["bases"]], ["BaseAaa"])  # not the shared one
+        self.assertEqual([v["name"] for v in json.loads(text["alpha"])["player"]["vehicles"]], ["VehAaa"])  # nor the shared or unsaid vehicle
+        self.assertNotIn("VehBbb2", text["alpha"])
         # and a player's own file holds their own shown values (the check is not vacuous) but none of the forbidden ones
         data = json.loads(text["alpha"])
         self.assertIn("CharAaa", text["alpha"])
@@ -186,6 +191,83 @@ class Hosted(unittest.TestCase):
                 f.write(bad)
             with self.assertRaises(ValueError):  # a list that cannot be read stops the build rather than guessing
                 build_hosted.read_revoked(path)
+
+    def test_a_vehicle_is_kept_only_when_its_own_row_says_the_viewer_owns_it(self):
+        value = feed("Aaa", 1)
+        value["player"]["vehicles"] = [
+            {"name": "VehOwnedWord", "ownership": "owned", "x": 1, "y": 2},
+            {"name": "VehAccess", "access": "Owner", "x": 3, "y": 4},
+            {"name": "VehRelationship", "relationship": "OWNER", "x": 5, "y": 6},
+            {"name": "VehShared", "ownership": "Shared", "x": 7, "y": 8},
+            {"name": "VehCoOwner", "access": "co-owner", "x": 9, "y": 10},
+            {"name": "VehSaysNothing", "x": 11, "y": 12},
+            {"name": "VehMixed", "ownership": "Owned", "access": "shared", "x": 13, "y": 14},
+            {"name": "VehOwnerName", "ownership": "Owned", "owner": "SomeoneElse", "x": 15, "y": 16},
+            {"name": "VehNotAText", "ownership": True, "x": 17, "y": 18},
+            "not a row"]
+        self.add("alpha", value)
+        count, problems = self.build(["alpha"])
+        self.assertEqual(count, 1)
+        _, text = self.files()
+        names = [v["name"] for v in json.loads(text["alpha"])["player"]["vehicles"]]
+        self.assertEqual(names, ["VehOwnedWord", "VehAccess", "VehRelationship"])
+        self.assertEqual(sum("vehicle rows dropped" in p for p in problems), 1, problems)
+        self.assertIn("7 vehicle rows dropped", " ".join(problems))
+        self.assertNotIn("SomeoneElse", " ".join(problems) + text["alpha"])  # the problems list holds counts, never names
+
+    def test_a_feed_whose_vehicles_say_nothing_about_ownership_reports_no_vehicles_not_none_owned(self):
+        # the real Atrium portal feed: vehicle rows with no ownership field at all
+        value = feed("Aaa", 1)
+        value["player"]["vehicles"] = [{"id": "v%d" % n, "name": "Veh%d" % n, "type": "Buggy", "condition_percent": 50, "fuel_percent": 10,
+                                        "max_fuel": 100, "modules": [], "map": "Hagga Basin", "partition_id": 1, "x": n, "y": n, "z": n}
+                                       for n in range(3)]
+        self.add("alpha", value)
+        count, problems = self.build(["alpha"])
+        self.assertEqual(count, 1)
+        _, text = self.files()
+        self.assertNotIn("vehicles", json.loads(text["alpha"])["player"])  # left out, not an empty list
+        self.assertTrue(any("alpha: 3 vehicle rows dropped" in p for p in problems), problems)
+        for n in range(3):
+            self.assertNotIn("Veh%d" % n, text["alpha"])
+
+    def test_a_player_with_no_vehicles_keeps_an_empty_list_and_no_note(self):
+        value = feed("Aaa", 1)
+        value["player"]["vehicles"] = []
+        self.add("alpha", value)
+        count, problems = self.build(["alpha"])
+        self.assertEqual((count, problems), (1, []))
+        _, text = self.files()
+        self.assertEqual(json.loads(text["alpha"])["player"]["vehicles"], [])
+
+    def test_console_sourced_vehicles_keep_working(self):
+        # what console_api.portal_player writes for a vehicle the console marked as the character's own
+        import console_api
+        rows = [{"type": "Buggy", "name": "VehConsole", "relationship": "Owner", "condition_percent": 80, "fuel_percent": 5, "map": "Hagga Basin",
+                 "x": 1, "y": 2}]
+        fake = _FakeConsole(rows)
+        player = console_api.portal_player(fake, "Someone")["player"]
+        self.assertEqual(player["vehicles"][0]["ownership"], "Owned")
+        value = {"observedAt": "2026-11-30T10:00:00Z", "player": {"overview": {"characterName": "CharAaa"}, "vehicles": player["vehicles"]}}
+        notes = []
+        data = build_hosted.hosted_dataset(value, {}, 1, "S", None, notes)
+        self.assertEqual([v["name"] for v in data["player"]["vehicles"]], ["VehConsole"])
+        self.assertEqual(notes, [])
+
+    def test_a_care_package_row_with_an_owner_field_is_kept_only_when_it_says_the_viewer_owns_it(self):
+        value = feed("Aaa", 1)
+        value["player"]["carePackages"] = {"enabled": True, "history": [
+            {"timestamp": "2026-11-30T10:00:00Z", "status": "Delivered", "kitName": "KitMine"},
+            {"timestamp": "2026-11-30T11:00:00Z", "status": "Delivered", "kitName": "KitOwned", "ownership": "Owned"},
+            {"timestamp": "2026-11-30T12:00:00Z", "status": "Delivered", "kitName": "KitOther", "owner": "SomeoneElse"},
+            {"timestamp": "2026-11-30T13:00:00Z", "status": "Delivered", "kitName": "KitShared", "access": "shared"}]}
+        self.add("alpha", value)
+        count, problems = self.build(["alpha"])
+        self.assertEqual(count, 1)
+        _, text = self.files()
+        kits = [h["kitName"] for h in json.loads(text["alpha"])["player"]["carePackages"]["history"]]
+        self.assertEqual(kits, ["KitMine", "KitOwned"])  # a row with no owner field at all is the viewer's own history
+        self.assertIn("2 care package rows dropped", " ".join(problems))
+        self.assertNotIn("SomeoneElse", " ".join(problems) + text["alpha"])
 
     def test_the_input_feed_is_not_changed(self):
         value = feed("Aaa", 1)
@@ -309,6 +391,19 @@ class Hosted(unittest.TestCase):
             build_hosted.main(["--players", players, "--root", self.root, "--out", self.out])
         self.assertEqual(stop.exception.code, 0)
         self.assertIn("nothing is hosted", out.getvalue())
+
+
+class _FakeConsole:
+    """The few console answers portal_player needs for a character with one vehicle; every other route says no."""
+    def __init__(self, vehicles):
+        self.vehicles = vehicles
+
+    def get(self, path, params=None):
+        if path == "/api/players/search":
+            return 200, {"rows": [{"actor_id": "501", "character_name": "Someone", "online_status": "offline"}]}
+        if path.endswith("/vehicles"):
+            return 200, {"capabilities": {"vehicles": True}, "rows": self.vehicles}
+        return 404, {}
 
 
 class Check(unittest.TestCase):

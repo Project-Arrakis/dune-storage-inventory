@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Hosted portal Phase B fails closed on vehicles: a vehicle is kept only when its own row says the viewer owns it (the real portal feed carries no ownership field on a vehicle, so its vehicles are dropped and counted in the problems list); care package rows that carry an owner field follow the same rule (still unconfirmed, the real feed has none). Console vehicle rows now carry `ownership` Owned.
 - The Player Portal hardening pass (slice 8): forced-colour rules, higher contrast for the Live Map plot and 12 px smallest text, Live Map markers
   reachable with the keyboard, a fade on a phone's tab row, equal-height tiles, activity dates with the year, long skill groups closed until
   opened. The portal's local server now queues 128 connections (it refused some of the page's thirty file requests at once, which could blank
