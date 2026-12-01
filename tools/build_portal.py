@@ -233,15 +233,16 @@ def with_console_parts(feed, extra):
     return merged
 
 
-def dataset(feed, config, number, label, console=None):
+def dataset(feed, config, number, label, console=None, allow=None):
     """One character's dataset from its feed, or raise ValueError. feed may be wrapped ({player}) or bare.
-    console: the character's numbers from the console, or None."""
+    console: the character's numbers from the console, or None. allow: the allow-list to cut with (default ALLOW)."""
+    allow = ALLOW if allow is None else allow
     if not isinstance(feed, dict):
         raise ValueError("the feed is not a JSON object")
     wrapped = isinstance(feed.get("player"), dict)
     player = feed["player"] if wrapped else feed
     top = feed if wrapped else {}
-    cut = {name: scrub(player[name], spec) for name, spec in ALLOW.items() if name in player}
+    cut = {name: scrub(player[name], spec) for name, spec in allow.items() if name in player}
     cut = {k: v for k, v in cut.items() if v is not None}
     board = landsraad_view(player.get("landsraad"))
     if board:
@@ -304,6 +305,25 @@ def console_parts(server, problems):
         return None
 
 
+def server_feed(server, problems):
+    """The feed to cut for this server (its portal feed, else its console feed with the console's parts), or None
+    after saying why in problems."""
+    path = servers.portal_feed_path(server)
+    # a storage-only server (api without a portal block) still shows up, with what the console gives
+    if not path or not os.path.isfile(path):  # no player feed (yet): the console's feed.json still gives a character
+        path = os.path.join(server["folder"], "feed.json")
+    if not os.path.isfile(path):
+        problems.append("%s: no feed saved yet, no portal data" % server["name"])
+        return None
+    if os.path.getsize(path) > MAX_FEED:
+        raise ValueError("the feed is larger than %d MB" % (MAX_FEED >> 20))
+    with open(path, encoding="utf-8-sig") as f:
+        feed = json.load(f)
+    if path == os.path.join(server["folder"], "feed.json") and servers.console_portal_path(server):
+        feed = with_console_parts(feed, console_parts(server, problems))
+    return feed
+
+
 def build_all(root, out, now=None, problems=None):
     """Write every usable server's dataset and the profile. Returns the number of datasets."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -312,20 +332,10 @@ def build_all(root, out, now=None, problems=None):
     problems.extend(bad)
     entries = []
     for number, server in enumerate(found, 1):
-        path = servers.portal_feed_path(server)
-        # a storage-only server (api without a portal block) still shows up, with what the console gives
-        if not path or not os.path.isfile(path):  # no player feed (yet): the console's feed.json still gives a character
-            path = os.path.join(server["folder"], "feed.json")
-        if not os.path.isfile(path):
-            problems.append("%s: no feed saved yet, no portal data" % server["name"])
-            continue
         try:
-            if os.path.getsize(path) > MAX_FEED:
-                raise ValueError("the feed is larger than %d MB" % (MAX_FEED >> 20))
-            with open(path, encoding="utf-8-sig") as f:
-                feed = json.load(f)
-            if path == os.path.join(server["folder"], "feed.json") and servers.console_portal_path(server):
-                feed = with_console_parts(feed, console_parts(server, problems))
+            feed = server_feed(server, problems)
+            if feed is None:
+                continue
             entries.append(dataset(feed, server["config"], number, "Server %d" % number, console_numbers(server, problems)))
         except (OSError, ValueError, RecursionError) as e:
             problems.append("%s: feed not usable for the portal (%s: %s)" % (server["name"], type(e).__name__, e))

@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Phase B of the hosted Player Portal: one hosted-style dataset per player the operator names. Nothing is hosted.
+
+  python tools/build_hosted.py --players data/hosted-players.json     data/hosted/<random>.json and index.json
+  python tools/build_hosted.py --players FILE --out DIR --root DIR    other folders
+
+FILE is JSON: {"players": ["<server folder name>", ...]}, the names of the server folders (each is one
+character on one server) that the operator decides to build by hand. At most 10 players (the pilot's size,
+docs/HOSTED-PORTAL-DECISIONS.md). A name that is not a server folder is reported and skipped.
+
+What is different from tools/build_portal.py (docs/HOSTED-PORTAL-THREAT-MODEL.md, section 9):
+  * a stricter allow-list: of the guild only its name, the member COUNT and the viewer's own role are kept; no other
+    member's name, role, level, status or last seen, and no list of who is online;
+  * no `person` key (it links one character to others and stays an operator-side convenience);
+  * only bases the viewer owns are kept (a base row that is not "Owned", or says nothing about ownership, is dropped), so
+    nobody else's base or position can come through a shared base;
+  * a dataset is checked after it is cut (key names compared without case, `_` or `-`, any key that ends in "id", and a
+    Steam-id-shaped number in any text), and one that fails is not written at all;
+  * the files are named by random tokens, never by a character, a server or a player, and index.json (kept on this
+    computer, in data/, which git ignores) is the only place that says whose a file is.
+
+It reads only files already on this computer. It starts no server, calls neither Steam nor the console, and holds no key.
+"""
+import argparse, copy, datetime, hashlib, json, os, re, secrets, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+
+import build_portal, fetch_feed, servers  # noqa: E402
+
+MAX_PLAYERS = 10  # the pilot's size: up to 10 linked players per server
+INDEX = "index.json"
+TOKEN_FILE = re.compile(r"[0-9a-f]{32}\.json")
+# Keys that must never appear anywhere in a hosted dataset, compared in lower case without `_` or `-`: other players, ids,
+# permissions, height. Any key that ends in "id" is forbidden too.
+FORBIDDEN = {"members", "onlinemembers", "person", "z", "permissions", "sharedwith", "lastseenby"}
+STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id, wherever it hides in a text
+
+
+def _norm(key):
+    return str(key).casefold().replace("_", "").replace("-", "")
+
+
+def _bad_key(key, inner):
+    k = _norm(key)
+    if k == "person":
+        return inner is not None
+    return k in FORBIDDEN or k.endswith("id")
+
+
+def hosted_allow():
+    """ALLOW with the guild cut down to its name, the member count and the viewer's own role."""
+    allow = copy.deepcopy(build_portal.ALLOW)
+    allow["guild"] = {"name": True, "role": True, "membershipCount": True}
+    return allow
+
+
+HOSTED_ALLOW = hosted_allow()
+
+
+def forbidden_keys(value, path="", found=None):
+    """The paths of forbidden keys, and of texts shaped like a Steam id, anywhere in value. `person` is allowed only as null."""
+    found = [] if found is None else found
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            here = "%s.%s" % (path, key) if path else str(key)
+            if _bad_key(key, inner):
+                found.append(here)
+            forbidden_keys(inner, here, found)
+    elif isinstance(value, list):
+        for n, inner in enumerate(value):
+            forbidden_keys(inner, "%s[%d]" % (path, n), found)
+    elif isinstance(value, str) and STEAM_ID.search(value):
+        found.append(path + " (a text shaped like a Steam id)")
+    return found
+
+
+def count_members(feed):
+    """The feed with the guild's member count filled in from its member list when it carried none, so cutting the list
+    away does not lose the count. Returns a copy; the feed is not changed."""
+    feed = copy.deepcopy(feed)
+    player = feed["player"] if isinstance(feed.get("player"), dict) else feed
+    guild = player.get("guild")
+    if isinstance(guild, dict) and guild.get("membershipCount") is None and isinstance(guild.get("members"), list):
+        guild["membershipCount"] = len(guild["members"])
+    return feed
+
+
+def hosted_dataset(feed, config, number, label, console=None):
+    """One player's hosted dataset, or raise ValueError (also when the finished dataset holds a forbidden key)."""
+    if not isinstance(feed, dict):
+        raise ValueError("the feed is not a JSON object")
+    data = build_portal.dataset(count_members(feed), config, number, label, console, allow=HOSTED_ALLOW)
+    data["person"] = None
+    player = data.get("player") or {}
+    if isinstance(player.get("bases"), list):  # a base the viewer does not own is someone else's data, name and position
+        player["bases"] = [b for b in player["bases"] if isinstance(b, dict) and str(b.get("ownership", "")).casefold() == "owned"]
+    bad = forbidden_keys(data)
+    if bad:
+        raise ValueError("a hosted dataset would hold a forbidden key (%s)" % ", ".join(bad))
+    return data
+
+
+def read_players(path):
+    """The player names from the operator's file, in order, without repeats."""
+    with open(path, encoding="utf-8-sig") as f:
+        value = json.load(f)
+    names = value.get("players") if isinstance(value, dict) else None
+    if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
+        raise ValueError('the file must be {"players": ["<server folder name>", ...]}')
+    out, seen = [], set()
+    for n in names:
+        if os.path.normcase(n.strip()) not in seen:  # folder names match as the file system matches them
+            seen.add(os.path.normcase(n.strip()))
+            out.append(n.strip())
+    if len(out) > MAX_PLAYERS:
+        raise ValueError("at most %d players (the pilot's size); the file names %d" % (MAX_PLAYERS, len(out)))
+    return out
+
+
+def fingerprint(config):
+    """A hash of who a folder points at (source, address, character, player id), so a folder re-pointed at someone else
+    does not keep the old player's file name. Only the hash is stored."""
+    who = {k: config.get(k) for k in ("source", "url", "character", "playerId", "portal")}
+    return hashlib.sha256(json.dumps(who, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:32]
+
+
+def old_tokens(out):
+    """(folder name, fingerprint) -> token file from the last index.json, so a player keeps the same file name between
+    runs. A file named by more than one row is ignored (the index was edited or damaged), and so is a row without a fingerprint."""
+    try:
+        with open(os.path.join(out, INDEX), encoding="utf-8") as f:
+            rows = [r for r in json.load(f).get("players", []) if isinstance(r, dict) and TOKEN_FILE.fullmatch(str(r.get("file", "")))]
+    except (OSError, ValueError, AttributeError):
+        return {}
+    files = [r["file"] for r in rows]
+    return {(os.path.normcase(str(r.get("label"))), r.get("fp")): r["file"] for r in rows
+            if files.count(r["file"]) == 1 and isinstance(r.get("fp"), str)}
+
+
+def build(root, out, wanted, now=None, problems=None):
+    """Write one hosted dataset per wanted server folder and index.json. Returns the number written."""
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    problems = [] if problems is None else problems
+    found, bad = servers.load(root, only=wanted)  # a name in `wanted` that matches no folder is reported here
+    problems.extend(bad)
+    by_name = {os.path.normcase(s["name"]): s for s in found}
+    previous = old_tokens(out)
+    os.makedirs(out, exist_ok=True)
+    rows, keep = [], set()
+    for number, name in enumerate(wanted, 1):
+        server = by_name.get(os.path.normcase(name))
+        if server is None:
+            if not any(p.startswith(name + ":") for p in bad):  # not already explained by servers.load
+                problems.append("%s: server is disabled or unusable, skipped" % name)
+            continue
+        try:
+            feed = build_portal.server_feed(server, problems)
+            if feed is None:
+                continue
+            data = hosted_dataset(feed, server["config"], number, "Server %d" % number,
+                                  build_portal.console_numbers(server, problems))
+        except (OSError, ValueError, RecursionError) as e:
+            problems.append("%s: not written (%s: %s)" % (name, type(e).__name__, e))
+            continue
+        fp = fingerprint(server["config"])
+        token = previous.get((os.path.normcase(server["name"]), fp))
+        while not token or token in keep:
+            token = secrets.token_hex(16) + ".json"
+        fetch_feed.write_atomic(os.path.join(out, token), json.dumps(data, indent=1, allow_nan=False).encode("utf-8"))
+        keep.add(token)
+        rows.append({"label": server["name"], "file": token, "fp": fp})
+    index = {"schema": 1, "generated": now.isoformat(timespec="seconds"), "players": rows}
+    fetch_feed.write_atomic(os.path.join(out, INDEX), json.dumps(index, indent=1).encode("utf-8"))
+    for leftover in os.listdir(out):  # only files this tool names: a random token
+        if TOKEN_FILE.fullmatch(leftover) and leftover not in keep:
+            os.remove(os.path.join(out, leftover))
+    return len(rows)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--players", required=True, help='JSON file: {"players": ["<server folder name>", ...]}')
+    ap.add_argument("--root", default=os.path.join("data", "servers"))
+    ap.add_argument("--out", default=os.path.join("data", "hosted"))
+    a = ap.parse_args(argv)
+    try:
+        wanted = read_players(a.players)
+    except (OSError, ValueError) as e:
+        sys.exit("players file: %s" % e)
+    problems = []
+    if not os.path.abspath(a.out).startswith(os.path.abspath("data") + os.sep):
+        problems.append("%s is outside data/, which git ignores: index.json names the characters, keep it out of any commit" % a.out)
+    count = build(a.root, a.out, wanted, problems=problems)
+    for problem in problems:
+        print("WARNING:", problem, file=sys.stderr)
+    print("%d hosted dataset%s written to %s (nothing is hosted; index.json says whose each file is)" % (count, "" if count == 1 else "s", a.out))
+    sys.exit(0 if count else 1)
+
+
+if __name__ == "__main__":
+    main()
