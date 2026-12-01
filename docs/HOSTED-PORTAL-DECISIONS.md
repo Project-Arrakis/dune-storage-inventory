@@ -21,6 +21,18 @@ Decided on 2026-12-01 (Q1, Q2, Q4, Q5 in the first round, the rest in a second r
 
 All ten questions are decided. One **fact** is still to be checked: whether any console route returns an account id for a player (Q1). Until then manual linking is the only link method.
 
+## The Q1 fact check, as far as this repository can answer it
+
+Checked on 2026-12-01 from the repository's own console fixtures (`tests/fake_console.py`, written to the console's real answer shapes with the values replaced), not by calling a console:
+
+- The **player profile** answer and the **player search rows** carry identifier fields besides the actor id: `account_id` (profile) and `fls_id` (profile and search rows). So the console does return per-player identifiers that are not the actor id.
+- What they are is **not established here**. `fls_id` is the game service's own player handle (the public-safe scan treats the handle form as a player identifier). Nothing in the repository says that `account_id` or `fls_id` is, contains or maps to a Steam id, and the README says the actor id is not one.
+- So option 1 of section 7 of the threat model (link by an id the console returns) is **possible but unproven**. It needs one check on a real console by the operator: whether either field equals or can be turned into the Steam id of a known account (for example the operator's own), compared on the operator's machine without writing either value to any file, issue or log.
+- If one does, the link is: Steam sign-in proves the account, the console field names the actor. The collector would then hold those ids while linking; they must stay out of every dataset (the allow-list and the hosted forbidden-key check already refuse `id`-ending keys and Steam-id-shaped text).
+- If neither does, manual linking (decided in Q1) stays the only method.
+
+A second check that stays open: vehicles and care packages in a portal feed are assumed to be the viewer's own. No portal feed is saved on the machine this was checked from, so the assumption could not be tested; it must be confirmed against a real feed before Phase C.
+
 ## Effect on the phase plan
 
 - Phase A is finished: every question is answered. Only the Q1 fact check remains, and it does not block Phase B or Phase C.
