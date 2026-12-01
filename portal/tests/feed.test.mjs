@@ -97,7 +97,7 @@ test("a portal feed fills every tile it carries and names the ones it does not, 
   assert.equal(tiles["Skill points"], "0 unspent"); // a real zero is shown as zero
   assert.equal(tiles.Journeys, "1,489 done, 1,110 left");
   for (const label of ["XP", "Health", "Hydration", "Spice addiction", "Solaris in backpack", "House credit in wallet"]) {
-    assert.equal(tiles[label], "Not reported", label);
+    assert.equal(tiles[label], undefined, label); // left out, not shown as a value
     assert.ok(tilesFor(feed).missing.includes(label), label);
   }
 });
