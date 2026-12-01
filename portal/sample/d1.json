@@ -468,6 +468,99 @@
     }
    ],
    "contributionsKnown": true
+  },
+  "market": {
+   "exchange": {
+    "listings": 40,
+    "playerListings": 31,
+    "botListings": 9,
+    "uniqueItems": 6
+   },
+   "items": [
+    {
+     "name": "Example Ornithopter Engine",
+     "quality": 3,
+     "listings": 4,
+     "units": 4,
+     "lowest": 18500
+    },
+    {
+     "name": "Example Plasteel Plate",
+     "quality": null,
+     "listings": 12,
+     "units": 1840,
+     "lowest": 95
+    },
+    {
+     "name": "Example Spice Coffee",
+     "quality": null,
+     "listings": 7,
+     "units": 320,
+     "lowest": 410
+    },
+    {
+     "name": "Example Stillsuit Mask",
+     "quality": 2,
+     "listings": 3,
+     "units": 3,
+     "lowest": 2200
+    },
+    {
+     "name": "Example Sandcrawler Part",
+     "quality": null,
+     "listings": 5,
+     "units": 41,
+     "lowest": 6100
+    },
+    {
+     "name": "Example Water Cache",
+     "quality": null,
+     "listings": 9,
+     "units": 2100,
+     "lowest": 12
+    }
+   ],
+   "itemsTotal": 6,
+   "itemsAsOf": "2026-11-30T09:00:00+00:00",
+   "bot": {
+    "enabled": true,
+    "percent": 60,
+    "basis": "lowest_price",
+    "maxBuys": 25,
+    "lastRun": "2026-11-30T08:30:00+00:00",
+    "status": "ok"
+   },
+   "yours": {
+    "listings": [
+     {
+      "name": "Example Plasteel Plate",
+      "quality": null,
+      "price": 90,
+      "quantity": 200,
+      "result": "Listed",
+      "at": null
+     },
+     {
+      "name": "Example Stillsuit Mask",
+      "quality": 2,
+      "price": 2100,
+      "quantity": 1,
+      "result": "Listed",
+      "at": null
+     }
+    ],
+    "history": [
+     {
+      "name": "Example Spice Coffee",
+      "quality": null,
+      "price": 400,
+      "quantity": 20,
+      "result": "Sold",
+      "at": "2026-11-29T18:12:00+00:00"
+     }
+    ],
+    "truncated": false
+   }
   }
  },
  "_note": "INVENTED sample data. No real player, server or base."

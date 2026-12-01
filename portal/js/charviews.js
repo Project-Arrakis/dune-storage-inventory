@@ -3,8 +3,9 @@
 import { h } from "./dom.js";
 import { number, runtime, stamp, NOT_REPORTED } from "./format.js";
 import { table, tile } from "./views.js";
-import { bases, vehicles, skills, tracks } from "./character.js";
+import { bases, vehicles, skills, tracks, kind } from "./character.js";
 import { landsraad } from "./landsraad.js";
+import { market } from "./market.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
 const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
@@ -103,3 +104,44 @@ export function renderLandsraad(feed) {
         })),
       h("p", { class: "note" }, `Taken means a faction has won that house.${l.known ? " Tiers and the next reward are counted from your contribution against each tier's threshold." : ""}`)));
 }
+
+const quality = (q) => (q === null ? "" : ` (quality ${number(q)})`);
+const price = (v) => (v === null ? NOT_REPORTED : number(v));
+
+export function renderMarket(feed) {
+  const m = market(feed.player);
+  if (!m) return missing("Market", "This copy has no Market data for this server.");
+  const x = m.exchange, b = m.bot;
+  const listings = x ? (x.listings !== null ? x.listings : m.items.length === m.itemsTotal ? total(m.items, "listings") : null) : null;
+  const glance = [tile("Listings on the exchange", count(listings)), tile("Different items listed", count(x ? x.items : null)),
+    tile("From players", count(x ? x.player : null)), tile("From the market bot", count(x ? x.bot : null))];
+  const entries = (list) => list.map((e) => [[h("div", null, e.name + quality(e.quality), h("div", { class: "dim" }, [e.result || NOT_REPORTED, e.at && Number.isFinite(Date.parse(e.at)) ? stamp(e.at) : ""].filter(Boolean).join(" · ")))],
+    [e.quantity === null ? NOT_REPORTED : number(e.quantity), true], [price(e.price), true]]);
+  const shown = m.items.length;
+  return h("div", { class: "stack" },
+    h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, "Exchange, at a glance"),
+      h("div", { class: "tiles" }, ...glance, m.itemsAsOf ? tile("Exchange read", stamp(m.itemsAsOf)) : null)),
+    b ? h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, "Buyback bot"),
+      h("div", { class: "tiles" }, tile("Status", b.enabled === null ? NOT_REPORTED : b.enabled ? "On" : "Off"),
+        tile("Buys at", b.percent === null ? NOT_REPORTED : `${number(b.percent)}% of ${b.basis ? kind(b.basis) : "the price"}`, "wide"),
+        tile("Most buys per run", count(b.maxBuys)), tile("Last run", b.lastRun && Number.isFinite(Date.parse(b.lastRun)) ? stamp(b.lastRun) : NOT_REPORTED),
+        tile("Last result", b.status ? kind(b.status) : NOT_REPORTED))) : null,
+    h("section", { class: "panel cut" },
+      m.yours === null
+        ? h("div", null, h("h2", { class: "eyebrow" }, "Your listings"), h("div", { class: "tiles" }, tile("Your listings", "Not available from this server")),
+          h("p", { class: "note" }, "This server does not say which listings are yours: its exchange is listed by item, not by seller."))
+        : m.yours.listings.length
+          ? h("div", null, table("Your listings", [["Item"], ["Quantity", true], ["Price each", true]], entries(m.yours.listings)),
+            m.yours.truncated ? h("p", { class: "note" }, "Only the first listings are shown.") : null)
+          : h("div", null, h("h2", { class: "eyebrow" }, "Your listings"), h("p", { class: "dim" }, "You have nothing for sale right now."))),
+    m.yours && m.yours.history.length ? h("section", { class: "panel cut" },
+      table("Recent results", [["Item"], ["Quantity", true], ["Price each", true]], entries(m.yours.history))) : null,
+    shown ? h("details", { class: "panel cut disclosure" },
+      h("summary", null, shown < m.itemsTotal ? `Items on the exchange: showing ${number(shown)} of ${number(m.itemsTotal)}` : `Items on the exchange: ${number(shown)}`),
+      shown < m.itemsTotal ? h("p", { class: "note" }, `Not the full list: the first ${number(shown)} items in the console's order, out of ${number(m.itemsTotal)}. Some items have stock but no live listing.`) : null,
+      table("Items on the exchange", [["Item"], ["Listings", true], ["Units", true], ["Lowest price", true]],
+        m.items.map((i) => [[i.name + quality(i.quality)], [count(i.listings), true], [count(i.units), true], [price(i.lowest), true]]))) : null);
+}
+

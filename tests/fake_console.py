@@ -76,6 +76,17 @@ LANDSRAAD = {"capabilities": {"landsraad": True, "playerContributions": True},
                         "completed": True, "winning_faction": "Atreides", "sysselraad": False, "faction_progress": 5000}],
              "rewards": [{"row_locator": "NOT-COPIED", "task_id": "484", "threshold": 500, "template_id": "T6RangeFinder", "amount": 25},
                          {"row_locator": "NOT-COPIED", "task_id": "484", "threshold": 250, "template_id": "SpiceMelange", "amount": 5}]}
+EXCHANGE_STATS = {"capabilities": {"exchange": True}, "totalListings": 40, "botListings": 9, "playerListings": 31, "uniqueItems": 3, "extra": "NOT-COPIED"}
+EXCHANGE_BUYBACK = {"capabilities": {"exchangeMarket": True}, "plan": "NOT-COPIED", "buyback": {
+    "enabled": True, "intervalMinutes": 30, "exchangeId": "NOT-COPIED-ID", "buybackPercent": 60, "buybackPriceBasis": "lowest_price",
+    "maxBuys": 25, "lastRunAt": "2026-11-30 08:30:00+00", "lastRunStatus": "ok", "lastRunDetail": "NOT-COPIED-DETAIL"}}
+
+
+def exchange_rows(count):
+    return [{"template_id": "NOT-COPIED-%d" % n, "quality_level": 2, "display_name": "Item %d" % n, "category": "x", "tier": 1, "lowest_price": 10 + n,
+             "total_stock": 100 + n, "npc_stock": 0, "listing_count": 1 + n % 3, "icon": "NOT-COPIED"} for n in range(count)]
+
+
 GUILDS = [{"guild_id": "77", "guild_name": "Example Guild", "member_count": 3, "guild_description": "NOT-COPIED"},
           {"guild_id": "78", "guild_name": "Example Guild Two", "member_count": 9}]
 GUILD_MEMBERS = [{"character_name": "Tester", "player_id": "NOT-COPIED", "role_id": 1},
@@ -148,6 +159,15 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) in (3, 4) and (parts[3] if len(parts) == 4 else "") in TAB_ROUTES and console.tabs:
                 console.tab_queries.append((parts[3] if len(parts) == 4 else "", query))
                 return self.reply(200, TAB_ROUTES[parts[3] if len(parts) == 4 else ""])
+        if url.path == "/api/exchange/stats" and console.tabs:
+            return self.reply(200, EXCHANGE_STATS)
+        if url.path == "/api/exchange/market" and console.tabs:
+            return self.reply(200, EXCHANGE_BUYBACK)
+        if url.path == "/api/exchange/items" and console.tabs:
+            page, size = int(query.get("page", 0)), int(query.get("pageSize", 50))
+            rows = exchange_rows(console.exchange_items)
+            console.tab_queries.append(("exchange-items", query))
+            return self.reply(200, {"capabilities": {"exchange": True}, "rows": rows[page * size:(page + 1) * size], "totalCount": len(rows), "totalItems": len(rows), "categories": []})
         if parts == ["api", "admin", "landsraad"] and console.tabs:
             return self.reply(200, LANDSRAAD)
         if parts == ["api", "guilds"] and console.tabs:
@@ -181,6 +201,7 @@ class FakeConsole:
         self.requests, self.override, self.limit_once, self.bases = [], {}, False, list(BASES)
         self.connections, self.hang_up, self.title = 0, False, None  # title: what the status answer says
         self.players = None  # [(actor id, character name)] once the players routes are switched on
+        self.exchange_items = 3
         self.tabs, self.tab_queries = False, []  # tabs: also answer the profile, position, specs, vehicles, bases and guild routes
         self.characters = [("101", "Tester"), ("102", "Other"), ("103", "Tester Two")]
         # who may use each base: (player id, rank), rank 1 being the owner

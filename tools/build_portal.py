@@ -65,6 +65,61 @@ LANDSRAAD_RAW = {
 MAX_HOUSES = 100
 
 
+MARKET_RAW = {
+    "exchangeStats": {"totalListings": True, "playerListings": True, "botListings": True, "uniqueItems": True},
+    "exchangeOverview": {"available": True, "evaluatedAt": True, "itemsTotal": True,
+                         "items": [{"displayName": True, "qualityLevel": True, "listingCount": True, "totalUnits": True, "lowestPrice": True}]},
+    "marketBot": {"enabled": True, "buybackPercent": True, "buybackPriceBasis": True, "maxBuys": True, "evaluatedAt": True,
+                  "lastRunStatus": True, "listingsTruncated": True,
+                  "listings": [{"displayName": True, "qualityLevel": True, "itemPrice": True, "stackSize": True, "resultLabel": True}],
+                  "history": [{"displayName": True, "qualityLevel": True, "itemPrice": True, "stackSize": True, "resultLabel": True, "at": True}]},
+}
+MAX_ITEMS = 250
+
+
+def _count(value):
+    """A number that is not negative, else None (a price or a count below 0 is not one we can show)."""
+    n = _number(value)
+    return n if n is not None and n >= 0 else None
+
+
+def market_view(player):
+    """The Market section of a dataset from a feed's or console's exchange parts, or None when there are none.
+
+    No seller, order or template id is read. Your listings are only given when the source sent them (a feed); a console
+    cannot say which are yours, so `yours` is None there and nothing is shown as an empty list."""
+    raw = {k: player.get(k) for k in MARKET_RAW if isinstance(player.get(k), dict)}
+    cut = scrub(raw, MARKET_RAW) if raw else None
+    if not cut:
+        return None
+    row = lambda e: {"name": e.get("displayName"), "quality": _count(e.get("qualityLevel")),
+                     "price": _count(e.get("itemPrice")), "quantity": _count(e.get("stackSize")), "result": e.get("resultLabel"), "at": e.get("at")}
+    over, stats, bot = cut.get("exchangeOverview") or {}, cut.get("exchangeStats") or {}, cut.get("marketBot")
+    items = [{"name": i.get("displayName"), "quality": _count(i.get("qualityLevel")), "listings": _count(i.get("listingCount")),
+              "units": _count(i.get("totalUnits")), "lowest": _count(i.get("lowestPrice"))}
+             for i in over.get("items", [])[:MAX_ITEMS] if i.get("displayName")]
+    exchange = {"listings": _count(stats.get("totalListings")), "playerListings": _count(stats.get("playerListings")),
+                "botListings": _count(stats.get("botListings")), "uniqueItems": _count(stats.get("uniqueItems"))}
+    total = _count(over.get("itemsTotal"))
+    total = len(items) if total is None else max(total, len(items))
+    if all(v is None for v in exchange.values()) and items and len(items) == total:
+        # a feed has the item list only: add it up, but only when the list is the whole exchange
+        exchange["listings"] = sum(i["listings"] for i in items) if all(i["listings"] is not None for i in items) else None
+        exchange["uniqueItems"] = total
+    out = {"exchange": {k: v for k, v in exchange.items() if v is not None} or None,
+           "items": items, "itemsTotal": total,
+           "itemsAsOf": over.get("evaluatedAt") or None}
+    if bot:
+        out["bot"] = {"enabled": bot.get("enabled") if isinstance(bot.get("enabled"), bool) else None, "percent": _number(bot.get("buybackPercent")), "basis": bot.get("buybackPriceBasis") or None,
+                      "maxBuys": _number(bot.get("maxBuys")), "lastRun": bot.get("evaluatedAt") or None, "status": bot.get("lastRunStatus") or None}
+        if isinstance(bot.get("listings"), list):
+            out["yours"] = {"listings": [row(e) for e in bot["listings"][:250]], "history": [row(e) for e in (bot.get("history") or [])[:100]],
+                            "truncated": bot.get("listingsTruncated") is True}
+    if not (out["exchange"] or items or out.get("bot")):
+        return None
+    return out
+
+
 def _key(value):
     """A task id as plain digits, or None (an id that is not, or is missing, never joins another row)."""
     if isinstance(value, bool):
@@ -181,6 +236,9 @@ def dataset(feed, config, number, label, console=None):
     board = landsraad_view(player.get("landsraad"))
     if board:
         cut["landsraad"] = board
+    market = market_view(player)
+    if market:
+        cut["market"] = market
     own = scrub(console, CONSOLE) if isinstance(console, dict) else None
     if own:
         cut["console"] = own

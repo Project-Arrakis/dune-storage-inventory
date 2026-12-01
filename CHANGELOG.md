@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The Player Portal's **Market** tab (slice 6): the exchange at a glance, the buyback bot's settings, and the items on the exchange with listing
+  count, units and lowest price. A portal feed also gives your own listings and recent results; a console cannot say which listings are yours
+  (its exchange routes list by item, not by seller), so that tab says so and shows no listings rather than an empty list. See `docs/PORTAL.md`.
 - The Player Portal's **Landsraad** tab (slice 5): the term and decrees, a glance at your houses, and the task board with goal, faction
   progress, status and next reward. A portal feed gives your contribution to each house; a console gives the board only (its Landsraad
   route has nothing about you), so that tab says so and shows no contribution rather than 0. See `docs/PORTAL.md`.

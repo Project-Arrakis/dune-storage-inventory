@@ -628,6 +628,16 @@ def portal_player(console, character, progress=lambda text: None):
             board = _landsraad(console)
         except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
             board = None
+        for key, read, what in (("exchangeStats", _exchange_stats, "stats"), ("exchangeOverview", _exchange_items, "items"),
+                                ("marketBot", _market_bot, "buyback settings")):
+            try:  # each optional on its own: one that fails leaves only itself out
+                part = read(console)
+            except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+                part = None
+            if part:
+                player[key] = part
+            else:
+                progress("  Character tabs: the exchange %s could not be read, left out" % what)
         if board:
             player["landsraad"] = board
         else:
@@ -644,6 +654,54 @@ def portal_player(console, character, progress=lambda text: None):
     except (AttributeError, TypeError, ValueError, KeyError, RecursionError) as e:
         progress("  Character tabs: the answer could not be used (%s), left out" % type(e).__name__)
         return None
+
+
+def _exchange_stats(console):
+    data = _read_capable(console, "/api/exchange/stats", "exchange")
+    if not data:
+        return None
+    out = {k: _num(data.get(k)) for k in ("totalListings", "playerListings", "botListings", "uniqueItems")}
+    return {k: v for k, v in out.items() if v is not None} or None
+
+
+def _exchange_items(console):
+    """The first pages of the exchange's item list (lowest price, stock), in the console's own order, in the shape of a
+    portal feed's exchangeOverview. At most 250 items; itemsTotal says how many there are."""
+    items, total = [], None
+    for page in range(5):
+        try:
+            data = _read_capable(console, "/api/exchange/items", "exchange", {"page": page, "pageSize": 50})
+        except ConsoleError:
+            if not items:
+                raise
+            break  # keep the pages already read; itemsTotal still says how many there are
+        rows = data.get("rows") if data else None
+        if not isinstance(rows, list):
+            break
+        total = _num(data.get("totalItems", data.get("totalCount"))) if total is None else total
+        for r in rows:
+            if isinstance(r, dict) and _text(r.get("display_name"), 120):
+                items.append({"displayName": _text(r.get("display_name"), 120), "qualityLevel": _num(r.get("quality_level")),
+                              "listingCount": _num(r.get("listing_count")), "totalUnits": _num(r.get("total_stock")),
+                              "lowestPrice": _num(r.get("lowest_price"))})
+        if len(rows) < 50:
+            break
+    if not items:
+        return None
+    return {"available": True, "evaluatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+            "itemsTotal": total if total is not None else len(items), "items": [{k: v for k, v in i.items() if v is not None} for i in items[:250]]}
+
+
+def _market_bot(console):
+    """The server's buyback settings. Nothing says which listings are yours, so no listings or history are claimed."""
+    data = _read_capable(console, "/api/exchange/market", "exchangeMarket")
+    buyback = data.get("buyback") if data else None
+    if not isinstance(buyback, dict):
+        return None
+    out = {"enabled": buyback.get("enabled") if isinstance(buyback.get("enabled"), bool) else None, "buybackPercent": _num(buyback.get("buybackPercent")),
+           "buybackPriceBasis": _text(buyback.get("buybackPriceBasis"), 60), "maxBuys": _num(buyback.get("maxBuys")),
+           "evaluatedAt": _iso(buyback.get("lastRunAt")), "lastRunStatus": _text(buyback.get("lastRunStatus"), 40)}
+    return {k: v for k, v in out.items() if v is not None and v != ""}
 
 
 def _landsraad(console):

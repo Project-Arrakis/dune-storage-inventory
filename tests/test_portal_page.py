@@ -91,7 +91,7 @@ class PortalPage(unittest.TestCase):
         text = page.inner_text("#panel-specializations")
         for expected in ("Combat", "4 of 41", "5,400", "UNSPENT SKILL POINTS"):
             self.assertIn(expected, text)
-        self.assertEqual(page.locator("#panel-market").inner_text().count("Coming soon"), 1)  # the rest is still to come
+        self.assertEqual(page.locator("#panel-server").inner_text().count("Coming soon"), 1)  # the rest is still to come
         self.assertEqual(self.problems, [])
 
     def test_the_landsraad_tab_shows_the_board_and_says_when_it_cannot_know_your_part(self):
@@ -110,6 +110,24 @@ class PortalPage(unittest.TestCase):
         self.assertNotIn("TOP TIER", text)
         self.assertIn("5 tiers, top 2,000", text)
         self.assertNotIn("NEXT REWARD", text)  # nothing to count a reward against
+        self.assertEqual(self.problems, [])
+
+    def test_the_market_tab_shows_the_exchange_and_says_when_it_cannot_know_your_listings(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-market")
+        text = page.inner_text("#panel-market")
+        for expected in ("EXCHANGE, AT A GLANCE", "BUYBACK BOT", "60% of lowest price", "YOUR LISTINGS", "Example Plasteel Plate", "Items on the exchange: 6", "Sold"):
+            self.assertIn(expected, text)
+        page.click("#switch button[data-pick=d3]")
+        page.click("#tab-market")
+        text = page.inner_text("#panel-market")
+        self.assertIn("does not say which listings are yours", text)
+        self.assertNotIn("You have nothing for sale", text)
+        self.assertIn("Not available from this server", text)
+        self.assertIn("NOT REPORTED", text.upper())  # the bot's settings are not reported on this sample
+        self.assertIn("Items on the exchange: showing 6 of 300", text)
         self.assertEqual(self.problems, [])
 
     def test_a_console_only_character_says_what_its_source_does_not_report(self):
