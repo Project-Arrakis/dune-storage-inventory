@@ -47,16 +47,42 @@ export function collect(datasets) {
   return aliases;
 }
 
-const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const WORD = /[\p{L}\p{N}_]/u; // a fixed pattern: no pattern is ever built from a name
+const before = (text, i) => {
+  if (i <= 0) return "";
+  const low = text.charCodeAt(i - 1);
+  return low >= 0xdc00 && low <= 0xdfff && i > 1 ? text.slice(i - 2, i) : text[i - 1];
+};
+const after = (text, j) => (j >= text.length ? "" : String.fromCodePoint(text.codePointAt(j)));
 
-// A function that swaps every whole-word occurrence of a name for its alias, longest first. Aliases are in the pattern
-// too and map to themselves, so a second pass over already hidden text changes nothing.
+// A function that swaps every whole-word occurrence of a name for its alias, longest first, case ignored. Aliases are
+// keys too and map to themselves, so a second pass over already hidden text changes nothing. It scans the text itself
+// instead of building a regular expression from the names.
 export function masker(aliases) {
-  const aliasOf = new Set([...aliases.values()].map((a) => a.toLowerCase()));
-  const keys = [...new Set([...aliases.keys(), ...aliases.values()])].sort((a, b) => b.length - a.length);
+  const keys = [...new Set([...aliases.keys(), ...aliases.values()])].sort((a, b) => b.length - a.length)
+    .map((k) => ({ k, lower: k.toLowerCase() }));
   if (!keys.length) return (text) => text;
-  const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${keys.map(escape).join("|")})(?![\\p{L}\\p{N}_])`, "giu");
-  return (text) => String(text).replace(re, (m) => aliases.get(m) ?? aliases.get(m.toLowerCase()) ?? (aliasOf.has(m.toLowerCase()) ? m : "Hidden name"));
+  return (input) => {
+    const text = String(input);
+    let out = "", i = 0;
+    while (i < text.length) {
+      let hit = null;
+      if (!WORD.test(before(text, i))) {
+        for (const e of keys) {
+          const piece = text.substr(i, e.k.length);
+          if (piece.length === e.k.length && (piece === e.k || piece.toLowerCase() === e.lower) && !WORD.test(after(text, i + e.k.length))) { hit = e; break; }
+        }
+      }
+      if (hit) {
+        out += aliases.get(hit.k) ?? aliases.get(hit.lower) ?? text.substr(i, hit.k.length);
+        i += hit.k.length;
+      } else {
+        out += text[i];
+        i += 1;
+      }
+    }
+    return out;
+  };
 }
 
 const IDREFS = new Set(["aria-labelledby", "aria-controls", "aria-describedby", "aria-owns", "aria-activedescendant", "aria-flowto", "aria-details", "aria-errormessage"]);
