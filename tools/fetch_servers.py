@@ -61,14 +61,23 @@ def fetch_console_player_part(server):
         console = console_api.Console(config["url"], key, config.get("pin"), config.get("allowHttp", False))
         try:
             data = console_api.player_status(console, config["character"], progress=notes.append)
+            tabs = (console_api.portal_player(console, config["character"], progress=notes.append)
+                    if servers.console_portal_path(server) else None)
         finally:
             console.close()
         if data:
             fetch_feed.write_atomic(servers.console_player_path(server), json.dumps(data).encode("utf-8"))
+        if tabs:
+            fetch_feed.write_atomic(servers.console_portal_path(server), json.dumps(tabs).encode("utf-8"))
+        elif servers.console_portal_path(server) and os.path.isfile(servers.console_portal_path(server)):
+            os.remove(servers.console_portal_path(server))  # an older copy would show old bases and positions as if current
     except Exception as e:  # an optional extra: whatever goes wrong must not fail the fetch
         notes.append("  Level, XP and vitals: %s, left out" % why(e))
-        data = None
-    return ("character numbers saved (level, XP, vitals, wallet)" if data else "character numbers not read"), notes
+        data = tabs = None
+    line = "character numbers saved (level, XP, vitals, wallet)" if data else "character numbers not read"
+    if tabs:
+        line += "; character tabs saved (%s)" % ", ".join(sorted(tabs["player"]))
+    return line, notes
 
 
 def record(server, ok, portal_ok=None):

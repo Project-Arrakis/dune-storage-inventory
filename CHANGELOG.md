@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- The Player Portal now fills a console-only server's character from the console (GET only, your character only, same allow-list): the
+  Summary facts (faction, guild, online, map, position, last seen, playtime), and the tabs **Bases**, **Vehicles**, **Skills** and
+  **Specializations**, which are drawn for portal-feed servers too. The console's guild gives a member count and names, so a guild
+  without roles, levels or status shows those as "Not reported" instead of "Member" and "Offline". Water, skill names as in the game,
+  journeys and Landsraad contributions are not available from the console and say so. A fetch that cannot read these parts removes the
+  older copy so old data is never shown as current. See `docs/PORTAL.md`, "What the console fills".
 - The Player Summary now follows Tau's layout (five columns, every tile visible) and, for an `api` server whose key may read players
   (`players:read`), shows **Level, XP, Skill points earned, Intel, Health, Hydration, Spice addiction, Solaris in wallet, Solaris in
   backpack and House credit**. `fetch_servers.py` reads them from the console for your own character only (the player list is searched by

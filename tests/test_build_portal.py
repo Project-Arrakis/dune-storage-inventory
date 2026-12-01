@@ -26,7 +26,10 @@ def whole_feed():
                              "online": True, "steamId": STEAM, "homeSietch": {"name": "Sietch X", "partitionId": 9},
                              "map": "Hagga Basin", "x": 1, "y": 2, "z": 3},
                 "wallet": {"solaris": 90817263, "intel": 17, "factionReputation": [{"faction": "Atreides", "reputation": 99}]},
-                "specializations": {"unspentSkillPoints": 2, "skills": [{"name": "Hidden skill"}]},
+                "specializations": {"unspentSkillPoints": 2, "purchasedKeystones": ["KEYSTONE-LIST"],
+                                    "skills": [{"id": "SKILL-ID", "name": "Shown skill", "type": "Ability", "rank": 1, "maxRank": 3,
+                                                "unlockedBy": "NEW-SKILL-FIELD"}],
+                                    "tracks": [{"name": "Combat", "level": 4, "xp": 90, "trackId": "TRACK-ID"}]},
                 "journeys": {"completed": [{"name": JOURNEY_NAME}, {"name": JOURNEY_NAME}], "current": [], "remaining": 3},
                 "vehicles": [{"id": VEHICLE_ID, "type": "Buggy", "condition_percent": 50, "fuel_percent": 60,
                               "map": "Hagga Basin", "x": BASE_X, "y": BASE_X}],
@@ -127,11 +130,14 @@ class Building(Folders):
         self.build()
         text = json.dumps(self.read("d1.json"))
         for never in (STEAM, ACCOUNT, PERMISSIONS, MEMBER_ID, MEMBER_SEEN, str(BASE_X), VEHICLE_ID, JOURNEY_NAME, "NEW-SECTION-VALUE",
-                      "NEW-TOP-LEVEL-FIELD", "Hidden skill", "Hidden House", "203.0.113.9", "partitionId", "factionReputation",
+                      "NEW-TOP-LEVEL-FIELD", "SKILL-ID", "NEW-SKILL-FIELD", "KEYSTONE-LIST", "TRACK-ID", "Hidden House", "203.0.113.9", "partitionId", "factionReputation",
                       '"id"', "storage", "containerId", "lastSeen\": \"" + MEMBER_SEEN):
             self.assertNotIn(never, text)
         player = self.read("d1.json")["player"]
         self.assertEqual(player["journeys"], {"completed": [{}, {}], "current": [], "remaining": 3})
+        self.assertEqual(player["specializations"], {"unspentSkillPoints": 2,
+                                                     "skills": [{"name": "Shown skill", "type": "Ability", "rank": 1, "maxRank": 3}],
+                                                     "tracks": [{"name": "Combat", "level": 4, "xp": 90}]})
         # the guild keeps what the portal shows the player, including other members' name, role, level and status, and no id
         self.assertEqual(player["guild"], {"name": "Guild A", "role": "Leader", "membershipCount": 2,
                                            "members": [{"name": OTHER_MEMBER, "role": "Member", "level": 7, "status": "Online"}],
@@ -148,7 +154,7 @@ class Building(Folders):
             build_page.build_all(self.root, catalog_path, out)
         with open(out, encoding="utf-8") as f:
             page = f.read()
-        for never in (STEAM, ACCOUNT, PERMISSIONS, OTHER_MEMBER, str(BASE_X), VEHICLE_ID, JOURNEY_NAME, "90817263", "Hidden skill",
+        for never in (STEAM, ACCOUNT, PERMISSIONS, OTHER_MEMBER, str(BASE_X), VEHICLE_ID, JOURNEY_NAME, "90817263", "Shown skill", "Combat",
                       "Hidden House", "Tester", "Guild A", "Leader", "203.0.113.9", "Sietch X"):
             self.assertNotIn(never, page)
         self.assertIn("Fuel Cell", page)  # it still shows storage
@@ -170,6 +176,43 @@ class Building(Folders):
                     "portal-feed.json": whole_feed()})
         self.assertEqual(self.build()[0], 1)
         self.assertEqual(self.read("d1.json")["player"]["wallet"]["solaris"], 90817263)
+
+    def test_the_console_parts_fill_a_server_that_has_only_a_console_and_are_cut_like_any_feed(self):
+        storage_only = {"player": {"overview": {"characterName": "Tester"}, "bases": [{"id": "5", "name": "Old", "ownership": "Owned"}],
+                                   "storage": whole_feed()["player"]["storage"]}, "server": {"name": "Console Server"}}
+        parts = {"observedAt": "2026-11-30T10:00:00+00:00", "playtimeSeconds": 7200, "player": {
+            "overview": {"faction": "Atreides", "guild": "Guild A", "online": False, "steamId": STEAM},
+            "bases": [{"name": "New", "ownership": "Owned", "buildingCount": 9, "id": "NEW-BASE-ID", "permissions": [PERMISSIONS]}],
+            "vehicles": [{"type": "Buggy", "name": "Hopper", "condition_percent": 80, "fuel_percent": None, "id": VEHICLE_ID}],
+            "storage": {"items": [{"templateId": "NEW-STORAGE"}]}}}
+        self.add("console.example.com", {"source": "api", "url": "https://console.example.com", "character": "Tester"},
+                 **{"feed.json": storage_only, "console-portal.json": parts})
+        self.assertEqual(self.build(), (1, []))
+        data = self.read("d1.json")
+        text = json.dumps(data)
+        for never in (STEAM, PERMISSIONS, VEHICLE_ID, "NEW-BASE-ID", "NEW-STORAGE", "storage", '"id"'):
+            self.assertNotIn(never, text)
+        self.assertEqual(data["playtimeSeconds"], 7200)
+        self.assertEqual(data["player"]["overview"], {"characterName": "Tester", "faction": "Atreides", "guild": "Guild A", "online": False})
+        self.assertEqual(data["player"]["bases"], [{"name": "New", "ownership": "Owned", "buildingCount": 9}])  # the console's richer list wins
+        self.assertEqual(data["player"]["vehicles"], [{"type": "Buggy", "name": "Hopper", "condition_percent": 80, "fuel_percent": None}])
+
+    def test_a_server_with_a_portal_feed_ignores_console_parts(self):
+        self.add("console.example.com", {"source": "api", "url": "https://console.example.com", "character": "Tester",
+                                         "portal": {"serverId": "abc-123"}},
+                 **{"feed.json": {"player": {"storage": whole_feed()["player"]["storage"]}}, "portal-feed.json": whole_feed(),
+                    "console-portal.json": {"player": {"vehicles": [{"type": "Console only"}]}}})
+        self.assertEqual(self.build()[0], 1)
+        self.assertNotIn("Console only", json.dumps(self.read("d1.json")))
+
+    def test_a_console_part_file_that_is_not_usable_is_named_and_the_rest_still_builds(self):
+        self.add("console.example.com", {"source": "api", "url": "https://console.example.com", "character": "Tester"},
+                 **{"feed.json": {"player": {"storage": whole_feed()["player"]["storage"]}}})
+        with open(os.path.join(self.root, "console.example.com", "console-portal.json"), "w") as f:
+            f.write("{not json")
+        count, problems = self.build()
+        self.assertEqual(count, 1)
+        self.assertTrue(any("console-portal.json not usable" in p for p in problems), problems)
 
     def test_a_server_whose_player_feed_is_missing_still_gets_its_console_character(self):
         self.add("console.example.com", {"source": "api", "url": "https://console.example.com", "character": "From Config",

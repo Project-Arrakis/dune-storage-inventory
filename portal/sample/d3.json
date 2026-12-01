@@ -28,7 +28,76 @@
    "intel": 9
   },
   "specializations": {
-   "unspentSkillPoints": 3
+   "unspentSkillPoints": 3,
+   "tracks": [
+    {
+     "name": "Combat",
+     "level": 4,
+     "xp": 540,
+     "keystones": 0,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Crafting",
+     "level": 0,
+     "xp": 210,
+     "keystones": 0,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Exploration",
+     "level": 0,
+     "xp": 38,
+     "keystones": 0,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Gathering",
+     "level": 1,
+     "xp": 330,
+     "keystones": 0,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Sabotage",
+     "level": 0,
+     "xp": 0,
+     "keystones": 0,
+     "keystoneTotal": 41
+    }
+   ],
+   "skills": [
+    {
+     "name": "Assault Seeker",
+     "type": "Ability",
+     "rank": 1,
+     "maxRank": 3
+    },
+    {
+     "name": "Blindspot",
+     "type": "Ability",
+     "rank": 1,
+     "maxRank": 1
+    },
+    {
+     "name": "Cable Pull",
+     "type": "Ability",
+     "rank": 0,
+     "maxRank": 3
+    },
+    {
+     "name": "Iron Grip",
+     "type": "Passive",
+     "rank": 1,
+     "maxRank": 5
+    },
+    {
+     "name": "Sand Walker",
+     "type": "Passive",
+     "rank": 0,
+     "maxRank": 3
+    }
+   ]
   },
   "journeys": {
    "completed": [
@@ -46,42 +115,65 @@
    "current": [],
    "remaining": 17
   },
-  "vehicles": [],
-  "bases": [],
+  "vehicles": [
+   {
+    "type": "Buggy",
+    "name": "Sample Hopper",
+    "condition_percent": 88,
+    "condition_estimated": true,
+    "fuel_percent": 35,
+    "map": "Hagga Basin"
+   },
+   {
+    "type": "Container vehicle",
+    "name": "",
+    "condition_percent": 50,
+    "condition_estimated": true,
+    "fuel_percent": null,
+    "map": "Hagga Basin"
+   }
+  ],
+  "bases": [
+   {
+    "name": "Alt's Outpost",
+    "type": "Advanced Sub-Fief",
+    "ownership": "Owned",
+    "map": "Hagga Basin",
+    "buildingCount": 310,
+    "placeableCount": 42,
+    "generatorCount": 3,
+    "fuelCells": 120,
+    "generatorRuntimeSeconds": 54000
+   },
+   {
+    "name": "Unnamed base 1",
+    "type": "Fief",
+    "ownership": "Owned",
+    "map": "Hagga Basin",
+    "buildingCount": 12,
+    "placeableCount": 3,
+    "generatorCount": 0,
+    "generatorRuntimeSeconds": 0
+   }
+  ],
   "guild": {
    "name": "The Dust Walkers",
-   "role": "Officer",
    "membershipCount": 5,
    "members": [
     {
-     "name": "Test Wanderer",
-     "role": "Leader",
-     "level": 62,
-     "status": "Online"
+     "name": "Test Wanderer"
     },
     {
-     "name": "Test Alt",
-     "role": "Officer",
-     "level": 18,
-     "status": "Offline"
+     "name": "Test Alt"
     },
     {
-     "name": "Sample Smith",
-     "role": "Member",
-     "level": 44,
-     "status": "Online"
+     "name": "Sample Smith"
     },
     {
-     "name": "Sample Pilot",
-     "role": "Member",
-     "level": 29,
-     "status": "Offline"
+     "name": "Sample Pilot"
     },
     {
-     "name": "Sample Trader",
-     "role": "Member",
-     "level": 51,
-     "status": "Offline"
+     "name": "Sample Trader"
     }
    ]
   },

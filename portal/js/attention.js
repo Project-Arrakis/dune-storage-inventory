@@ -7,7 +7,8 @@ export function attention(player) {
   const items = [];
   for (const base of player.bases || []) {
     const name = base.name || "A base";
-    if (Number(base.generatorCount) > 0 && Number(base.generatorRuntimeSeconds) < SIX_HOURS) {
+    // a runtime the feed does not report (null) is not zero hours
+    if (Number(base.generatorCount) > 0 && base.generatorRuntimeSeconds != null && base.generatorRuntimeSeconds !== "" && Number(base.generatorRuntimeSeconds) < SIX_HOURS) {
       items.push({ level: "warn", label: "Low power", text: `${name} has less than six hours of generator run time.`, tab: "bases" });
     }
     const water = Array.isArray(base.waterContainers) ? base.waterContainers : [];

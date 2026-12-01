@@ -5,6 +5,11 @@ import { attention } from "../js/attention.js";
 
 const sample = JSON.parse(readFileSync(new URL("../sample/d1.json", import.meta.url), "utf8"));
 
+test("a generator runtime that is not reported is not a low-power alert", () => {
+  assert.deepEqual(attention({ bases: [{ name: "B", generatorCount: 3, generatorRuntimeSeconds: null }, { name: "C", generatorCount: 3 }] }), []);
+  assert.equal(attention({ bases: [{ name: "B", generatorCount: 3, generatorRuntimeSeconds: 0 }] })[0].label, "Low power");
+});
+
 test("the sample raises low power and poor condition, each with a word", () => {
   const items = attention(sample.player);
   assert.deepEqual(items.map((i) => i.label).sort(), ["Low power", "Poor condition"]);

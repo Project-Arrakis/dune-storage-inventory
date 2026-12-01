@@ -1,0 +1,65 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { bases, vehicles, skills, tracks } from "../js/character.js";
+import { guilds } from "../js/guilds.js";
+
+test("a dataset without a section gives null, so the tab can say so", () => {
+  assert.equal(bases({}), null);
+  assert.equal(vehicles({ vehicles: "no" }), null);
+  assert.equal(skills({ specializations: { unspentSkillPoints: 1 } }), null);
+  assert.equal(tracks({}), null);
+});
+
+test("bases add the water of every tank, and say nothing when a tank or the capacity is not reported", () => {
+  const [a, b, c, d] = bases({ bases: [
+    { name: "A", buildingCount: 10, generatorCount: 2, generatorRuntimeSeconds: 0, waterContainers: [{ stored: 100, capacity: 400 }, { stored: 300, capacity: 400 }] },
+    { name: "B", waterContainers: [{ stored: 100, capacity: 400 }, { stored: null, capacity: 400 }] },
+    { name: "C" },
+    { waterContainers: [{ stored: 0, capacity: 0 }] },
+  ] });
+  assert.deepEqual(a.water, { stored: 400, capacity: 800, percent: 50 });
+  assert.equal(a.runtime, 0); // zero stays zero ...
+  assert.equal(b.water, null); // ... and a missing tank is not zero
+  assert.equal(b.buildings, null);
+  assert.equal(c.water, null);
+  assert.equal(d.name, "Unnamed base");
+  assert.equal(d.water, null); // no capacity at all: no percentage
+});
+
+test("vehicles keep fuel and condition as not reported when the feed does not say", () => {
+  const [v, w] = vehicles({ vehicles: [{ type: "Buggy", name: "Hopper", condition_percent: 90, condition_estimated: true, fuel_percent: null }, { fuel_percent: 0, condition_percent: "" }, 5, null] });
+  assert.deepEqual(v, { name: "Hopper", type: "Buggy", map: "", condition: 90, estimated: true, fuel: null });
+  assert.equal(w.fuel, 0);
+  assert.equal(w.condition, null);
+  assert.equal(w.type, "Vehicle");
+});
+
+test("a blueprint name becomes words, and a plain name is left alone", () => {
+  const t = vehicles({ vehicles: [{ type: "BP_ContainerVehicle" }, { type: "Scout Ornithopter" }, { type: "BP_Sand_Bike2" }] }).map((v) => v.type);
+  assert.deepEqual(t, ["Container Vehicle", "Scout Ornithopter", "Sand Bike2"]);
+});
+
+test("skills are grouped by type and sorted, counting only a rank above zero as learned", () => {
+  const s = skills({ specializations: { unspentSkillPoints: "3", skills: [
+    { name: "Zed", type: "Passive", rank: 2, maxRank: 5 }, { name: "Alpha", type: "Ability", rank: 0, maxRank: 3 },
+    { name: "Beta", type: "Ability", rank: 1, maxRank: 1 }, { name: "Loose", rank: null }, { name: "Spec", specialization: "Combat", rank: 1 },
+  ] } });
+  assert.deepEqual(s.groups.map((g) => [g.type, g.skills.map((k) => k.name)]), [["Ability", ["Alpha", "Beta"]], ["Combat", ["Spec"]], ["Other", ["Loose"]], ["Passive", ["Zed"]]]);
+  assert.deepEqual([s.total, s.learned, s.unspent], [5, 3, 3]);
+  assert.equal(s.groups[2].skills[0].rank, null);
+});
+
+test("tracks and unspent points, from either name the feeds use", () => {
+  const t = tracks({ specializations: { unspentPoints: 4, tracks: [{ name: "Combat", level: 12, xp: 5, keystones: 4, keystoneTotal: 41 }, { name: "Sabotage" }] } });
+  assert.equal(t.unspent, 4);
+  assert.deepEqual(t.tracks[0], { name: "Combat", level: 12, xp: 5, keystones: 4, keystoneTotal: 41 });
+  assert.deepEqual(t.tracks[1], { name: "Sabotage", level: null, xp: null, keystones: null, keystoneTotal: null });
+});
+
+test("a guild with member names only does not invent roles, levels or an offline status", () => {
+  const ds = { id: "d1", feed: { server: { name: "S" }, player: { overview: { characterName: "Ann" }, guild: { name: "G", membershipCount: 2, members: [{ name: "Ann" }, { name: "Bo" }] } } } };
+  const g = guilds([ds]).cards[0];
+  assert.deepEqual(g.roles, []);
+  assert.equal(g.online, null);
+  assert.deepEqual(g.roster.map((m) => [m.name, m.role, m.status, m.level, m.you]), [["Ann", "Not reported", "Not reported", null, true], ["Bo", "Not reported", "Not reported", null, false]]);
+});

@@ -39,6 +39,37 @@ PLAYER_ROUTES = {
         {"currency_id": 2, "balance": "100063230", "label": "House Credit"},
         {"currency_id": 3, "balance": 5, "label": "Scrip"}]},
 }
+# What the character's tabs read (marker texts that must never reach a dataset are spelled NOT-COPIED).
+TAB_ROUTES = {
+    "": {"capabilities": {"inventory": True}, "player": {
+        "actor_id": "501", "account_id": "NOT-COPIED", "fls_id": "NOT-COPIED", "character_name": "Tester", "map": "HaggaBasin",
+        "online_status": "Offline", "faction": "Atreides", "faction_assigned": True, "guild": "Example Guild"}},
+    "position": {"capabilities": {"position": True}, "position": {"actor_id": "NOT-COPIED", "map": "HaggaBasin", "serial": "NOT-COPIED",
+                                                                  "x": 1000.5, "y": -2000, "z": 30, "yaw": 1}},
+    "specs": {"capabilities": {"specs": True}, "unspentPoints": 3, "rows": [
+        {"player_id": 1, "track_type": "Combat", "xp_amount": 5000, "level": 12, "keystone_count": 4, "keystone_total": 41},
+        {"player_id": 1, "track_type": "Crafting", "xp_amount": 100, "level": 2, "keystone_count": 0, "keystone_total": 41}],
+        "skillModules": [{"module_id": "Skills.Ability.AssaultSeeker", "skill_points_spent": 6, "level": 3, "max_level": 3},
+                         {"module_id": "Skills.Passive.IronGrip", "skill_points_spent": 0, "level": 0, "max_level": 5},
+                         {"module_id": "../NOT-COPIED", "level": 1, "max_level": 1}]},
+    "vehicles": {"capabilities": {"vehicles": True}, "rows": [
+        {"id": "NOT-COPIED", "name": "Sand Hopper", "type": "Buggy", "owner": "Tester", "relationship": "Owner", "condition_percent": 90,
+         "condition_estimated": True, "fuel_percent": None, "map": "HaggaBasin", "x": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
+        {"id": "NOT-COPIED", "name": "Borrowed", "type": "Scout Ornithopter", "owner": "SomeoneElse", "relationship": "Co-owner",
+         "condition_percent": 10, "fuel_percent": 5, "map": "HaggaBasin"}]},
+    "bases": {"capabilities": {"bases": True}, "rows": [
+        {"base_id": "5", "name": "Example Base A", "base_type": "Advanced Sub-Fief", "owner_name": "NOT-COPIED", "relationship": "Owner",
+         "map": "HaggaBasin", "partition_id": 1, "partitionMap": "Survival_1", "piece_count": 1192, "placeable_count": 120,
+         "generatorCount": 16, "fuelCells": 5882, "generatorRuntimeSeconds": 1303200, "shared_with": [{"name": "NOT-COPIED"}]},
+        {"base_id": "9", "name": "Totem_Patent", "base_type": "Fief", "relationship": "Owner", "map": "HaggaBasin",
+         "partition_id": 2, "partitionMap": "Survival_1", "piece_count": 4},
+        {"base_id": "7", "name": "Leftover Base", "relationship": "Owner", "partition_id": 0, "partitionMap": ""},
+        {"base_id": "8", "name": "Neighbour Base", "relationship": "Co-owner", "partition_id": 1, "partitionMap": "Survival_1"}]},
+}
+GUILDS = [{"guild_id": "77", "guild_name": "Example Guild", "member_count": 3, "guild_description": "NOT-COPIED"},
+          {"guild_id": "78", "guild_name": "Example Guild Two", "member_count": 9}]
+GUILD_MEMBERS = [{"character_name": "Tester", "player_id": "NOT-COPIED", "role_id": 1},
+                 {"character_name": "Friend One", "player_id": "NOT-COPIED", "role_id": 3}]
 TABLE = ("DIMENSION  DISPLAY NAME    PASSWORD\n"
          "0          Sietch Example  (unset)\n"
          "1          Sietch Sample   (set)\n")
@@ -99,10 +130,19 @@ class Handler(BaseHTTPRequestHandler):
             if parts[2:] == ["search"]:
                 wanted = query.get("q", "").lower()
                 return self.reply(200, {"capabilities": {"players": True}, "rows": [
-                    {"actor_id": actor, "character_name": name, "fls_id": "NOT-COPIED", "last_seen": "never-copied"}
+                    {"actor_id": actor, "character_name": name, "fls_id": "NOT-COPIED", "last_seen": "2026-11-29 12:34:56.789+00",
+                     "online_status": "Offline", "total_playtime_seconds": "7200"}
                     for actor, name in console.players if wanted in name.lower()]})
             if len(parts) == 4 and parts[3] in PLAYER_ROUTES:
                 return self.reply(200, PLAYER_ROUTES[parts[3]])
+            if len(parts) in (3, 4) and (parts[3] if len(parts) == 4 else "") in TAB_ROUTES and console.tabs:
+                console.tab_queries.append((parts[3] if len(parts) == 4 else "", query))
+                return self.reply(200, TAB_ROUTES[parts[3] if len(parts) == 4 else ""])
+        if parts == ["api", "guilds"] and console.tabs:
+            wanted = query.get("q", "").lower()
+            return self.reply(200, {"capabilities": {"guilds": True}, "rows": [g for g in GUILDS if wanted in g["guild_name"].lower()]})
+        if parts[:2] == ["api", "guilds"] and parts[3:] == ["members"] and console.tabs:
+            return self.reply(200, {"capabilities": {"guildMembers": True}, "rows": GUILD_MEMBERS})
         if parts[:2] == ["api", "bases"] and parts[3:] == ["permissions"]:
             base_id = int(parts[2])
             entries = [{"playerId": player, "name": "Made Up", "rank": rank, "label": "x", "canonical": True}
@@ -129,6 +169,7 @@ class FakeConsole:
         self.requests, self.override, self.limit_once, self.bases = [], {}, False, list(BASES)
         self.connections, self.hang_up, self.title = 0, False, None  # title: what the status answer says
         self.players = None  # [(actor id, character name)] once the players routes are switched on
+        self.tabs, self.tab_queries = False, []  # tabs: also answer the profile, position, specs, vehicles, bases and guild routes
         self.characters = [("101", "Tester"), ("102", "Other"), ("103", "Tester Two")]
         # who may use each base: (player id, rank), rank 1 being the owner
         self.rosters = {5: [("101", 1), ("102", 2)], 6: [("101", 1)], 7: [("101", 1)], 8: [("102", 1)]}

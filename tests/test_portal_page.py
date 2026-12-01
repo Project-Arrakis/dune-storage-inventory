@@ -67,9 +67,46 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.locator("#panel-guilds article.guild").count(), 2)  # Dust Walkers (two characters) and Harko Raiders
         guild_text = page.inner_text("#panel-guilds")
         self.assertIn("Test Wanderer (Leader)", guild_text)
-        self.assertIn("Test Alt (Officer)", guild_text)
+        self.assertIn("Test Alt", guild_text)
+        self.assertNotIn("Test Alt (", guild_text)  # this character's console gives no role, so none is shown for it
         self.assertTrue(page.eval_on_selector("#panel-guilds details", "d => !d.open"))  # other players' names stay folded
         self.assertNotIn("Sample Smith", page.locator("#panel-guilds").first.inner_text().split("Member list")[0].replace("Sample Smith (you)", ""))
+        self.assertEqual(self.problems, [])
+
+    def test_the_character_tabs_show_bases_vehicles_skills_and_specializations(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-bases")
+        text = page.inner_text("#panel-bases")
+        for expected in ("Windtrap Ridge", "Sietch Annex", "0 d 5 h 40 m", "2,400 of 6,000 (40%)", "GENERATOR RUNTIME"):
+            self.assertIn(expected, text)
+        page.click("#tab-vehicles")
+        self.assertIn("20%", page.inner_text("#panel-vehicles"))
+        page.click("#tab-skills")
+        text = page.inner_text("#panel-skills")
+        for expected in ("SKILLS WITH A RANK", "3 of 5", "Assault Seeker", "3 of 3", "ABILITY SKILLS", "PASSIVE SKILLS"):
+            self.assertIn(expected, text)
+        page.click("#tab-specializations")
+        text = page.inner_text("#panel-specializations")
+        for expected in ("Combat", "4 of 41", "5,400", "UNSPENT SKILL POINTS"):
+            self.assertIn(expected, text)
+        self.assertEqual(page.locator("#panel-landsraad").inner_text().count("Coming soon"), 1)  # the rest is still to come
+        self.assertEqual(self.problems, [])
+
+    def test_a_console_only_character_says_what_its_source_does_not_report(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d3]")
+        page.click("#tab-bases")
+        text = page.inner_text("#panel-bases")
+        self.assertIn("Alt's Outpost", text)
+        self.assertIn("Water is not in this copy for any base", text)
+        page.click("#tab-vehicles")
+        text = page.inner_text("#panel-vehicles")
+        self.assertIn("88% est.", text)
+        self.assertIn("Not reported", text)  # a container has no fuel figure, and that is not 0%
+        self.assertNotIn("0%", text.replace("100%", "").replace("50%", "").replace("88%", "").replace("35%", ""))
         self.assertEqual(self.problems, [])
 
     def test_an_alert_in_the_all_view_opens_that_characters_tab(self):

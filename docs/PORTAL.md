@@ -22,16 +22,40 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 
 | Section | Console key and portal session | Console key only | Portal session only |
 |---|---|---|---|
-| Summary, Skills, Specializations, Landsraad, Vehicles, Guild, Server, Activity, Market, Live Map | portal feed | needs a portal feed for this server | portal feed |
-| Bases (water, power, generators) | portal feed | names, Sietches and boxes only | portal feed |
+| Landsraad, Server, Activity, Market, Live Map, Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
+| Summary facts (faction, guild, online, map, position, last seen, playtime), Vehicles, Skills, Specializations, Guild | portal feed | console (needs `players:read`) | portal feed |
+| Bases: buildings, generators, generator runtime | portal feed | console | portal feed |
+| Bases: water | portal feed | not available | portal feed |
 | Level, XP, Health, Hydration, Spice addiction, Intel, Solaris in wallet and backpack, House credit | console (needs `players:read`) | console (needs `players:read`) | not in the portal feed |
 | Storage under each base | console (complete) | console (complete) | portal feed, flagged when the portal cut it at 750 rows |
 
-Slices 1 and 2 exist so far (the Player Summary, the tab row, and the All characters tabs Currency and Guilds); the character tabs fill in over the slices below.
+Slices 1 to 4 exist so far (the Player Summary, the tab row, the All characters tabs Currency and Guilds, and the character tabs Bases, Vehicles, Skills and Specializations); the other character tabs fill in over the slices below.
 
 ## Your character's numbers from the console
 
 For an `api` server, `fetch_servers.py` also asks the console for your own character's numbers: level and XP, skill points earned, intel and its maximum, health, hydration, spice addiction, Solaris in the wallet and in the backpack, and House credit. It finds your character with `/api/players/search` by exact name (two players with the same name read nothing, and the fetch says so), reads five routes for that one character, and saves only those numbers as `console-player.json` in the server folder (git-ignored). The key needs `players:read`; without it those tiles are left out and the fetch prints one line saying so. Maximum health is estimated by the console from your Vitality, so the page shows it as "max N or more", as Tau does.
+
+## What the console fills
+
+A server with only a console (an `api` server without a `portal` block) is filled from the console's own routes, for your character only and with GET requests only. `fetch_servers.py` finds your character by exact name (`/api/players/search`; two players with the same name read nothing) and saves what it reads as `console-portal.json` in the server folder (git-ignored); `build_portal.py` cuts it with the same allow-list as any feed. A server that has a portal feed uses that feed and does not read these routes. A route the key may not read leaves out only its own part, and the fetch prints which. If none can be read, an older `console-portal.json` is removed, so old bases and positions are never shown as current.
+
+| Tab or tile | Console route | What is kept |
+|---|---|---|
+| Summary: faction, guild, online, map, last seen, playtime | player profile and `/api/players/search` | the words and numbers only |
+| Summary: position | `/api/players/<id>/position` | map, x, y, z |
+| Vehicles | `/vehicles?access=owner` | type, name, condition (and whether the console estimated it), fuel, map; only rows the console marks Owner |
+| Bases | `/bases?access=owner` | name, type, map, buildings, placeables, generators, fuel cells, generator runtime; only your Owner bases that are in a Sietch |
+| Specializations | `/specs` | your five tracks (level, XP, keystones) and unspent points |
+| Skills | `/specs` | one row per skill module: rank and maximum rank |
+| Guild | `/api/guilds` and `/api/guilds/<id>/members` | the guild name, its member count and the member names (when exactly one guild has your guild's name) |
+
+What the console cannot say, and the page therefore shows as not reported, never as zero or a guess:
+
+- Skill names: the console names a skill by its id (`Skills.Ability.AssaultSeeker`), so the page shows the last part split into words and the type from the id. They can differ from the in-game name.
+- Guild roles, member levels and who is online: the member list has names and a numeric role only.
+- Water in your bases, home Sietch, and the Sietch name of each base.
+- Journeys: the console counts four lists (story, contract, codex, tutorial) differently from the portal's done and left, so the tile is not filled from it.
+- Landsraad: the console shows the world board but has no route for your own contributions. Server, Activity, Market and Live Map are not read yet.
 
 ## Characters and servers
 
@@ -50,8 +74,8 @@ One server folder is one character on one server; a second character on the same
 
 1. Foundation (done): look, character switch, Player Summary, tab row, data writer, serving.
 2. Currency and Guilds (this one, in the All characters view). Currency: Solaris and Intel per character, per server, per person and in all; the two are never added together, items are not valued (no market prices are used), and a missing wallet is shown as not reported, never as 0. The same character on several servers is the `person` key, else the same name. Guilds: one card per guild and server, with your role, your characters in it, the member count, a role breakdown and who was online at the snapshot. Other players' names, roles, levels and status sit in a folded list, closed by default; nothing else about them (ids, last seen, positions) is read from the feed. The character switch now shows even with one character, so All characters can always be reached.
-3. Bases and Vehicles.
-4. Skills and Specializations.
+3. Bases and Vehicles (done, for a portal feed and for a console).
+4. Skills and Specializations (done as plain tables, for both sources; the Specializations look may change when its redesign is shown).
 5. Landsraad.
 6. Market.
 7. Server, Activity, Live Map, and a Hide names switch for screenshots.

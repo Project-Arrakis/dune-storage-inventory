@@ -136,6 +136,13 @@ def console_player_path(server):
     return os.path.join(folder, "console-player.json") if config["source"] == "api" else None
 
 
+def console_portal_path(server):
+    """Where an api server WITHOUT a portal block keeps the player sections read from the console (bases, vehicles,
+    skills, guild...), or None: a server with a portal feed uses that feed, and a portal or file server has no console."""
+    config, folder = server["config"], server["folder"]
+    return os.path.join(folder, "console-portal.json") if config["source"] == "api" and "portal" not in config else None
+
+
 def portal_feed_path(server):
     """Where this server's whole-player feed is saved, or None if it has only storage (api without portal)."""
     config, folder = server["config"], server["folder"]
