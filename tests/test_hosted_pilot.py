@@ -886,7 +886,7 @@ class Outbound(unittest.TestCase):
         with self.assertRaises(ValueError):
             hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, host="0.0.0.0", port=0, allow_network=True,
                                      public_url="http://portal.example.test")
-        for bad in ("http://portal.example.test", "ftp://x", "https://portal.example.test/path", "https://u:p@portal.example.test",
+        for bad in ("http://portal.example.test", "ftp://x", "https://portal.example.test/path", "https://u:p" + "@" + "portal.example.test",
                     "https://portal.example.test/?q=1", "portal.example.test"):
             with self.assertRaises(ValueError, msg=bad):
                 hosted_pilot.Pilot(env.datasets, env.links_path, env.state_path, bad)

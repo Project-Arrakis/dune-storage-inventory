@@ -217,7 +217,7 @@ class SteamVerifier:
         body = urlencode(form).encode("utf-8")
         try:
             context = ssl.create_default_context()
-            connection = http.client.HTTPSConnection(STEAM_HOST, 443, timeout=10, context=context)
+            connection = http.client.HTTPSConnection(STEAM_HOST, 443, timeout=10, context=context)  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected  (default context: certificate and host name checked)
             try:
                 connection.request("POST", "/openid/login", body, {"Content-Type": "application/x-www-form-urlencoded",
                                                                    "Content-Length": str(len(body)), "Accept": "text/plain"})
