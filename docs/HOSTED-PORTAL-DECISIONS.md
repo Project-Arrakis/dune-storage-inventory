@@ -19,7 +19,13 @@ Decided on 2026-12-01 (Q1, Q2, Q4, Q5 in the first round, the rest in a second r
 
 ## Still open
 
-All ten questions are decided. One **fact** is still to be checked: whether any console route returns an account id for a player (Q1). Until then manual linking is the only link method.
+All ten questions are decided. One **fact** is **partly answered, not closed**: whether any console route can tie a Steam id to a character (Q1).
+
+- From the repository's fixtures: the console's player profile and search rows carry `account_id` and `fls_id`; whether either maps to a Steam id is unproven (next section).
+- From a read of the console's HTTP API reference by an agent (**unverified** until checked against the live reference or a real call; the addon route must not be called to check it): no documented route takes a Steam id or its hash, and no player-portal route is documented. The only documented route returning platform ids is the addon bridge call `players.identity.list` (a POST needing an installed, approved addon with players read), which returns name, actor id, account id, funcom id, platform id and platform name for **every** character. The game database holds the mapping, and the console's own portal is reported to look up by a SHA-256 hash of the Steam id through an internal job, not an API-key route.
+- What follows: a hosted key that could call that route would expose every player's Steam id, and it is a POST, so it is never given to a hosted site. The two workable ways are an **operator-side pilot table** (the operator pulls the list locally and builds the Steam id to character table by hand; the key stays on the operator's machine) or a **new read-only route that takes a Steam-id hash**, which only the console's maintainers can add (nothing is posted upstream from this project).
+
+Until then manual linking is the only link method, which is what Q1 decided.
 
 ## The Q1 fact check, as far as this repository can answer it
 
