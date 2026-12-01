@@ -66,6 +66,16 @@ TAB_ROUTES = {
         {"base_id": "7", "name": "Leftover Base", "relationship": "Owner", "partition_id": 0, "partitionMap": ""},
         {"base_id": "8", "name": "Neighbour Base", "relationship": "Co-owner", "partition_id": 1, "partitionMap": "Survival_1"}]},
 }
+LANDSRAAD = {"capabilities": {"landsraad": True, "playerContributions": True},
+             "term": {"term_id": "52", "start_time": "2026-11-24 09:55:00.154188+00", "end_time": "2026-12-01 09:55:00+00", "test_term": False,
+                      "reigning_faction": "Atreides", "active_decree": "SpecialVendorActive_Armor", "elected_decree": "", "winning_faction": ""},
+             "decrees": [{"id": "1", "name": "NOT-COPIED", "weight": 1.5}],
+             "tasks": [{"task_id": "484", "board_index": 1, "house_name": "DA_HouseNOT-COPIED", "display_name": "Lindaren", "goal_amount": 7000,
+                        "completed": False, "winning_faction": "", "sysselraad": False, "faction_progress": 10},
+                       {"task_id": "483", "board_index": 0, "house_name": "x", "display_name": "Atrea", "goal_amount": 5000,
+                        "completed": True, "winning_faction": "Atreides", "sysselraad": False, "faction_progress": 5000}],
+             "rewards": [{"row_locator": "NOT-COPIED", "task_id": "484", "threshold": 500, "template_id": "T6RangeFinder", "amount": 25},
+                         {"row_locator": "NOT-COPIED", "task_id": "484", "threshold": 250, "template_id": "SpiceMelange", "amount": 5}]}
 GUILDS = [{"guild_id": "77", "guild_name": "Example Guild", "member_count": 3, "guild_description": "NOT-COPIED"},
           {"guild_id": "78", "guild_name": "Example Guild Two", "member_count": 9}]
 GUILD_MEMBERS = [{"character_name": "Tester", "player_id": "NOT-COPIED", "role_id": 1},
@@ -138,6 +148,8 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) in (3, 4) and (parts[3] if len(parts) == 4 else "") in TAB_ROUTES and console.tabs:
                 console.tab_queries.append((parts[3] if len(parts) == 4 else "", query))
                 return self.reply(200, TAB_ROUTES[parts[3] if len(parts) == 4 else ""])
+        if parts == ["api", "admin", "landsraad"] and console.tabs:
+            return self.reply(200, LANDSRAAD)
         if parts == ["api", "guilds"] and console.tabs:
             wanted = query.get("q", "").lower()
             return self.reply(200, {"capabilities": {"guilds": True}, "rows": [g for g in GUILDS if wanted in g["guild_name"].lower()]})

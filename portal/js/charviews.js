@@ -1,9 +1,10 @@
 // One character's tabs: Bases, Vehicles, Skills and Specializations. Everything is text; nothing here changes anything.
 // What a dataset does not carry is said so, never shown as zero.
 import { h } from "./dom.js";
-import { number, runtime, NOT_REPORTED } from "./format.js";
+import { number, runtime, stamp, NOT_REPORTED } from "./format.js";
 import { table, tile } from "./views.js";
 import { bases, vehicles, skills, tracks } from "./character.js";
+import { landsraad } from "./landsraad.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
 const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
@@ -67,4 +68,34 @@ export function renderSpecializations(feed) {
     h("section", { class: "panel cut" },
       table("Specialization tracks", [["Track"], ["Level", true], ["Keystones", true], ["XP", true]],
         t.tracks.map((k) => [[k.name], [count(k.level), true], [k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : `${number(k.keystones)} of ${number(k.keystoneTotal)}`, true], [count(k.xp), true]]))));
+}
+
+export function renderLandsraad(feed) {
+  const l = landsraad(feed.player);
+  if (!l) return missing("Landsraad", "This copy has no Landsraad board for this server.");
+  const t = l.term, when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
+  const glance = l.known
+    ? [tile("Top tier", number(l.top)), tile("In progress", number(l.inProgress)), tile("Not started", number(l.notStarted))]
+    : [tile("Your contribution", "Not available from this server")];
+  const takenText = l.taken.map(([f, n]) => `${f} ${number(n)}`).concat(l.open ? [`${number(l.open)} still open`] : []).join(", ") || NOT_REPORTED;
+  return h("div", { class: "stack" },
+    h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow" }, t.number ? `Landsraad, term ${t.number}, at a glance` : "Landsraad, at a glance"),
+      h("div", { class: "tiles" }, ...glance, tile("Houses taken", takenText, "wide"),
+        l.known ? tile("Tiers reached", `${number(l.tiersReached)} of ${number(l.tiersTotal)}`) : null,
+        l.known ? tile("Contributed in all", number(l.contributed)) : null),
+      l.known ? null : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your contribution, tiers reached and rewards waiting are not shown.")),
+    h("details", { class: "panel cut disclosure" },
+      h("summary", null, `Term and decrees${t.reigning ? `: ${t.reigning} reigning` : ""}${t.active ? `, ${t.active}` : ""}`),
+      h("div", { class: "tiles" }, tile("Term", t.number || NOT_REPORTED), tile("Starts", when(t.startsAt)), tile("Ends", when(t.endsAt)),
+        tile("Reigning faction", t.reigning || NOT_REPORTED), tile("Active decree", t.active || NOT_REPORTED), tile("Elected decree", t.elected || "None"))),
+    h("section", { class: "panel cut" },
+      table("Task board", [["House"], ["Your contribution", true], ["Tiers", true], ["Next reward", false, "phone-hide"], ["Faction progress", true, "phone-hide"], ["Status"]],
+        l.houses.map((x) => [[x.name + (x.special ? " (Sysselraad)" : "")],
+          [x.mine === null ? NOT_REPORTED : number(x.mine), true],
+          [x.reached === null ? (x.tiers.length ? `${number(x.tiers.length)} up to ${number(x.tiers[x.tiers.length - 1].threshold)}` : NOT_REPORTED) : `${number(x.reached)} of ${number(x.tiers.length)}`, true],
+          [x.reached === null ? NOT_REPORTED : x.next ? `${number(x.next.threshold)}${x.next.amount !== null ? `: ${number(x.next.amount)}` : ""}${x.next.item ? ` ${x.next.item}` : ""}` : "All reached", false, "phone-hide"],
+          [x.progress === null ? NOT_REPORTED : x.goal === null ? number(x.progress) : `${number(x.progress)} of ${number(x.goal)}`, true, "phone-hide"],
+          [x.winner ? `Taken: ${x.winner}` : "Open"]])),
+      h("p", { class: "note" }, "Taken means a faction has won that house. Tiers and the next reward are counted from your contribution against each tier's threshold.")));
 }

@@ -22,7 +22,9 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 
 | Section | Console key and portal session | Console key only | Portal session only |
 |---|---|---|---|
-| Landsraad, Server, Activity, Market, Live Map, Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
+| Landsraad: the board (term, houses, reward tiers) | portal feed | console (needs read on landsraad) | portal feed |
+| Landsraad: your contribution to each house | portal feed | not available | portal feed |
+| Server, Activity, Market, Live Map, Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
 | Summary facts (faction, guild, online, map, position, last seen, playtime), Vehicles, Skills, Specializations, Guild | portal feed | console (needs `players:read`) | portal feed |
 | Bases: buildings, generators, generator runtime | portal feed | console | portal feed |
 | Bases: water | portal feed | not available | portal feed |
@@ -55,7 +57,7 @@ What the console cannot say, and the page therefore shows as not reported, never
 - Guild roles, member levels and who is online: the member list has names and a numeric role only.
 - Water in your bases, home Sietch, and the Sietch name of each base.
 - Journeys: the console counts four lists (story, contract, codex, tutorial) differently from the portal's done and left, so the tile is not filled from it.
-- Landsraad: the console shows the world board but has no route for your own contributions. Server, Activity, Market and Live Map are not read yet.
+- Landsraad contributions: the console's Landsraad route (`/api/admin/landsraad`, GET) gives the world board (term, decree, the houses with goal and faction progress, reward tiers) but no route says what your character contributed. The tab shows the board and says so, and does not show your contribution, tiers reached or rewards waiting, because they would be guesses. Server, Activity, Market and Live Map are not read yet.
 
 ## Characters and servers
 
@@ -76,7 +78,7 @@ One server folder is one character on one server; a second character on the same
 2. Currency and Guilds (this one, in the All characters view). Currency: Solaris and Intel per character, per server, per person and in all; the two are never added together, items are not valued (no market prices are used), and a missing wallet is shown as not reported, never as 0. The same character on several servers is the `person` key, else the same name. Guilds: one card per guild and server, with your role, your characters in it, the member count, a role breakdown and who was online at the snapshot. Other players' names, roles, levels and status sit in a folded list, closed by default; nothing else about them (ids, last seen, positions) is read from the feed. The character switch now shows even with one character, so All characters can always be reached.
 3. Bases and Vehicles (done, for a portal feed and for a console).
 4. Skills and Specializations (done as plain tables, for both sources; the Specializations look may change when its redesign is shown).
-5. Landsraad.
+5. Landsraad (done): term and decree, a glance (top tier, in progress, not started, houses taken, tiers reached) when the source has your contributions, and the task board with each house's goal, faction progress, status and next reward. It is a read-only board in Tau's current layout; Tau's own Landsraad redesign is separate and may replace it. The page never keeps a task id: your contribution is joined to its house when the data is built.
 6. Market.
 7. Server, Activity, Live Map, and a Hide names switch for screenshots.
 8. Hardening: accessibility pass, forced colours, performance.

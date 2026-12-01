@@ -63,3 +63,22 @@ test("a guild with member names only does not invent roles, levels or an offline
   assert.equal(g.online, null);
   assert.deepEqual(g.roster.map((m) => [m.name, m.role, m.status, m.level, m.you]), [["Ann", "Not reported", "Not reported", null, true], ["Bo", "Not reported", "Not reported", null, false]]);
 });
+
+import { landsraad } from "../js/landsraad.js";
+
+test("landsraad: tiers and state come from your contribution; without it nothing is guessed or zero", () => {
+  const tiers = [250, 500, 1000].map((threshold, i) => ({ threshold, amount: i + 1, item: "T6RangeFinder" }));
+  const known = landsraad({ landsraad: { contributionsKnown: true, term: { number: "5", activeDecree: "Big_Decree" }, houses: [
+    { name: "A", mine: 1200, tiers, winner: "Atreides" }, { name: "B", mine: 300, tiers }, { name: "C", mine: 0, tiers }] } });
+  assert.deepEqual(known.houses.map((h) => [h.state, h.reached, h.next?.threshold ?? null]), [["Top tier", 3, null], ["In progress", 1, 500], ["Not started", 0, 250]]);
+  assert.deepEqual([known.top, known.inProgress, known.notStarted, known.tiersReached, known.tiersTotal, known.contributed], [1, 1, 1, 4, 9, 1500]);
+  assert.deepEqual(known.taken, [["Atreides", 1]]);
+  assert.equal(known.open, 2);
+  assert.equal(known.term.active, "Big Decree");
+  assert.equal(known.houses[0].next, null);
+  assert.equal(known.houses[1].tiers[0].item, "T6 Range Finder");
+  const unknown = landsraad({ landsraad: { contributionsKnown: false, houses: [{ name: "A", mine: 999, tiers }] } }); // a stray value is not trusted without the flag
+  assert.deepEqual([unknown.houses[0].mine, unknown.houses[0].state, unknown.houses[0].reached, unknown.top, unknown.contributed], [null, null, null, null, null]);
+  assert.equal(landsraad({}), null);
+  assert.equal(landsraad({ landsraad: { houses: [] } }), null);
+});

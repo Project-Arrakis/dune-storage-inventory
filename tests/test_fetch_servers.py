@@ -205,6 +205,34 @@ class CharacterTabs(Base):
         self.assertEqual(player["guild"]["members"][1], {"name": "Friend One"})
         self.assertNotIn("storage", player)  # the Ledger's boxes stay out of the portal data
 
+    def test_the_landsraad_board_is_read_and_no_contribution_is_claimed(self):
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        raw = self.read(folder, "console-portal.json")["player"]["landsraad"]
+        self.assertEqual(raw["term"]["end_time"], "2026-12-01T09:55:00+00:00")
+        self.assertNotIn("contributions", raw)
+        board = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]["landsraad"]
+        self.assertEqual([h["name"] for h in board["houses"]], ["Atrea", "Lindaren"])  # in board order
+        self.assertIs(board["contributionsKnown"], False)
+        self.assertTrue(all(h["mine"] is None for h in board["houses"]))  # not 0: the console cannot say
+        self.assertEqual([t["threshold"] for t in board["houses"][1]["tiers"]], [250, 500])
+        self.assertEqual(board["houses"][0]["winner"], "Atreides")
+        self.assertEqual(board["term"]["activeDecree"], "SpecialVendorActive_Armor")
+        dataset = json.dumps(board)
+        for never in ("task_id", "taskId", "484", "483", "row_locator"):
+            self.assertNotIn(never, dataset)
+
+    def test_a_key_that_may_not_read_landsraad_leaves_only_the_board_out(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.override["/api/admin/landsraad"] = (403, {"error": "no"})
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Landsraad board could not be read", text)
+        player = self.read(folder, "console-portal.json")["player"]
+        self.assertNotIn("landsraad", player)
+        self.assertIn("vehicles", player)
+
     def test_a_server_with_a_portal_feed_is_not_asked_for_the_tabs(self):
         folder = self.add("127.0.0.1", self.api(portal={"serverId": "abc-123"}))
         with self.portal(PortalFeed.WHOLE):

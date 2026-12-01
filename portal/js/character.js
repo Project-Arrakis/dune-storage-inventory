@@ -24,7 +24,7 @@ export function bases(player) {
 }
 
 // The console names some vehicles by their blueprint ("BP_ContainerVehicle"); drop the prefix and split the words.
-const kind = (t) => text(t).replace(/^BP_/, "").replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim();
+export const kind = (t) => text(t).replace(/^BP_/, "").replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim();
 
 export function vehicles(player) {
   const list = rows(player.vehicles);

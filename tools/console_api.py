@@ -624,6 +624,11 @@ def portal_player(console, character, progress=lambda text: None):
         name = overview.get("guild")
         if name:
             player["guild"] = _guild(console, name, progress)
+        board = _landsraad(console)
+        if board:
+            player["landsraad"] = board
+        else:
+            progress("  Character tabs: the Landsraad board could not be read (the key needs read on landsraad)")
         out = {"observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                "player": {k: v for k, v in player.items() if v is not None}}
         played = _num(row.get("total_playtime_seconds"))
@@ -636,6 +641,29 @@ def portal_player(console, character, progress=lambda text: None):
     except (AttributeError, TypeError, ValueError, KeyError, RecursionError) as e:
         progress("  Character tabs: the answer could not be used (%s), left out" % type(e).__name__)
         return None
+
+
+def _landsraad(console):
+    """The world's Landsraad board (term, houses, reward tiers) from the console's overview route, or None.
+
+    The console has no route that says what YOUR character contributed, so none is claimed. Named fields only."""
+    data = _read_capable(console, "/api/admin/landsraad", "landsraad")
+    if not data or not isinstance(data.get("term"), dict) or not isinstance(data.get("tasks"), list):
+        return None
+    term = data["term"]
+    out_term = {"termId": _text(str(term.get("term_id", "")), 20) or None,
+                "start_time": _iso(term.get("start_time")), "end_time": _iso(term.get("end_time")),
+                "reigning_faction": _text(term.get("reigning_faction")), "active_decree": _text(term.get("active_decree")),
+                "elected_decree": _text(term.get("elected_decree")), "winning_faction": _text(term.get("winning_faction"))}
+    tasks = [{"task_id": str(t["task_id"]), "board_index": _num(t.get("board_index")), "display_name": _text(t.get("display_name")),
+              "goal_amount": _num(t.get("goal_amount")), "faction_progress": _num(t.get("faction_progress")),
+              "completed": t.get("completed") is True, "winning_faction": _text(t.get("winning_faction")),
+              "sysselraad": t.get("sysselraad") is True}
+             for t in data["tasks"][:200] if isinstance(t, dict) and is_id(t.get("task_id"))]
+    rewards = [{"task_id": str(r["task_id"]), "threshold": _num(r.get("threshold")), "template_id": _text(r.get("template_id")),
+                "amount": _num(r.get("amount"))}
+               for r in (data.get("rewards") or [])[:2000] if isinstance(r, dict) and is_id(r.get("task_id"))]
+    return {"term": {k: v for k, v in out_term.items() if v}, "tasks": tasks, "rewards": rewards}
 
 
 def _guild(console, name, progress):
