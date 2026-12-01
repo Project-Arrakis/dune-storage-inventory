@@ -57,6 +57,21 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
 
+    def test_currency_and_guilds_show_what_the_sample_holds(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        text = page.inner_text("#panel-currency")
+        for expected in ("1,284,300", "96,500", "18,250", "1,399,050", "never added together", "Items are not valued", "Wanderer family"):
+            self.assertIn(expected, text)
+        page.click("#tab-guilds")
+        self.assertEqual(page.locator("#panel-guilds article.guild").count(), 2)  # Dust Walkers (two characters) and Harko Raiders
+        guild_text = page.inner_text("#panel-guilds")
+        self.assertIn("Test Wanderer (Leader)", guild_text)
+        self.assertIn("Test Alt (Officer)", guild_text)
+        self.assertTrue(page.eval_on_selector("#panel-guilds details", "d => !d.open"))  # other players' names stay folded
+        self.assertNotIn("Sample Smith", page.locator("#panel-guilds").first.inner_text().split("Member list")[0].replace("Sample Smith (you)", ""))
+        self.assertEqual(self.problems, [])
+
     def test_an_alert_in_the_all_view_opens_that_characters_tab(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")
@@ -69,7 +84,7 @@ class PortalPage(unittest.TestCase):
         page.wait_for_selector("#viewer:not([hidden])")
         own = self.base[:self.base.index("/portal/")]
         self.assertTrue(all(u.startswith(own + "/portal/") for u in self.requests), self.requests)
-        self.assertEqual({u.rsplit("/", 1)[1] for u in self.requests if "/sample/" in u}, {"profile.json", "d1.json", "d2.json"})
+        self.assertEqual({u.rsplit("/", 1)[1] for u in self.requests if "/sample/" in u}, {"profile.json", "d1.json", "d2.json", "d3.json"})
 
     def test_with_no_data_yet_it_says_what_to_run_and_is_not_an_error(self):
         page = self.open()

@@ -4,6 +4,7 @@ import { replace } from "./dom.js";
 import { renderSummary, renderAllSummary } from "./summary.js";
 import { buildTabs, CHARACTER_TABS, ALL_TABS } from "./tabs.js";
 import { buildSwitch } from "./switch.js";
+import { renderCurrency, renderGuilds } from "./views.js";
 import { loadAll } from "./load.js";
 import { ago, isOld, stamp } from "./format.js";
 
@@ -38,7 +39,8 @@ function show(id, tab) {
     const times = datasets.map((d) => Date.parse(d.feed.observedAt)).filter(Number.isFinite);
     if (times.length) snapshot(new Date(Math.min(...times)).toISOString(), "Oldest snapshot");
     else $("snapshot-text").textContent = "Snapshot time not reported";
-    tabs = buildTabs($("tablist"), $("panels"), ALL_TABS);
+    const views = { currency: renderCurrency, guilds: renderGuilds };
+    tabs = buildTabs($("tablist"), $("panels"), ALL_TABS.map((t) => ({ ...t, render: () => views[t.id](datasets) })));
     replace($("summary"), renderAllSummary(datasets, (dataset, t) => show(dataset, t)));
     announce = "Showing all characters";
   }

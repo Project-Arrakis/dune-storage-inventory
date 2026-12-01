@@ -27,6 +27,18 @@ SLOTS = {
                {"templateId": "Oil", "quantity": 5, "qualityLevel": 0}],
     "987603": [{"templateId": "Blade", "quantity": 1, "qualityLevel": 3}],
 }
+PLAYER_ROUTES = {
+    "progression": {"capabilities": {"progression": True}, "xp": "229266", "level": 189,
+                    "totalSkillPoints": "194", "unspentSkillPoints": "6"},
+    "vitals": {"capabilities": {"vitals": True}, "currentHealth": "260.0", "maxHealth": 260, "maxHealthEstimated": True,
+               "hydration": 100, "maxHydration": 100, "spiceAddictionLevel": 0, "maxSpiceAddictionLevel": 10},
+    "intel": {"capabilities": {"intel": True}, "intel": "2125", "maxIntel": 2779},
+    "solaris-coin": {"capabilities": {"solarisCoin": True}, "total": 0},
+    "currency": {"capabilities": {"currency": True}, "rows": [
+        {"currency_id": 1, "balance": "100097031961", "label": "Solari Credit"},
+        {"currency_id": 2, "balance": "100063230", "label": "House Credit"},
+        {"currency_id": 3, "balance": 5, "label": "Scrip"}]},
+}
 TABLE = ("DIMENSION  DISPLAY NAME    PASSWORD\n"
          "0          Sietch Example  (unset)\n"
          "1          Sietch Sample   (set)\n")
@@ -83,6 +95,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"exitCode": 0, "stderr": "",
                                     "stdout": "1\n2\n" if query.get("ids") else TABLE})
         parts = url.path.strip("/").split("/")
+        if parts[:2] == ["api", "players"] and console.players is not None:  # the character's own numbers
+            if parts[2:] == ["search"]:
+                wanted = query.get("q", "").lower()
+                return self.reply(200, {"capabilities": {"players": True}, "rows": [
+                    {"actor_id": actor, "character_name": name, "fls_id": "NOT-COPIED", "last_seen": "never-copied"}
+                    for actor, name in console.players if wanted in name.lower()]})
+            if len(parts) == 4 and parts[3] in PLAYER_ROUTES:
+                return self.reply(200, PLAYER_ROUTES[parts[3]])
         if parts[:2] == ["api", "bases"] and parts[3:] == ["permissions"]:
             base_id = int(parts[2])
             entries = [{"playerId": player, "name": "Made Up", "rank": rank, "label": "x", "canonical": True}
@@ -108,6 +128,7 @@ class FakeConsole:
     def __init__(self, certificate=None, key_file=None):
         self.requests, self.override, self.limit_once, self.bases = [], {}, False, list(BASES)
         self.connections, self.hang_up, self.title = 0, False, None  # title: what the status answer says
+        self.players = None  # [(actor id, character name)] once the players routes are switched on
         self.characters = [("101", "Tester"), ("102", "Other"), ("103", "Tester Two")]
         # who may use each base: (player id, rank), rank 1 being the owner
         self.rosters = {5: [("101", 1), ("102", 2)], 6: [("101", 1)], 7: [("101", 1)], 8: [("102", 1)]}

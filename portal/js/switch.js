@@ -12,7 +12,7 @@ export function buildSwitch(nav, datasets, onPick) {
     b.addEventListener("click", () => onPick(e.id));
     return b;
   }));
-  nav.hidden = datasets.length < 2; // one character: nothing to switch
+  nav.hidden = false; // also with one character, so the All characters view (Currency, Guilds) can be reached
   return {
     pick(id) {
       for (const b of nav.children) b.setAttribute("aria-pressed", String(b.dataset.pick === id));

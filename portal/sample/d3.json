@@ -1,0 +1,96 @@
+{
+ "schema": 1,
+ "server": {
+  "name": "Example Sietch Server"
+ },
+ "person": null,
+ "observedAt": "2026-11-30T14:10:00Z",
+ "playtimeSeconds": 21600,
+ "mapEnabled": true,
+ "player": {
+  "overview": {
+   "characterName": "Test Alt",
+   "level": 18,
+   "faction": "Atreides",
+   "guild": "The Dust Walkers",
+   "online": false,
+   "lastSeen": "2026-11-30T14:30:00Z",
+   "homeSietch": {
+    "name": "Sietch Abbir"
+   },
+   "map": "Hagga Basin",
+   "x": -112400,
+   "y": 38950,
+   "z": 1200
+  },
+  "wallet": {
+   "solaris": 18250,
+   "intel": 9
+  },
+  "specializations": {
+   "unspentSkillPoints": 3
+  },
+  "journeys": {
+   "completed": [
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {},
+    {}
+   ],
+   "current": [],
+   "remaining": 17
+  },
+  "vehicles": [],
+  "bases": [],
+  "guild": {
+   "name": "The Dust Walkers",
+   "role": "Officer",
+   "membershipCount": 5,
+   "members": [
+    {
+     "name": "Test Wanderer",
+     "role": "Leader",
+     "level": 62,
+     "status": "Online"
+    },
+    {
+     "name": "Test Alt",
+     "role": "Officer",
+     "level": 18,
+     "status": "Offline"
+    },
+    {
+     "name": "Sample Smith",
+     "role": "Member",
+     "level": 44,
+     "status": "Online"
+    },
+    {
+     "name": "Sample Pilot",
+     "role": "Member",
+     "level": 29,
+     "status": "Offline"
+    },
+    {
+     "name": "Sample Trader",
+     "role": "Member",
+     "level": 51,
+     "status": "Offline"
+    }
+   ]
+  },
+  "serverInfo": {
+   "name": "Example Sietch Server",
+   "transfers": {
+    "worldClosingSoon": false
+   }
+  }
+ },
+ "_note": "INVENTED sample data. No real player, server or base."
+}

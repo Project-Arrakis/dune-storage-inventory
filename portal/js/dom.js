@@ -1,7 +1,7 @@
 // Safe element building. Feed data reaches the page only as text nodes: there is no HTML string anywhere,
 // and no attribute that can run code or carry a style is accepted (tests/hygiene.test.mjs checks both).
 
-const ALLOWED = new Set(["id", "class", "role", "type", "tabindex", "hidden", "href", "title", "for", "name", "open", "accept", "disabled", "colspan"]);
+const ALLOWED = new Set(["id", "class", "role", "type", "tabindex", "hidden", "href", "title", "for", "name", "open", "accept", "disabled", "colspan", "scope"]);
 
 function allowed(name) {
   return ALLOWED.has(name) || name.startsWith("aria-") || name.startsWith("data-");

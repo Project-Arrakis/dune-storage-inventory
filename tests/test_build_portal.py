@@ -13,6 +13,7 @@ CATALOG = {"source": "test", "columns": ["id", "name", "group", "volume", "maxSt
 # Values that must never reach a dataset (ids, other players) or the Ledger (anything personal beyond storage).
 # They are built from parts so that no public-safety scan reads them as real.
 STEAM, ACCOUNT, PERMISSIONS, OTHER_MEMBER = "7656" + "1198000000001", "acct-" + "4711", "perm-" + "list-9", "Other" + "Member"
+MEMBER_ID, MEMBER_SEEN = "member-" + "id-5", "seen-" + "yesterday"
 BASE_X, VEHICLE_ID, JOURNEY_NAME = 7123456, "veh-" + "id-8", "Secret" + "Journey"
 
 
@@ -33,12 +34,28 @@ def whole_feed():
                            "generatorCount": 1, "generatorRuntimeSeconds": 7200, "permissions": [PERMISSIONS],
                            "x": BASE_X, "y": BASE_X, "waterContainers": [{"stored": 1, "capacity": 2, "percent": 50, "id": "w1"}]}],
                 "guild": {"name": "Guild A", "role": "Leader", "membershipCount": 2,
-                          "members": [{"name": OTHER_MEMBER, "role": "Member", "level": 7, "status": "Online"}]},
+                          "members": [{"name": OTHER_MEMBER, "role": "Member", "level": 7, "status": "Online", "id": MEMBER_ID,
+                              "steamId": STEAM, "lastSeen": MEMBER_SEEN}], "onlineMembers": [OTHER_MEMBER]},
                 "serverInfo": {"name": "Example Server", "transfers": {"worldClosingSoon": False}, "address": "203.0.113.9"},
                 "landsraad": {"board": [{"house_name": "Hidden House"}]},
                 "storage": {"truncated": False, "containers": [{"id": "c1", "name": "Chest", "map": "M"}],
                             "items": [{"containerId": "c1", "templateId": "Oil", "qualityLevel": 0, "quantity": 5}]},
             }}
+
+
+class ConsoleNumbers(unittest.TestCase):
+    OWN = {"xp": 100, "level": 7, "health": 250.5, "maxHealthEstimated": True, "solarisWallet": 5,
+           "steamId": STEAM, "extra": "NEW-FIELD", "level2": {"nested": "NEW-NESTED"}}
+
+    def test_only_the_named_numbers_reach_the_dataset(self):
+        data = build_portal.dataset(whole_feed(), {}, 1, "S", self.OWN)
+        self.assertEqual(data["player"]["console"], {"xp": 100, "level": 7, "health": 250.5,
+                                                     "maxHealthEstimated": True, "solarisWallet": 5})
+        self.assertNotIn(STEAM, json.dumps(data))
+
+    def test_without_console_numbers_the_dataset_has_no_console_section(self):
+        self.assertNotIn("console", build_portal.dataset(whole_feed(), {}, 1, "S")["player"])
+        self.assertNotIn("console", build_portal.dataset(whole_feed(), {}, 1, "S", {"unknown": 1})["player"])
 
 
 class Folders(unittest.TestCase):
@@ -109,13 +126,16 @@ class Building(Folders):
         self.add("one", {"source": "file"}, **{"feed.json": whole_feed()})
         self.build()
         text = json.dumps(self.read("d1.json"))
-        for never in (STEAM, ACCOUNT, PERMISSIONS, OTHER_MEMBER, str(BASE_X), VEHICLE_ID, JOURNEY_NAME, "NEW-SECTION-VALUE",
+        for never in (STEAM, ACCOUNT, PERMISSIONS, MEMBER_ID, MEMBER_SEEN, str(BASE_X), VEHICLE_ID, JOURNEY_NAME, "NEW-SECTION-VALUE",
                       "NEW-TOP-LEVEL-FIELD", "Hidden skill", "Hidden House", "203.0.113.9", "partitionId", "factionReputation",
-                      '"id"', "storage", "containerId", "members"):
+                      '"id"', "storage", "containerId", "lastSeen\": \"" + MEMBER_SEEN):
             self.assertNotIn(never, text)
         player = self.read("d1.json")["player"]
         self.assertEqual(player["journeys"], {"completed": [{}, {}], "current": [], "remaining": 3})
-        self.assertEqual(player["guild"], {"name": "Guild A"})
+        # the guild keeps what the portal shows the player, including other members' name, role, level and status, and no id
+        self.assertEqual(player["guild"], {"name": "Guild A", "role": "Leader", "membershipCount": 2,
+                                           "members": [{"name": OTHER_MEMBER, "role": "Member", "level": 7, "status": "Online"}],
+                                           "onlineMembers": [OTHER_MEMBER]})
 
     def test_the_ledger_never_gets_personal_data(self):
         """The same feed that fills the portal must leave nothing personal in the Ledger page."""

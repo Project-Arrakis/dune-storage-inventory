@@ -103,6 +103,51 @@ class PortalFeed(Base):
         fetch.assert_not_called()
 
 
+class CharacterNumbers(Base):
+    def test_level_xp_vitals_and_wallet_are_saved_when_the_key_may_read_players(self):
+        self.fake.players = [("501", "Tester"), ("502", "Tester Two")]
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        data = self.read(folder, "console-player.json")
+        self.assertEqual((data["xp"], data["level"], data["unspentSkillPoints"]), (229266, 189, 6))
+        self.assertEqual((data["health"], data["maxHealth"], data["maxHealthEstimated"]), (260, 260, True))
+        self.assertEqual((data["solarisWallet"], data["houseCredit"], data["solarisBackpack"], data["intel"]),
+                         (100097031961, 100063230, 0, 2125))
+        self.assertNotIn("NOT-COPIED", json.dumps(data))  # nothing else from the player list
+        self.assertNotIn("never-copied", json.dumps(data))
+        for name in os.listdir(os.path.join(self.work, "portal")):
+            with open(os.path.join(self.work, "portal", name), encoding="utf-8") as f:
+                self.assertNotIn("NOT-COPIED", f.read())
+        dataset = self.read(os.path.join(self.work, "portal"), "d1.json")
+        self.assertEqual(dataset["player"]["console"]["level"], 189)
+
+    def test_a_key_that_may_not_read_players_still_fetches_and_says_so(self):
+        folder = self.add("127.0.0.1", self.api())  # the fake answers 404 for the players routes
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("players:read", text)
+        self.assertFalse(os.path.exists(os.path.join(folder, "console-player.json")))
+        self.assertEqual(len(self.read(folder)["player"]["storage"]["items"]), 2)
+
+    def test_two_players_with_the_same_name_read_none(self):
+        self.fake.players = [("501", "Tester"), ("502", "tester")]
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("2 players share it", text)
+        self.assertFalse(os.path.exists(os.path.join(folder, "console-player.json")))
+
+    def test_the_wallet_names_what_it_saw_when_no_solari_row_matches(self):
+        self.fake.players = [("501", "Tester")]
+        self.fake.override["/api/players/501/currency"] = (200, {"capabilities": {"currency": True}, "rows": [
+            {"currency_id": 9, "balance": 1, "label": "Odd Coin"}]})
+        self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("odd coin", text)
+
+
 class Saving(Base):
     def test_good_fetch(self):
         folder = self.add("127.0.0.1", self.api())
