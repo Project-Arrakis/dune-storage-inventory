@@ -148,6 +148,135 @@ class CharacterNumbers(Base):
         self.assertIn("odd coin", text)
 
 
+class CharacterTabs(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake.players, self.fake.tabs = [("501", "Tester"), ("502", "Tester Two")], True
+
+    def everything(self):
+        text = ""
+        for folder in (os.path.join(self.work, "portal"), self.root):
+            for where, _, names in os.walk(folder):
+                for name in names:
+                    if name != "server.json":
+                        with open(os.path.join(where, name), encoding="utf-8") as f:
+                            text += f.read()
+        return text
+
+    def test_the_tabs_are_read_for_my_character_only_and_saved(self):
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("character tabs saved", text)
+        saved = self.read(folder, "console-portal.json")
+        player = saved["player"]
+        self.assertEqual(saved["playtimeSeconds"], 7200)
+        self.assertEqual({k: player["overview"][k] for k in ("faction", "guild", "online", "map", "lastSeen", "x", "y")},
+                         {"faction": "Atreides", "guild": "Example Guild", "online": False, "map": "HaggaBasin",
+                          "lastSeen": "2026-11-29T12:34:56+00:00", "x": 1000.5, "y": -2000})
+        self.assertEqual([v["name"] for v in player["vehicles"]], ["Sand Hopper"])  # the co-owned one is not mine
+        self.assertIsNone(player["vehicles"][0]["fuel_percent"])  # not reported stays not reported, never 0
+        self.assertEqual([b["name"] for b in player["bases"]], ["Example Base A", "Unnamed base 1"])  # no co-owned, none without a Sietch
+        self.assertEqual(player["bases"][0]["generatorCount"], 16)
+        self.assertEqual([(s["name"], s["type"], s["rank"], s["maxRank"]) for s in player["specializations"]["skills"]],
+                         [("Assault Seeker", "Ability", 3, 3), ("Iron Grip", "Passive", 0, 5)])
+        self.assertEqual(len(player["specializations"]["tracks"]), 2)
+        self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
+        self.assertEqual(player["guild"], {"name": "Example Guild", "membershipCount": 3,
+                                           "members": [{"name": "Tester"}, {"name": "Friend One"}]})
+        # only GET, only this character, vehicles and bases asked for the owner's own
+        self.assertEqual({m for m, _ in self.fake.requests}, {"GET"})
+        self.assertTrue(all(q.get("access") == "owner" for name, q in self.fake.tab_queries if name in ("vehicles", "bases")))
+        self.assertFalse([p for _, p in self.fake.requests if "/502" in p])
+        self.assertIn("/api/guilds/77/members", [p for _, p in self.fake.requests])  # your guild, not the other one with a like name
+        self.assertNotIn("NOT-COPIED", self.everything())  # no id, account, roster or description reached any saved file
+
+    def test_the_dataset_holds_the_sections_and_the_page_data_names_nothing_else(self):
+        self.add("127.0.0.1", self.api())
+        self.assertEqual(self.run_all()[0], 0)
+        data = self.read(os.path.join(self.work, "portal"), "d1.json")
+        player = data["player"]
+        self.assertEqual(data["playtimeSeconds"], 7200)
+        self.assertEqual(player["overview"]["characterName"], "Tester")
+        self.assertEqual(player["overview"]["faction"], "Atreides")
+        self.assertEqual(len(player["bases"]), 2)
+        self.assertEqual(player["bases"][0]["buildingCount"], 1192)
+        self.assertEqual(player["vehicles"][0]["condition_estimated"], True)
+        self.assertEqual(player["guild"]["members"][1], {"name": "Friend One"})
+        self.assertNotIn("storage", player)  # the Ledger's boxes stay out of the portal data
+
+    def test_a_server_with_a_portal_feed_is_not_asked_for_the_tabs(self):
+        folder = self.add("127.0.0.1", self.api(portal={"serverId": "abc-123"}))
+        with self.portal(PortalFeed.WHOLE):
+            self.assertEqual(self.run_all()[0], 0)
+        self.assertFalse(os.path.exists(os.path.join(folder, "console-portal.json")))
+        self.assertEqual(self.fake.tab_queries, [])
+
+    def test_a_route_that_fails_leaves_only_its_own_part_out_and_says_so(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.override["/api/players/501/vehicles"] = (403, {"error": "no"})
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("vehicles could not be read", text)
+        player = self.read(folder, "console-portal.json")["player"]
+        self.assertNotIn("vehicles", player)
+        self.assertEqual(len(player["bases"]), 2)
+
+    def test_a_console_that_does_not_say_whose_a_vehicle_is_leaves_vehicles_out(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.override["/api/players/501/vehicles"] = (200, {"capabilities": {"vehicles": True}, "rows": [
+            {"name": "Anyone's", "type": "Buggy", "condition_percent": 5}]})
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("vehicles could not be read", text)
+        self.assertNotIn("vehicles", self.read(folder, "console-portal.json")["player"])  # not "owns none"
+
+    def test_an_older_copy_is_removed_when_the_tabs_cannot_be_read_now(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.assertEqual(self.run_all()[0], 0)
+        self.assertTrue(os.path.exists(os.path.join(folder, "console-portal.json")))
+        self.fake.players = None  # the key lost players:read
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertFalse(os.path.exists(os.path.join(folder, "console-portal.json")))
+        self.assertNotIn("vehicles", self.read(os.path.join(self.work, "portal"), "d1.json")["player"])  # nothing old is shown as current
+
+    def test_an_older_copy_is_removed_even_when_something_else_fails(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.assertEqual(self.run_all()[0], 0)
+        path = os.path.join(folder, "console-portal.json")
+        self.assertTrue(os.path.exists(path))
+        real = fetch_feed.write_atomic
+        def locked(target, data):  # the numbers file is locked by another program
+            if target.endswith("console-player.json") or target.endswith("console-portal.json"):
+                raise OSError("locked")
+            return real(target, data)
+        with mock.patch.object(fetch_feed, "write_atomic", side_effect=locked):
+            code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertFalse(os.path.exists(path))
+        dataset = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]
+        self.assertNotIn("vehicles", dataset)
+
+    def test_two_guilds_with_the_name_read_no_member_list(self):
+        import fake_console
+        fake_console.GUILDS.append({"guild_id": "79", "guild_name": "example guild", "member_count": 1})
+        self.addCleanup(fake_console.GUILDS.pop)
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("2 guilds named like your guild", text)
+        self.assertEqual(self.read(folder, "console-portal.json")["player"]["guild"], {"name": "Example Guild"})
+
+    def test_two_players_with_the_name_read_nothing(self):
+        self.fake.players = [("501", "Tester"), ("502", "tester")]
+        folder = self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertFalse(os.path.exists(os.path.join(folder, "console-portal.json")))
+        self.assertEqual(self.fake.tab_queries, [])
+
+
 class Saving(Base):
     def test_good_fetch(self):
         folder = self.add("127.0.0.1", self.api())

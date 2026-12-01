@@ -247,6 +247,29 @@ class Fetch(unittest.TestCase):
             console_api.fetch(self.console(), "Tester")
 
 
+class CharacterTabs(unittest.TestCase):
+    def test_a_console_time_becomes_one_a_browser_reads(self):
+        for text, want in (("2026-11-29 12:34:56.789+00", "2026-11-29T12:34:56+00:00"), ("2026-11-29 12:34:56+01:00", "2026-11-29T12:34:56+01:00"),
+                           ("2026-11-29T12:34:56Z", "2026-11-29T12:34:56+00:00"), ("2026-11-29 12:34:56+0530", "2026-11-29T12:34:56+05:30")):
+            self.assertEqual(console_api._iso(text), want, text)
+        for bad in ("never", "", None, 5, "2026-13-45 99:99:99+00", "2026-11-29"):
+            self.assertIsNone(console_api._iso(bad), bad)
+
+    def test_a_skill_id_becomes_a_name_and_a_type(self):
+        self.assertEqual(console_api.skill_label("Skills.Ability.AssaultSeeker"), ("Assault Seeker", "Ability"))
+        self.assertEqual(console_api.skill_label("Skills.Passive.IronGrip2"), ("Iron Grip2", "Passive"))
+        self.assertEqual(console_api.skill_label("Skills.Passive.HTMLParser"), ("HTML Parser", "Passive"))
+        self.assertEqual(console_api.skill_label("Single"), ("Single", ""))
+        for bad in ("", None, 7, "../x", "a b", "x" * 101):
+            self.assertIsNone(console_api.skill_label(bad), bad)
+
+    def test_only_rows_the_console_marks_as_owner_are_mine(self):
+        rows = [{"relationship": "Owner", "n": 1}, {"relationship": "Co-owner", "n": 2}, {"n": 3}, "junk", {"relationship": "owner", "n": 4}]
+        self.assertEqual([r["n"] for r in console_api._own(rows)], [1, 4])
+        self.assertEqual(console_api._own([]), [])
+        self.assertIsNone(console_api._own([{"n": 1}, {"n": 2}]))  # a console that does not say whose: nothing is assumed mine
+
+
 class SharedName(unittest.TestCase):
     """Two players named Tester: 101 owns bases 5 and 7 (in no Sietch), 104 owns base 6."""
 

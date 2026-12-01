@@ -4,12 +4,12 @@ import { ago, number, stamp, NOT_REPORTED } from "./format.js";
 import { currency } from "./currency.js";
 import { guilds } from "./guilds.js";
 
-const tile = (label, value, cls) => h("div", { class: `tile cut${cls ? ` ${cls}` : ""}` }, h("span", { class: "tile-label" }, label), h(typeof value === "object" && value ? "div" : "span", { class: "tile-value" }, value));
+export const tile = (label, value, cls) => h("div", { class: `tile cut${cls ? ` ${cls}` : ""}` }, h("span", { class: "tile-label" }, label), h(typeof value === "object" && value ? "div" : "span", { class: "tile-value" }, value));
 const amount = (v) => (v === null ? NOT_REPORTED : number(v));
 
 // A table in a scroll region that is a tab stop only while it really scrolls, so it never forces the page sideways on a
 // phone and never adds a tab stop on a wide screen. A column or cell is [text, numeric?, extra class?, colspan?].
-function table(caption, head, rows, foot) {
+export function table(caption, head, rows, foot) {
   const cell = (c, i, tag, scopeRow) => h(tag, { scope: scopeRow && i === 0 ? "row" : null, class: [c[1] ? "num" : "", c[2] || ""].join(" ").trim() || null, colspan: c[3] || null }, c[0]);
   const region = h("div", { class: "scroll-x", role: "region", "aria-label": `${caption}, scroll area` },
     h("table", null,

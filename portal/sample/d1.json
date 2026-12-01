@@ -28,7 +28,76 @@
    "intel": 412
   },
   "specializations": {
-   "unspentSkillPoints": 3
+   "unspentSkillPoints": 3,
+   "tracks": [
+    {
+     "name": "Combat",
+     "level": 12,
+     "xp": 5400,
+     "keystones": 4,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Crafting",
+     "level": 7,
+     "xp": 2100,
+     "keystones": 1,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Exploration",
+     "level": 3,
+     "xp": 380,
+     "keystones": 0,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Gathering",
+     "level": 9,
+     "xp": 3300,
+     "keystones": 2,
+     "keystoneTotal": 41
+    },
+    {
+     "name": "Sabotage",
+     "level": 0,
+     "xp": 0,
+     "keystones": 0,
+     "keystoneTotal": 41
+    }
+   ],
+   "skills": [
+    {
+     "name": "Assault Seeker",
+     "type": "Ability",
+     "rank": 3,
+     "maxRank": 3
+    },
+    {
+     "name": "Blindspot",
+     "type": "Ability",
+     "rank": 1,
+     "maxRank": 1
+    },
+    {
+     "name": "Cable Pull",
+     "type": "Ability",
+     "rank": 0,
+     "maxRank": 3
+    },
+    {
+     "name": "Iron Grip",
+     "type": "Passive",
+     "rank": 2,
+     "maxRank": 5
+    },
+    {
+     "name": "Sand Walker",
+     "type": "Passive",
+     "rank": 0,
+     "maxRank": 3
+    }
+   ]
   },
   "journeys": {
    "completed": [

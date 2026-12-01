@@ -1,6 +1,8 @@
 // Guilds across characters. A guild is told apart by server and name, so two of the owner's characters in one guild share
 // a card, and a guild of the same name on another server is another guild. Pure functions, no DOM.
 
+import { NOT_REPORTED } from "./format.js";
+
 const lower = (s) => String(s).toLowerCase();
 const count = (v) => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 const name = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
@@ -26,8 +28,10 @@ export function guilds(datasets) {
     cards: [...cards.values()].map((c) => {
       const members = c.members || [];
       const roles = new Map();
-      for (const m of members) roles.set(name(m.role) || "Member", (roles.get(name(m.role) || "Member") || 0) + 1);
-      const online = members.length ? members.filter((m) => m.status === "Online").length : c.onlineNames ? c.onlineNames.length : null;
+      // A console gives member names only: a role or a status that is not there is "not reported", never "Member" or "Offline".
+      for (const m of members) if (name(m.role)) roles.set(name(m.role), (roles.get(name(m.role)) || 0) + 1);
+      const known = members.filter((m) => name(m.status));
+      const online = known.length ? known.filter((m) => m.status === "Online").length : c.onlineNames ? c.onlineNames.length : null;
       const mine = new Set(c.mine.map((m) => lower(m.character)));
       return {
         name: c.name, server: c.server, mine: c.mine,
@@ -35,7 +39,7 @@ export function guilds(datasets) {
         online,
         roles: [...roles.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
         // other players: the portal shows these to the player; the page keeps them folded, and marks the owner's own
-        roster: members.map((m) => ({ name: name(m.name) || "Unknown member", role: name(m.role) || "Member", level: count(m.level), status: name(m.status) || "Offline", you: mine.has(lower(name(m.name))) })),
+        roster: members.map((m) => ({ name: name(m.name) || "Unknown member", role: name(m.role) || NOT_REPORTED, level: count(m.level), status: name(m.status) || NOT_REPORTED, you: mine.has(lower(name(m.name))) })),
         onlineNames: members.length ? [] : c.onlineNames || [],
       };
     }), // in the order the characters come, so the first character's guild is first

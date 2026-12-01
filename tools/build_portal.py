@@ -28,11 +28,14 @@ ALLOW = {
     "overview": {"characterName": True, "level": True, "faction": True, "guild": True, "online": True,
                  "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True, "z": True},
     "wallet": {"solaris": True, "intel": True},
-    "specializations": {"unspentSkillPoints": True, "unspentPoints": True},
+    "specializations": {"unspentSkillPoints": True, "unspentPoints": True,
+                        "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],
+                        "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
-    "vehicles": [{"type": True, "name": True, "condition_percent": True, "fuel_percent": True, "map": True}],
-    "bases": [{"name": True, "type": True, "ownership": True, "buildingCount": True, "generatorCount": True,
-               "generatorRuntimeSeconds": True,
+    "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
+                  "fuel_percent": True, "map": True}],
+    "bases": [{"name": True, "type": True, "ownership": True, "map": True, "buildingCount": True,
+               "placeableCount": True, "generatorCount": True, "fuelCells": True, "generatorRuntimeSeconds": True,
                "waterContainers": [{"stored": True, "capacity": True, "percent": True}]}],
     # Other members' names, roles, levels and status are what the portal itself shows the player; nothing else
     # about them (no id, last seen, position) is read.
@@ -70,6 +73,25 @@ def scrub(value, spec):
         rows = [scrub(row, spec[0]) for row in value[:MAX_ROWS]]
         return [row for row in rows if row is not None]
     return None
+
+
+def with_console_parts(feed, extra):
+    """feed (a console's storage feed) with the player sections the console also gave (console-portal.json).
+
+    The sections are not trusted any more than a feed is: dataset() cuts them with ALLOW like everything else."""
+    if (not isinstance(feed, dict) or not isinstance(extra, dict) or not isinstance(extra.get("player"), dict)
+            or not isinstance(feed.get("player"), dict)):
+        return feed
+    player = dict(feed["player"])
+    for name, value in extra["player"].items():
+        if name == "overview" and isinstance(value, dict) and isinstance(player.get("overview"), dict):
+            player["overview"] = {**player["overview"], **value}
+        else:
+            player[name] = value
+    merged = {**feed, "player": player}
+    if "playtimeSeconds" in extra:
+        merged["playtimeSeconds"] = extra["playtimeSeconds"]
+    return merged
 
 
 def dataset(feed, config, number, label, console=None):
@@ -118,6 +140,21 @@ def console_numbers(server, problems):
         return None
 
 
+def console_parts(server, problems):
+    """The player sections fetch_servers.py saved from the console for this server (console-portal.json), or None."""
+    path = servers.console_portal_path(server)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        if os.path.getsize(path) > 8 << 20:
+            raise ValueError("the file is larger than 8 MB")
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        problems.append("%s: console-portal.json not usable, so the character tabs are left out (%s)" % (server["name"], e))
+        return None
+
+
 def build_all(root, out, now=None, problems=None):
     """Write every usable server's dataset and the profile. Returns the number of datasets."""
     now = now or datetime.datetime.now(datetime.timezone.utc)
@@ -138,6 +175,8 @@ def build_all(root, out, now=None, problems=None):
                 raise ValueError("the feed is larger than %d MB" % (MAX_FEED >> 20))
             with open(path, encoding="utf-8-sig") as f:
                 feed = json.load(f)
+            if path == os.path.join(server["folder"], "feed.json") and servers.console_portal_path(server):
+                feed = with_console_parts(feed, console_parts(server, problems))
             entries.append(dataset(feed, server["config"], number, "Server %d" % number, console_numbers(server, problems)))
         except (OSError, ValueError, RecursionError) as e:
             problems.append("%s: feed not usable for the portal (%s: %s)" % (server["name"], type(e).__name__, e))

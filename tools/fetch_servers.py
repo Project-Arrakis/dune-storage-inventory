@@ -61,14 +61,34 @@ def fetch_console_player_part(server):
         console = console_api.Console(config["url"], key, config.get("pin"), config.get("allowHttp", False))
         try:
             data = console_api.player_status(console, config["character"], progress=notes.append)
+            tabs = (console_api.portal_player(console, config["character"], progress=notes.append)
+                    if servers.console_portal_path(server) else None)
         finally:
             console.close()
+        if tabs:
+            fetch_feed.write_atomic(servers.console_portal_path(server), json.dumps(tabs).encode("utf-8"))
         if data:
             fetch_feed.write_atomic(servers.console_player_path(server), json.dumps(data).encode("utf-8"))
     except Exception as e:  # an optional extra: whatever goes wrong must not fail the fetch
-        notes.append("  Level, XP and vitals: %s, left out" % why(e))
-        data = None
-    return ("character numbers saved (level, XP, vitals, wallet)" if data else "character numbers not read"), notes
+        notes.append("  Character numbers and tabs: %s, left out" % why(e))
+        data = tabs = None
+    finally:
+        if not tabs:
+            drop_old_tabs(server, notes)
+    line = "character numbers saved (level, XP, vitals, wallet)" if data else "character numbers not read"
+    if tabs:
+        line += "; character tabs saved (%s)" % ", ".join(sorted(tabs["player"]))
+    return line, notes
+
+
+def drop_old_tabs(server, notes):
+    """An older console-portal.json would show old bases and positions as if they were current, so it goes."""
+    path = servers.console_portal_path(server)
+    try:
+        if path and os.path.isfile(path):
+            os.remove(path)
+    except OSError as e:
+        notes.append("  Character tabs: the older copy could not be removed (%s); delete %s by hand" % (e, path))
 
 
 def record(server, ok, portal_ok=None):

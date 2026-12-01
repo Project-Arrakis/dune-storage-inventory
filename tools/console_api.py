@@ -411,13 +411,36 @@ def _num(value):
     return int(value) if float(value).is_integer() else round(value, 2)
 
 
-def _read_capable(console, path, capability):
+def _read_capable(console, path, capability, params=None):
     """The answer of a read route that says it can do it, else None (refused, missing or unsupported)."""
-    status, data = console.get(path)
+    status, data = console.get(path, params)
     can = data.get("capabilities") if isinstance(data, dict) else None
     if status != 200 or not isinstance(can, dict) or can.get(capability) is not True:
         return None
     return data
+
+
+def _find_player(console, character, progress, what):
+    """(player id, search row) of the one player with exactly this character name, or None, saying why.
+
+    The id only ever goes into request paths; it is never saved."""
+    status, data = console.get("/api/players/search", {"q": character})
+    if status in (403, 404):
+        progress("  %s: the key may not read players (it needs players:read), so the portal leaves them out" % what)
+        return None
+    rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        progress("  %s: unexpected answer from /api/players/search, left out" % what)
+        return None
+    wanted = character.strip().casefold()
+    mine = [r for r in rows if isinstance(r, dict) and is_id(r.get("actor_id"))
+            and str(r.get("character_name", "")).strip().casefold() == wanted]
+    ids = sorted({str(r["actor_id"]) for r in mine}, key=int)
+    if len(ids) != 1:
+        progress("  %s: %s with the character name, so none was read" % (
+            what, "no player" if not ids else "%d players share it" % len(ids)))
+        return None
+    return ids[0], next(r for r in mine if str(r["actor_id"]) == ids[0])
 
 
 def player_status(console, character, progress=lambda text: None):
@@ -427,22 +450,10 @@ def player_status(console, character, progress=lambda text: None):
     cannot be read; this never stops a fetch. Only these numbers are kept: the player list holds more about
     other players, and none of it is copied."""
     try:
-        status, data = console.get("/api/players/search", {"q": character})
-        if status in (403, 404):
-            progress("  Level, XP and vitals: the key may not read players (it needs players:read), so the portal summary leaves them out")
+        found = _find_player(console, character, progress, "Level, XP and vitals")
+        if not found:
             return None
-        rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
-        if not isinstance(rows, list):
-            progress("  Level, XP and vitals: unexpected answer from /api/players/search, left out")
-            return None
-        wanted = character.strip().casefold()
-        ids = sorted({str(r.get("actor_id")) for r in rows if isinstance(r, dict) and is_id(r.get("actor_id"))
-                      and str(r.get("character_name", "")).strip().casefold() == wanted}, key=int)
-        if len(ids) != 1:
-            progress("  Level, XP and vitals: %s with the character name, so none was read" % (
-                "no player" if not ids else "%d players share it" % len(ids)))
-            return None
-        base = "/api/players/%s/" % ids[0]
+        base = "/api/players/%s/" % found[0]
         out = {}
         progression = _read_capable(console, base + "progression", "progression")
         if progression:
@@ -487,6 +498,167 @@ def player_status(console, character, progress=lambda text: None):
     except (AttributeError, TypeError, ValueError, RecursionError) as e:
         progress("  Level, XP and vitals: the answer could not be used (%s), left out" % type(e).__name__)
         return None
+
+
+# ---------- the character's own tabs, for the private portal ----------
+
+def _text(value, limit=80):
+    return value.strip()[:limit] if isinstance(value, str) else None
+
+
+def _iso(text):
+    """The console's "2026-11-29 12:34:56.789+00" as "2026-11-29T12:34:56+00:00" (a browser cannot read the first), else None."""
+    m = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[ T]([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?",
+                     str(text or "").strip())
+    if not m:
+        return None
+    zone = m.group(3) or "Z"
+    if zone != "Z":
+        digits = zone[1:].replace(":", "")
+        zone = "%s%s:%s" % (zone[0], digits[:2], digits[2:4] or "00")
+    try:
+        return datetime.datetime.fromisoformat("%sT%s%s" % (m.group(1), m.group(2), "+00:00" if zone == "Z" else zone)).isoformat()
+    except ValueError:
+        return None
+
+
+def skill_label(module_id):
+    """("Assault Seeker", "Ability") from "Skills.Ability.AssaultSeeker": the console names a skill by its id only."""
+    if not isinstance(module_id, str) or not re.fullmatch(r"[A-Za-z0-9_.]{1,100}", module_id):
+        return None
+    parts = module_id.split(".")
+    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_", " ", parts[-1]).strip()
+    return words, (parts[1] if len(parts) > 2 else "")
+
+
+def _own(rows):
+    """Only the rows the console itself marks as this player's own (Owner), whatever it was asked.
+
+    None when rows exist but none says whose it is (an older console): then nothing can be told to be mine."""
+    rows = [r for r in rows if isinstance(r, dict)]
+    if rows and not any("relationship" in r for r in rows):
+        return None
+    return [r for r in rows if str(r.get("relationship", "")).casefold() == "owner"]
+
+
+def portal_player(console, character, progress=lambda text: None):
+    """The character's own overview, bases, vehicles, skills, specializations and guild from the console, in the
+    shape of a Player Portal feed ({"observedAt", "playtimeSeconds", "player": {...}}), or None.
+
+    For an api server that has no portal feed. GET only; needs players:read (and bases and vehicles for those parts).
+    Whatever one route cannot say is left out and named through progress; this never stops a fetch. Ids go only into
+    request paths. Nothing about any other player is kept except the member names of your own guild."""
+    try:
+        found = _find_player(console, character, progress, "Character tabs")
+        if not found:
+            return None
+        pid, row = found
+        base = "/api/players/%s" % pid
+        overview = {"characterName": character.strip()}
+        player = {"overview": overview}
+        status, data = console.get(base)
+        profile = data.get("player") if status == 200 and isinstance(data, dict) else None
+        if isinstance(profile, dict):
+            overview["faction"] = _text(profile.get("faction")) if profile.get("faction_assigned") is True else None
+            if isinstance(profile.get("guild"), str):  # a profile without the key says nothing about a guild
+                overview["guild"] = _text(profile["guild"])
+            overview["map"] = _text(profile.get("map"))
+        else:
+            progress("  Character tabs: the player profile could not be read")
+        online = str(row.get("online_status", "")).casefold()
+        if online in ("online", "offline"):
+            overview["online"] = online == "online"
+        if _iso(row.get("last_seen")):
+            overview["lastSeen"] = _iso(row.get("last_seen"))
+        position = _read_capable(console, base + "/position", "position")
+        spot = position.get("position") if position else None
+        if isinstance(spot, dict):
+            overview.update({k: _num(spot.get(k)) for k in ("x", "y", "z")})
+            overview["map"] = _text(spot.get("map")) or overview.get("map")
+        overview = {k: v for k, v in overview.items() if v is not None or k == "faction"}
+        player["overview"] = overview
+
+        specs = _read_capable(console, base + "/specs", "specs")
+        if specs:
+            tracks = [{"name": _text(t.get("track_type"), 40), "level": _num(t.get("level")), "xp": _num(t.get("xp_amount")),
+                       "keystones": _num(t.get("keystone_count")), "keystoneTotal": _num(t.get("keystone_total"))}
+                      for t in specs.get("rows") or [] if isinstance(t, dict) and _text(t.get("track_type"), 40)]
+            skills = []
+            for m in specs.get("skillModules") or []:
+                label = skill_label(m.get("module_id")) if isinstance(m, dict) else None
+                if label:
+                    skills.append({"name": label[0], "type": label[1], "rank": _num(m.get("level")), "maxRank": _num(m.get("max_level"))})
+            player["specializations"] = {"unspentSkillPoints": _num(specs.get("unspentPoints")),
+                                         "tracks": [{k: v for k, v in t.items() if v is not None} for t in tracks],
+                                         "skills": [{k: v for k, v in s.items() if v not in (None, "")} for s in skills]}
+        else:
+            progress("  Character tabs: skills and specializations could not be read")
+
+        vehicles = _read_capable(console, base + "/vehicles", "vehicles", {"access": "owner"})
+        mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None
+        if mine is not None:
+            player["vehicles"] = [{"type": _text(v.get("type")) or "Vehicle", "name": _text(v.get("name")) or "",
+                                   "condition_percent": _num(v.get("condition_percent")),
+                                   "condition_estimated": v.get("condition_estimated") is True,
+                                   "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map"))}
+                                  for v in mine]
+        else:
+            progress("  Character tabs: vehicles could not be read")
+
+        bases = _read_capable(console, base + "/bases", "bases", {"access": "owner"})
+        mine = _own(bases["rows"]) if bases and isinstance(bases.get("rows"), list) else None
+        if mine is not None:
+            live = [b for b in mine if in_game(b) and is_id(b.get("base_id"))]
+            unnamed = {str(b["base_id"]): n for n, b in enumerate(
+                sorted((b for b in live if (b.get("name") or "") in UNNAMED), key=lambda b: int(b["base_id"])), 1)}
+            player["bases"] = [{"name": "Unnamed base %d" % unnamed[str(b["base_id"])] if str(b["base_id"]) in unnamed
+                                else _text(b.get("name"), 120),
+                                "type": _text(b.get("base_type")), "ownership": "Owned", "map": _text(b.get("map")),
+                                "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
+                                "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
+                                "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds"))} for b in live]
+            player["bases"] = [{k: v for k, v in b.items() if v is not None} for b in player["bases"]]
+        else:
+            progress("  Character tabs: bases could not be read")
+
+        name = overview.get("guild")
+        if name:
+            player["guild"] = _guild(console, name, progress)
+        out = {"observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+               "player": {k: v for k, v in player.items() if v is not None}}
+        played = _num(row.get("total_playtime_seconds"))
+        if played is not None:
+            out["playtimeSeconds"] = played
+        return out
+    except ConsoleError as e:
+        progress("  Character tabs: %s, left out" % e)
+        return None
+    except (AttributeError, TypeError, ValueError, KeyError, RecursionError) as e:
+        progress("  Character tabs: the answer could not be used (%s), left out" % type(e).__name__)
+        return None
+
+
+def _guild(console, name, progress):
+    """Your guild: its name, member count and member names. Only when exactly one guild has this name."""
+    guild = {"name": name}
+    status, data = console.get("/api/guilds", {"q": name})
+    rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
+    same = [g for g in rows or [] if isinstance(g, dict) and str(g.get("guild_name", "")).strip().casefold() == name.casefold()]
+    if len(same) != 1 or not is_id(same[0].get("guild_id")):
+        progress("  Character tabs: %s named like your guild, so its member list was not read" % (
+            "no guild" if not same else "%d guilds" % len(same)))
+        return guild
+    count = _num(same[0].get("member_count"))
+    if count is not None:
+        guild["membershipCount"] = count
+    status, data = console.get("/api/guilds/%s/members" % same[0]["guild_id"])
+    members = data.get("rows") if status == 200 and isinstance(data, dict) else None
+    if isinstance(members, list):
+        guild["members"] = [{"name": _text(m.get("character_name"))} for m in members[:500]
+                            if isinstance(m, dict) and _text(m.get("character_name"))]
+    else:
+        progress("  Character tabs: the member list of your guild could not be read")
+    return guild
 
 
 def _fetch(console, character, grades, sietch_override, progress, player_id):
