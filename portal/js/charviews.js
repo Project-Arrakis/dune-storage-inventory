@@ -67,7 +67,7 @@ export function renderSkills(feed) {
       if (g.skills.length <= LONG_GROUP) return h("section", { class: "panel cut" }, grid);
       const learned = g.skills.filter((k) => k.rank !== null && k.rank > 0).length;
       return h("details", { class: "panel cut disclosure" },
-        h("summary", null, `${g.type} skills: ${number(g.skills.length)} skills, ${number(learned)} with a rank`), grid);
+        h("summary", null, `${g.type}: ${number(g.skills.length)} skills, ${number(learned)} with a rank`), grid);
     }));
 }
 
@@ -158,7 +158,6 @@ export function renderMarket(feed) {
 }
 
 
-const dated2 = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? dated(iso) : NOT_REPORTED);
 const yesNo = (b, yes, no) => (b === null ? NOT_REPORTED : b ? yes : no);
 const when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
 const sentence = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : "");
@@ -203,16 +202,17 @@ export function renderActivity(feed) {
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Activity, at a glance"),
-      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", dated2(a.lastSeen), "wide"))),
+      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", dated(a.lastSeen), "wide"))),
     care === null ? missing("Care packages", "Not available from this server: the care package history comes from the server's portal data, which this one does not have.")
       : h("section", { class: "panel cut" },
         care.history.length
           ? table("Care packages", [["When"], ["Kit"], ["Status"]],
-            care.history.map((r) => [[dated2(r.at)], [h("div", null, r.kit, r.summary ? h("div", { class: "dim" }, r.summary) : null)], [r.status ? sentence(kind(r.status)) : NOT_REPORTED]]))
+            care.history.map((r) => [[dated(r.at)], [h("div", null, r.kit, r.summary ? h("div", { class: "dim" }, r.summary) : null)], [r.status ? sentence(kind(r.status)) : NOT_REPORTED]]))
           : h("div", null, h("h2", { class: "eyebrow" }, "Care packages"),
             h("p", { class: "dim" }, care.enabled === false ? "Care packages are off on this server." : "You have not received a care package."))));
 }
 
+const DENSE = 25; // more points than this on one plot and the numbers are shown for the selected marker only
 const GLYPH = { You: "●", Base: "■", Vehicle: "◆" };
 const SHAPES = {
   You: (p) => s("circle", { cx: p.x, cy: p.y, r: 8, class: "pt you" }),
@@ -222,26 +222,39 @@ const SHAPES = {
 const key = (kindName) => h("span", { class: `key ${kindName.toLowerCase()}` }, `${GLYPH[kindName]} ${kindName}`);
 
 function plot(name, points, onSelect) {
-  const f = frame(points), right = f.width - f.right, bottom = f.height - f.bottom;
+  const dense = points.length > DENSE, f = frame(points), right = f.width - f.right, bottom = f.height - f.bottom;
   const grid = [
     ...f.ticksX.flatMap((t) => [s("line", { x1: t.at, y1: f.top, x2: t.at, y2: bottom, class: "plot-grid" }),
       s("text", { x: t.at, y: bottom + 16, class: "plot-axis", "text-anchor": "middle" }, number(t.v))]),
     ...f.ticksY.flatMap((t) => [s("line", { x1: f.left, y1: t.at, x2: right, y2: t.at, class: "plot-grid" }),
       s("text", { x: f.left - 6, y: t.at + 4, class: "plot-axis", "text-anchor": "end" }, number(t.v))]),
   ];
+  const shapes = [], tag = dense ? s("text", { x: -50, y: -50, class: "plot-num" }) : null;
   const marks = points.flatMap((p, i) => {
     const at = f.at(p), shape = SHAPES[p.kind](at), label = `${i + 1}. ${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`;
-    shape.setAttribute("tabindex", "0");
+    shape.setAttribute("tabindex", i === 0 ? "0" : "-1"); // one Tab stop for the whole plot; the arrow keys move between the markers
     shape.setAttribute("role", "img");
     shape.setAttribute("aria-label", label);
-    shape.addEventListener("focus", () => onSelect(label));
-    shape.addEventListener("click", () => { shape.focus(); onSelect(label); });
+    const pick = () => {
+      if (tag) { tag.setAttribute("x", at.x + 11); tag.setAttribute("y", at.y - 8); tag.textContent = String(i + 1); }
+      onSelect(label);
+    };
+    shape.addEventListener("focus", () => { for (const m of shapes) m.setAttribute("tabindex", m === shape ? "0" : "-1"); pick(); });
+    shape.addEventListener("keydown", (e) => {
+      const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: shapes.length - 1 }[e.key];
+      if (to === undefined || !shapes[to]) return;
+      e.preventDefault();
+      shapes[to].focus();
+    });
+    shapes.push(shape);
+    shape.addEventListener("click", () => { shape.focus(); pick(); });
     shape.append(s("title", null, label));
-    return [shape, s("text", { x: at.x + 11, y: at.y - 8, class: "plot-num" }, i + 1)];
+    // on a crowded plot the numbers would pile into one smudge, so only the selected marker is numbered (the table has them all)
+    return dense ? [shape] : [shape, s("text", { x: at.x + 11, y: at.y - 8, class: "plot-num" }, i + 1)];
   });
   return s("svg", { viewBox: `0 0 ${f.width} ${f.height}`, class: "plot", role: "group",
-    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. Each marker can be reached with the Tab key. The table below lists them with the same numbers.` },
-    s("rect", { x: f.left, y: f.top, width: right - f.left, height: bottom - f.top, class: "plot-frame" }), ...grid, ...marks,
+    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. Tab enters the plot and the arrow keys move between its markers. The table below lists them with the same numbers.` },
+    s("rect", { x: f.left, y: f.top, width: right - f.left, height: bottom - f.top, class: "plot-frame" }), ...grid, ...marks, tag,
     s("text", { x: right, y: bottom + 34, class: "plot-axis", "text-anchor": "end" }, "X"),
     s("text", { x: 4, y: 14, class: "plot-axis", "text-anchor": "start" }, "Y (up)"));
 }
@@ -259,13 +272,13 @@ export function renderLiveMap(feed) {
       ...notes.map((n) => h("p", { class: "note" }, n)),
       m.maps.length ? null : h("p", { class: "dim" }, "No position can be shown.")),
     ...m.maps.map((g) => {
-      const selected = h("p", { class: "note plot-selected", "aria-live": "polite" }, "Press Tab to move between the markers, or click one, to see its details here.");
+      const selected = h("p", { class: "note plot-selected" }, "Press Tab to enter the plot and the arrow keys to move between the markers, or click one, to see its details here.");
       return h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, g.name),
       h("p", { class: "legend" }, key("You"), key("Base"), key("Vehicle")),
       plot(g.name, g.points, (label) => { selected.textContent = `Selected: ${label}`; }),
       selected,
-      h("p", { class: "note" }, `Grid lines every ${number(frame(g.points).step)} units.`),
+      h("p", { class: "note plot-note" }, `Grid lines every ${number(frame(g.points).step)} units.`),
       table(`Positions on ${g.name}`, [["#", true], ["Kind"], ["Name"], ["X / Y", true]],
         g.points.map((p, i) => [[number(i + 1), true], [key(p.kind)], [p.name], [coordinates(p.x, p.y), true]])));
     }));

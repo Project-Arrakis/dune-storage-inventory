@@ -24,8 +24,9 @@ def start(portal_data):
 class Base(unittest.TestCase):
     @classmethod
     def launch(cls):
+        global expect
         try:
-            from playwright.sync_api import sync_playwright
+            from playwright.sync_api import expect, sync_playwright
             playwright = sync_playwright().start()
             cls.addClassCleanup(playwright.stop)
             cls.browser = playwright.chromium.launch(timeout=60000)
@@ -44,6 +45,7 @@ class Base(unittest.TestCase):
         cls.base = "http://localhost:%d/portal/" % server.server_port
 
     def open(self, suffix="", width=1280, **options):
+        options.setdefault("timezone_id", "UTC")  # dates are shown in the viewer's own time zone; the tests fix it
         page = self.browser.new_page(viewport={"width": width, "height": 900}, **options)
         self.addCleanup(page.close)
         self.problems = []
@@ -68,15 +70,21 @@ class Hardening(Base):
     def test_a_marker_is_reached_with_the_keyboard_and_says_which_it_is(self):
         page = self.one()
         page.click("#tab-map")
-        self.assertEqual(page.locator("#panel-map .pt[tabindex='0']").count(), 5)
+        self.assertEqual(page.locator("#panel-map .pt[tabindex='0']").count(), 1)  # one Tab stop for the whole plot
+        self.assertEqual(page.locator("#panel-map .pt[tabindex='-1']").count(), 4)
         first = page.locator("#panel-map .pt").first
         first.focus()
         selected = page.inner_text("#panel-map .plot-selected")
         self.assertTrue(selected.startswith("Selected: 1. "), selected)
-        page.keyboard.press("Tab")
+        page.keyboard.press("ArrowRight")
         self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 2. "))
-        label = page.locator("#panel-map .pt").nth(1).get_attribute("aria-label")
-        self.assertIn(label, page.inner_text("#panel-map .plot-selected"))
+        page.keyboard.press("End")
+        self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 5. "))
+        page.keyboard.press("ArrowRight")  # no marker after the last
+        self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 5. "))
+        self.assertEqual(page.locator("#panel-map .pt[tabindex='0']").count(), 1)
+        label = page.locator("#panel-map .pt").nth(4).get_attribute("aria-label")
+        self.assertIn(label, page.inner_text("#panel-map .plot-selected"))  # the line says what the marker's own label says
         page.locator("#panel-map .pt").nth(3).click()
         self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 4. "))
         self.assertEqual(self.problems, [])
@@ -106,7 +114,7 @@ class Hardening(Base):
         self.assertEqual(tabs.get_attribute("data-more-left"), "false")
         self.assertEqual(tabs.get_attribute("data-more-right"), "true")
         page.eval_on_selector("#tablist", "e => { e.scrollLeft = e.scrollWidth; }")
-        page.wait_for_function("document.getElementById('tablist').dataset.moreRight === 'false'")
+        expect(tabs).to_have_attribute("data-more-right", "false")  # (the page's policy forbids eval, so no wait_for_function)
         self.assertEqual(tabs.get_attribute("data-more-left"), "true")
         wide = self.one(1280)
         self.assertEqual(wide.locator("#tablist").get_attribute("data-more-right"), "false")
@@ -178,9 +186,12 @@ class Large(Base):
         self.assertEqual(page.locator("#panel-skills details[open]").count(), 0)
         page.click("#tab-map")
         self.assertEqual(page.locator("#panel-map .pt").count(), 1 + self.COUNT + self.COUNT * 4)
+        self.assertEqual(page.locator("#panel-map .plot-num").count(), 1)  # a crowded plot has one number, for the selected marker
+        page.locator("#panel-map .pt").nth(7).focus()
+        self.assertEqual(page.locator("#panel-map .plot-num").text_content(), "8")
         began = time.time()
         page.click("#hide-names")
-        page.wait_for_function("document.getElementById('hide-names').getAttribute('aria-pressed') === 'true'")
+        expect(page.locator("#hide-names")).to_have_attribute("aria-pressed", "true")
         took = time.time() - began
         self.assertLess(took, 8, "hiding names took %.1f s" % took)
         self.assertEqual(self.problems, [])

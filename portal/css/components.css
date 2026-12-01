@@ -70,6 +70,7 @@ a { color: var(--c-gold); }
 .disclosure > summary::-webkit-details-marker { display: none; }
 .disclosure > summary::before { content: ""; width: 7px; height: 7px; margin: 0 12px 0 3px; border: solid var(--c-gold); border-width: 2px 2px 0 0; transform: rotate(45deg); transition: transform var(--mo-fast); }
 .disclosure[open] > summary::before { transform: rotate(135deg); }
+.panel.disclosure { border-top: 2px solid var(--c-bronze); padding-top: var(--s-3); padding-bottom: var(--s-3); } /* a closed group reads as one balanced row */
 
 table { width: 100%; border-collapse: collapse; }
 caption { text-align: left; padding: 0 10px var(--s-2); caption-side: top; }
@@ -113,8 +114,9 @@ th.num, td.num { text-align: right; }
 @media (max-width: 600px) { .plot-axis, .plot-num { font-size: 16px; } }
 .pt { stroke: var(--c-ground); stroke-width: 1.5; }
 .pt:focus { outline: none; stroke: var(--c-focus); stroke-width: 3.5; }
-.pt:focus-visible { outline: 2px solid var(--c-focus); outline-offset: 4px; }
+.pt:focus-visible { outline: 2px solid var(--c-text); outline-offset: 4px; }
 .plot-selected { min-height: 1.4em; }
+.plot-note { margin-bottom: var(--s-5); }
 .pt.you { fill: var(--c-spice); }
 .pt.base { fill: var(--c-gold); }
 .pt.vehicle { fill: var(--c-ok); }

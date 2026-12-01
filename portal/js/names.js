@@ -66,8 +66,8 @@ function tree(keys) {
   const root = { next: new Map(), ends: [] };
   for (const e of keys) {
     let node = root;
-    for (let j = 0; j < e.k.length; j++) {
-      const label = fold(e.k[j]);
+    for (const ch of e.k) { // by character, not by UTF-16 unit, so letters outside the basic plane fold too
+      const label = fold(ch);
       let child = node.next.get(label);
       if (!child) node.next.set(label, (child = { next: new Map(), ends: [] }));
       node = child;
@@ -79,12 +79,14 @@ function tree(keys) {
 function candidates(root, text, i) {
   const found = [];
   let node = root;
-  for (let j = i; j < text.length; j++) {
-    node = node.next.get(fold(text[j]));
+  for (let j = i; j < text.length;) {
+    const ch = String.fromCodePoint(text.codePointAt(j));
+    node = node.next.get(fold(ch));
     if (!node) break;
+    j += ch.length;
     if (node.ends.length) found.push(...node.ends);
   }
-  return found.reverse(); // the longest first
+  return found.sort((a, b) => b.k.length - a.k.length); // the longest first
 }
 
 export function masker(aliases) {

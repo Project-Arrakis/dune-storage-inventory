@@ -60,7 +60,7 @@ export function stamp(iso, now = Date.now()) {
 
 // "28 Nov 2026, 10:12": the day with its year, for a list of events that may be old.
 export function dated(iso) {
-  const d = new Date(iso);
+  const d = new Date(iso == null || iso === "" ? NaN : iso); // new Date(null) is 1970, which is not a time that was reported
   if (!Number.isFinite(d.getTime())) return NOT_REPORTED;
   return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}, ${clock(iso)}`;
 }

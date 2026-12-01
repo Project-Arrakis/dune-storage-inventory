@@ -60,4 +60,6 @@ test("dated shows the day with its year, for events that may be old", async () =
   assert.match(dated("2026-11-28T10:12:00Z"), /^\d{1,2} Nov 2026, \d{2}:\d{2}$/);
   assert.equal(dated("not a time"), NOT_REPORTED);
   assert.equal(dated(""), NOT_REPORTED);
+  assert.equal(dated(null), NOT_REPORTED);
+  assert.equal(dated(undefined), NOT_REPORTED);
 });

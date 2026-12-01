@@ -33,6 +33,8 @@ export function attention(player) {
   }
   // At most eight lines; the last one says how many more there are, so a long list is never read as a short one.
   if (items.length <= MAX_ITEMS) return items;
-  const rest = items.slice(MAX_ITEMS - 1);
-  return [...items.slice(0, MAX_ITEMS - 1), { level: "warn", label: "More", text: `${rest.length} more ${rest.length === 1 ? "thing needs" : "things need"} attention.`, tab: rest[0].tab }];
+  const rank = (i) => (i.label === "World closing" ? 0 : i.level === "bad" ? 1 : 2); // what is cut last: the server, then the worst
+  const ordered = items.map((item, n) => ({ item, n })).sort((a, b) => rank(a.item) - rank(b.item) || a.n - b.n).map((x) => x.item);
+  const shown = ordered.slice(0, MAX_ITEMS - 1), rest = ordered.slice(MAX_ITEMS - 1);
+  return [...shown, { level: rest.some((i) => i.level === "bad") ? "bad" : "warn", label: "More", text: `${rest.length} more ${rest.length === 1 ? "thing needs" : "things need"} attention.`, tab: rest[0].tab }];
 }

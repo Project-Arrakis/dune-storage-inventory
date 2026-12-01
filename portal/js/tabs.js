@@ -58,6 +58,7 @@ export function buildTabs(tablist, panels, list) {
   if (typeof ResizeObserver === "function") {
     const watch = new ResizeObserver(cue);
     watch.observe(tablist);
+    buttons.forEach((b) => watch.observe(b)); // a tab that grows (a late font) changes what is out of sight
     cues.set(tablist, watch);
   }
   cue();
