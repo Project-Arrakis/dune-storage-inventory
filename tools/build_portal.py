@@ -79,7 +79,8 @@ def with_console_parts(feed, extra):
     """feed (a console's storage feed) with the player sections the console also gave (console-portal.json).
 
     The sections are not trusted any more than a feed is: dataset() cuts them with ALLOW like everything else."""
-    if not isinstance(extra, dict) or not isinstance(extra.get("player"), dict) or not isinstance(feed.get("player"), dict):
+    if (not isinstance(feed, dict) or not isinstance(extra, dict) or not isinstance(extra.get("player"), dict)
+            or not isinstance(feed.get("player"), dict)):
         return feed
     player = dict(feed["player"])
     for name, value in extra["player"].items():

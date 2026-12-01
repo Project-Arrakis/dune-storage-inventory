@@ -65,19 +65,30 @@ def fetch_console_player_part(server):
                     if servers.console_portal_path(server) else None)
         finally:
             console.close()
-        if data:
-            fetch_feed.write_atomic(servers.console_player_path(server), json.dumps(data).encode("utf-8"))
         if tabs:
             fetch_feed.write_atomic(servers.console_portal_path(server), json.dumps(tabs).encode("utf-8"))
-        elif servers.console_portal_path(server) and os.path.isfile(servers.console_portal_path(server)):
-            os.remove(servers.console_portal_path(server))  # an older copy would show old bases and positions as if current
+        if data:
+            fetch_feed.write_atomic(servers.console_player_path(server), json.dumps(data).encode("utf-8"))
     except Exception as e:  # an optional extra: whatever goes wrong must not fail the fetch
-        notes.append("  Level, XP and vitals: %s, left out" % why(e))
+        notes.append("  Character numbers and tabs: %s, left out" % why(e))
         data = tabs = None
+    finally:
+        if not tabs:
+            drop_old_tabs(server, notes)
     line = "character numbers saved (level, XP, vitals, wallet)" if data else "character numbers not read"
     if tabs:
         line += "; character tabs saved (%s)" % ", ".join(sorted(tabs["player"]))
     return line, notes
+
+
+def drop_old_tabs(server, notes):
+    """An older console-portal.json would show old bases and positions as if they were current, so it goes."""
+    path = servers.console_portal_path(server)
+    try:
+        if path and os.path.isfile(path):
+            os.remove(path)
+    except OSError as e:
+        notes.append("  Character tabs: the older copy could not be removed (%s); delete %s by hand" % (e, path))
 
 
 def record(server, ok, portal_ok=None):

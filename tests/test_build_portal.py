@@ -197,6 +197,15 @@ class Building(Folders):
         self.assertEqual(data["player"]["bases"], [{"name": "New", "ownership": "Owned", "buildingCount": 9}])  # the console's richer list wins
         self.assertEqual(data["player"]["vehicles"], [{"type": "Buggy", "name": "Hopper", "condition_percent": 80, "fuel_percent": None}])
 
+    def test_a_feed_that_is_not_an_object_does_not_stop_the_build(self):
+        self.assertEqual(build_portal.with_console_parts([1, 2], {"player": {}}), [1, 2])
+        self.add("console.example.com", {"source": "api", "url": "https://console.example.com", "character": "Tester"},
+                 **{"feed.json": [1, 2], "console-portal.json": {"player": {"vehicles": []}}})
+        self.add("two", {"source": "file"}, **{"feed.json": whole_feed()})
+        count, problems = self.build()
+        self.assertEqual(count, 1)
+        self.assertTrue(any("not usable" in p for p in problems), problems)
+
     def test_a_server_with_a_portal_feed_ignores_console_parts(self):
         self.add("console.example.com", {"source": "api", "url": "https://console.example.com", "character": "Tester",
                                          "portal": {"serverId": "abc-123"}},

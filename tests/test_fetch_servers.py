@@ -188,6 +188,7 @@ class CharacterTabs(Base):
         self.assertEqual({m for m, _ in self.fake.requests}, {"GET"})
         self.assertTrue(all(q.get("access") == "owner" for name, q in self.fake.tab_queries if name in ("vehicles", "bases")))
         self.assertFalse([p for _, p in self.fake.requests if "/502" in p])
+        self.assertIn("/api/guilds/77/members", [p for _, p in self.fake.requests])  # your guild, not the other one with a like name
         self.assertNotIn("NOT-COPIED", self.everything())  # no id, account, roster or description reached any saved file
 
     def test_the_dataset_holds_the_sections_and_the_page_data_names_nothing_else(self):
@@ -239,6 +240,23 @@ class CharacterTabs(Base):
         self.assertEqual(code, 0, text)
         self.assertFalse(os.path.exists(os.path.join(folder, "console-portal.json")))
         self.assertNotIn("vehicles", self.read(os.path.join(self.work, "portal"), "d1.json")["player"])  # nothing old is shown as current
+
+    def test_an_older_copy_is_removed_even_when_something_else_fails(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.assertEqual(self.run_all()[0], 0)
+        path = os.path.join(folder, "console-portal.json")
+        self.assertTrue(os.path.exists(path))
+        real = fetch_feed.write_atomic
+        def locked(target, data):  # the numbers file is locked by another program
+            if target.endswith("console-player.json") or target.endswith("console-portal.json"):
+                raise OSError("locked")
+            return real(target, data)
+        with mock.patch.object(fetch_feed, "write_atomic", side_effect=locked):
+            code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertFalse(os.path.exists(path))
+        dataset = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]
+        self.assertNotIn("vehicles", dataset)
 
     def test_two_guilds_with_the_name_read_no_member_list(self):
         import fake_console

@@ -141,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "guilds"] and console.tabs:
             wanted = query.get("q", "").lower()
             return self.reply(200, {"capabilities": {"guilds": True}, "rows": [g for g in GUILDS if wanted in g["guild_name"].lower()]})
-        if parts[:2] == ["api", "guilds"] and parts[3:] == ["members"] and console.tabs:
+        if parts[:2] == ["api", "guilds"] and parts[3:] == ["members"] and console.tabs and parts[2] == "77":
             return self.reply(200, {"capabilities": {"guildMembers": True}, "rows": GUILD_MEMBERS})
         if parts[:2] == ["api", "bases"] and parts[3:] == ["permissions"]:
             base_id = int(parts[2])

@@ -45,7 +45,7 @@ test("skills are grouped by type and sorted, counting only a rank above zero as 
     { name: "Beta", type: "Ability", rank: 1, maxRank: 1 }, { name: "Loose", rank: null }, { name: "Spec", specialization: "Combat", rank: 1 },
   ] } });
   assert.deepEqual(s.groups.map((g) => [g.type, g.skills.map((k) => k.name)]), [["Ability", ["Alpha", "Beta"]], ["Combat", ["Spec"]], ["Other", ["Loose"]], ["Passive", ["Zed"]]]);
-  assert.deepEqual([s.total, s.learned, s.unspent], [5, 3, 3]);
+  assert.deepEqual([s.total, s.unknown, s.learned, s.unspent], [4, 1, 3, 3]); // a skill with no rank is neither learned nor unlearned
   assert.equal(s.groups[2].skills[0].rank, null);
 });
 

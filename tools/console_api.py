@@ -560,7 +560,8 @@ def portal_player(console, character, progress=lambda text: None):
         profile = data.get("player") if status == 200 and isinstance(data, dict) else None
         if isinstance(profile, dict):
             overview["faction"] = _text(profile.get("faction")) if profile.get("faction_assigned") is True else None
-            overview["guild"] = _text(profile.get("guild")) or ""
+            if isinstance(profile.get("guild"), str):  # a profile without the key says nothing about a guild
+                overview["guild"] = _text(profile["guild"])
             overview["map"] = _text(profile.get("map"))
         else:
             progress("  Character tabs: the player profile could not be read")

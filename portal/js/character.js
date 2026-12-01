@@ -49,7 +49,8 @@ export function skills(player) {
   const sorted = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
     .map(([type, items]) => ({ type, skills: items.sort((a, b) => a.name.localeCompare(b.name)) }));
   const all = sorted.flatMap((g) => g.skills);
-  return { groups: sorted, total: all.length, learned: all.filter((k) => (k.rank ?? 0) > 0).length, unspent: num(s.unspentSkillPoints ?? s.unspentPoints) };
+  const known = all.filter((k) => k.rank !== null);
+  return { groups: sorted, total: known.length, unknown: all.length - known.length, learned: known.filter((k) => k.rank > 0).length, unspent: num(s.unspentSkillPoints ?? s.unspentPoints) };
 }
 
 export function tracks(player) {

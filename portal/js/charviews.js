@@ -7,7 +7,8 @@ import { bases, vehicles, skills, tracks } from "./character.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
 const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
-const total = (list, key) => (list.some((x) => x[key] !== null) ? list.reduce((sum, x) => sum + (x[key] ?? 0), 0) : null);
+// A sum is only given when every row has its number: a missing one is not 0.
+const total = (list, key) => (list.every((x) => x[key] !== null) ? list.reduce((sum, x) => sum + x[key], 0) : null);
 const missing = (title, why) => h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, title), h("p", { class: "dim" }, why));
 
 export function renderBases(feed) {
@@ -50,6 +51,7 @@ export function renderSkills(feed) {
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Skills"),
       h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent)))),
+    s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null,
     s.groups.map((g) => h("section", { class: "panel cut" },
       table(`${g.type} skills`, [["Skill"], ["Rank", true]],
         g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]])))));
