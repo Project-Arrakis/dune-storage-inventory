@@ -14,6 +14,11 @@ What is different from tools/build_portal.py (docs/HOSTED-PORTAL-THREAT-MODEL.md
   * no `person` key (it links one character to others and stays an operator-side convenience);
   * only bases the viewer owns are kept (a base row that is not "Owned", or says nothing about ownership, is dropped), so
     nobody else's base or position can come through a shared base;
+  * vehicles fail closed the same way: a vehicle row is kept only when the row itself says the viewer owns it (ownership
+    "Owned", access "owner" or relationship "owner", and no owner-like field that says otherwise). The real portal feed
+    carries no ownership field on a vehicle, so its vehicles are dropped and the problems list says how many. Care package
+    rows carry no owner field today (unconfirmed: the history was empty); a row that carries one is kept only when it says
+    the viewer owns it;
   * a dataset is checked after it is cut (key names compared without case, `_` or `-`, any key that ends in "id", and a
     Steam-id-shaped number in any text), and one that fails is not written at all;
   * the files are named by random tokens, never by a character, a server or a player, and index.json (kept on this
@@ -46,6 +51,50 @@ def _bad_key(key, inner):
     if k == "person":
         return inner is not None
     return k in FORBIDDEN or k.endswith("id")
+
+
+# What a row may say about whose it is, and the value that means "the viewer's own" (compared without case).
+OWNER_CLAIMS = {"ownership": "owned", "access": "owner", "relationship": "owner"}
+
+
+def owns(row):
+    """True when the row itself says it is the viewer's own, False when it says anything else about whose it is (or has an
+    owner-like field this tool cannot read, such as a name), None when it says nothing about ownership at all."""
+    says = []
+    for key, value in row.items():
+        k = _norm(key)
+        if k in OWNER_CLAIMS:
+            says.append(isinstance(value, str) and value.strip().casefold() == OWNER_CLAIMS[k])
+        elif "owner" in k or "owned" in k:
+            says.append(False)
+    return all(says) if says else None
+
+
+def own_only(feed, notes):
+    """The feed with every vehicle row that does not say it is the viewer's own dropped, and every care package row that
+    carries an owner field that does not say so. Returns a copy; one line per cut goes to notes (counts only, no names).
+    Vehicles that are all dropped for saying nothing are left out of the feed, not shown as an empty list: the portal's
+    "not reported, never zero" rule."""
+    feed = copy.deepcopy(feed)
+    player = feed["player"] if isinstance(feed.get("player"), dict) else feed
+    rows = player.get("vehicles")
+    if isinstance(rows, list):
+        kept = [v for v in rows if isinstance(v, dict) and owns(v) is True]
+        if len(kept) != len(rows):
+            notes.append("%d vehicle row%s dropped: the row does not say the viewer owns it" % (len(rows) - len(kept), "" if len(rows) - len(kept) == 1 else "s"))
+        if kept or not rows:
+            player["vehicles"] = kept
+        else:
+            del player["vehicles"]
+    care = player.get("carePackages")
+    history = care.get("history") if isinstance(care, dict) else None
+    if isinstance(history, list):
+        kept = [h for h in history if isinstance(h, dict) and owns(h) is not False]
+        if len(kept) != len(history):
+            notes.append("%d care package row%s dropped: the row carries an owner field that does not say the viewer owns it"
+                         % (len(history) - len(kept), "" if len(history) - len(kept) == 1 else "s"))
+        care["history"] = kept
+    return feed
 
 
 def hosted_allow():
@@ -86,11 +135,13 @@ def count_members(feed):
     return feed
 
 
-def hosted_dataset(feed, config, number, label, console=None):
-    """One player's hosted dataset, or raise ValueError (also when the finished dataset holds a forbidden key)."""
+def hosted_dataset(feed, config, number, label, console=None, notes=None):
+    """One player's hosted dataset, or raise ValueError (also when the finished dataset holds a forbidden key). What was
+    dropped for not being provably the viewer's own is named in notes (a list), counts only."""
     if not isinstance(feed, dict):
         raise ValueError("the feed is not a JSON object")
-    data = build_portal.dataset(count_members(feed), config, number, label, console, allow=HOSTED_ALLOW)
+    notes = [] if notes is None else notes
+    data = build_portal.dataset(own_only(count_members(feed), notes), config, number, label, console, allow=HOSTED_ALLOW)
     data["person"] = None
     player = data.get("player") or {}
     if isinstance(player.get("bases"), list):  # a base the viewer does not own is someone else's data, name and position
@@ -158,8 +209,10 @@ def build(root, out, wanted, now=None, problems=None):
             feed = build_portal.server_feed(server, problems)
             if feed is None:
                 continue
+            notes = []
             data = hosted_dataset(feed, server["config"], number, "Server %d" % number,
-                                  build_portal.console_numbers(server, problems))
+                                  build_portal.console_numbers(server, problems), notes)
+            problems.extend("%s: %s" % (name, n) for n in notes)
         except (OSError, ValueError, RecursionError) as e:
             problems.append("%s: not written (%s: %s)" % (name, type(e).__name__, e))
             continue
