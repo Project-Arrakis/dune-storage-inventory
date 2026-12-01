@@ -223,6 +223,17 @@ class CharacterTabs(Base):
         for never in ("task_id", "taskId", "484", "483", "row_locator"):
             self.assertNotIn(never, dataset)
 
+    def test_a_malformed_board_leaves_only_the_board_out(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.override["/api/admin/landsraad"] = (200, {"capabilities": {"landsraad": True}, "term": {"term_id": None},
+                                                            "tasks": [{"task_id": "1"}], "rewards": {"rows": []}})
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        player = self.read(folder, "console-portal.json")["player"]
+        self.assertNotIn("None", json.dumps(player["landsraad"]["term"]))  # no "term None"
+        self.assertEqual(player["landsraad"]["rewards"], [])
+        self.assertIn("vehicles", player)
+
     def test_a_key_that_may_not_read_landsraad_leaves_only_the_board_out(self):
         folder = self.add("127.0.0.1", self.api())
         self.fake.override["/api/admin/landsraad"] = (403, {"error": "no"})

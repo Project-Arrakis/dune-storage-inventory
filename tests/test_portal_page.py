@@ -100,7 +100,7 @@ class PortalPage(unittest.TestCase):
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-landsraad")
         text = page.inner_text("#panel-landsraad")
-        for expected in ("TERM 52, AT A GLANCE", "TOP TIER", "TIERS REACHED", "Example Atrea", "Taken: Atreides", "2,600", "3 of 5"):
+        for expected in ("TERM 52, AT A GLANCE", "TOP TIER", "TIERS REACHED", "Example Atrea", "Taken: Atreides", "2,600", "3 of 5", "ENDS", "(300 to go)"):
             self.assertIn(expected, text)
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-landsraad")
@@ -108,7 +108,8 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Not available from this server", text)
         self.assertIn("has no way to say what your character contributed", text)
         self.assertNotIn("TOP TIER", text)
-        self.assertIn("5 up to 2,000", text)
+        self.assertIn("5 tiers, top 2,000", text)
+        self.assertNotIn("NEXT REWARD", text)  # nothing to count a reward against
         self.assertEqual(self.problems, [])
 
     def test_a_console_only_character_says_what_its_source_does_not_report(self):

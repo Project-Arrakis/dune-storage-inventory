@@ -10,7 +10,7 @@ export function landsraad(player) {
   if (!l || typeof l !== "object" || !Array.isArray(l.houses) || !l.houses.length) return null;
   const known = l.contributionsKnown === true;
   const houses = l.houses.filter((h) => h && typeof h === "object").map((h) => {
-    const tiers = (Array.isArray(h.tiers) ? h.tiers : []).map((t) => ({ threshold: num(t?.threshold), amount: num(t?.amount), item: kind(t?.item) })).filter((t) => t.threshold !== null);
+    const tiers = (Array.isArray(h.tiers) ? h.tiers : []).map((t) => ({ threshold: num(t?.threshold), amount: num(t?.amount), item: kind(t?.item) })).filter((t) => t.threshold !== null).sort((a, b) => a.threshold - b.threshold);
     const mine = known ? num(h.mine) : null;
     const reached = mine === null ? null : tiers.filter((t) => mine >= t.threshold).length;
     const next = mine === null ? null : tiers.find((t) => mine < t.threshold) || null;

@@ -81,21 +81,25 @@ export function renderLandsraad(feed) {
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, t.number ? `Landsraad, term ${t.number}, at a glance` : "Landsraad, at a glance"),
-      h("div", { class: "tiles" }, ...glance, tile("Houses taken", takenText, "wide"),
+      h("div", { class: "tiles" }, ...glance, tile("Ends", when(t.endsAt)), tile("Houses taken", takenText, "wide"),
         l.known ? tile("Tiers reached", `${number(l.tiersReached)} of ${number(l.tiersTotal)}`) : null,
         l.known ? tile("Contributed in all", number(l.contributed)) : null),
-      l.known ? null : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your contribution, tiers reached and rewards waiting are not shown.")),
+      l.known ? h("p", { class: "note" }, `Top tier, in progress and not started are counted over all ${number(l.houses.length)} houses, taken or open.`) : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your contribution, tiers reached and rewards waiting are not shown.")),
     h("details", { class: "panel cut disclosure" },
       h("summary", null, `Term and decrees${t.reigning ? `: ${t.reigning} reigning` : ""}${t.active ? `, ${t.active}` : ""}`),
       h("div", { class: "tiles" }, tile("Term", t.number || NOT_REPORTED), tile("Starts", when(t.startsAt)), tile("Ends", when(t.endsAt)),
         tile("Reigning faction", t.reigning || NOT_REPORTED), tile("Active decree", t.active || NOT_REPORTED), tile("Elected decree", t.elected || "None"))),
     h("section", { class: "panel cut" },
-      table("Task board", [["House"], ["Your contribution", true], ["Tiers", true], ["Next reward", false, "phone-hide"], ["Faction progress", true, "phone-hide"], ["Status"]],
-        l.houses.map((x) => [[x.name + (x.special ? " (Sysselraad)" : "")],
-          [x.mine === null ? NOT_REPORTED : number(x.mine), true],
-          [x.reached === null ? (x.tiers.length ? `${number(x.tiers.length)} up to ${number(x.tiers[x.tiers.length - 1].threshold)}` : NOT_REPORTED) : `${number(x.reached)} of ${number(x.tiers.length)}`, true],
-          [x.reached === null ? NOT_REPORTED : x.next ? `${number(x.next.threshold)}${x.next.amount !== null ? `: ${number(x.next.amount)}` : ""}${x.next.item ? ` ${x.next.item}` : ""}` : "All reached", false, "phone-hide"],
-          [x.progress === null ? NOT_REPORTED : x.goal === null ? number(x.progress) : `${number(x.progress)} of ${number(x.goal)}`, true, "phone-hide"],
-          [x.winner ? `Taken: ${x.winner}` : "Open"]])),
-      h("p", { class: "note" }, "Taken means a faction has won that house. Tiers and the next reward are counted from your contribution against each tier's threshold.")));
+      table("Task board", [["House"], ...(l.known ? [["Your contribution", true]] : []), ["Tiers", true], ...(l.known ? [["Next reward", false, "phone-hide"]] : []), ["House progress", true, "phone-hide"]],
+        l.houses.map((x) => {
+          const status = x.winner ? `Taken: ${x.winner}` : x.completed ? "Completed" : "Open";
+          const top = x.tiers.length ? number(x.tiers[x.tiers.length - 1].threshold) : null;
+          const next = x.next ? `${number(x.next.threshold)}${x.next.amount !== null ? `: ${number(x.next.amount)}` : ""}${x.next.item ? ` ${x.next.item}` : ""} (${number(x.next.threshold - x.mine)} to go)` : "All reached";
+          return [[h("div", null, x.name + (x.special ? " (Sysselraad)" : ""), h("div", { class: "dim" }, status))],
+            ...(l.known ? [[x.mine === null ? NOT_REPORTED : number(x.mine), true]] : []),
+            [x.reached === null ? (x.tiers.length ? `${number(x.tiers.length)} tiers, top ${top}` : NOT_REPORTED) : `${number(x.reached)} of ${number(x.tiers.length)}`, true],
+            ...(l.known ? [[x.reached === null ? NOT_REPORTED : next, false, "phone-hide"]] : []),
+            [x.progress === null ? NOT_REPORTED : x.goal === null ? number(x.progress) : `${number(x.progress)} of ${number(x.goal)}`, true, "phone-hide"]];
+        })),
+      h("p", { class: "note" }, `Taken means a faction has won that house.${l.known ? " Tiers and the next reward are counted from your contribution against each tier's threshold." : ""}`)));
 }

@@ -227,6 +227,22 @@ class Building(Folders):
         self.assertIs(data["contributionsKnown"], True)
         self.assertEqual(data["term"]["number"], "7")
 
+    def test_what_counts_as_your_contributions_being_known(self):
+        board = {"tasks": [{"task_id": 20, "board_index": 0, "display_name": "A", "goal_amount": 5}, {"board_index": 1, "display_name": "no id"}]}
+        mine = lambda contributions: [h["mine"] for h in build_portal.landsraad_view(dict(board, contributions=contributions))["houses"]]
+        self.assertEqual(mine([]), [0])  # sent, and empty: you gave nothing
+        self.assertEqual(mine([{"task_id": "20", "amount": "30"}, {"taskId": 20.0, "amount": 5}]), [35])  # either key, numbers as text
+        view = build_portal.landsraad_view(dict(board, contributions=[{"task_id": None, "amount": 3}, {"amount": "x"}]))
+        self.assertIs(view["contributionsKnown"], False)  # rows that could not be read are not "you gave nothing"
+        self.assertEqual([h["mine"] for h in view["houses"]], [None])
+        self.assertIs(build_portal.landsraad_view(board)["contributionsKnown"], False)  # not sent at all
+        self.assertEqual(len(build_portal.landsraad_view(board)["houses"]), 1)  # the house with no id never joins others
+
+    def test_thresholds_given_as_text_are_numbers_in_order(self):
+        view = build_portal.landsraad_view({"tasks": [{"task_id": "1", "display_name": "A"}], "rewards": [
+            {"task_id": "1", "threshold": "500", "amount": 2}, {"task_id": "1", "threshold": 250, "amount": "1"}]})
+        self.assertEqual([(t["threshold"], t["amount"]) for t in view["houses"][0]["tiers"]], [(250, 1), (500, 2)])
+
     def test_a_board_without_tasks_or_in_another_shape_gives_no_section(self):
         self.assertNotIn("landsraad", build_portal.dataset(whole_feed(), {}, 1, "S")["player"])  # whole_feed has {"board": [...]}
         self.assertIsNone(build_portal.landsraad_view({"tasks": []}))

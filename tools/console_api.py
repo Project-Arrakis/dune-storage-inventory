@@ -624,7 +624,10 @@ def portal_player(console, character, progress=lambda text: None):
         name = overview.get("guild")
         if name:
             player["guild"] = _guild(console, name, progress)
-        board = _landsraad(console)
+        try:  # optional on top of optional: whatever goes wrong here leaves only the board out
+            board = _landsraad(console)
+        except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+            board = None
         if board:
             player["landsraad"] = board
         else:
@@ -651,7 +654,7 @@ def _landsraad(console):
     if not data or not isinstance(data.get("term"), dict) or not isinstance(data.get("tasks"), list):
         return None
     term = data["term"]
-    out_term = {"termId": _text(str(term.get("term_id", "")), 20) or None,
+    out_term = {"termId": _text(str(term["term_id"]), 20) if term.get("term_id") is not None else None,
                 "start_time": _iso(term.get("start_time")), "end_time": _iso(term.get("end_time")),
                 "reigning_faction": _text(term.get("reigning_faction")), "active_decree": _text(term.get("active_decree")),
                 "elected_decree": _text(term.get("elected_decree")), "winning_faction": _text(term.get("winning_faction"))}
@@ -662,7 +665,8 @@ def _landsraad(console):
              for t in data["tasks"][:200] if isinstance(t, dict) and is_id(t.get("task_id"))]
     rewards = [{"task_id": str(r["task_id"]), "threshold": _num(r.get("threshold")), "template_id": _text(r.get("template_id")),
                 "amount": _num(r.get("amount"))}
-               for r in (data.get("rewards") or [])[:2000] if isinstance(r, dict) and is_id(r.get("task_id"))]
+               for r in (data["rewards"] if isinstance(data.get("rewards"), list) else [])[:2000]
+               if isinstance(r, dict) and is_id(r.get("task_id"))]
     return {"term": {k: v for k, v in out_term.items() if v}, "tasks": tasks, "rewards": rewards}
 
 

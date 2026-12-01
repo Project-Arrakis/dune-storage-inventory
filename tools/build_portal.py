@@ -60,9 +60,30 @@ LANDSRAAD_RAW = {
     "tasks": [{"task_id": True, "board_index": True, "display_name": True, "goal_amount": True, "faction_progress": True,
                "completed": True, "winning_faction": True, "sysselraad": True}],
     "rewards": [{"task_id": True, "threshold": True, "template_id": True, "amount": True}],
-    "contributions": [{"taskId": True, "amount": True}],
+    "contributions": [{"taskId": True, "task_id": True, "amount": True}],
 }
 MAX_HOUSES = 100
+
+
+def _key(value):
+    """A task id as plain digits, or None (an id that is not, or is missing, never joins another row)."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    text = str(value) if isinstance(value, (int, str)) else ""
+    return text if re.fullmatch(r"[0-9]{1,20}", text) else None
+
+
+def _number(value):
+    """A number from a number or a numeric text, else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,18}(\.[0-9]{1,6})?", value.strip()):
+        value = float(value)
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return int(value) if float(value).is_integer() else value
+    return None
 
 
 def landsraad_view(raw):
@@ -74,17 +95,24 @@ def landsraad_view(raw):
     if not board or not board.get("tasks"):
         return None
     term = board.get("term") or {}
-    known = isinstance(raw.get("contributions"), list)
+    rows = board.get("contributions") or []
     given = {}
-    for row in board.get("contributions") or []:
-        if isinstance(row.get("amount"), (int, float)) and not isinstance(row.get("amount"), bool):
-            given[str(row.get("taskId"))] = given.get(str(row.get("taskId")), 0) + row["amount"]
+    for row in rows:
+        key, amount = _key(row.get("taskId", row.get("task_id"))), _number(row.get("amount"))
+        if key is not None and amount is not None:
+            given[key] = given.get(key, 0) + amount
+    # known only when the source really sent your contributions: a list that is empty, or has rows we could read
+    known = isinstance(raw.get("contributions"), list) and (not raw["contributions"] or bool(given))
     tiers = {}
     for r in board.get("rewards") or []:
-        tiers.setdefault(str(r.get("task_id")), []).append({"threshold": r.get("threshold"), "amount": r.get("amount"), "item": r.get("template_id")})
+        key = _key(r.get("task_id"))
+        if key is not None:
+            tiers.setdefault(key, []).append({"threshold": _number(r.get("threshold")), "amount": _number(r.get("amount")), "item": r.get("template_id")})
     houses = []
     for t in sorted(board["tasks"], key=lambda t: t.get("board_index") if isinstance(t.get("board_index"), (int, float)) else 10 ** 9)[:MAX_HOUSES]:
-        key = str(t.get("task_id"))
+        key = _key(t.get("task_id"))
+        if key is None:
+            continue
         houses.append({"name": t.get("display_name"), "board": t.get("board_index"), "goal": t.get("goal_amount"),
                        "progress": t.get("faction_progress"), "completed": t.get("completed") is True,
                        "winner": t.get("winning_faction") or None, "special": t.get("sysselraad") is True,
