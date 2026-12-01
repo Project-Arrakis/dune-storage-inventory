@@ -41,7 +41,7 @@ export function tilesFor(feed) {
     ["Solaris in wallet", count(solaris), "main"],
     ["Solaris in backpack", count(one(c.solarisBackpack)), "main"],
     ["House credit in wallet", count(one(c.houseCredit)), "main"],
-    ["Journeys", Array.isArray(j.completed) ? `${j.completed.length} done, ${number(j.remaining)} left` : NOT_REPORTED, "more"],
+    ["Journeys", Array.isArray(j.completed) ? `${number(j.completed.length)} done, ${number(j.remaining)} left` : NOT_REPORTED, "more"],
     ["Guild", text(typeof o.guild === "string" ? o.guild : p.guild?.name), "more"],
     ["Home", text(o.homeSietch?.name), "more"],
     ["Position", coordinates(o.x, o.y), "more"],

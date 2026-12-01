@@ -84,3 +84,20 @@ test("a missing playtime is not reported, never 0 m", () => {
   }
   assert.equal(parseFeed(JSON.stringify({ playtimeSeconds: 3600, player: { overview: { characterName: "C" } } })).feed.playtimeSeconds, 3600);
 });
+
+test("a portal feed fills every tile it carries and names the ones it does not, never as 0", () => {
+  const feed = parseFeed(JSON.stringify({ playtimeSeconds: 7200, player: {
+    overview: { characterName: "P", level: 200, online: true, map: "M", faction: "Atreides", guild: "G", lastSeen: "2026-11-29T13:13:00Z", x: 1, y: 2, homeSietch: { name: "H" } },
+    wallet: { intel: 191, solaris: 100015959405 }, specializations: { unspentSkillPoints: 0 },
+    journeys: { completed: new Array(1489).fill({}), current: [], remaining: 1110 } } })).feed;
+  const tiles = Object.fromEntries(tilesFor(feed).all);
+  assert.equal(tiles.Level, "200");
+  assert.equal(tiles.Intel, "191"); // a feed has no maximum, so no "of"
+  assert.equal(tiles["Solaris in wallet"], "100,015,959,405");
+  assert.equal(tiles["Skill points"], "0 unspent"); // a real zero is shown as zero
+  assert.equal(tiles.Journeys, "1,489 done, 1,110 left");
+  for (const label of ["XP", "Health", "Hydration", "Spice addiction", "Solaris in backpack", "House credit in wallet"]) {
+    assert.equal(tiles[label], "Not reported", label);
+    assert.ok(tilesFor(feed).missing.includes(label), label);
+  }
+});
