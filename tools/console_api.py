@@ -600,7 +600,8 @@ def portal_player(console, character, progress=lambda text: None):
             player["vehicles"] = [{"type": _text(v.get("type")) or "Vehicle", "name": _text(v.get("name")) or "",
                                    "condition_percent": _num(v.get("condition_percent")),
                                    "condition_estimated": v.get("condition_estimated") is True,
-                                   "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map"))}
+                                   "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map")),
+                                   "x": _num(v.get("x")), "y": _num(v.get("y"))}
                                   for v in mine]
         else:
             progress("  Character tabs: vehicles could not be read")
@@ -614,6 +615,7 @@ def portal_player(console, character, progress=lambda text: None):
             player["bases"] = [{"name": "Unnamed base %d" % unnamed[str(b["base_id"])] if str(b["base_id"]) in unnamed
                                 else _text(b.get("name"), 120),
                                 "type": _text(b.get("base_type")), "ownership": "Owned", "map": _text(b.get("map")),
+                                "x": _num(b.get("x")), "y": _num(b.get("y")),
                                 "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
                                 "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
                                 "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds"))} for b in live]
@@ -628,8 +630,8 @@ def portal_player(console, character, progress=lambda text: None):
             board = _landsraad(console)
         except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
             board = None
-        for key, read, what in (("exchangeStats", _exchange_stats, "stats"), ("exchangeOverview", _exchange_items, "items"),
-                                ("marketBot", _market_bot, "buyback settings")):
+        for key, read, what in (("exchangeStats", _exchange_stats, "exchange stats"), ("exchangeOverview", _exchange_items, "exchange items"),
+                                ("marketBot", _market_bot, "exchange buyback settings"), ("serverInfo", _server_info, "server status")):
             try:  # each optional on its own: one that fails leaves only itself out
                 part = read(console)
             except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
@@ -637,7 +639,7 @@ def portal_player(console, character, progress=lambda text: None):
             if part:
                 player[key] = part
             else:
-                progress("  Character tabs: the exchange %s could not be read, left out" % what)
+                progress("  Character tabs: the %s could not be read, left out" % what)
         if board:
             player["landsraad"] = board
         else:
@@ -654,6 +656,28 @@ def portal_player(console, character, progress=lambda text: None):
     except (AttributeError, TypeError, ValueError, KeyError, RecursionError) as e:
         progress("  Character tabs: the answer could not be used (%s), left out" % type(e).__name__)
         return None
+
+
+def _server_info(console):
+    """What a player sees of the server: its state, the population and the maps that are up, in the shape of a portal
+    feed's serverInfo. No address, port, container, battlegroup or listener is read."""
+    status, data = console.get("/api/server/status")
+    inner = data.get("data") if status == 200 and isinstance(data, dict) else None
+    summary = inner.get("summary") if isinstance(inner, dict) else None
+    if not isinstance(summary, dict):
+        return None
+    population = summary.get("population") if isinstance(summary.get("population"), dict) else {}
+    out = {"overall": _text(summary.get("overall"), 40), "region": _text(summary.get("region"), 40), "mode": _text(summary.get("mode"), 40),
+           "playersOnline": _num(population.get("current")), "capacity": _num(population.get("capacity"))}
+    state = {k: v for k, v in out.items() if v is not None and v != ""}
+    servers = inner.get("gameServers") if isinstance(inner.get("gameServers"), list) else []
+    maps = [{k: v for k, v in {"name": _text(g.get("map"), 60), "status": _text(g.get("status"), 40), "uptime": _text(g.get("uptime"), 40)}.items() if v}
+            for g in servers[:20] if isinstance(g, dict) and _text(g.get("map"), 60)]
+    if maps:
+        state["maps"] = maps
+    name = _text(summary.get("title"), 200)
+    result = {k: v for k, v in {"name": name, "status": state or None}.items() if v}
+    return result or None
 
 
 def _exchange_stats(console):

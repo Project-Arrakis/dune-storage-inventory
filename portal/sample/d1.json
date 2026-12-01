@@ -20,7 +20,7 @@
    },
    "map": "Hagga Basin",
    "x": -112400,
-   "y": 38950,
+   "y": 38250,
    "z": 1200
   },
   "wallet": {
@@ -120,19 +120,25 @@
     "type": "Buggy",
     "condition_percent": 20,
     "fuel_percent": 40,
-    "map": "Hagga Basin"
+    "map": "Hagga Basin",
+    "x": -110500,
+    "y": 36000
    },
    {
     "type": "Sandbike",
     "condition_percent": 90,
     "fuel_percent": 82,
-    "map": "Hagga Basin"
+    "map": "Hagga Basin",
+    "x": -60500,
+    "y": 71000
    },
    {
     "type": "Ornithopter",
     "condition_percent": 100,
     "fuel_percent": 100,
-    "map": "Hagga Basin"
+    "map": "Hagga Basin",
+    "x": -130200,
+    "y": 12000
    }
   ],
   "bases": [
@@ -154,7 +160,10 @@
       "capacity": 3000,
       "percent": 20
      }
-    ]
+    ],
+    "map": "Hagga Basin",
+    "x": -98000,
+    "y": 45000
    },
    {
     "name": "Sietch Annex",
@@ -169,7 +178,8 @@
       "capacity": 10000,
       "percent": 81
      }
-    ]
+    ],
+    "map": "Hagga Basin"
    }
   ],
   "guild": {
@@ -211,7 +221,30 @@
   },
   "serverInfo": {
    "name": "Example Sietch Server",
+   "status": {
+    "running": true,
+    "ready": true,
+    "playersOnline": 7,
+    "capacity": 40,
+    "sietches": 3,
+    "version": "1.2.3 (example)"
+   },
+   "messageOfTheDay": {
+    "enabled": true,
+    "title": "Welcome to the example server",
+    "message": "Be kind in the sietch.\nThe worm does not care who you are."
+   },
+   "restart": {
+    "enabled": true,
+    "localTime": "04:30",
+    "notifyMinutes": 15
+   },
    "transfers": {
+    "outgoingAllowed": true,
+    "incomingPolicy": "Open to everyone",
+    "freeFrom": false,
+    "freeTo": true,
+    "worldClosed": false,
     "worldClosingSoon": false
    }
   },
@@ -561,6 +594,29 @@
     ],
     "truncated": false
    }
+  },
+  "carePackages": {
+   "enabled": true,
+   "history": [
+    {
+     "timestamp": "2026-11-28T18:02:00+00:00",
+     "status": "delivered",
+     "kitName": "Example Starter Kit",
+     "summary": "Delivered to the backpack"
+    },
+    {
+     "timestamp": "2026-11-20T09:15:00+00:00",
+     "status": "delivered",
+     "kitName": "Example Water Kit",
+     "summary": "Delivered to the backpack"
+    },
+    {
+     "timestamp": "2026-11-12T21:40:00+00:00",
+     "status": "failed",
+     "kitName": "Example Vehicle Kit",
+     "summary": "Backpack was full"
+    }
+   ]
   }
  },
  "_note": "INVENTED sample data. No real player, server or base."

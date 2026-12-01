@@ -122,7 +122,9 @@
     "condition_percent": 88,
     "condition_estimated": true,
     "fuel_percent": 35,
-    "map": "Hagga Basin"
+    "map": "Hagga Basin",
+    "x": -113500,
+    "y": 36500
    },
    {
     "type": "Container vehicle",
@@ -130,7 +132,9 @@
     "condition_percent": 50,
     "condition_estimated": true,
     "fuel_percent": null,
-    "map": "Hagga Basin"
+    "map": "Deep Desert",
+    "x": 150000,
+    "y": -200000
    }
   ],
   "bases": [
@@ -143,7 +147,9 @@
     "placeableCount": 42,
     "generatorCount": 3,
     "fuelCells": 120,
-    "generatorRuntimeSeconds": 54000
+    "generatorRuntimeSeconds": 54000,
+    "x": -111000,
+    "y": 40000
    },
    {
     "name": "Unnamed base 1",
@@ -179,8 +185,23 @@
   },
   "serverInfo": {
    "name": "Example Sietch Server",
-   "transfers": {
-    "worldClosingSoon": false
+   "status": {
+    "overall": "Ready",
+    "region": "Europe",
+    "mode": "Survival",
+    "playersOnline": 3,
+    "capacity": 40,
+    "maps": [
+     {
+      "name": "Survival_1",
+      "status": "Ready",
+      "uptime": "2d 4h"
+     },
+     {
+      "name": "DeepDesert_1",
+      "status": "Starting"
+     }
+    ]
    }
   },
   "landsraad": {

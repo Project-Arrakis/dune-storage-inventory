@@ -32,10 +32,10 @@ def whole_feed():
                                     "tracks": [{"name": "Combat", "level": 4, "xp": 90, "trackId": "TRACK-ID"}]},
                 "journeys": {"completed": [{"name": JOURNEY_NAME}, {"name": JOURNEY_NAME}], "current": [], "remaining": 3},
                 "vehicles": [{"id": VEHICLE_ID, "type": "Buggy", "condition_percent": 50, "fuel_percent": 60,
-                              "map": "Hagga Basin", "x": BASE_X, "y": BASE_X}],
+                              "map": "Hagga Basin", "x": 11, "y": 22, "z": BASE_X}],
                 "bases": [{"id": "b1", "name": "Home", "type": "Permanent base", "ownership": "Owned", "buildingCount": 10,
                            "generatorCount": 1, "generatorRuntimeSeconds": 7200, "permissions": [PERMISSIONS],
-                           "x": BASE_X, "y": BASE_X, "waterContainers": [{"stored": 1, "capacity": 2, "percent": 50, "id": "w1"}]}],
+                           "x": 11, "y": 22, "z": BASE_X, "waterContainers": [{"stored": 1, "capacity": 2, "percent": 50, "id": "w1"}]}],
                 "guild": {"name": "Guild A", "role": "Leader", "membershipCount": 2,
                           "members": [{"name": OTHER_MEMBER, "role": "Member", "level": 7, "status": "Online", "id": MEMBER_ID,
                               "steamId": STEAM, "lastSeen": MEMBER_SEEN}], "onlineMembers": [OTHER_MEMBER]},
@@ -281,6 +281,37 @@ class Building(Folders):
         feed["player"]["marketBot"] = {"buybackPercent": 5}
         self.assertIsNone(build_portal.dataset(feed, {}, 1, "S")["player"]["market"]["bot"]["enabled"])  # not said: not "off"  # not sent: not "you have none"
         self.assertIsNone(build_portal.market_view({"exchangeOverview": {"items": []}, "marketBot": "x"}))
+
+    def test_server_info_and_care_packages_keep_named_fields_only(self):
+        feed = whole_feed()
+        feed["player"]["serverInfo"] = {"name": "S", "serverIp": "NEW-IP", "status": {"running": True, "ready": True, "playersOnline": 4, "capacity": 20,
+                                                                                      "address": "NEW-ADDR", "maps": [{"name": "M", "status": "up", "port": 1, "id": "NEW-ID"}]},
+                                        "messageOfTheDay": {"enabled": True, "title": "T", "message": "M", "secret": "NEW-S"},
+                                        "restart": {"enabled": True, "localTime": "04:30", "notifyMinutes": 15, "file": "NEW-F"},
+                                        "transfers": {"outgoingAllowed": True, "worldClosingSoon": False, "extra": "NEW-X"}}
+        feed["player"]["carePackages"] = {"enabled": True, "history": [{"id": "NEW-CP", "timestamp": "2026-11-28T00:00:00Z", "status": "ok",
+                                                                         "kitName": "K", "summary": "S", "account_id": "NEW-A"}]}
+        player = build_portal.dataset(feed, {}, 1, "S")["player"]
+        text = json.dumps(player)
+        for never in ("NEW-IP", "NEW-ADDR", "NEW-ID", "NEW-S", "NEW-F", "NEW-X", "NEW-CP", "NEW-A", "serverIp", "port"):
+            self.assertNotIn(never, text)
+        self.assertEqual(player["serverInfo"]["status"]["maps"], [{"name": "M", "status": "up"}])
+        self.assertEqual(player["carePackages"]["history"][0]["kitName"], "K")
+        self.assertNotIn("messageCut", player["serverInfo"]["messageOfTheDay"])
+        feed["player"]["serverInfo"]["messageOfTheDay"]["message"] = "m" * 500
+        cut = build_portal.dataset(feed, {}, 1, "S")["player"]["serverInfo"]["messageOfTheDay"]
+        self.assertEqual((len(cut["message"]), cut.get("messageCut")), (200, True))  # the page can say it was cut
+
+    def test_positions_are_kept_for_bases_and_vehicles_but_not_height_or_ids(self):
+        feed = whole_feed()
+        feed["player"]["vehicles"] = [{"type": "Buggy", "map": "M", "x": 1.5, "y": "2", "z": 9, "id": "NEW-V"}]
+        feed["player"]["bases"] = [{"name": "B", "map": "M", "x": 3, "y": 4, "z": 8, "baseId": "NEW-B"}]
+        player = build_portal.dataset(feed, {}, 1, "S")["player"]
+        self.assertEqual((player["vehicles"][0]["x"], player["vehicles"][0]["y"]), (1.5, "2"))  # the page reads numbers and numeric text alike
+        self.assertEqual((player["bases"][0]["x"], player["bases"][0]["y"]), (3, 4))
+        text = json.dumps([player["vehicles"], player["bases"]])
+        for never in ("NEW-V", "NEW-B", '"z"'):
+            self.assertNotIn(never, text)
 
     def test_a_board_without_tasks_or_in_another_shape_gives_no_section(self):
         self.assertNotIn("landsraad", build_portal.dataset(whole_feed(), {}, 1, "S")["player"])  # whole_feed has {"board": [...]}

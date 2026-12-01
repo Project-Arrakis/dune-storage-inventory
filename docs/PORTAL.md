@@ -26,7 +26,12 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 | Landsraad: your contribution to each house | portal feed | not available | portal feed |
 | Market: the exchange (listings, items, lowest price) and the buyback bot | portal feed | console (needs read on exchange) | portal feed |
 | Market: your own listings and recent results | portal feed | not available | portal feed |
-| Server, Activity, Live Map, Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
+| Server: state, players, region, mode, maps that are up | portal feed (state, players, version) | console (`/api/server/status`, needs `server:read`) | portal feed |
+| Server: message of the day, restart schedule, transfer rules | portal feed | not available | portal feed |
+| Activity: online now, last seen | portal feed | console (needs `players:read`) | portal feed |
+| Activity: care package history | portal feed | not available | portal feed |
+| Live Map: positions of the character, bases and vehicles | portal feed | console (same reads as Bases and Vehicles) | portal feed |
+| Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
 | Summary facts (faction, guild, online, map, position, last seen, playtime), Vehicles, Skills, Specializations, Guild | portal feed | console (needs `players:read`) | portal feed |
 | Bases: buildings, generators, generator runtime | portal feed | console | portal feed |
 | Bases: water | portal feed | not available | portal feed |
@@ -59,7 +64,9 @@ What the console cannot say, and the page therefore shows as not reported, never
 - Guild roles, member levels and who is online: the member list has names and a numeric role only.
 - Water in your bases, home Sietch, and the Sietch name of each base.
 - Journeys: the console counts four lists (story, contract, codex, tutorial) differently from the portal's done and left, so the tile is not filled from it.
-- Landsraad contributions: the console's Landsraad route (`/api/admin/landsraad`, GET) gives the world board (term, decree, the houses with goal and faction progress, reward tiers) but no route says what your character contributed. The tab shows the board and says so, and does not show your contribution, tiers reached or rewards waiting, because they would be guesses. - Market: the console's exchange routes (`/api/exchange/stats`, `/api/exchange/items`, `/api/exchange/market`, all GET) give the exchange as a whole: listing counts, the first 250 items with listing count, units and lowest price, and the buyback bot's settings. They list by item and party (players or the market bot), never by seller, so no route says which listings are yours. The tab shows the exchange and says so, and shows no "Your listings" rather than an empty list. No template, order, seller or exchange id is kept. Server, Activity and Live Map are not read yet.
+- Landsraad contributions: the console's Landsraad route (`/api/admin/landsraad`, GET) gives the world board (term, decree, the houses with goal and faction progress, reward tiers) but no route says what your character contributed. The tab shows the board and says so, and does not show your contribution, tiers reached or rewards waiting, because they would be guesses. - Market: the console's exchange routes (`/api/exchange/stats`, `/api/exchange/items`, `/api/exchange/market`, all GET) give the exchange as a whole: listing counts, the first 250 items with listing count, units and lowest price, and the buyback bot's settings. They list by item and party (players or the market bot), never by seller, so no route says which listings are yours. The tab shows the exchange and says so, and shows no "Your listings" rather than an empty list. No template, order, seller or exchange id is kept. - Server: the console's server status route (`/api/server/status`, GET, already read for the server's name) is cut down to what a player sees: the overall word, region, mode, players online and capacity, and each map with its status and uptime. The address, battlegroup, listeners, containers and the rest of that route are never named, so they cannot reach a file. The console has no message of the day, restart schedule or transfer rules for players, so the tab says so.
+- Activity: online and last seen are in both sources. A console has no care package history for a character, so the tab says so rather than showing none.
+- Live Map: bases and vehicles now carry their `x` and `y` (never height or an id) from the same console reads as the Bases and Vehicles tabs. There is no map picture in the repository, so the tab plots the known positions on a plain grid, one plot per map, with the same points in a table; it is not turned to match the in-game map. A thing without a position is counted in a note and is never put at 0, 0. Journeys are not read yet.
 
 ## Characters and servers
 
@@ -69,7 +76,7 @@ One server folder is one character on one server; a second character on the same
 
 - The portal is served only to this computer. It ignores `--allow-network`: with that switch the Ledger is open to your network, the portal still is not. There is no save or export control, and nothing is uploaded.
 - A field reaches a dataset only if `ALLOW` in `tools/build_portal.py` names it. No id (player, account, base, vehicle, container), no permission list and no other player's data is copied, and a new field in a feed never gets in by itself. Each slice adds the fields its tab shows.
-- `--hide-names` changes the Ledger only; the portal data is built unchanged (a Hide names switch for the portal comes in slice 7).
+- `--hide-names` changes the Ledger only; the portal data is built unchanged (the portal has its own Hide names switch, below).
 - The Ledger never receives any of it; `tests/test_build_portal.py` builds both from one feed full of marker values and fails if a marker reaches the Ledger.
 - The page runs under a strict policy (`script-src 'self'`, `style-src 'self'`, no inline script or style) and builds its elements from text only, never from HTML strings. `portal/tests/hygiene.test.mjs` checks that.
 - `data/` is git-ignored. Tracked files hold only invented sample data (`portal/sample/`), and `tools/check-public-safe.sh` runs in CI.
@@ -82,7 +89,7 @@ One server folder is one character on one server; a second character on the same
 4. Skills and Specializations (done as plain tables, for both sources; the Specializations look may change when its redesign is shown).
 5. Landsraad (done): term and decree, a glance (top tier, in progress, not started, houses taken, tiers reached) when the source has your contributions, and the task board with each house's goal, faction progress, status and next reward. It is a read-only board in Tau's current layout; Tau's own Landsraad redesign is separate and may replace it. The page never keeps a task id: your contribution is joined to its house when the data is built.
 6. Market (done): the exchange at a glance, the buyback bot, your own listings and recent results (a portal feed only), and the items on the exchange in a closed disclosure. A console gives at most 250 items and says how many there are.
-7. Server, Activity, Live Map, and a Hide names switch for screenshots.
+7. Server, Activity, Live Map, and a Hide names switch for screenshots (done). Hide names, in the page header, replaces character, guild, guild member, base, Sietch, vehicle, server and person names with aliases ("Character #1", "Base #2") in the text, labels and plot titles, and hides the server's message of the day as a whole (it may name anyone), for screenshots. Coordinates are not names and stay visible. Nothing is stored: a reload shows names again, and switching it off draws the page again from the datasets.
 8. Hardening: accessibility pass, forced colours, performance.
 
 ## Later (not planned in detail, nothing built)
