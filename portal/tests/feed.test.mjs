@@ -75,3 +75,12 @@ test("the numbers from the console fill Tau's tiles, with the maximum shown the 
   assert.equal(tiles["Solaris in backpack"], "0"); // a real zero is shown; only a missing number is "not reported"
   assert.equal(tiles["House credit in wallet"], "100,063,230");
 });
+
+test("a missing playtime is not reported, never 0 m", () => {
+  for (const playtimeSeconds of [null, undefined, ""]) {
+    const feed = parseFeed(JSON.stringify({ playtimeSeconds, player: { overview: { characterName: "C" } } })).feed;
+    assert.equal(feed.playtimeSeconds, null);
+    assert.ok(tilesFor(feed).missing.includes("Playtime"));
+  }
+  assert.equal(parseFeed(JSON.stringify({ playtimeSeconds: 3600, player: { overview: { characterName: "C" } } })).feed.playtimeSeconds, 3600);
+});

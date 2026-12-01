@@ -28,7 +28,7 @@ export function parseFeed(text) {
       server: { name: str(wrapped && isObject(body.server) ? body.server.name : player.serverInfo?.name) },
       person: str(wrapped ? body.person : "").slice(0, 40), // the owner's own key for one character across servers
       observedAt: str(wrapped ? body.observedAt : ""),
-      playtimeSeconds: Number.isFinite(Number(body.playtimeSeconds)) ? Number(body.playtimeSeconds) : null,
+      playtimeSeconds: body.playtimeSeconds != null && body.playtimeSeconds !== "" && Number.isFinite(Number(body.playtimeSeconds)) ? Number(body.playtimeSeconds) : null, // null is not zero
       mapEnabled: wrapped ? body.mapEnabled !== false : true,
       player,
     },
