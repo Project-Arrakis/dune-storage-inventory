@@ -11,6 +11,35 @@ PAGE = "<!doctype html><title>Ledger</title><p>first</p>"
 HOME_NETWORK, OFFICE_NETWORK = ".".join(("192", "168", "1", "5")), ".".join(("10", "0", "0", "1"))
 
 
+class Bursts(unittest.TestCase):
+    def test_a_burst_of_connections_is_not_refused(self):
+        """The portal page asks for about thirty module files at once; a short accept queue refused some of them and the page stayed blank."""
+        self.assertGreaterEqual(serve_page.Server.request_queue_size, 64)
+        server = serve_page.make_server("none.html", port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port, failures = server.server_address[1], []
+
+        def visit():
+            try:
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+                connection.request("GET", "/portal/js/main.js")
+                connection.getresponse().read()
+                connection.close()
+            except OSError as e:
+                failures.append(e)
+
+        visitors = [threading.Thread(target=visit) for _ in range(80)]
+        for v in visitors:
+            v.start()
+        for v in visitors:
+            v.join()
+        self.assertEqual(failures, [])
+
+
 class Serving(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp()

@@ -58,17 +58,49 @@ const after = (text, j) => (j >= text.length ? "" : String.fromCodePoint(text.co
 // A function that swaps every whole-word occurrence of a name for its alias, longest first, case ignored. Aliases are
 // keys too and map to themselves, so a second pass over already hidden text changes nothing. It scans the text itself
 // instead of building a regular expression from the names.
+// The names are kept in a prefix tree, one step per character with case folded, so a place in the text is compared with the
+// few names that start the same way and not with every name (a page with a thousand named things stays quick). The tree only
+// finds candidates; each one is still checked with the exact comparison below.
+const fold = (unit) => unit.toLowerCase().replace("ς", "σ");
+function tree(keys) {
+  const root = { next: new Map(), ends: [] };
+  for (const e of keys) {
+    let node = root;
+    for (const ch of e.k) { // by character, not by UTF-16 unit, so letters outside the basic plane fold too
+      const label = fold(ch);
+      let child = node.next.get(label);
+      if (!child) node.next.set(label, (child = { next: new Map(), ends: [] }));
+      node = child;
+    }
+    node.ends.push(e);
+  }
+  return root;
+}
+function candidates(root, text, i) {
+  const found = [];
+  let node = root;
+  for (let j = i; j < text.length;) {
+    const ch = String.fromCodePoint(text.codePointAt(j));
+    node = node.next.get(fold(ch));
+    if (!node) break;
+    j += ch.length;
+    if (node.ends.length) found.push(...node.ends);
+  }
+  return found.sort((a, b) => b.k.length - a.k.length); // the longest first
+}
+
 export function masker(aliases) {
   const keys = [...new Set([...aliases.keys(), ...aliases.values()])].sort((a, b) => b.length - a.length)
     .map((k) => ({ k, lower: k.toLowerCase() }));
   if (!keys.length) return (text) => text;
+  const root = tree(keys);
   return (input) => {
     const text = String(input);
     let out = "", i = 0;
     while (i < text.length) {
       let hit = null;
       if (!WORD.test(before(text, i))) {
-        for (const e of keys) {
+        for (const e of candidates(root, text, i)) {
           const piece = text.substr(i, e.k.length);
           if (piece.length === e.k.length && (piece === e.k || piece.toLowerCase() === e.lower) && !WORD.test(after(text, i + e.k.length))) { hit = e; break; }
         }

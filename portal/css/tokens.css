@@ -1,6 +1,6 @@
 /* Design tokens: the Tau "Awakening" look (dark, "Arrakis night"), written for this viewer.
    Colour, type, spacing and motion are defined here and nowhere else; the other stylesheets add layout, never a value.
-   No artwork, logo or font file of the game is used. Text colours are 4.5:1 or better on ground, panel and raised; --c-rule is 3:1 or better. */
+   No artwork, logo or font file of the game is used. Text colours are 4.5:1 or better on ground, panel and raised; --c-rule and --c-grid are 3:1 or better (portal/tests/contrast.test.mjs checks it). */
 :root {
   color-scheme: dark;
 
@@ -11,6 +11,7 @@
 
   --c-rule:   #94794a;   /* the edge of a control: etched bronze */
   --c-hair:   #4a3b28;   /* a divider, a panel edge */
+  --c-grid:   #7a6a4e;   /* the frame and grid of a plot: 3:1 or better on --c-sunken */
   --c-bronze: #a88a52;   /* the top rule of a panel */
 
   --c-text: #ece2cf;     /* pale bone */
@@ -28,7 +29,7 @@
   --t-display: "Bahnschrift", "Segoe UI Semibold", "Arial Narrow", system-ui, sans-serif;
   --t-body:    "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --t-serif:   Georgia, "Times New Roman", serif;
-  --t-xs: 11px; --t-sm: 12px; --t-md: 13px; --t-base: 14px; --t-lg: 15px; --t-xl: 18px; --t-2xl: 26px; --t-3xl: 40px;
+  --t-xs: 12px; --t-sm: 13px; --t-md: 13px; --t-base: 14px; --t-lg: 15px; --t-xl: 18px; --t-2xl: 26px; --t-3xl: 40px;
   --t-track-caps: .22em;
 
   --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;

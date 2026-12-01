@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The Player Portal hardening pass (slice 8): forced-colour rules, higher contrast for the Live Map plot and 12 px smallest text, Live Map markers
+  reachable with the keyboard, a fade on a phone's tab row, equal-height tiles, activity dates with the year, long skill groups closed until
+  opened. The portal's local server now queues 128 connections (it refused some of the page's thirty file requests at once, which could blank
+  the page and made the page tests fail about one run in three). Hide names is fast on a large character. The height (`z`) of a position is no
+  longer read or kept. See `docs/PORTAL.md`.
+
 ### Added
 
 - The Player Portal's **Server**, **Activity** and **Live Map** tabs and a **Hide names** switch (slice 7). Server shows the state, players, maps that

@@ -36,4 +36,19 @@ test("a missing value is not a warning", () => {
 test("at most eight items", () => {
   const many = { vehicles: Array.from({ length: 20 }, () => ({ type: "Buggy", condition_percent: 1, fuel_percent: 1 })) };
   assert.equal(attention(many).length, 8);
+  const last = attention(many)[7];
+  assert.equal(last.label, "More");
+  assert.equal(last.text, "33 more things need attention."); // 40 found, 7 shown
+});
+
+test("when there are more than eight, the server and the worst are cut last and the last line carries the worst level", () => {
+  const player = { bases: Array.from({ length: 12 }, () => ({ name: "B", generatorCount: 1, generatorRuntimeSeconds: 100 })),
+    vehicles: [{ type: "Buggy", condition_percent: 1 }], serverInfo: { transfers: { worldClosingSoon: true } } };
+  const out = attention(player);
+  assert.equal(out.length, 8);
+  assert.equal(out[0].label, "World closing");
+  assert.equal(out[1].label, "Poor condition");
+  assert.equal(out[7].label, "More");
+  assert.equal(out[7].text, "7 more things need attention.");
+  assert.equal(out[7].level, "warn");
 });

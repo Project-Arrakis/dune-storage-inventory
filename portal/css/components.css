@@ -46,7 +46,6 @@ a { color: var(--c-gold); }
 
 /* A tile: a small label over a value (the Player Summary of Tau) */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin-top: var(--s-3); }
-.tiles { align-items: start; }
 .summary-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: stretch; }
 @media (max-width: 1000px) { .summary-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -71,6 +70,7 @@ a { color: var(--c-gold); }
 .disclosure > summary::-webkit-details-marker { display: none; }
 .disclosure > summary::before { content: ""; width: 7px; height: 7px; margin: 0 12px 0 3px; border: solid var(--c-gold); border-width: 2px 2px 0 0; transform: rotate(45deg); transition: transform var(--mo-fast); }
 .disclosure[open] > summary::before { transform: rotate(135deg); }
+.panel.disclosure { border-top: 2px solid var(--c-bronze); padding-top: var(--s-3); padding-bottom: var(--s-3); } /* a closed group reads as one balanced row */
 
 table { width: 100%; border-collapse: collapse; }
 caption { text-align: left; padding: 0 10px var(--s-2); caption-side: top; }
@@ -102,17 +102,21 @@ th.num, td.num { text-align: right; }
   .tab { border-bottom-color: Canvas; }
   .tab[aria-selected="true"] { border-bottom-color: Highlight; text-decoration: underline; }
   .btn[aria-pressed="true"] { border-color: Highlight; }
-  .cut { border-color: CanvasText; }
+  .cut, .btn, .pill, .tile, .panel { border-color: CanvasText; }
 }
 
 /* Live Map: a plain plot of positions. Shapes differ as well as colours, so colour is never the only signal. */
 .plot { display: block; width: 100%; max-width: 640px; height: auto; margin: var(--s-3) 0; background: var(--c-sunken); }
-.plot-frame { fill: none; stroke: var(--c-hair); stroke-width: 1; }
-.plot-grid { stroke: var(--c-hair); stroke-width: 1; stroke-dasharray: 2 4; }
-.plot-axis { fill: var(--c-dim); font: 400 10px var(--t-body); }
-.plot-num { fill: var(--c-text); font: 700 10px var(--t-body); }
+.plot-frame { fill: none; stroke: var(--c-grid); stroke-width: 1; }
+.plot-grid { stroke: var(--c-grid); stroke-width: 1; stroke-dasharray: 2 4; }
+.plot-axis { fill: var(--c-dim); font: 400 12px var(--t-body); }
+.plot-num { fill: var(--c-text); font: 700 12px var(--t-body); }
 @media (max-width: 600px) { .plot-axis, .plot-num { font-size: 16px; } }
 .pt { stroke: var(--c-ground); stroke-width: 1.5; }
+.pt:focus { outline: none; stroke: var(--c-focus); stroke-width: 3.5; }
+.pt:focus-visible { outline: 2px solid var(--c-text); outline-offset: 4px; }
+.plot-selected { min-height: 1.4em; }
+.plot-note { margin-bottom: var(--s-5); }
 .pt.you { fill: var(--c-spice); }
 .pt.base { fill: var(--c-gold); }
 .pt.vehicle { fill: var(--c-ok); }
@@ -123,3 +127,16 @@ th.num, td.num { text-align: right; }
 .motd { white-space: pre-line; overflow-wrap: anywhere; margin-top: var(--s-2); }
 .motd-title { font: 600 var(--t-lg)/1.3 var(--t-body); margin-top: var(--s-2); }
 @media (max-width: 600px) { .site-header .btn { min-height: var(--hit); } }
+
+/* Forced colours, for the plot: after its own rules so that these win. System colours are kept in this mode, so the three markers stay apart. */
+@media (forced-colors: active) {
+  .plot { background: Canvas; }
+  .plot-frame { stroke: CanvasText; }
+  .plot-grid { stroke: GrayText; }
+  .plot-axis, .plot-num { fill: CanvasText; }
+  .pt { stroke: Canvas; }
+  .pt.you { fill: Highlight; }
+  .pt.base { fill: ButtonText; }
+  .pt.vehicle { fill: LinkText; }
+  .pt:focus { stroke: Highlight; stroke-width: 3.5; }
+}

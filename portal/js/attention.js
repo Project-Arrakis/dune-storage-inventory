@@ -2,6 +2,7 @@
 // Each item has a word (`label`) as well as a level, so colour is never the only signal.
 
 const SIX_HOURS = 6 * 3600;
+const MAX_ITEMS = 8;
 
 export function attention(player) {
   const items = [];
@@ -30,5 +31,10 @@ export function attention(player) {
   if (player.serverInfo?.transfers?.worldClosingSoon) {
     items.push({ level: "warn", label: "World closing", text: "The server reports that the world is closing soon.", tab: "server" });
   }
-  return items.slice(0, 8);
+  // At most eight lines; the last one says how many more there are, so a long list is never read as a short one.
+  if (items.length <= MAX_ITEMS) return items;
+  const rank = (i) => (i.label === "World closing" ? 0 : i.level === "bad" ? 1 : 2); // what is cut last: the server, then the worst
+  const ordered = items.map((item, n) => ({ item, n })).sort((a, b) => rank(a.item) - rank(b.item) || a.n - b.n).map((x) => x.item);
+  const shown = ordered.slice(0, MAX_ITEMS - 1), rest = ordered.slice(MAX_ITEMS - 1);
+  return [...shown, { level: rest.some((i) => i.level === "bad") ? "bad" : "warn", label: "More", text: `${rest.length} more ${rest.length === 1 ? "thing needs" : "things need"} attention.`, tab: rest[0].tab }];
 }

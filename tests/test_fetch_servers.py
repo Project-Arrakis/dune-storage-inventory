@@ -174,6 +174,7 @@ class CharacterTabs(Base):
         self.assertEqual({k: player["overview"][k] for k in ("faction", "guild", "online", "map", "lastSeen", "x", "y")},
                          {"faction": "Atreides", "guild": "Example Guild", "online": False, "map": "HaggaBasin",
                           "lastSeen": "2026-11-29T12:34:56+00:00", "x": 1000.5, "y": -2000})
+        self.assertNotIn("z", player["overview"])  # height is not read: no tab uses it
         self.assertEqual([v["name"] for v in player["vehicles"]], ["Sand Hopper"])  # the co-owned one is not mine
         self.assertIsNone(player["vehicles"][0]["fuel_percent"])  # not reported stays not reported, never 0
         self.assertEqual([b["name"] for b in player["bases"]], ["Example Base A", "Unnamed base 1"])  # no co-owned, none without a Sietch

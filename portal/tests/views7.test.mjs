@@ -125,3 +125,18 @@ test("names: names that do not fold back to themselves, one-letter names and odd
   assert.equal(mask("at Fort (North) [2] and x.y*z, not xyyz"), "at Base #2 and Base #3, not xyyz");
   assert.equal(mask("A and ABC"), "Character #1 and ABC"); // one-letter names are hidden too, as whole words
 });
+
+test("names: a thousand names are matched quickly, longest first, and a sigma at the end of a word still matches", () => {
+  const datasets = [{ feed: { player: { overview: { characterName: "Ada" }, bases: [{ name: "ΑΣ" }, { name: "Fort Alpha" }, { name: "Fort" }, ...Array.from({ length: 1000 }, (_, i) => ({ name: `Invented base ${i}` }))] } } }];
+  const mask = masker(collect(datasets));
+  assert.equal(mask("Visit Fort Alpha and Fort and ας and Invented base 999 and Invented base 99x"), mask(mask("Visit Fort Alpha and Fort and ας and Invented base 999 and Invented base 99x")));
+  const out = mask("Fort Alpha, Fort, Invented base 5, ας");
+  for (const name of ["Fort", "Alpha", "ας", "Invented"]) assert.ok(!out.includes(name), out);
+  // letters outside the basic plane have a case too: the second spelling is not a stored key, the tree must still find it
+  const astral = masker(collect([{ feed: { player: { overview: { characterName: "𐐨da" }, bases: [{ name: "𐐀𐐀x" }] } } }]));
+  assert.ok(!astral("see 𐐀da here").includes("da"), astral("see 𐐀da here"));
+  assert.ok(!astral("𐐀𐐨x").includes("x"), astral("𐐀𐐨x"));
+  const started = Date.now();
+  for (let i = 0; i < 2000; i++) mask(`Row ${i}: Invented base ${i % 1000}, Fort Alpha`);
+  assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+});

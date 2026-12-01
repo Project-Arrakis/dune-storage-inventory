@@ -26,7 +26,7 @@ MAX_ROWS = 2000
 # those named fields; [spec] is a list whose rows are cut the same way; [{}] keeps only how many.
 ALLOW = {
     "overview": {"characterName": True, "level": True, "faction": True, "guild": True, "online": True,
-                 "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True, "z": True},
+                 "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True},
     "wallet": {"solaris": True, "intel": True},
     "specializations": {"unspentSkillPoints": True, "unspentPoints": True,
                         "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],

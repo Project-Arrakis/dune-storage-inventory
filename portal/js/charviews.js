@@ -1,7 +1,7 @@
 // One character's tabs: Bases, Vehicles, Skills and Specializations. Everything is text; nothing here changes anything.
 // What a dataset does not carry is said so, never shown as zero.
 import { h } from "./dom.js";
-import { number, runtime, stamp, ago, coordinates, NOT_REPORTED } from "./format.js";
+import { number, runtime, stamp, ago, dated, coordinates, NOT_REPORTED } from "./format.js";
 import { table, tile } from "./views.js";
 import { bases, vehicles, skills, tracks, kind } from "./character.js";
 import { landsraad } from "./landsraad.js";
@@ -50,6 +50,8 @@ export function renderVehicles(feed) {
       list.some((v) => v.fuel === null) ? h("p", { class: "note" }, "Fuel not reported means the source gave no fuel figure for that vehicle (some, such as a container, have no fuel tank).") : null));
 }
 
+const LONG_GROUP = 12; // a skill group longer than this starts closed
+
 export function renderSkills(feed) {
   const s = skills(feed.player);
   if (!s) return missing("Skills", "This copy has no skill list for this character.");
@@ -58,9 +60,15 @@ export function renderSkills(feed) {
       h("h2", { class: "eyebrow" }, "Skills"),
       h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent)))),
     s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null,
-    s.groups.map((g) => h("section", { class: "panel cut" },
-      table(`${g.type} skills`, [["Skill"], ["Rank", true]],
-        g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]])))));
+    s.groups.map((g) => {
+      const grid = table(`${g.type} skills`, [["Skill"], ["Rank", true]],
+        g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]]));
+      // a long list is shut until asked for, with a count, so the tab does not run to many screens
+      if (g.skills.length <= LONG_GROUP) return h("section", { class: "panel cut" }, grid);
+      const learned = g.skills.filter((k) => k.rank !== null && k.rank > 0).length;
+      return h("details", { class: "panel cut disclosure" },
+        h("summary", null, `${g.type}: ${number(g.skills.length)} skills, ${number(learned)} with a rank`), grid);
+    }));
 }
 
 export function renderSpecializations(feed) {
@@ -194,16 +202,17 @@ export function renderActivity(feed) {
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Activity, at a glance"),
-      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", when(a.lastSeen), "wide"))),
+      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", dated(a.lastSeen), "wide"))),
     care === null ? missing("Care packages", "Not available from this server: the care package history comes from the server's portal data, which this one does not have.")
       : h("section", { class: "panel cut" },
         care.history.length
           ? table("Care packages", [["When"], ["Kit"], ["Status"]],
-            care.history.map((r) => [[when(r.at)], [h("div", null, r.kit, r.summary ? h("div", { class: "dim" }, r.summary) : null)], [r.status ? sentence(kind(r.status)) : NOT_REPORTED]]))
+            care.history.map((r) => [[dated(r.at)], [h("div", null, r.kit, r.summary ? h("div", { class: "dim" }, r.summary) : null)], [r.status ? sentence(kind(r.status)) : NOT_REPORTED]]))
           : h("div", null, h("h2", { class: "eyebrow" }, "Care packages"),
             h("p", { class: "dim" }, care.enabled === false ? "Care packages are off on this server." : "You have not received a care package."))));
 }
 
+const DENSE = 25; // more points than this on one plot and the numbers are shown for the selected marker only
 const GLYPH = { You: "●", Base: "■", Vehicle: "◆" };
 const SHAPES = {
   You: (p) => s("circle", { cx: p.x, cy: p.y, r: 8, class: "pt you" }),
@@ -212,22 +221,40 @@ const SHAPES = {
 };
 const key = (kindName) => h("span", { class: `key ${kindName.toLowerCase()}` }, `${GLYPH[kindName]} ${kindName}`);
 
-function plot(name, points) {
-  const f = frame(points), right = f.width - f.right, bottom = f.height - f.bottom;
+function plot(name, points, onSelect) {
+  const dense = points.length > DENSE, f = frame(points), right = f.width - f.right, bottom = f.height - f.bottom;
   const grid = [
     ...f.ticksX.flatMap((t) => [s("line", { x1: t.at, y1: f.top, x2: t.at, y2: bottom, class: "plot-grid" }),
       s("text", { x: t.at, y: bottom + 16, class: "plot-axis", "text-anchor": "middle" }, number(t.v))]),
     ...f.ticksY.flatMap((t) => [s("line", { x1: f.left, y1: t.at, x2: right, y2: t.at, class: "plot-grid" }),
       s("text", { x: f.left - 6, y: t.at + 4, class: "plot-axis", "text-anchor": "end" }, number(t.v))]),
   ];
+  const shapes = [], tag = dense ? s("text", { x: -50, y: -50, class: "plot-num" }) : null;
   const marks = points.flatMap((p, i) => {
-    const at = f.at(p), shape = SHAPES[p.kind](at);
-    shape.append(s("title", null, `${i + 1}. ${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`));
-    return [shape, s("text", { x: at.x + 11, y: at.y - 8, class: "plot-num" }, i + 1)];
+    const at = f.at(p), shape = SHAPES[p.kind](at), label = `${i + 1}. ${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`;
+    shape.setAttribute("tabindex", i === 0 ? "0" : "-1"); // one Tab stop for the whole plot; the arrow keys move between the markers
+    shape.setAttribute("role", "img");
+    shape.setAttribute("aria-label", label);
+    const pick = () => {
+      if (tag) { tag.setAttribute("x", at.x + 11); tag.setAttribute("y", at.y - 8); tag.textContent = String(i + 1); }
+      onSelect(label);
+    };
+    shape.addEventListener("focus", () => { for (const m of shapes) m.setAttribute("tabindex", m === shape ? "0" : "-1"); pick(); });
+    shape.addEventListener("keydown", (e) => {
+      const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: shapes.length - 1 }[e.key];
+      if (to === undefined || !shapes[to]) return;
+      e.preventDefault();
+      shapes[to].focus();
+    });
+    shapes.push(shape);
+    shape.addEventListener("click", () => { shape.focus(); pick(); });
+    shape.append(s("title", null, label));
+    // on a crowded plot the numbers would pile into one smudge, so only the selected marker is numbered (the table has them all)
+    return dense ? [shape] : [shape, s("text", { x: at.x + 11, y: at.y - 8, class: "plot-num" }, i + 1)];
   });
-  return s("svg", { viewBox: `0 0 ${f.width} ${f.height}`, class: "plot", role: "img", focusable: "false",
-    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. The table below lists them with the same numbers.` },
-    s("rect", { x: f.left, y: f.top, width: right - f.left, height: bottom - f.top, class: "plot-frame" }), ...grid, ...marks,
+  return s("svg", { viewBox: `0 0 ${f.width} ${f.height}`, class: "plot", role: "group",
+    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. Tab enters the plot and the arrow keys move between its markers. The table below lists them with the same numbers.` },
+    s("rect", { x: f.left, y: f.top, width: right - f.left, height: bottom - f.top, class: "plot-frame" }), ...grid, ...marks, tag,
     s("text", { x: right, y: bottom + 34, class: "plot-axis", "text-anchor": "end" }, "X"),
     s("text", { x: 4, y: 14, class: "plot-axis", "text-anchor": "start" }, "Y (up)"));
 }
@@ -244,11 +271,15 @@ export function renderLiveMap(feed) {
       h("p", { class: "dim" }, "Positions as of the snapshot, in game units, drawn on a plain grid with the Y axis up. This is not a picture of the map and it is not turned to match the in-game map. Each plot is zoomed to its own points, so compare the grid steps, not the sizes."),
       ...notes.map((n) => h("p", { class: "note" }, n)),
       m.maps.length ? null : h("p", { class: "dim" }, "No position can be shown.")),
-    ...m.maps.map((g) => h("section", { class: "panel cut" },
+    ...m.maps.map((g) => {
+      const selected = h("p", { class: "note plot-selected" }, "Press Tab to enter the plot and the arrow keys to move between the markers, or click one, to see its details here.");
+      return h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, g.name),
       h("p", { class: "legend" }, key("You"), key("Base"), key("Vehicle")),
-      plot(g.name, g.points),
-      h("p", { class: "note" }, `Grid lines every ${number(frame(g.points).step)} units.`),
+      plot(g.name, g.points, (label) => { selected.textContent = `Selected: ${label}`; }),
+      selected,
+      h("p", { class: "note plot-note" }, `Grid lines every ${number(frame(g.points).step)} units.`),
       table(`Positions on ${g.name}`, [["#", true], ["Kind"], ["Name"], ["X / Y", true]],
-        g.points.map((p, i) => [[number(i + 1), true], [key(p.kind)], [p.name], [coordinates(p.x, p.y), true]])))));
+        g.points.map((p, i) => [[number(i + 1), true], [key(p.kind)], [p.name], [coordinates(p.x, p.y), true]])));
+    }));
 }

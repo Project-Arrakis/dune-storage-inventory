@@ -58,5 +58,12 @@ export function stamp(iso, now = Date.now()) {
   return sameDay ? clock(iso) : `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${clock(iso)}`;
 }
 
+// "28 Nov 2026, 10:12": the day with its year, for a list of events that may be old.
+export function dated(iso) {
+  const d = new Date(iso == null || iso === "" ? NaN : iso); // new Date(null) is 1970, which is not a time that was reported
+  if (!Number.isFinite(d.getTime())) return NOT_REPORTED;
+  return `${d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}, ${clock(iso)}`;
+}
+
 // True when a snapshot is more than a day old.
 export const isOld = (iso, now = Date.now()) => now - new Date(iso).getTime() > 24 * 3600 * 1000;

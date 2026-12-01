@@ -573,7 +573,7 @@ def portal_player(console, character, progress=lambda text: None):
         position = _read_capable(console, base + "/position", "position")
         spot = position.get("position") if position else None
         if isinstance(spot, dict):
-            overview.update({k: _num(spot.get(k)) for k in ("x", "y", "z")})
+            overview.update({k: _num(spot.get(k)) for k in ("x", "y")})  # height is not read: no tab uses it
             overview["map"] = _text(spot.get("map")) or overview.get("map")
         overview = {k: v for k, v in overview.items() if v is not None or k == "faction"}
         player["overview"] = overview
