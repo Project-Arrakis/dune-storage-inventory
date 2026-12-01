@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `docs/HOSTED-PORTAL-THREAT-MODEL.md`: a threat model and design for a hosted, Steam-linked, multi-player Player Portal (design only, nothing built):
+  actors, assets, data flow, Steam sign-in and character-linking weaknesses, key handling, authorization, STRIDE, open questions and a phase plan.
+
 - The Player Portal's **Server**, **Activity** and **Live Map** tabs and a **Hide names** switch (slice 7). Server shows the state, players, maps that
   are up, message of the day, restart schedule and transfer rules; Activity shows online state, last seen and care packages; Live Map plots the
   known positions of the character, bases and vehicles on a plain grid (no map picture). A console gives less (no message of the day, restart
