@@ -628,15 +628,16 @@ def portal_player(console, character, progress=lambda text: None):
             board = _landsraad(console)
         except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
             board = None
-        for key, read in (("exchangeStats", _exchange_stats), ("exchangeOverview", _exchange_items), ("marketBot", _market_bot)):
+        for key, read, what in (("exchangeStats", _exchange_stats, "stats"), ("exchangeOverview", _exchange_items, "items"),
+                                ("marketBot", _market_bot, "buyback settings")):
             try:  # each optional on its own: one that fails leaves only itself out
                 part = read(console)
             except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
                 part = None
             if part:
                 player[key] = part
-        if not any(k in player for k in ("exchangeStats", "exchangeOverview", "marketBot")):
-            progress("  Character tabs: the exchange could not be read (the key needs read on exchange)")
+            else:
+                progress("  Character tabs: the exchange %s could not be read, left out" % what)
         if board:
             player["landsraad"] = board
         else:
@@ -668,7 +669,12 @@ def _exchange_items(console):
     portal feed's exchangeOverview. At most 250 items; itemsTotal says how many there are."""
     items, total = [], None
     for page in range(5):
-        data = _read_capable(console, "/api/exchange/items", "exchange", {"page": page, "pageSize": 50})
+        try:
+            data = _read_capable(console, "/api/exchange/items", "exchange", {"page": page, "pageSize": 50})
+        except ConsoleError:
+            if not items:
+                raise
+            break  # keep the pages already read; itemsTotal still says how many there are
         rows = data.get("rows") if data else None
         if not isinstance(rows, list):
             break
@@ -692,10 +698,10 @@ def _market_bot(console):
     buyback = data.get("buyback") if data else None
     if not isinstance(buyback, dict):
         return None
-    out = {"enabled": buyback.get("enabled") is True, "buybackPercent": _num(buyback.get("buybackPercent")),
+    out = {"enabled": buyback.get("enabled") if isinstance(buyback.get("enabled"), bool) else None, "buybackPercent": _num(buyback.get("buybackPercent")),
            "buybackPriceBasis": _text(buyback.get("buybackPriceBasis"), 60), "maxBuys": _num(buyback.get("maxBuys")),
            "evaluatedAt": _iso(buyback.get("lastRunAt")), "lastRunStatus": _text(buyback.get("lastRunStatus"), 40)}
-    return {k: v for k, v in out.items() if v is not None and v != ""} | {"enabled": out["enabled"]}
+    return {k: v for k, v in out.items() if v is not None and v != ""}
 
 
 def _landsraad(console):

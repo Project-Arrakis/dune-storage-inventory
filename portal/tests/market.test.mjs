@@ -10,11 +10,12 @@ test("a dataset without a Market section gives null, so the tab can say so", () 
 
 test("missing numbers stay null and are never 0", () => {
   const m = market({ market: { exchange: { listings: null }, items: [{ name: "A", listings: null, units: "", lowest: false }, { name: "" }, null],
-    bot: { enabled: true, percent: null } } });
+    bot: { percent: null } } });
   assert.deepEqual(m.items, [{ name: "A", quality: null, listings: null, units: null, lowest: null }]);
   assert.equal(m.exchange.listings, null);
   assert.equal(m.bot.percent, null);
-  assert.equal(m.bot.enabled, true);
+  assert.equal(m.bot.enabled, null); // not said: not "off"
+  assert.equal(market({ market: { bot: { enabled: false } } }).bot.enabled, false);
 });
 
 test("your listings exist only when the source sent a list, and an empty list means none", () => {

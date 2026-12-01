@@ -260,6 +260,14 @@ class Building(Folders):
         self.assertEqual(data["yours"]["listings"][0]["name"], "Mine")
         self.assertEqual(data["bot"]["percent"], 60)
 
+    def test_a_partial_item_list_gives_no_total_and_a_negative_number_is_not_shown(self):
+        feed = whole_feed()
+        feed["player"]["exchangeOverview"] = {"itemsTotal": 5, "items": [{"displayName": "A", "listingCount": 2, "lowestPrice": -1}]}
+        data = build_portal.dataset(feed, {}, 1, "S")["player"]["market"]
+        self.assertNotIn("listings", data["exchange"] or {})  # 1 of 5 items: not the exchange's total
+        self.assertEqual(data["itemsTotal"], 5)
+        self.assertIsNone(data["items"][0]["lowest"])
+
     def test_market_never_turns_a_missing_number_into_zero_and_has_no_yours_without_a_list(self):
         feed = whole_feed()
         feed["player"]["exchangeOverview"] = {"items": [{"displayName": "A", "listingCount": 2}, {"displayName": "B"}]}
@@ -268,7 +276,10 @@ class Building(Folders):
         self.assertNotIn("listings", data["exchange"] or {})  # B has no count: the sum is unknown, not 2
         self.assertIsNone(data["items"][1]["listings"])
         self.assertIsNone(data["bot"]["percent"])
-        self.assertNotIn("yours", data)  # not sent: not "you have none"
+        self.assertIs(data["bot"]["enabled"], False)
+        self.assertNotIn("yours", data)
+        feed["player"]["marketBot"] = {"buybackPercent": 5}
+        self.assertIsNone(build_portal.dataset(feed, {}, 1, "S")["player"]["market"]["bot"]["enabled"])  # not said: not "off"  # not sent: not "you have none"
         self.assertIsNone(build_portal.market_view({"exchangeOverview": {"items": []}, "marketBot": "x"}))
 
     def test_a_board_without_tasks_or_in_another_shape_gives_no_section(self):

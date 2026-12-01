@@ -77,6 +77,12 @@ MARKET_RAW = {
 MAX_ITEMS = 250
 
 
+def _count(value):
+    """A number that is not negative, else None (a price or a count below 0 is not one we can show)."""
+    n = _number(value)
+    return n if n is not None and n >= 0 else None
+
+
 def market_view(player):
     """The Market section of a dataset from a feed's or console's exchange parts, or None when there are none.
 
@@ -86,22 +92,25 @@ def market_view(player):
     cut = scrub(raw, MARKET_RAW) if raw else None
     if not cut:
         return None
-    row = lambda e: {"name": e.get("displayName"), "quality": _number(e.get("qualityLevel")) if _number(e.get("qualityLevel")) is not None else (e.get("qualityLevel") or None),
-                     "price": _number(e.get("itemPrice")), "quantity": _number(e.get("stackSize")), "result": e.get("resultLabel"), "at": e.get("at")}
+    row = lambda e: {"name": e.get("displayName"), "quality": _count(e.get("qualityLevel")),
+                     "price": _count(e.get("itemPrice")), "quantity": _count(e.get("stackSize")), "result": e.get("resultLabel"), "at": e.get("at")}
     over, stats, bot = cut.get("exchangeOverview") or {}, cut.get("exchangeStats") or {}, cut.get("marketBot")
-    items = [{"name": i.get("displayName"), "quality": _number(i.get("qualityLevel")), "listings": _number(i.get("listingCount")),
-              "units": _number(i.get("totalUnits")), "lowest": _number(i.get("lowestPrice"))}
+    items = [{"name": i.get("displayName"), "quality": _count(i.get("qualityLevel")), "listings": _count(i.get("listingCount")),
+              "units": _count(i.get("totalUnits")), "lowest": _count(i.get("lowestPrice"))}
              for i in over.get("items", [])[:MAX_ITEMS] if i.get("displayName")]
-    exchange = {"listings": _number(stats.get("totalListings")), "playerListings": _number(stats.get("playerListings")),
-                "botListings": _number(stats.get("botListings")), "uniqueItems": _number(stats.get("uniqueItems"))}
-    if all(v is None for v in exchange.values()) and items:  # a feed has the item list only: add it up
-        exchange["listings"] = sum(i["listings"] or 0 for i in items) if all(i["listings"] is not None for i in items) else None
-        exchange["uniqueItems"] = _number(over.get("itemsTotal")) if _number(over.get("itemsTotal")) is not None else len(items)
+    exchange = {"listings": _count(stats.get("totalListings")), "playerListings": _count(stats.get("playerListings")),
+                "botListings": _count(stats.get("botListings")), "uniqueItems": _count(stats.get("uniqueItems"))}
+    total = _count(over.get("itemsTotal"))
+    total = len(items) if total is None else max(total, len(items))
+    if all(v is None for v in exchange.values()) and items and len(items) == total:
+        # a feed has the item list only: add it up, but only when the list is the whole exchange
+        exchange["listings"] = sum(i["listings"] for i in items) if all(i["listings"] is not None for i in items) else None
+        exchange["uniqueItems"] = total
     out = {"exchange": {k: v for k, v in exchange.items() if v is not None} or None,
-           "items": items, "itemsTotal": _number(over.get("itemsTotal")) if _number(over.get("itemsTotal")) is not None else len(items),
+           "items": items, "itemsTotal": total,
            "itemsAsOf": over.get("evaluatedAt") or None}
     if bot:
-        out["bot"] = {"enabled": bot.get("enabled") is True, "percent": _number(bot.get("buybackPercent")), "basis": bot.get("buybackPriceBasis") or None,
+        out["bot"] = {"enabled": bot.get("enabled") if isinstance(bot.get("enabled"), bool) else None, "percent": _number(bot.get("buybackPercent")), "basis": bot.get("buybackPriceBasis") or None,
                       "maxBuys": _number(bot.get("maxBuys")), "lastRun": bot.get("evaluatedAt") or None, "status": bot.get("lastRunStatus") or None}
         if isinstance(bot.get("listings"), list):
             out["yours"] = {"listings": [row(e) for e in bot["listings"][:250]], "history": [row(e) for e in (bot.get("history") or [])[:100]],

@@ -417,7 +417,7 @@
     "listings": 40,
     "playerListings": 31,
     "botListings": 9,
-    "uniqueItems": 300
+    "uniqueItems": 24
    },
    "items": [
     {
@@ -466,7 +466,7 @@
    "itemsTotal": 300,
    "itemsAsOf": "2026-11-30T09:00:00+00:00",
    "bot": {
-    "enabled": false,
+    "enabled": null,
     "percent": null,
     "basis": null,
     "maxBuys": null,

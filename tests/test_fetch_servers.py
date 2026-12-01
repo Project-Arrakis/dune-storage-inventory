@@ -268,11 +268,21 @@ class CharacterTabs(Base):
             self.fake.override[path] = (403, {"error": "no"})
         code, text = self.run_all()
         self.assertEqual(code, 0, text)
-        self.assertIn("exchange could not be read", text)
+        for what in ("stats", "items", "buyback settings"):
+            self.assertIn("exchange %s could not be read" % what, text)
         player = self.read(folder, "console-portal.json")["player"]
         self.assertFalse(any(k in player for k in ("exchangeStats", "exchangeOverview", "marketBot")))
         self.assertIn("vehicles", player)
         self.assertNotIn("market", self.read(os.path.join(self.work, "portal"), "d1.json")["player"])
+
+    def test_a_page_that_fails_keeps_the_pages_already_read(self):
+        folder = self.add("127.0.0.1", self.api())
+        self.fake.exchange_items = 120
+        self.fake.override["/api/exchange/items?page=2&pageSize=50"] = (500, {"error": "x"})
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        market = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]["market"]
+        self.assertEqual((len(market["items"]), market["itemsTotal"]), (100, 120))
 
     def test_a_malformed_exchange_answer_leaves_only_that_part_out(self):
         folder = self.add("127.0.0.1", self.api())

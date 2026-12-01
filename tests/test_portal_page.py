@@ -118,14 +118,16 @@ class PortalPage(unittest.TestCase):
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-market")
         text = page.inner_text("#panel-market")
-        for expected in ("EXCHANGE, AT A GLANCE", "BUYBACK BOT", "60% of lowest price", "YOUR LISTINGS", "Example Plasteel Plate", "Items on the exchange: 6"):
+        for expected in ("EXCHANGE, AT A GLANCE", "BUYBACK BOT", "60% of lowest price", "YOUR LISTINGS", "Example Plasteel Plate", "Items on the exchange: 6", "Sold"):
             self.assertIn(expected, text)
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-market")
         text = page.inner_text("#panel-market")
-        self.assertIn("cannot say which listings are yours", text)
+        self.assertIn("does not say which listings are yours", text)
         self.assertNotIn("You have nothing for sale", text)
-        self.assertIn("Items on the exchange: 6 of 300", text)
+        self.assertIn("Not available from this server", text)
+        self.assertIn("NOT REPORTED", text.upper())  # the bot's settings are not reported on this sample
+        self.assertIn("Items on the exchange: showing 6 of 300", text)
         self.assertEqual(self.problems, [])
 
     def test_a_console_only_character_says_what_its_source_does_not_report(self):
