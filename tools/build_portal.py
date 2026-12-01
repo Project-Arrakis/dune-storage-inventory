@@ -41,6 +41,13 @@ ALLOW = {
     "serverInfo": {"name": True, "transfers": {"worldClosingSoon": True}},
 }
 
+# The character's own numbers that fetch_servers.py reads from the console (console_api.player_status): the same
+# rule, an allow-list. They are kept apart from the player feed, so a feed can never carry them by accident.
+CONSOLE = {"xp": True, "level": True, "unspentSkillPoints": True, "totalSkillPoints": True, "maxIntel": True, "health": True, "maxHealth": True,
+           "maxHealthEstimated": True, "hydration": True, "maxHydration": True, "spiceAddiction": True,
+           "maxSpiceAddiction": True, "intel": True, "solarisWallet": True, "houseCredit": True,
+           "solarisBackpack": True, "observedAt": True}
+
 
 def scrub(value, spec):
     """value cut down to spec; None if nothing of it is allowed."""
@@ -65,8 +72,9 @@ def scrub(value, spec):
     return None
 
 
-def dataset(feed, config, number, label):
-    """One character's dataset from its feed, or raise ValueError. feed may be wrapped ({player}) or bare."""
+def dataset(feed, config, number, label, console=None):
+    """One character's dataset from its feed, or raise ValueError. feed may be wrapped ({player}) or bare.
+    console: the character's numbers from the console, or None."""
     if not isinstance(feed, dict):
         raise ValueError("the feed is not a JSON object")
     wrapped = isinstance(feed.get("player"), dict)
@@ -74,6 +82,9 @@ def dataset(feed, config, number, label):
     top = feed if wrapped else {}
     cut = {name: scrub(player[name], spec) for name, spec in ALLOW.items() if name in player}
     cut = {k: v for k, v in cut.items() if v is not None}
+    own = scrub(console, CONSOLE) if isinstance(console, dict) else None
+    if own:
+        cut["console"] = own
     overview = cut.setdefault("overview", {})
     character = overview.get("characterName") or (config.get("character") or "").strip()
     overview["characterName"] = character or "Character %d" % number
@@ -90,6 +101,21 @@ def dataset(feed, config, number, label):
             "playtimeSeconds": playtime if isinstance(playtime, (int, float)) and not isinstance(playtime, bool) else None,
             "mapEnabled": top.get("mapEnabled") is not False,
             "player": cut}
+
+
+def console_numbers(server, problems):
+    """The numbers fetch_servers.py saved from the console for this server, or None (none yet is not a problem)."""
+    path = servers.console_player_path(server)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        if os.path.getsize(path) > 1 << 20:
+            raise ValueError("the file is larger than 1 MB")
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        problems.append("%s: console-player.json not usable, so level and vitals are left out (%s)" % (server["name"], e))
+        return None
 
 
 def build_all(root, out, now=None, problems=None):
@@ -112,7 +138,7 @@ def build_all(root, out, now=None, problems=None):
                 raise ValueError("the feed is larger than %d MB" % (MAX_FEED >> 20))
             with open(path, encoding="utf-8-sig") as f:
                 feed = json.load(f)
-            entries.append(dataset(feed, server["config"], number, "Server %d" % number))
+            entries.append(dataset(feed, server["config"], number, "Server %d" % number, console_numbers(server, problems)))
         except (OSError, ValueError, RecursionError) as e:
             problems.append("%s: feed not usable for the portal (%s: %s)" % (server["name"], type(e).__name__, e))
     os.makedirs(out, exist_ok=True)

@@ -51,6 +51,26 @@ def fetch_portal_part(server, profile):
     return "player feed saved (the console count is still the one used for storage)"
 
 
+def fetch_console_player_part(server):
+    """An api server's own numbers (level, XP, vitals, wallet) from the console, for the portal summary.
+    Never raises: a console that cannot say leaves the summary without those tiles."""
+    config, folder = server["config"], server["folder"]
+    notes = []
+    try:
+        key = console_api.load_key(os.path.join(folder, "api.key"), config.get("keyEnv"))
+        console = console_api.Console(config["url"], key, config.get("pin"), config.get("allowHttp", False))
+        try:
+            data = console_api.player_status(console, config["character"], progress=notes.append)
+        finally:
+            console.close()
+        if data:
+            fetch_feed.write_atomic(servers.console_player_path(server), json.dumps(data).encode("utf-8"))
+    except Exception as e:  # an optional extra: whatever goes wrong must not fail the fetch
+        notes.append("  Level, XP and vitals: %s, left out" % why(e))
+        data = None
+    return ("character numbers saved (level, XP, vitals, wallet)" if data else "character numbers not read"), notes
+
+
 def record(server, ok, portal_ok=None):
     """Note how the last fetch went, so that a later page build knows."""
     status = {"ok": ok, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
@@ -120,6 +140,11 @@ def main(argv=None):
             record(server, False)
         else:
             record(server, True)
+        if server["config"]["source"] == "api" and name not in failures:
+            line, notes = fetch_console_player_part(server)
+            for note in notes:
+                print("%s:%s" % (name, note), flush=True)
+            print("%s: %s" % (name, line))
         if "portal" in server["config"]:  # kept apart: a failure here must not mark the storage count out of date
             try:
                 print("%s: %s" % (name, fetch_portal_part(server, a.profile)))

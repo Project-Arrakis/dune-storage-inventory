@@ -43,6 +43,21 @@ def whole_feed():
             }}
 
 
+class ConsoleNumbers(unittest.TestCase):
+    OWN = {"xp": 100, "level": 7, "health": 250.5, "maxHealthEstimated": True, "solarisWallet": 5,
+           "steamId": STEAM, "extra": "NEW-FIELD", "level2": {"nested": "NEW-NESTED"}}
+
+    def test_only_the_named_numbers_reach_the_dataset(self):
+        data = build_portal.dataset(whole_feed(), {}, 1, "S", self.OWN)
+        self.assertEqual(data["player"]["console"], {"xp": 100, "level": 7, "health": 250.5,
+                                                     "maxHealthEstimated": True, "solarisWallet": 5})
+        self.assertNotIn(STEAM, json.dumps(data))
+
+    def test_without_console_numbers_the_dataset_has_no_console_section(self):
+        self.assertNotIn("console", build_portal.dataset(whole_feed(), {}, 1, "S")["player"])
+        self.assertNotIn("console", build_portal.dataset(whole_feed(), {}, 1, "S", {"unknown": 1})["player"])
+
+
 class Folders(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.mkdtemp()

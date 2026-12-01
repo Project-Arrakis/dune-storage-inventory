@@ -11,18 +11,36 @@ const text = (v, fallback = NOT_REPORTED) => (typeof v === "string" && v.trim() 
 const checked = (player) => Array.isArray(player.bases) || Array.isArray(player.vehicles);
 const NOT_CHECKED = "No base or vehicle data in this copy, so nothing was checked.";
 
+// A number, or null when the feed does not carry it (never zero by default).
+const one = (v) => { const n = v == null || v === "" ? NaN : Number(v); return Number.isFinite(n) ? n : null; };
+const decimal = (v) => new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(v);
+// "100.0 of 100", or just "100.0" when no maximum is known.
+const ofMax = (v, max) => (v === null ? NOT_REPORTED : max === null ? decimal(v) : `${decimal(v)} of ${number(max)}`);
+
 export function tilesFor(feed) {
-  const p = feed.player, o = p.overview || {}, w = p.wallet || {}, j = p.journeys || {};
-  const unspent = p.specializations?.unspentSkillPoints ?? p.specializations?.unspentPoints;
+  const p = feed.player, o = p.overview || {}, w = p.wallet || {}, j = p.journeys || {}, c = p.console || {};
+  const unspent = one(p.specializations?.unspentSkillPoints ?? p.specializations?.unspentPoints ?? c.unspentSkillPoints);
+  const earned = one(c.totalSkillPoints);
+  const intel = one(w.intel ?? c.intel), maxIntel = one(c.maxIntel);
+  const health = one(c.health), maxHealth = one(c.maxHealth);
+  const solaris = one(w.solaris ?? c.solarisWallet);
+  const count = (v) => (v === null ? NOT_REPORTED : number(v));
   const all = [
     ["Character", text(o.characterName, "Unknown player"), "main"],
     ["Status", typeof o.online === "boolean" ? (o.online ? "Online" : "Offline") : NOT_REPORTED, "main"],
     ["Map", text(o.map), "main"],
     ["Faction", "faction" in o ? text(o.faction, "Unassigned") : NOT_REPORTED, "main"],
-    ["Level", number(o.level), "main"],
-    ["Skill points", unspent == null ? NOT_REPORTED : `${number(unspent)} unspent`, "main"],
-    ["Intel", number(w.intel), "more"],
-    ["Solaris in wallet", number(w.solaris), "more"],
+    ["Level", number(o.level ?? c.level), "main"],
+    ["XP", count(one(c.xp)), "main"],
+    ["Skill points", unspent === null ? NOT_REPORTED : `${number(unspent)} unspent${earned === null ? "" : `, ${number(earned)} earned`}`, "main"],
+    ["Intel", intel === null ? NOT_REPORTED : maxIntel === null ? number(intel) : `${number(intel)} of ${number(maxIntel)}`, "main"],
+    // the maximum health is worked out by the console from the character's Vitality, not read from the game
+    ["Health", health === null ? NOT_REPORTED : maxHealth === null ? decimal(health) : c.maxHealthEstimated ? `${decimal(health)} (max ${number(maxHealth)} or more)` : `${decimal(health)} of ${number(maxHealth)}`, "main"],
+    ["Hydration", ofMax(one(c.hydration), one(c.maxHydration)), "main"],
+    ["Spice addiction", ofMax(one(c.spiceAddiction), one(c.maxSpiceAddiction)), "main"],
+    ["Solaris in wallet", count(solaris), "main"],
+    ["Solaris in backpack", count(one(c.solarisBackpack)), "main"],
+    ["House credit in wallet", count(one(c.houseCredit)), "main"],
     ["Journeys", Array.isArray(j.completed) ? `${j.completed.length} done, ${number(j.remaining)} left` : NOT_REPORTED, "more"],
     ["Guild", text(typeof o.guild === "string" ? o.guild : p.guild?.name), "more"],
     ["Home", text(o.homeSietch?.name), "more"],
@@ -44,11 +62,14 @@ export function tilesFor(feed) {
 export function renderSummary(feed, onGo) {
   const { all, missing } = tilesFor(feed);
   const alerts = attention(feed.player);
+  const read = feed.player.console?.observedAt;
+  const consoleAge = Number.isFinite(Date.parse(read)) ? `${stamp(read)}, ${ago(read)}` : "";
   const snap = Number.isFinite(Date.parse(feed.observedAt)) ? `${stamp(feed.observedAt)}, ${ago(feed.observedAt)}` : NOT_REPORTED;
   return h("section", { class: "panel cut", "aria-labelledby": "summary-h" },
     h("h2", { class: "eyebrow rule", id: "summary-h" }, "Player summary"),
     h("div", { class: "tiles summary-grid" }, all.map(([l, v]) => tile(l, v))),
     h("p", { class: "note" }, `Status and balances are as of the snapshot: ${snap}. Skill points are spent in the game.`),
+    consoleAge ? h("p", { class: "note" }, `Level, XP, vitals and the wallet tiles from the console were read ${consoleAge}.`) : null,
     missing.length ? h("p", { class: "note" }, `Not reported in this copy: ${missing.join(", ")}.`) : null,
     alertList(alerts.map((a) => ({ a, go: () => onGo(a.tab) })), checked(feed.player) ? "Nothing needs attention." : NOT_CHECKED));
 }

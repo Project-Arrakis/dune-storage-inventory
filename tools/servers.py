@@ -130,6 +130,12 @@ def check(config):
                              "https://host:port, with the port a number up to 65535")
 
 
+def console_player_path(server):
+    """Where an api server's own numbers from the console (XP, vitals, wallet) are saved, or None for other sources."""
+    config, folder = server["config"], server["folder"]
+    return os.path.join(folder, "console-player.json") if config["source"] == "api" else None
+
+
 def portal_feed_path(server):
     """Where this server's whole-player feed is saved, or None if it has only storage (api without portal)."""
     config, folder = server["config"], server["folder"]

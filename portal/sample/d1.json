@@ -145,6 +145,25 @@
    "transfers": {
     "worldClosingSoon": false
    }
+  },
+  "console": {
+   "xp": 148200,
+   "level": 62,
+   "unspentSkillPoints": 3,
+   "totalSkillPoints": 65,
+   "health": 260.0,
+   "maxHealth": 260,
+   "maxHealthEstimated": true,
+   "hydration": 88.5,
+   "maxHydration": 100,
+   "spiceAddiction": 1.5,
+   "maxSpiceAddiction": 10,
+   "intel": 412,
+   "maxIntel": 2779,
+   "solarisWallet": 1284300,
+   "houseCredit": 74000,
+   "solarisBackpack": 5200,
+   "observedAt": "2026-11-30T14:32:00Z"
   }
  },
  "_note": "INVENTED sample data. No real player, server or base."

@@ -57,3 +57,21 @@ test("a tile with nothing to say is left out and named, never shown as a made-up
   const unassigned = tilesFor(parseFeed(JSON.stringify({ player: { overview: { characterName: "U", faction: "" } } })).feed);
   assert.equal(unassigned.main.find(([l]) => l === "Faction")[1], "Unassigned");
 });
+
+test("the numbers from the console fill Tau's tiles, with the maximum shown the way Tau shows it", () => {
+  const feed = parseFeed(JSON.stringify({ player: { overview: { characterName: "C" }, console: {
+    xp: 229266, level: 189, unspentSkillPoints: 6, totalSkillPoints: 194, health: 260, maxHealth: 260, maxHealthEstimated: true,
+    hydration: 100, maxHydration: 100, spiceAddiction: 0, maxSpiceAddiction: 10, intel: 2125, maxIntel: 2779,
+    solarisWallet: 100097031961, solarisBackpack: 0, houseCredit: 100063230 } } })).feed;
+  const tiles = Object.fromEntries(tilesFor(feed).all);
+  assert.equal(tiles.Level, "189");
+  assert.equal(tiles.XP, "229,266");
+  assert.equal(tiles["Skill points"], "6 unspent, 194 earned");
+  assert.equal(tiles.Intel, "2,125 of 2,779");
+  assert.equal(tiles.Health, "260.0 (max 260 or more)");
+  assert.equal(tiles.Hydration, "100.0 of 100");
+  assert.equal(tiles["Spice addiction"], "0.0 of 10");
+  assert.equal(tiles["Solaris in wallet"], "100,097,031,961");
+  assert.equal(tiles["Solaris in backpack"], "0"); // a real zero is shown; only a missing number is "not reported"
+  assert.equal(tiles["House credit in wallet"], "100,063,230");
+});

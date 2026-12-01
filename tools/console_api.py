@@ -8,7 +8,7 @@ Bases are matched to you by character name, and by player ID where server.json g
 
 Returns the same shape as the Player Portal feed, so build_inventory.py handles both.
 """
-import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, os, re, ssl, time
+import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, time
 from urllib.parse import urlencode, urlsplit
 
 MAX_WAIT = 120  # longest single pause after "too many requests", seconds
@@ -394,6 +394,99 @@ def server_title(console, progress):
     except (KeyError, TypeError):
         return None
     return title.strip()[:200] or None if isinstance(title, str) else None
+
+
+# ---------- the character's own numbers, for the private portal ----------
+
+def _num(value):
+    """A finite number from a number or a numeric text (the console sends big counts as text), else None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,18}", value.strip()):
+        return int(value)
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,15}\.[0-9]{1,6}", value.strip()):
+        value = float(value)
+    if not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)):
+        return None
+    return int(value) if float(value).is_integer() else round(value, 2)
+
+
+def _read_capable(console, path, capability):
+    """The answer of a read route that says it can do it, else None (refused, missing or unsupported)."""
+    status, data = console.get(path)
+    can = data.get("capabilities") if isinstance(data, dict) else None
+    if status != 200 or not isinstance(can, dict) or can.get(capability) is not True:
+        return None
+    return data
+
+
+def player_status(console, character, progress=lambda text: None):
+    """XP, level, health, hydration, spice addiction, intel and the wallet of this character, as a small dict.
+
+    Needs a key that may read players (players:read). Returns None, and says why through progress, when it
+    cannot be read; this never stops a fetch. Only these numbers are kept: the player list holds more about
+    other players, and none of it is copied."""
+    try:
+        status, data = console.get("/api/players/search", {"q": character})
+        if status in (403, 404):
+            progress("  Level, XP and vitals: the key may not read players (it needs players:read), so the portal summary leaves them out")
+            return None
+        rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            progress("  Level, XP and vitals: unexpected answer from /api/players/search, left out")
+            return None
+        wanted = character.strip().casefold()
+        ids = sorted({str(r.get("actor_id")) for r in rows if isinstance(r, dict) and is_id(r.get("actor_id"))
+                      and str(r.get("character_name", "")).strip().casefold() == wanted}, key=int)
+        if len(ids) != 1:
+            progress("  Level, XP and vitals: %s with the character name, so none was read" % (
+                "no player" if not ids else "%d players share it" % len(ids)))
+            return None
+        base = "/api/players/%s/" % ids[0]
+        out = {}
+        progression = _read_capable(console, base + "progression", "progression")
+        if progression:
+            out.update(xp=_num(progression.get("xp")), level=_num(progression.get("level")),
+                       unspentSkillPoints=_num(progression.get("unspentSkillPoints")),
+                       totalSkillPoints=_num(progression.get("totalSkillPoints")))
+        vitals = _read_capable(console, base + "vitals", "vitals")
+        if vitals:
+            out.update(health=_num(vitals.get("currentHealth")), maxHealth=_num(vitals.get("maxHealth")),
+                       maxHealthEstimated=vitals.get("maxHealthEstimated") is True,
+                       hydration=_num(vitals.get("hydration")), maxHydration=_num(vitals.get("maxHydration")),
+                       spiceAddiction=_num(vitals.get("spiceAddictionLevel")),
+                       maxSpiceAddiction=_num(vitals.get("maxSpiceAddictionLevel")))
+        intel = _read_capable(console, base + "intel", "intel")
+        if intel:
+            out.update(intel=_num(intel.get("intel")), maxIntel=_num(intel.get("maxIntel")))
+        coin = _read_capable(console, base + "solaris-coin", "solarisCoin")
+        if coin:
+            out["solarisBackpack"] = _num(coin.get("total"))
+        wallet = console.get(base + "currency")[1]
+        rows = wallet.get("rows") if isinstance(wallet, dict) and isinstance(wallet.get("rows"), list) else []
+        labels = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            label, balance = str(row.get("label", "")).casefold(), _num(row.get("balance"))
+            labels.append(label[:40])
+            if balance is None:
+                continue
+            if "house" in label:
+                out.setdefault("houseCredit", balance)
+            elif "solari" in label:
+                out.setdefault("solarisWallet", balance)
+        if "solarisWallet" not in out:
+            progress("  Wallet: no Solari row found (the console names its rows: %s)" % (", ".join(labels) or "none"))
+        out = {k: v for k, v in out.items() if v is not None}
+        out["observedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        return out
+    except ConsoleError as e:
+        progress("  Level, XP and vitals: %s, left out" % e)
+        return None
+    except (AttributeError, TypeError, ValueError, RecursionError) as e:
+        progress("  Level, XP and vitals: the answer could not be used (%s), left out" % type(e).__name__)
+        return None
 
 
 def _fetch(console, character, grades, sietch_override, progress, player_id):

@@ -24,9 +24,14 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 |---|---|---|---|
 | Summary, Skills, Specializations, Landsraad, Vehicles, Guild, Server, Activity, Market, Live Map | portal feed | needs a portal feed for this server | portal feed |
 | Bases (water, power, generators) | portal feed | names, Sietches and boxes only | portal feed |
+| Level, XP, Health, Hydration, Spice addiction, Intel, Solaris in wallet and backpack, House credit | console (needs `players:read`) | console (needs `players:read`) | not in the portal feed |
 | Storage under each base | console (complete) | console (complete) | portal feed, flagged when the portal cut it at 750 rows |
 
 Slices 1 and 2 exist so far (the Player Summary, the tab row, and the All characters tabs Currency and Guilds); the character tabs fill in over the slices below.
+
+## Your character's numbers from the console
+
+For an `api` server, `fetch_servers.py` also asks the console for your own character's numbers: level and XP, skill points earned, intel and its maximum, health, hydration, spice addiction, Solaris in the wallet and in the backpack, and House credit. It finds your character with `/api/players/search` by exact name (two players with the same name read nothing, and the fetch says so), reads five routes for that one character, and saves only those numbers as `console-player.json` in the server folder (git-ignored). The key needs `players:read`; without it those tiles are left out and the fetch prints one line saying so. Maximum health is estimated by the console from your Vitality, so the page shows it as "max N or more", as Tau does.
 
 ## Characters and servers
 
