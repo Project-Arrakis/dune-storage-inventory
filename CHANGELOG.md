@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `docs/HOSTED-PORTAL-DECISIONS.md`: the operator's decisions on four open questions of the hosted portal threat model (manual linking, key stays put, own servers only, guild count and own role only).
+
 - `docs/HOSTED-PORTAL-THREAT-MODEL.md`: a threat model and design for a hosted, Steam-linked, multi-player Player Portal (design only, nothing built):
   actors, assets, data flow, Steam sign-in and character-linking weaknesses, key handling, authorization, STRIDE, open questions and a phase plan.
 
