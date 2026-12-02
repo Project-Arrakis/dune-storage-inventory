@@ -1249,7 +1249,7 @@ def default_paths(datasets, links=None, state=None):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Local-only pilot server for hosted Player Portal datasets (nothing is deployed).")
+    ap = argparse.ArgumentParser(description="Pilot server for the hosted Player Portal (Imperium): one operator, datasets pushed by hand.")
     ap.add_argument("--datasets", default=os.path.join("data", "hosted"), help="folder of <token>.json files from tools/build_hosted.py")
     ap.add_argument("--links", help="the operator's hand-made link table (default: hosted-links.json next to the datasets folder)")
     ap.add_argument("--state", help="where unlinked datasets are recorded (default: hosted-revoked.json next to the datasets folder)")
@@ -1277,7 +1277,7 @@ def main(argv=None):
         sys.exit("Cannot listen on %s port %d (%s)" % (a.host, a.port, e.strerror or e))
     for flag in server.app.flags():
         print("FLAG:", flag, file=sys.stderr)
-    print("Player Portal pilot: %s/ (nothing is deployed; Ctrl+C stops it)" % server.app.origin, flush=True)
+    print("Imperium pilot: %s/ (Ctrl+C stops it)" % server.app.origin, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
