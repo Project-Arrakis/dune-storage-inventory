@@ -173,6 +173,7 @@ Consequences:
 - Cookie: `Secure`, `HttpOnly`, `SameSite=Lax` while the Steam callback needs a cross-site navigation (use a `__Host-` prefixed name, no `Domain`), `Path=/`. The session cookie set **after** login can be `Strict`.
 - Lifetime: idle expiry (for example 12 hours) and absolute expiry (for example 7 days). A "sign out everywhere" deletes all of a player's sessions. Unlink and delete-my-data end them too.
 - No session ids in URLs, logs or referrers (`Referrer-Policy: no-referrer`).
+- **Cookies are read by hand, strictly (pilot).** A general cookie library reads quoted values and splits on whitespace, which lets a sibling subdomain smuggle in or hide a `__Host-` cookie. The pilot splits the header on `;`, matches the names exactly and case-sensitively, takes a cookie only if its name occurs once, and accepts the value only if it has exactly the shape the server issued (no quoting). Anything else is the same as no cookie.
 
 **CSRF**
 
@@ -201,6 +202,8 @@ Consequences:
 | Console rate limit exhaustion | N linked players multiply console calls. | Budget the collector: reads per player per cycle are fixed and counted; honor `429` with back-off (already in the client); cap linked players per server (Q6). |
 | Link squatting | Someone claims another player's actor. | The challenge needs control of the character; a second claim on a linked actor is refused and flagged (section 7). |
 | Denial of service | Flood the front end. | Standard front-door limits; the collector is not reachable from the internet, so a flood cannot stop the data refresh. Datasets keep their last good snapshot, labelled with its age. |
+| Slow or idle connections | A client sends a byte every few seconds, or opens many idle connections, so threads stay busy for hours. | The pilot (stdlib server) has a hard 30 second deadline for each connection from accept to the end of the answer, and serves at most 64 connections at once: the next is closed at once and logged as one fixed-shape line without an address. Per-read timeouts alone would not do this. |
+| Filling the sign-in state table | One client starts sign-ins and never finishes them until the global table is full for everybody. | The pilot allows one client (IPv4 address; IPv6 by its /64, IPv4-mapped IPv6 as its IPv4 address) at most 20 unfinished sign-ins, besides the global cap. |
 | Social engineering of the operator | "Please unlink / relink me." | Operator actions need the player to sign in with Steam first, or a recorded manual process; no relink by chat message alone. |
 
 ## 12. Logging, privacy and retention
@@ -219,6 +222,7 @@ Consequences:
 | Steam id | As a keyed hash (HMAC with a secret stored apart from the database) in the link table. Lookup at login hashes the verified id. A database leak alone does not reveal Steam ids or which one owns which actor. | Until unlink or deletion. |
 | Link (server, actor id, when/how) | Encrypted at rest. | Until unlink or deletion. |
 | Dataset | Latest snapshot only, one per (player, server), encrypted at rest. No history in the first release. | Overwritten each refresh; deleted on unlink or deletion. |
+| Tombstone (pilot) | A salted hash of the Steam id of a player who deleted their data, in the pilot's state file with the revoked file names and a random pepper. It exists so that a new dataset name built later for the same person is not served; it is not a copy of the data. | Until the operator removes it by hand. |
 | Session | Server-side. | Until expiry, sign-out or deletion. |
 | Logs | As above. | A short, stated window. |
 | Backups | Encrypted; contain links and datasets. | Expire within a stated window (for example 30 days), after which a deleted player is gone from backups too. |
@@ -253,6 +257,8 @@ Consequences:
 | I6 | Information disclosure: another player's text in your page | Datasets | Guild lists reduced to names or counts (Q5); no roles, levels, status, positions of others. |
 | I7 | Information disclosure: enumeration oracle | Sign-in, link | Uniform answers and timing; no lookups by id or name; rate limits (section 11). |
 | D1 | Denial of service on the front end | Front end | Front-door limits; collector unreachable from outside; last good snapshot kept and labelled. |
+| D3 | Denial of service: slow clients or idle connections hold the server's threads | Pilot server | A 30 second deadline per connection and a cap of 64 concurrent connections (section 11). Residual: a flood from many addresses is still the front door's job. |
+| T5 | Tampering: a deleted player is served again (a new dataset name for the same person; a state file that is empty, of the wrong shape or restored) | Pilot state file, link table | A tombstone of the player in the state file refuses every row of that Steam id, also rows added later; the state file is read strictly and any wrong shape serves nobody; a link row that cannot be understood freezes its dataset instead of vanishing; `--init-state` is refused once there is a table, a dataset or a state file. The operator lifts a tombstone only by hand. |
 | D2 | Denial of service on the console through the collector | Collector | Fixed read budget, back-off on `429`, cap on linked players (Q6). |
 | E1 | Elevation: front-end compromise reaches the key | Architecture | The front end never has the key and cannot reach the console. |
 | E2 | Elevation: an operator or provider reads everything | Store, host | Accepted (R4): the host operator is trusted (N6, A4). Encryption at rest and separation of duties limit casual access, not a determined operator. |

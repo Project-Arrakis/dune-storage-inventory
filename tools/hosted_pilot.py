@@ -31,12 +31,17 @@ What it does (threat model sections 5 to 12):
     hand. A dataset claimed by two Steam ids, or a row marked "disputed", is frozen for every claimant (shown nothing, and
     nobody may unlink it). Several datasets for ONE Steam id are normal, not a freeze.
   * a player can sign out, sign out everywhere, and unlink and delete their data: EVERY dataset of that player is removed,
-    every token is recorded as revoked (so a later push of the same file is not served), and every session of that player ends.
+    every token is recorded as revoked (so a later push of the same file is not served), a tombstone of the player (a salted
+    hash of the Steam id) is recorded too (so the same person is not served under a NEW token either), and every session ends.
+  * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
+    shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
+  * a connection lives at most REQUEST_DEADLINE seconds and at most MAX_CONNECTIONS are served at once; a timer sweeps revoked
+    files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
   * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
 """
-import argparse, calendar, collections, hashlib, hmac, html, http.client, http.cookies, http.server, ipaddress, json, os, re, secrets
+import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
 import socket, ssl, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -58,6 +63,7 @@ NONCE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-
 REQUIRED_SIGNED = {"op_endpoint", "claimed_id", "identity", "return_to", "response_nonce"}
 TOKEN_FILE = build_hosted.TOKEN_FILE
 STATE = re.compile(r"[0-9a-f]{32}")
+HEX64 = re.compile(r"[0-9a-f]{64}")  # the pepper and every tombstone
 SESSION = re.compile(r"[A-Za-z0-9_-]{43}")
 STATIC = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js)")
 ASSET = re.compile(r"/assets/imperium\.css")  # the one file a signed-out visitor may read: the look of the sign-in pages
@@ -88,10 +94,14 @@ MAX_DATASET = 8 << 20
 CACHE_ENTRIES = 256           # parsed datasets kept in memory: at most this many ...
 CACHE_BYTES = 64 << 20        # ... and at most this many bytes in all (the least recently used go first)
 MAX_STATES = 2000
+MAX_STATES_PER_CLIENT = 20   # sign-ins one client (see Limiter.who) may have started and not finished
 MAX_SESSIONS = 5000
 MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more is cut here (and flagged)
 MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
 MAX_NONCES = 5000
+MAX_CONNECTIONS = 64         # connections served at the same time; the next one is closed at once
+REQUEST_DEADLINE = 30        # seconds from accept to the end of the answer: a client that drips bytes is cut off, not waited for
+SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
 DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0)}
 
@@ -129,11 +139,15 @@ def parse_proxies(values):
 
 
 def atomic_write(path, data):
+    """Write the whole file or none of it, and make it durable: the temporary file is flushed to disk before the rename, and the
+    folder after it (best effort: some platforms cannot open a folder, and then only the first part is done)."""
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -141,6 +155,22 @@ def atomic_write(path, data):
         except OSError:
             pass
         raise
+    try:
+        dfd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dfd)
+    except OSError:
+        pass
+    finally:
+        os.close(dfd)
+
+
+def tombstone(pepper, steam_id):
+    """What the state file records for a player who deleted their data: a salted hash, never the Steam id itself. The operator's
+    tools compute the same value to refuse that Steam id under any new dataset name."""
+    return hashlib.sha256((pepper + ":" + steam_id).encode()).hexdigest()
 
 
 # ---------------------------------------------------------------------------------------------- the link table
@@ -151,31 +181,46 @@ class Links:
     The table is {"links": [{"steam_id": "<17 digits>", "dataset": "<32 hex>.json", "status": "active" | "disputed",
     "note": "<free text for the operator, never read here>"}]}. A Steam id is held only as a keyed hash of this process.
     A Steam id may have SEVERAL rows (several characters or servers of one person); they are served in the table's order.
-    Frozen (shown to nobody, unlink refused): a dataset claimed by two Steam ids (both claimants) and any row marked
-    "disputed". A frozen dataset freezes its claimants entirely, not just that one dataset: a second claim is a reason to
-    doubt the whole link, and a claimant must not be able to delete what the other one owns."""
+    Frozen (shown to nobody, unlink refused): a dataset claimed by two Steam ids (both claimants), any row marked "disputed",
+    and any row that is malformed but still names a usable dataset file (an unknown status, a bad Steam id): a row that cannot
+    be read must never leave a remaining claimant as the only one. A frozen dataset freezes its claimants entirely, not just that
+    one dataset: a second claim is a reason to doubt the whole link, and a claimant must not be able to delete what the other
+    one owns. Also frozen: every row of a Steam id that has a tombstone (it asked to be deleted: see Pilot.unlink), however
+    many new dataset names the operator's tools have built for it since. Only a row whose dataset name is itself unusable is
+    dropped (and flagged)."""
 
-    def __init__(self, rows, key, revoked=()):
-        self.flags, self.active, self.owned = [], {}, {}
+    def __init__(self, rows, key, revoked=(), tombstones=(), pepper=None):
+        self.flags, self.active, self.owned, self.named = [], {}, {}, set()
         by_token, by_player, disputed = {}, {}, set()
-        bad = 0
+        bad, bad_tokens, bad_players, dead_players, dead_rows = 0, set(), set(), set(), 0
+        tombstones = frozenset(tombstones)
         for row in rows if isinstance(rows, list) else []:
             sid = row.get("steam_id") if isinstance(row, dict) else None
             token = row.get("dataset") if isinstance(row, dict) else None
             status = row.get("status", "active") if isinstance(row, dict) else None
-            if not (isinstance(sid, str) and STEAM_ID.fullmatch(sid) and isinstance(token, str) and TOKEN_FILE.fullmatch(token)
-                    and status in ("active", "disputed")):
+            sid_ok = isinstance(sid, str) and STEAM_ID.fullmatch(sid) is not None
+            token_ok = isinstance(token, str) and TOKEN_FILE.fullmatch(token) is not None
+            player = hashlib.sha256(key + b"|player|" + sid.encode("ascii")).hexdigest() if sid_ok else None
+            if token_ok:
+                self.named.add(token)
+            if not (sid_ok and token_ok and status in ("active", "disputed")):
                 bad += 1
+                if token_ok:  # the dataset is known, the row is not understood: nobody is served it, and its claimant is on hold
+                    bad_tokens.add(token)
+                    if sid_ok:
+                        bad_players.add(player)
                 continue
-            player = hashlib.sha256(key + b"|player|" + sid.encode("ascii")).hexdigest()
             by_token.setdefault(token, set()).add(player)
             tokens = by_player.setdefault(player, [])
             if token not in tokens:  # the same row twice is one dataset
                 tokens.append(token)
             if status == "disputed":
                 disputed.add((player, token))
-        self.frozen_datasets = {t for t, ps in by_token.items() if len(ps) > 1} | {t for _, t in disputed}
-        self.frozen_players = {p for p, _ in disputed} | {p for t in self.frozen_datasets for p in by_token.get(t, ())}
+            if tombstones and pepper and tombstone(pepper, sid) in tombstones:
+                dead_players.add(player)
+                dead_rows += 1
+        self.frozen_datasets = {t for t, ps in by_token.items() if len(ps) > 1} | {t for _, t in disputed} | bad_tokens
+        self.frozen_players = {p for p, _ in disputed} | {p for t in self.frozen_datasets for p in by_token.get(t, ())}             | bad_players | dead_players
         cut = 0
         revoked = set(revoked)
         for player, tokens in by_player.items():
@@ -189,12 +234,17 @@ class Links:
             if live:
                 self.active[player] = live
         if bad:
-            self.flags.append("%d link row%s ignored: not a Steam id, a dataset file token and a status" % (bad, "" if bad == 1 else "s"))
+            frozen = " (%d of them name a usable dataset file: frozen)" % len(bad_tokens) if bad_tokens else ""
+            self.flags.append("%d link row%s ignored: not a Steam id, a dataset file token and a status%s"
+                              % (bad, "" if bad == 1 else "s", frozen))
         n = sum(len(ps) > 1 for ps in by_token.values())
         if n:
             self.flags.append("%d dataset%s claimed by more than one Steam id: frozen for every claimant" % (n, "" if n == 1 else "s"))
         if disputed:
             self.flags.append("%d link%s marked disputed: frozen" % (len(disputed), "" if len(disputed) == 1 else "s"))
+        if dead_rows:
+            self.flags.append("%d link row%s belong%s to a player who deleted their data: refused" % (
+                dead_rows, "" if dead_rows == 1 else "s", "s" if dead_rows == 1 else ""))
         if cut:
             self.flags.append("%d Steam id%s linked to more than %d datasets: the rest are ignored" % (cut, "" if cut == 1 else "s", MAX_PLAYER_DATASETS))
 
@@ -212,9 +262,25 @@ class Links:
 
 # ---------------------------------------------------------------------------------------------- limits and logging
 
+def client_address(address):
+    """What one client is counted as: an IPv4-mapped IPv6 address is its IPv4 address, any other IPv6 address is its /64 (one
+    household or one rented host holds a whole /64, so counting single addresses would give an attacker billions of buckets),
+    an IPv4 address is itself. Anything that is not an address (a forwarded value that is not one) is counted as given."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    mapped = getattr(ip, "ipv4_mapped", None)
+    if mapped is not None:
+        return str(mapped)
+    if ip.version == 6:
+        return "%s/64" % ipaddress.IPv6Address(int(ip) >> 64 << 64)
+    return str(ip)
+
+
 class Limiter:
-    """A token bucket per (name, client). The client is a keyed hash of the address that changes every day; nothing is stored
-    durably and nothing is logged."""
+    """A token bucket per (name, client). The client is a keyed hash of the address (see client_address) that changes every day;
+    nothing is stored durably and nothing is logged."""
 
     def __init__(self, limits, key, clock):
         self.limits, self.key, self.clock = dict(limits), key, clock
@@ -222,7 +288,7 @@ class Limiter:
 
     def who(self, address):
         day = str(int(self.clock() // 86400)).encode()
-        return hmac.new(self.key + day, address.encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:20]
+        return hmac.new(self.key + day, client_address(address).encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:20]
 
     def allow(self, name, who):
         """None when allowed, else the whole seconds to wait."""
@@ -317,6 +383,7 @@ class Pilot:
         self.sessions, self.states, self.nonces = {}, {}, {}
         self.cache, self.cache_bytes = collections.OrderedDict(), 0  # token -> (signature, body or None); see remember()
         self._links, self._revoked, self._signature = Links([], self.key), set(), None
+        self._pepper, self._tombstones, self._healthy = None, set(), False
         self.cookie_session = "__Host-sid" if self.secure else "sid"
         self.cookie_state = "__Host-ls" if self.secure else "ls"
         self.refresh()
@@ -353,35 +420,84 @@ class Pilot:
                 continue
             self.log.emit("sweep", 200, "00000000")
 
+    def orphans(self):
+        """How many token files in the datasets folder no link row names (and that are not revoked). Only counted while both
+        files are readable: with a missing table every file would be one."""
+        if not self._healthy:
+            return 0
+        try:
+            names = os.listdir(self.datasets)
+        except OSError:
+            return 0
+        return sum(1 for n in names if TOKEN_FILE.fullmatch(n) and n not in self._links.named and n not in self._revoked)
+
+    def maintain(self):
+        """The timer's tick (and a test's): read the files again if they changed, delete revoked files, and say once, in one
+        fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the operator decides."""
+        try:
+            with self.lock:
+                self.refresh()
+                orphans = self.orphans()
+            if orphans:
+                self.log.emit("orphans-flag", 200, "00000000", err="Flagged")
+        except Exception as e:  # a failing tick must not stop the next one
+            self.log.emit("sweep", 500, "00000000", err=re.sub(r"[^A-Za-z]", "", type(e).__name__)[:40] or "Unknown")
+
+    @staticmethod
+    def read_state(path):
+        """(revoked token names, pepper or None, tombstones) from the state file, or raise. Strict: anything that is not exactly
+        the documented shape is an error (the caller then serves nobody), because a file that merely LOOKS empty is how a deleted
+        player would be served again. "revoked" must be a list of token file names; "pepper", if there, 64 hex digits; "tombstones",
+        if there, a list of 64 hex digits each and only with a pepper; no other key."""
+        with open(path, encoding="utf-8-sig") as f:
+            value = json.load(f)
+        if not isinstance(value, dict) or set(value) - {"revoked", "pepper", "tombstones"}:
+            raise ValueError("state shape")
+        names = value.get("revoked")
+        if not isinstance(names, list) or not all(isinstance(t, str) and TOKEN_FILE.fullmatch(t) for t in names):
+            raise ValueError("revoked")
+        pepper, tombs = None, []
+        if "pepper" in value:
+            pepper = value["pepper"]
+            if not (isinstance(pepper, str) and HEX64.fullmatch(pepper)):
+                raise ValueError("pepper")
+        if "tombstones" in value:
+            tombs = value["tombstones"]
+            if not isinstance(tombs, list) or not all(isinstance(t, str) and HEX64.fullmatch(t) for t in tombs):
+                raise ValueError("tombstones")
+        if tombs and pepper is None:
+            raise ValueError("tombstones without a pepper")
+        return set(names), pepper, set(tombs)
+
     def _reload(self, signature):
         with self.lock:
-            self._signature = signature
-            rows, revoked = [], set()
+            self._links, self._healthy = Links([], self.key), False  # until both files are read, nobody is served
+            rows, ok = [], True
             try:
                 with open(self.links_path, encoding="utf-8-sig") as f:
                     value = json.load(f)
                 rows = value.get("links") if isinstance(value, dict) else None
                 if not isinstance(rows, list):
                     raise ValueError("no links list")
-            except (OSError, ValueError, RecursionError):
-                rows = []
+            except Exception:
+                rows, ok = [], False
                 self.log.emit("links", 500, "00000000", err="LinksUnreadable")
+            revoked, pepper, tombstones = set(), None, set()
             try:
-                with open(self.state_path, encoding="utf-8-sig") as f:
-                    value = json.load(f)
-                revoked = {t for t in value.get("revoked", []) if isinstance(t, str) and TOKEN_FILE.fullmatch(t)} \
-                    if isinstance(value, dict) else set()
-            except (OSError, ValueError, RecursionError):
-                # missing (a restart from another folder, a restore without it) or damaged: it could be hiding revoked
-                # datasets, so nobody is served until the operator puts it right
-                rows = []
+                revoked, pepper, tombstones = self.read_state(self.state_path)
+            except Exception:
+                # missing (a restart from another folder, a restore without it), damaged or not the documented shape: it could
+                # be hiding revoked datasets, so nobody is served until the operator puts it right
+                rows, ok = [], False
                 self.log.emit("links", 500, "00000000", err="StateMissing" if self._stat(self.state_path) is None else "StateUnreadable")
-            self._revoked = revoked
-            self._links = Links(rows, self.key, revoked)
+            self._revoked, self._pepper, self._tombstones = revoked, pepper, tombstones
+            self._links = Links(rows, self.key, revoked, tombstones, pepper)
             for flag in self._links.flags:
                 self.log.emit("links-flag", 200, "00000000", err="Flagged")
             self.cache.clear()
             self.cache_bytes = 0
+            self._healthy = ok
+            self._signature = signature  # last: a reload that failed half way is tried again at the next request
 
     def trusts(self, peer):
         """Whether the forwarded-address header is believed from this TCP peer: only from a proxy the operator named with
@@ -469,16 +585,20 @@ class Pilot:
     def return_to(self, state):
         return "%s/auth/callback?state=%s" % (self.origin, state)
 
-    def start_login(self):
-        """(state, the address to send the browser to). The state is one-time, kept here, and tied to the browser by a cookie."""
+    def start_login(self, client=None):
+        """(state, the address to send the browser to). The state is one-time, kept here, and tied to the browser by a cookie.
+        One client (the limiter's key for the address) may hold at most MAX_STATES_PER_CLIENT unfinished sign-ins, so one
+        address cannot fill the table for everybody."""
         now = self.clock()
         with self.lock:
-            for s in [s for s, t in self.states.items() if now - t > STATE_LIFETIME]:
+            for s in [s for s, (t, _) in self.states.items() if now - t > STATE_LIFETIME]:
                 del self.states[s]
             if len(self.states) >= MAX_STATES:
                 return None, None
+            if client is not None and sum(1 for _, c in self.states.values() if c == client) >= MAX_STATES_PER_CLIENT:
+                return None, None
             state = secrets.token_hex(16)
-            self.states[state] = now
+            self.states[state] = (now, client)
         query = urlencode({"openid.ns": OPENID_NS, "openid.mode": "checkid_setup", "openid.return_to": self.return_to(state),
                            "openid.realm": self.origin + "/", "openid.identity": IDENTIFIER_SELECT,
                            "openid.claimed_id": IDENTIFIER_SELECT})
@@ -499,7 +619,7 @@ class Pilot:
             return None, "State"
         now = self.clock()
         with self.lock:  # one use: consumed here whatever happens next
-            started = self.states.pop(state, None)
+            started = self.states.pop(state, (None, None))[0]
         if started is None or now - started > STATE_LIFETIME:
             return None, "State"
         if params.get("openid.ns") != OPENID_NS or params.get("openid.mode") != "id_res" \
@@ -579,17 +699,41 @@ class Pilot:
                 del self.sessions[sid]
 
     # -- unlink and delete -------------------------------------------------------------------------------------
+    def _steam_id_of(self, player):
+        """The 17-digit Steam id behind a player reference, read from the link table's own file for this one purpose (the
+        server keeps only keyed hashes of ids in memory), or None when the file no longer says."""
+        try:
+            with open(self.links_path, encoding="utf-8-sig") as f:
+                rows = json.load(f).get("links")
+        except Exception:
+            return None
+        for row in rows if isinstance(rows, list) else ():
+            sid = row.get("steam_id") if isinstance(row, dict) else None
+            if isinstance(sid, str) and STEAM_ID.fullmatch(sid) and self.player_for(sid) == player:
+                return sid
+        return None
+
     def unlink(self, player):
-        """Delete ALL of the player's datasets, record every token as revoked, end every session. Refused (False) for a frozen
-        link: a second claimant must not be able to delete the first one's data. Returns whether anything was deleted."""
+        """Delete ALL of the player's datasets, record every token as revoked and the player as a tombstone, end every session.
+        The tombstone (a salted hash of the Steam id, in the state file) is what keeps the player refused when the operator's
+        tools later build their data under a NEW dataset name: revoking file names alone would serve it again. Refused (False)
+        for a frozen or tombstoned link: a second claimant must not be able to delete the first one's data, and a player already
+        deleted has nothing left to delete. Returns whether anything was done."""
         with self.lock:
             self.refresh()
             tokens = self._links.owned_by(player)
-            if not tokens or all(t in self._revoked for t in tokens):  # nothing linked, frozen, or everything already revoked
+            if not tokens:  # nothing linked, frozen, or already deleted (tombstoned)
                 return False
+            steam_id = self._steam_id_of(player)
+            if steam_id is None:  # the table changed under us: say nothing was done, the player may press again
+                self.log.emit("unlink", 500, "00000000", err="LinkChanged")
+                return False
+            pepper = self._pepper or secrets.token_hex(32)  # made once, the first time it is needed, and kept in the state file
             revoked = sorted(self._revoked | set(tokens))
+            tombstones = sorted(self._tombstones | {tombstone(pepper, steam_id)})
             os.makedirs(os.path.dirname(os.path.abspath(self.state_path)), exist_ok=True)
-            atomic_write(self.state_path, json.dumps({"revoked": revoked}, indent=1).encode("utf-8"))  # first: a failure here deletes nothing
+            atomic_write(self.state_path, json.dumps({"revoked": revoked, "pepper": pepper, "tombstones": tombstones},
+                                                     indent=1).encode("utf-8"))  # first: a failure here deletes nothing
             for token in tokens:
                 try:
                     os.remove(os.path.join(self.datasets, token))
@@ -635,7 +779,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "PortalPilot"
     sys_version = ""
     protocol_version = "HTTP/1.0"
-    timeout = 20  # a client that stops sending is dropped, not waited for
+    timeout = 20  # a client that stops sending is dropped, not waited for (each wait; the whole exchange has the server's deadline)
+
+    def setup(self):
+        super().setup()
+        self.finished, self.timer = False, None
+        deadline = getattr(self.server, "deadline", None)
+        if deadline:  # one timer per connection, from accept: a client that sends a byte at a time cannot hold the thread
+            self.timer = threading.Timer(deadline, self.cut)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def cut(self):
+        """The deadline passed before the answer was sent: shut the connection down, which ends the read the thread is stuck in."""
+        if self.finished:
+            return
+        try:
+            self.server.app.log.emit("deadline", 408, secrets.token_hex(4), None, "Deadline", 0)
+        except Exception:
+            pass
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def finish(self):
+        self.finished = True
+        if self.timer is not None:
+            self.timer.cancel()
+        super().finish()
 
     def log_message(self, *args):  # the standard log lines hold the address and the whole path: never
         pass
@@ -670,12 +842,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return peer
 
     def cookies(self):
-        jar = http.cookies.SimpleCookie()
-        try:
-            jar.load(self.headers.get("Cookie", ""))
-        except http.cookies.CookieError:
-            return {}
-        return {k: m.value for k, m in jar.items()}
+        """The two cookies this server sets, if and only if each is exactly right. A strict reader, not a cookie library: every
+        Cookie header line is split on ";", each piece on its first "=", the name must be exactly ours (case counts), the name
+        must occur ONCE (a second one, which a sibling site could add, hides the first), and the value must be exactly the shape
+        we issued. There is no quoting: a quote is an odd character, and an odd value is the same as no cookie."""
+        app = self.app
+        seen = {}
+        for line in self.headers.get_all("Cookie") or []:
+            for piece in line.split(";"):
+                name, sep, value = piece.strip(" \t").partition("=")
+                if sep:
+                    seen.setdefault(name, []).append(value)
+        out = {}
+        for name, shape in ((app.cookie_session, SESSION), (app.cookie_state, STATE)):
+            values = seen.get(name, [])
+            if len(values) == 1 and shape.fullmatch(values[0]):
+                out[name] = values[0]
+        return out
 
     def cookie_text(self, name, value, max_age):
         parts = ["%s=%s" % (name, value), "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=%d" % max_age]
@@ -775,7 +958,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.home(session)
         if path == "/login":
             self.event = "login"
-            return self.login()
+            return self.login(who)
         if path == "/auth/callback":
             self.event = "callback"
             return self.callback(parts.query, sid)
@@ -814,8 +997,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "<button type=\"submit\" class=\"danger\">Unlink and delete my data</button></form>" % csrf)
         return self.send(200, page("Imperium", "".join(out) + NOTICE), form=True)
 
-    def login(self):
-        state, where = self.app.start_login()
+    def login(self, who):
+        state, where = self.app.start_login(who)
         if state is None:
             return self.plain(503, "Try again later")
         self.redirect(where, 302, [self.cookie_text(self.app.cookie_state, state, STATE_LIFETIME)])
@@ -932,12 +1115,73 @@ class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 128
     allow_reuse_address = os.name != "nt"
+    BUSY_LOG_EVERY = 10  # seconds: a flood of refused connections leaves one line per this long, not one per connection
 
-    def __init__(self, address, app):
+    def __init__(self, address, app, deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS):
         self.app = app
+        self.deadline = deadline  # seconds from accept to the end of the answer, per connection (see Handler.setup)
+        self.slots = threading.BoundedSemaphore(max_connections)
+        self.active, self.refused, self.slot_lock, self.last_busy = 0, 0, threading.Lock(), None
+        self.sweeper, self.stop_sweep = None, threading.Event()
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(address, Handler)
+
+    # -- how many connections at once ------------------------------------------------------------------------------
+    def process_request(self, request, client_address):
+        """Serve the connection in its own daemon thread, but never more than max_connections at the same time: when all places
+        are taken the new connection is closed at once (nobody waits for a place, so nobody can queue up behind idle ones)."""
+        if not self.slots.acquire(blocking=False):
+            self.refuse(request)
+            return
+        with self.slot_lock:
+            self.active += 1
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.release_slot()
+            self.shutdown_request(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.release_slot()
+
+    def release_slot(self):
+        with self.slot_lock:
+            self.active -= 1
+        self.slots.release()
+
+    def refuse(self, request):
+        self.shutdown_request(request)
+        now = time.monotonic()
+        with self.slot_lock:
+            self.refused += 1
+            say = self.last_busy is None or now - self.last_busy >= self.BUSY_LOG_EVERY
+            if say:
+                self.last_busy = now
+        if say:  # a fixed shape: no address, no count
+            self.app.log.emit("busy", 503, secrets.token_hex(4), None, "Busy", 0)
+
+    # -- the background sweep ----------------------------------------------------------------------------------------
+    def start_sweeper(self, interval=SWEEP_INTERVAL):
+        """Run Pilot.maintain() every `interval` seconds in a daemon thread, until server_close()."""
+        if self.sweeper is not None or not interval:
+            return
+
+        def run():
+            while not self.stop_sweep.wait(interval):
+                self.app.maintain()
+        self.sweeper = threading.Thread(target=run, name="sweeper", daemon=True)
+        self.sweeper.start()
+
+    def server_close(self):
+        self.stop_sweep.set()
+        if self.sweeper is not None and self.sweeper is not threading.current_thread():
+            self.sweeper.join(5)
+        super().server_close()
 
     def handle_error(self, request, client_address):
         """The standard version prints the client's address and a traceback to standard error, which is the log. One fixed-shape
@@ -947,17 +1191,29 @@ class Server(http.server.ThreadingHTTPServer):
         self.app.log.emit("conn", 499, secrets.token_hex(4), None, name or "Unknown", 0)
 
 
-def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=None, allow_network=False, init_state=False, **kw):
+def tokens_in(folder):
+    """The dataset token files in a folder (none when it does not exist)."""
+    try:
+        return [n for n in os.listdir(folder) if TOKEN_FILE.fullmatch(n)]
+    except OSError:
+        return []
+
+
+def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=None, allow_network=False, init_state=False,
+                deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, sweep_interval=SWEEP_INTERVAL, **kw):
     """The server, not yet serving. Listens on this computer unless allow_network, and then needs an https public_url.
 
     The revoked list (state) must already exist: a missing one would serve every dataset a player deleted. init_state=True
-    creates an empty one, which is the operator's explicit word that nothing has been revoked yet."""
-    if not os.path.exists(state):
-        if not init_state:
-            raise ValueError("the revoked-datasets file %s does not exist. If this is the first run, start once with --init-state; "
-                             "if it should exist, restore it: without it every dataset a player deleted would be served again" % state)
-        os.makedirs(os.path.dirname(os.path.abspath(state)), exist_ok=True)
-        atomic_write(state, b'{"revoked": []}')
+    creates an empty one, which is the operator's explicit word that nothing has been revoked yet, so it is refused when the
+    link table, a dataset file or the state file is already there: the very first run has none of them, and an empty list made
+    after a restore would serve every deleted player again."""
+    if init_state and (os.path.exists(links) or os.path.exists(state) or tokens_in(datasets)):
+        raise ValueError("--init-state is only for the very first run, before there is a link table, a dataset file or a state file. "
+                         "One of them exists already: restore the revoked list from the backup, or if it was truly never made, "
+                         "write {\"revoked\": []} into the state file yourself and start without --init-state")
+    if not os.path.exists(state) and not init_state:
+        raise ValueError("the revoked-datasets file %s does not exist. If this is the first run, start once with --init-state; "
+                         "if it should exist, restore it: without it every dataset a player deleted would be served again" % state)
     if not allow_network and not is_local(host):
         raise ValueError("%s is not this computer. Add --allow-network only behind your own TLS front, with an https --public-url" % host)
     if allow_network and not (public_url or "").startswith("https://") and not is_local(host):
@@ -969,13 +1225,17 @@ def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=
             wildcard = False
         if wildcard or host in ("", "0"):  # a proxy is trusted by its address, so listen on ONE address, not on every interface
             raise ValueError("with --trusted-proxy, --host must be the one address the proxy connects to, not a wildcard")
-    server = Server((host, port), None)
+    server = Server((host, port), None, deadline, max_connections)
     try:
+        if init_state:  # after every check above and the bind: a start that fails leaves nothing behind
+            os.makedirs(os.path.dirname(os.path.abspath(state)), exist_ok=True)
+            atomic_write(state, b'{"revoked": []}')
         shown = "[%s]" % host if ":" in host else host
         server.app = Pilot(datasets, links, state, public_url or "http://%s:%d" % (shown, server.server_port), **kw)
     except BaseException:
         server.server_close()
         raise
+    server.start_sweeper(sweep_interval)
     return server
 
 
@@ -993,7 +1253,8 @@ def main(argv=None):
     ap.add_argument("--datasets", default=os.path.join("data", "hosted"), help="folder of <token>.json files from tools/build_hosted.py")
     ap.add_argument("--links", help="the operator's hand-made link table (default: hosted-links.json next to the datasets folder)")
     ap.add_argument("--state", help="where unlinked datasets are recorded (default: hosted-revoked.json next to the datasets folder)")
-    ap.add_argument("--init-state", action="store_true", help="create the empty revoked list; only for the very first run")
+    ap.add_argument("--init-state", action="store_true", help="create the empty revoked list; only for the very first run: refused when "
+                    "the link table, a dataset file or the state file already exists")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--public-url", help="the address players use, like https://portal.example.test (needed with --allow-network)")
