@@ -153,24 +153,55 @@ class Links(Env):
         self.fake.platforms["501"] = {"platform_id": SID_A, "platform_name": "STEAM "}  # the name is compared without case
         self.assertEqual(make_links.platform_of(_Fake(self.fake), "501"), (SID_A, None))
 
-    def test_two_folders_with_the_same_steam_id_are_both_marked_disputed(self):
-        self.fake.platforms["502"] = {"platform_id": SID_A, "platform_name": "Steam"}
+    def test_two_folders_with_the_same_steam_id_make_two_active_rows(self):
+        self.fake.platforms["502"] = {"platform_id": SID_A, "platform_name": "Steam"}  # one person, two characters
         self.add("127.0.0.1", "Tester")
         self.add("localhost", "Tester Two", "TEST_DUNE_KEY_TWO", host="localhost")
         self.finish()
         code, out, err = self.run_tool()
         self.assertEqual(code, 0, err)
         rows = self.table()
+        self.assertEqual([(r["status"], r["dataset"]) for r in rows],
+                         [("active", self.tokens["127.0.0.1"]), ("active", self.tokens["localhost"])])  # the players file's order
+        self.assertEqual({r["steam_id"] for r in rows}, {SID_A})
+        self.assertNotIn("DISPUTED", out + err)
+        self.assertNotIn("same Steam id", err)  # nothing to warn about
+        self.assertIn("2 link rows written", out)
+        links = hosted_pilot.Links(rows, b"k" * 32)  # the pilot serves both to that one player, in that order
+        self.assertEqual(links.flags, [])
+        self.assertEqual(list(links.active.values()), [[self.tokens["127.0.0.1"], self.tokens["localhost"]]])
+
+    def test_one_dataset_that_two_steam_ids_resolve_to_is_disputed_on_every_row(self):
+        self.add("127.0.0.1", "Tester")  # SID_A
+        self.add("localhost", "Tester Two", "TEST_DUNE_KEY_TWO", host="localhost")  # SID_B
+        self.rows[1]["file"] = self.rows[0]["file"]  # a damaged index: both folders name one dataset
+        self.tokens["localhost"] = self.rows[0]["file"]
+        self.finish()
+        code, out, err = self.run_tool()
+        self.assertEqual(code, 0, err)
+        rows = self.table()
         self.assertEqual({r["status"] for r in rows}, {"disputed"})
-        self.assertEqual(len(rows), 2)
+        self.assertEqual({r["steam_id"] for r in rows}, {SID_A, SID_B})
         self.assertTrue(all("DISPUTED" in r["note"] for r in rows))
         self.assertTrue(all("localhost" not in r["note"] and "127.0.0.1" not in r["note"] for r in rows))  # the note names no folder
         self.assertIn("localhost: DISPUTED, frozen", out)
-        self.assertIn("same Steam id", err)
+        self.assertIn("for the same dataset", err)
         self.assertIn("2 marked disputed", out)
-        links = hosted_pilot.Links(rows, b"k" * 32)  # and the pilot itself shows neither player anything
+        links = hosted_pilot.Links(rows, b"k" * 32)  # and the pilot shows neither claimant anything
         self.assertEqual(links.active, {})
         self.assertTrue(links.flags)
+
+    def test_two_folders_for_the_same_steam_id_and_the_same_dataset_are_one_row(self):
+        self.fake.platforms["502"] = {"platform_id": SID_A, "platform_name": "Steam"}
+        self.add("127.0.0.1", "Tester")
+        self.add("localhost", "Tester Two", "TEST_DUNE_KEY_TWO", host="localhost")
+        self.rows[1]["file"] = self.rows[0]["file"]
+        self.finish()
+        code, out, err = self.run_tool()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(self.table()), 1)
+        self.assertIn("127.0.0.1 and localhost: both point at the same dataset under the same Steam id", err)  # warned, by folder names only
+        self.assertNotIn(SID_A, out + err)
 
     def test_a_key_variable_shared_with_another_console_is_not_used_even_if_that_folder_is_not_wanted(self):
         self.add("127.0.0.1", "Tester")
