@@ -84,7 +84,7 @@ def post(url, text):
     if not m:
         return "BadAddress"
     body = json.dumps({"content": "Imperium: " + text, "allowed_mentions": {"parse": []}}).encode()
-    conn = http.client.HTTPSConnection(m.group(1), timeout=SEND_TIMEOUT, context=ssl.create_default_context())
+    conn = http.client.HTTPSConnection(m.group(1), timeout=SEND_TIMEOUT, context=ssl.create_default_context())  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected  (default context: certificate and host name checked)
     try:
         conn.request("POST", m.group(2), body, {"Content-Type": "application/json", "User-Agent": "imperium-flag-watcher/1"})
         status = conn.getresponse().status
