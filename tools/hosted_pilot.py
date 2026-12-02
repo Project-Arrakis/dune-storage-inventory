@@ -4,6 +4,7 @@
   python tools/hosted_pilot.py --datasets DIR [--links FILE] [--state FILE]    http://127.0.0.1:8090/ , this computer only
   python tools/hosted_pilot.py --datasets DIR --init-state                     the first run: creates the empty revoked list
   python tools/hosted_pilot.py ... --public-url https://portal.example.test --allow-network       behind the operator's own TLS front
+  python tools/hosted_pilot.py ... --spool DIR      also ask the collector (tools/hosted_collector.py) to prepare a signed-in player's data
 
 It serves the finished per-player datasets that tools/build_hosted.py wrote (one random-named file per character) to the player
 who signs in with Steam and to nobody else. A Steam id may link to several datasets (several characters or servers of one
@@ -11,7 +12,11 @@ person); the page gets its own, numbered by position in that session's own list.
 docs/HOSTED-PORTAL-DECISIONS.md; the operator's steps: docs/HOSTED-PORTAL-DEPLOYMENT.md.
 
 What it is not:
-  * it holds NO console key, makes NO console call, reads no console, and imports no console code. Datasets arrive as files.
+  * it holds NO console key, makes NO console call, reads no console, and imports no console code. Datasets arrive as files,
+    from the operator's machine or from the collector, a separate process that is the only one that holds a key.
+  * with --spool DIR it APPENDS one small line ("this Steam id signed in and has no data") to DIR/requests.jsonl for the collector:
+    bounded in size, at most one line per Steam id per SPOOL_INTERVAL, never for a player who has a row (frozen, revoked or
+    served) or a tombstone. It never READS the spool, and nothing in a line is ever used as a path (tools/hosted_spool.py).
   * it makes NO outbound request except one: the server-to-server check that Steam itself answers "is_valid:true" for the
     sign-in (class SteamVerifier, the only code that opens a connection; a test replaces it with a stub).
   * it listens on 127.0.0.1 unless the operator adds --allow-network, and it never terminates TLS itself: a public address
@@ -48,7 +53,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-import build_hosted  # noqa: E402  (only for forbidden_keys: the same check a dataset passed when it was cut)
+import build_hosted, hosted_spool  # noqa: E402  (build_hosted only for forbidden_keys: the same check a dataset passed when it was cut)
 
 PORTAL_DIR = os.path.join(os.path.dirname(HERE), "portal")
 STEAM_HOST = "steamcommunity.com"
@@ -98,6 +103,12 @@ MAX_STATES_PER_CLIENT = 20   # sign-ins one client (see Limiter.who) may have st
 MAX_SESSIONS = 5000
 MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more is cut here (and flagged)
 MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
+SPOOL_INTERVAL = 30 * 60     # seconds before the same Steam id may ask the collector again
+PENDING_WINDOW = 60 * 60     # seconds the page says "being prepared" after a request, then the plain "nothing yet" again
+SPOOL_WINDOW = 10 * 60       # the window and the number of requests ALL players together may add to the spool in it
+SPOOL_WINDOW_MAX = 60
+MAX_REQUESTED = 5000         # players remembered as having asked (memory only)
+STATE_MODE = 0o640           # the state file: the owner writes it, the group may read it (the collector reads it, to honour tombstones)
 MAX_NONCES = 5000
 MAX_CONNECTIONS = 64         # connections served at the same time; the next one is closed at once
 TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake (only when --tls-cert is used)
@@ -139,9 +150,10 @@ def parse_proxies(values):
     return frozenset(out)
 
 
-def atomic_write(path, data):
+def atomic_write(path, data, mode=None):
     """Write the whole file or none of it, and make it durable: the temporary file is flushed to disk before the rename, and the
-    folder after it (best effort: some platforms cannot open a folder, and then only the first part is done)."""
+    folder after it (best effort: some platforms cannot open a folder, and then only the first part is done). mode, when given,
+    is the file's permission bits (the collector makes files the portal's user may read); the default is the owner alone."""
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
     try:
@@ -149,6 +161,8 @@ def atomic_write(path, data):
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+            if mode is not None and hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), mode)  # only now: a temporary file left by a killed process is never group-readable
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -360,8 +374,12 @@ class Pilot:
     """All state of the pilot. The handler asks it; it never sees an HTTP detail."""
 
     def __init__(self, datasets, links, state, public_url, portal_dir=PORTAL_DIR, verifier=None, clock=time.time, log=None,
-                 limits=None, forwarded_header=None, trusted_proxies=()):
+                 limits=None, forwarded_header=None, trusted_proxies=(), spool=None):
         self.datasets = os.path.realpath(datasets)
+        if spool is not None and not os.path.isdir(spool):
+            raise ValueError("--spool must be an existing folder (the portal appends requests there; the collector reads them)")
+        self.spool = os.path.realpath(spool) if spool is not None else None
+        self.requested, self.spool_times = {}, collections.deque()  # player -> when it asked; when requests were added (all players)
         self.links_path, self.state_path, self.portal_dir = links, state, portal_dir
         parts = urlsplit(public_url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment \
@@ -655,7 +673,55 @@ class Pilot:
             return None, "Verify"
         with self.lock:
             self.nonces[nonce] = now
-        return self.player_for(match.group(1)), None
+        player = self.player_for(match.group(1))
+        self.note_request(match.group(1), player)
+        return player, None
+
+    # -- asking the collector ----------------------------------------------------------------------------------
+    def note_request(self, steam_id, player):
+        """When a spool is set and this genuine sign-in belongs to a player with NO row at all (never linked: not served, not
+        frozen, not revoked, not tombstoned), append one request for the collector, at most once per SPOOL_INTERVAL, and only
+        while the spool as a whole is under its caps. Never raises and never changes what the sign-in does. The Steam id goes
+        into the one line and nowhere else: not a log, not a path, not memory beyond the keyed hash."""
+        if self.spool is None:
+            return
+        try:
+            now = self.clock()
+            with self.lock:
+                self.refresh()
+                if not self._healthy or player in self._links.owned or player in self._links.frozen_players:
+                    return
+                if self._pepper and self._tombstones and tombstone(self._pepper, steam_id) in self._tombstones:
+                    return
+                for old in [p for p, t in self.requested.items() if now - t > PENDING_WINDOW]:
+                    del self.requested[old]
+                last = self.requested.get(player)
+                if last is not None and now - last < SPOOL_INTERVAL:
+                    return
+                while self.spool_times and now - self.spool_times[0] > SPOOL_WINDOW:
+                    self.spool_times.popleft()
+                if len(self.spool_times) >= SPOOL_WINDOW_MAX or len(self.requested) >= MAX_REQUESTED:
+                    self.log.emit("spool", 429, "00000000", err="Busy")
+                    return
+                result = hosted_spool.append(self.spool, steam_id, now)
+                if result != "ok":
+                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
+                    return
+                self.spool_times.append(now)
+                self.requested[player] = now
+        except Exception:  # a failing spool must never stop a sign-in
+            self.log.emit("spool", 500, "00000000", err="Failed")
+
+    def pending(self, player):
+        """True while this player's request is fresh and they still have no row at all. Rows of any kind (served, frozen,
+        revoked, tombstoned) end it, so those cases keep the plain message and look alike."""
+        if self.spool is None:
+            return False
+        with self.lock:
+            self.refresh()
+            asked = self.requested.get(player)
+            return (asked is not None and self.clock() - asked <= PENDING_WINDOW and self._healthy
+                    and player not in self._links.owned and player not in self._links.frozen_players)
 
     # -- sessions ----------------------------------------------------------------------------------------------
     def new_session(self, player):
@@ -734,7 +800,7 @@ class Pilot:
             tombstones = sorted(self._tombstones | {tombstone(pepper, steam_id)})
             os.makedirs(os.path.dirname(os.path.abspath(self.state_path)), exist_ok=True)
             atomic_write(self.state_path, json.dumps({"revoked": revoked, "pepper": pepper, "tombstones": tombstones},
-                                                     indent=1).encode("utf-8"))  # first: a failure here deletes nothing
+                                                     indent=1).encode("utf-8"), STATE_MODE)  # first: a failure here deletes nothing
             for token in tokens:
                 try:
                     os.remove(os.path.join(self.datasets, token))
@@ -744,6 +810,7 @@ class Pilot:
                     self.log.emit("unlink", 500, "00000000", err="DeleteFailed")
             self._signature = None
             self.refresh()
+            self.requested.pop(player, None)
             self.end_player_sessions(player)
             return True
 
@@ -763,7 +830,8 @@ def page(title, body):
 
 # What the site tells a visitor before and after sign-in. Plain words; every line here is true of the code below.
 NOTICE = ("<dl class=\"facts\">"
-          "<div><dt>What it reads</dt><dd>Your own character's data, copied by the operator from the game server's admin console. "
+          "<div><dt>What it reads</dt><dd>Your own character's data, read from the game server's admin console by the operator, or by a read-only "
+          "helper the operator runs when you sign in and have no data yet (it is then asked with your Steam id and the time, nothing more). "
           "It never touches your game or your Steam account.</dd></div>"
           "<div><dt>Who can see it</dt><dd>You, after you sign in with Steam, and the operator. Steam tells this site that you are you, "
           "and nothing else.</dd></div>"
@@ -987,6 +1055,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         ready = any(body is not None for body in app.player_datasets(session["player"]))
         csrf = html.escape(session["csrf"])
         out = ["<p class=\"lead\">You are signed in.</p><p><a class=\"btn\" href=\"/portal/\">Open my portal</a></p>" if ready
+               else "<p class=\"lead\">Your data is being prepared.</p><p>This can take a few minutes. Check back soon.</p>"
+               if app.pending(session["player"])
                else "<p class=\"lead\">Nothing to show yet.</p><p>If you expect your data here, ask the operator.</p>",
                "<div class=\"row\">"]
         for action, label in (("/logout", "Sign out"), ("/logout-all", "Sign out everywhere")):
@@ -1279,7 +1349,7 @@ def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=
     try:
         if init_state:  # after every check above and the bind: a start that fails leaves nothing behind
             os.makedirs(os.path.dirname(os.path.abspath(state)), exist_ok=True)
-            atomic_write(state, b'{"revoked": []}')
+            atomic_write(state, b'{"revoked": []}', STATE_MODE)
         shown = "[%s]" % host if ":" in host else host
         server.app = Pilot(datasets, links, state, public_url or "http://%s:%d" % (shown, server.server_port), **kw)
     except BaseException:
@@ -1314,6 +1384,8 @@ def main(argv=None):
     ap.add_argument("--trusted-proxy", action="append", default=[], metavar="ADDRESS",
                     help="an address your proxy connects from (repeatable); the forwarded header is then believed only from these, "
                          "not from this computer. Only used with --forwarded-header; --host must be one address, not a wildcard")
+    ap.add_argument("--spool", metavar="DIR", help="a folder the portal appends sign-in requests to for the collector "
+                    "(tools/hosted_collector.py); without it a player with no data sees the plain 'nothing yet' page")
     ap.add_argument("--tls-cert", help="a PEM certificate: serve https on this port instead of http (for the hop from your own tunnel "
                     "connector; the players' address stays the https public-url)")
     ap.add_argument("--tls-key", help="the PEM private key of --tls-cert (readable by the service user only)")
@@ -1324,7 +1396,7 @@ def main(argv=None):
     try:
         server = make_server(datasets, links, state, a.host, a.port, a.public_url, a.allow_network, a.init_state,
                              forwarded_header=a.forwarded_header, trusted_proxies=a.trusted_proxy,
-                             tls_cert=a.tls_cert, tls_key=a.tls_key)
+                             tls_cert=a.tls_cert, tls_key=a.tls_key, spool=a.spool)
     except ValueError as e:
         sys.exit(str(e))
     except OSError as e:

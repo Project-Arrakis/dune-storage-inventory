@@ -1149,7 +1149,7 @@ class PageFiles(unittest.TestCase):
             before = f.read()
         calls = []
 
-        def failing(target, data):
+        def failing(target, data, mode=None):
             calls.append(target)
             raise OSError("disk full")
         real = hosted_pilot.atomic_write
@@ -2419,6 +2419,203 @@ class TlsHop(unittest.TestCase):
         env = Env(self)
         self.assertIsNone(env.server.tls)
         self.assertEqual(Browser(env).get("/")[0], 200)
+
+
+class SpoolRequests(unittest.TestCase):
+    """A signed-in player with no data asks the collector (issue 58): one small line in the spool, bounded, and nothing else."""
+
+    PREPARED = b"Your data is being prepared"
+    PLAIN = b"Nothing to show yet"
+
+    def make(self, **kw):
+        self.spool = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.spool, True)
+        self.file = os.path.join(self.spool, "requests.jsonl")
+        env = Env(self, app_kw=dict(spool=self.spool), **kw)
+        self.clock = env.clock
+        return env
+
+    def lines(self):
+        try:
+            with open(self.file, "rb") as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def asked(self):
+        """The Steam ids in the spool, read the way the collector reads them."""
+        import hosted_spool
+        return [hosted_spool.parse_line(raw, self.clock()) for raw in self.lines()]
+
+    def visit(self, env, steam_id):
+        browser = Browser(env)
+        (status, _, _), _, _ = env.sign_in(browser, steam_id)
+        self.assertEqual(status, 303)
+        return browser, browser.get("/")[2]
+
+    def test_a_signed_in_player_with_no_data_adds_one_line_and_sees_that_the_data_is_being_prepared(self):
+        env = self.make()
+        browser, home = self.visit(env, STEAM_C)
+        self.assertEqual(self.asked(), [STEAM_C])
+        self.assertIn(self.PREPARED, home)
+        self.assertIn(b"This can take a few minutes. Check back soon.", home)
+        self.assertNotIn(self.PLAIN, home)
+        self.assertNotIn(b"Open my portal", home)
+        raw = self.lines()[0]
+        self.assertEqual(json.loads(raw)["v"], 1)
+        self.assertEqual(set(json.loads(raw)), {"v", "t", "s"})
+        self.assertEqual(browser.get("/portal/data/d1.json")[0], 404)  # nothing is served just because a request was made
+
+    def test_the_same_steam_id_asks_once_per_interval_however_often_it_signs_in(self):
+        env = self.make()
+        for _ in range(5):
+            self.visit(env, STEAM_C)
+        self.assertEqual(self.asked(), [STEAM_C])
+        env.clock.now += hosted_pilot.SPOOL_INTERVAL + 1
+        browser, home = self.visit(env, STEAM_C)
+        self.assertEqual(self.asked(), [STEAM_C, STEAM_C])
+        self.assertIn(self.PREPARED, home)
+
+    def test_the_prepared_page_lasts_a_while_and_then_the_plain_one_comes_back(self):
+        env = self.make()
+        browser, _ = self.visit(env, STEAM_C)
+        env.clock.now += hosted_pilot.PENDING_WINDOW - 5
+        self.assertIn(self.PREPARED, browser.get("/")[2])
+        env.clock.now += 10
+        home = browser.get("/")[2]
+        self.assertIn(self.PLAIN, home)
+        self.assertNotIn(self.PREPARED, home)
+
+    def test_when_the_collector_has_written_the_row_the_same_page_offers_the_portal(self):
+        env = self.make()
+        browser, home = self.visit(env, STEAM_C)
+        self.assertIn(self.PREPARED, home)
+        token = env.add_dataset("Ccc", 3)
+        env.write_links(env.rows + [{"steam_id": STEAM_C, "dataset": token, "status": "active", "note": "made by the collector"}])
+        home = browser.get("/")[2]
+        self.assertIn(b"Open my portal", home)
+        self.assertNotIn(self.PREPARED, home)
+        self.assertIn("CharCcc", browser.get("/portal/data/d1.json")[2].decode())
+
+    def test_a_player_who_has_data_or_a_row_of_any_kind_adds_nothing_and_keeps_the_plain_words(self):
+        env = self.make()
+        self.visit(env, STEAM_A)  # served
+        self.assertEqual(self.lines(), [])
+        # frozen: C claims the dataset that A has
+        env.write_links(env.rows + [{"steam_id": STEAM_C, "dataset": env.tokens["Aaa"], "status": "active", "note": "x"}])
+        browser, home = self.visit(env, STEAM_C)
+        self.assertEqual(self.lines(), [])
+        self.assertIn(self.PLAIN, home)
+        self.assertNotIn(self.PREPARED, home)
+        # revoked: every dataset of B is on the revoked list
+        env.write_links(env.rows)
+        env.write_state({"revoked": [env.tokens["Bbb"]]})
+        browser, home = self.visit(env, STEAM_B)
+        self.assertEqual(self.lines(), [])
+        self.assertIn(self.PLAIN, home)
+        self.assertNotIn(self.PREPARED, home)
+
+    def test_a_player_who_deleted_their_data_is_never_asked_for_again_and_sees_what_a_frozen_one_sees(self):
+        env = self.make()
+        pepper = "e" * 64
+        env.write_state({"revoked": [], "pepper": pepper, "tombstones": [digest(pepper, STEAM_C)]})  # no row any more: the operator removed it
+        browser, home = self.visit(env, STEAM_C)
+        self.assertEqual(self.lines(), [])
+        self.assertIn(self.PLAIN, home)
+        self.assertNotIn(self.PREPARED, home)
+        # with the row still there it is frozen and looks the same
+        env.write_links(env.rows + [{"steam_id": STEAM_C, "dataset": secrets.token_hex(16) + ".json", "status": "active", "note": "x"}])
+        browser2, home2 = self.visit(env, STEAM_C)
+        self.assertEqual(self.lines(), [])
+        self.assertEqual(has(home2.decode(), ["Nothing to show yet"]), has(home.decode(), ["Nothing to show yet"]))
+
+    def test_a_player_who_unlinks_is_not_pending_afterwards(self):
+        env = self.make()
+        browser, _ = self.visit(env, STEAM_A)
+        self.assertEqual(browser.post("/unlink", {"confirm": "delete"})[0], 303)
+        browser, home = self.visit(env, STEAM_A)
+        self.assertEqual(self.lines(), [])
+        self.assertNotIn(self.PREPARED, home)
+
+    def test_without_a_spool_nothing_is_written_and_the_plain_words_stay(self):
+        env = Env(self)
+        browser = Browser(env)
+        env.sign_in(browser, STEAM_C)
+        home = browser.get("/")[2]
+        self.assertIn(self.PLAIN, home)
+        self.assertNotIn(self.PREPARED, home)
+        self.assertFalse(env.app.pending(env.app.player_for(STEAM_C)))
+
+    def test_the_spool_is_bounded_by_size_and_by_how_many_requests_all_players_together_may_add(self):
+        env = self.make()
+        for n in range(hosted_pilot.SPOOL_WINDOW_MAX + 5):
+            self.visit(env, "7656119" + "%010d" % (100 + n))
+        self.assertEqual(len(self.lines()), hosted_pilot.SPOOL_WINDOW_MAX)
+        self.assertIn("event=spool status=429 rid=00000000 ref=- err=Busy", env.logbuf.getvalue())
+        env.clock.now += hosted_pilot.SPOOL_WINDOW + 1
+        self.visit(env, "7656119" + "%010d" % 9000)
+        self.assertEqual(len(self.lines()), hosted_pilot.SPOOL_WINDOW_MAX + 1)  # the window moved on
+        # and a file at its size bound takes nothing more
+        import hosted_spool
+        with open(self.file, "wb") as f:
+            f.write(b"x" * (hosted_spool.MAX_BYTES - 10))
+        env.clock.now += hosted_pilot.SPOOL_WINDOW + 1
+        browser, home = self.visit(env, STEAM_C)
+        self.assertEqual(os.path.getsize(self.file), hosted_spool.MAX_BYTES - 10)
+        self.assertIn("err=Full", env.logbuf.getvalue())
+        self.assertIn(self.PLAIN, home)  # nothing was asked, so nothing is promised
+
+    def test_a_spool_that_cannot_be_written_never_stops_a_sign_in(self):
+        env = self.make()
+        shutil.rmtree(self.spool)  # the folder is gone: the append fails
+        browser, home = self.visit(env, STEAM_C)
+        self.assertIn(self.PLAIN, home)
+        self.assertIn("err=Failed", env.logbuf.getvalue())
+        os.mkdir(self.spool)
+
+    def test_a_link_in_place_of_the_spool_file_is_not_followed(self):
+        env = self.make()
+        target = os.path.join(self.spool, "elsewhere.txt")
+        with open(target, "wb") as f:
+            f.write(b"keep")
+        try:
+            os.symlink(target, self.file)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("no symbolic links here")
+        browser, home = self.visit(env, STEAM_C)
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), b"keep")
+        self.assertIn(self.PLAIN, home)
+
+    def test_the_spool_folder_must_exist_and_the_portal_never_reads_the_spool_or_names_a_path_from_it(self):
+        env = Env(self)
+        with self.assertRaises(ValueError):
+            hosted_pilot.Pilot(env.datasets, env.links_path, env.state_path, "http://127.0.0.1:8090", spool=os.path.join(env.work, "no-such"))
+        with open(os.path.join(ROOT, "tools", "hosted_pilot.py"), encoding="utf-8") as f:
+            src = f.read()
+        for banned in ("read_requests", "requests.work", "hosted_spool.WORK", "hosted_spool.parse_line", "os.read("):
+            self.assertNotIn(banned, src, banned)
+        self.assertEqual(re.findall(r"hosted_spool\.[a-z_]+\(", src), ["hosted_spool.append("])  # the one call the portal makes
+        with open(os.path.join(ROOT, "tools", "hosted_spool.py"), encoding="utf-8") as f:
+            spool_src = f.read()
+        for banned in ("console_api", "subprocess", "urllib", "socket", "http.client", "os.environ", "shell"):
+            self.assertNotIn(banned, spool_src, banned)
+
+    def test_nothing_in_the_log_or_the_spool_but_the_one_id_and_no_log_line_has_it(self):
+        env = self.make()
+        self.visit(env, STEAM_C)
+        for text in env.logbuf.getvalue().splitlines():
+            self.assertNotIn(STEAM_C, text)
+        self.assertEqual(len(self.lines()), 1)
+        self.assertLess(len(self.lines()[0]), 80)
+
+    def test_the_line_for_a_steam_id_is_made_only_from_a_17_digit_id(self):
+        import hosted_spool
+        for bad in ("", "7656119", "7656119" + "00000009999", "7656119000000011", "7656119000000011x", "\uff17\uff16\uff15\uff16\uff11\uff11\uff19" + "0" * 10,
+                    "../../x", None, 7656119000000011, STEAM_A + "\n"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hosted_spool.line_for(bad, 1)
+        self.assertEqual(hosted_spool.line_for(STEAM_A, 1700000000), ('{"v":1,"t":1700000000,"s":"%s"}\n' % STEAM_A).encode())
 
 
 if __name__ == "__main__":

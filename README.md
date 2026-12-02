@@ -6,6 +6,8 @@ or from the Player Portal feed.
 
 The same data also feeds a private **Player Portal** for all your characters, on this computer only: see [docs/PORTAL.md](docs/PORTAL.md).
 
+A hosted version for the players of one operator's own server (sign in with Steam, see only your own character) is built as `tools/hosted_pilot.py`; for that server a separate **collector**, `tools/hosted_collector.py`, prepares each player's data after they first sign in, using the operator's console key kept age-encrypted and read-only. Nothing in this repository deploys it: see [docs/HOSTED-PORTAL-DEPLOYMENT.md](docs/HOSTED-PORTAL-DEPLOYMENT.md) (section 8) and [docs/HOSTED-PORTAL-THREAT-MODEL.md](docs/HOSTED-PORTAL-THREAT-MODEL.md).
+
 ## The Smuggler's Ledger (several servers, one page)
 
 Make one folder per server under `data/servers/`, named after its console's hostname, each with a

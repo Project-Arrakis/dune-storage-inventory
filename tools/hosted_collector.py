@@ -1,0 +1,781 @@
+#!/usr/bin/env python3
+"""The collector of the hosted Player Portal (issue 58): prepares a player's data when the player signs in and has none.
+
+  python tools/hosted_collector.py --config FILE --key-file KEY.age --identity IDENTITY --datasets DIR --links FILE
+                                   --state FILE --spool DIR --workdir DIR [--once]
+
+A separate process, run as its own unprivileged user, with NO inbound port and nothing but the standard library (and the `age`
+program, called as a child process). The portal (tools/hosted_pilot.py --spool DIR) appends one line per signed-in player who has
+no data; this process reads those lines, finds the player on the operator's own game server through the console, and builds that
+player's dataset with the EXISTING hosted allow-list (tools/build_hosted.py: nothing here cuts or filters data itself), then
+writes the dataset file and one link row where the portal already reads them. Nothing about a player is ever sent anywhere.
+
+The key. The operator's existing console key is kept in a file encrypted with age (the operator's PC makes it with
+tools/encrypt_console_key.py, to this process's PUBLIC key). This process has its own age identity (made on the host, mode 0400, a
+different folder from the encrypted file) and decrypts the key into memory at start, through pipes: the key is never written to a
+disk, a log, an error text or a command line. Swapping the key is replacing the encrypted file and restarting; no code changes.
+The key's scopes are NOT checked (the console has no route that says them), so a plain warning says so at start. What makes the key
+harmless here is that this process only ever sends GET requests: the one connection class (console_api.Console) has no other method,
+every path is checked, and a configuration that names another method is refused at start.
+
+What a request has to be (every line is untrusted: the portal could be compromised, and the file could hold anything):
+exactly the shape the portal writes, a 17-digit Steam id, no older than a day. A request is dropped, never retried in a loop, when:
+the Steam id belongs to a player who deleted their data (a tombstone) or already has a row; no character on this server has it; the
+character has no base in a Sietch; or it was asked for in the last NEGATIVE seconds and failed. A player is found by reading the
+console's player list (GET only) and then each profile (GET /api/players/<actor id>), keeping only a keyed hash of each platform id
+in memory; the console has no GET route that maps a Steam id to a character directly (see docs/HOSTED-PORTAL-DEPLOYMENT.md).
+
+Limits per run: console reads (and a pause between them), datasets built, requests kept in the queue, rows in the link table. A 429
+makes the console client wait as the console asks; a console that keeps failing makes the whole run stop and the next one wait
+longer. The log holds event names and counts only: never an id, a name, a path or a key.
+"""
+import argparse, hashlib, hmac, json, os, re, secrets, shutil, stat, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.dirname(HERE)]
+
+import build_hosted, build_portal, console_api, hosted_pilot, hosted_spool, make_links  # noqa: E402
+
+try:
+    import fcntl
+except ImportError:  # not on Windows servers; the tests there run without the lock
+    fcntl = None
+
+STEAM_ID = hosted_spool.STEAM_ID
+AGE_ARMOR = b"-----BEGIN AGE ENCRYPTED FILE-----"
+KEY_SHAPE = re.compile(r"[\x21-\x7e]{1,512}")  # one run of printable characters, as console_api.load_key requires
+CONFIG_KEYS = {"url", "pin", "allowHttp", "methods", "serverLabel"}
+API_PATH = re.compile(r"/api/[A-Za-z0-9/_.-]{1,200}")
+STATE_FILE, LOCK_FILE = "collector-state.json", "collector.lock"
+FILE_MODE = 0o640            # datasets and the link table: the portal's user reads them through the shared group
+LIST_TTL = 300               # seconds a read of the console's player list is reused
+PROFILE_TTL = 24 * 3600      # seconds a read of one player's profile is reused (a platform id does not change)
+MAX_LISTED = 5000            # players read from the list at most
+MAX_LIST_PAGES = 100
+PROFILE_FAIL_TTL = 900       # seconds a profile that gave no Steam id is trusted (a hiccup must not hide a player for a day)
+MAX_STATE_FILE = 1 << 20     # the portal's state file is never read past this
+MAX_LINK_FILE = 8 << 20
+SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
+STALE_TMP = 3600             # seconds before a leftover temporary file of a killed process is removed
+MAX_QUEUE = 200              # requests kept waiting
+MAX_BUILD_READS = 4000       # console reads one dataset may take
+MAX_DATASET = hosted_pilot.MAX_DATASET
+SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
+                 "cannot write is still the aim")
+NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600}  # seconds a failed Steam id is not tried again
+
+
+class StartError(Exception):
+    """The collector must not start; the message is safe to print (it never holds a key)."""
+
+
+class Unsafe(Exception):
+    """This run must stop without writing anything: the portal's state file or the link table cannot be read."""
+
+
+class Fatal(Exception):
+    """The console refused the key: stop, so that systemd waits before the next try (the operator may be swapping the key)."""
+
+
+class Transient(Exception):
+    """The console did not answer well; the queue is kept and the next run waits longer."""
+
+
+class Refused(Exception):
+    """This one request must not be answered (a tombstone appeared, the table is full): drop it, the run goes on."""
+
+
+class Budget(Exception):
+    """The run's console reads are used up."""
+
+
+class Unbuildable(Exception):
+    """This player's data cannot be built now (no base in a Sietch, an unusable answer): drop the request, try later."""
+
+
+# ---------------------------------------------------------------------------------------------- logging
+
+class Log:
+    """One fixed-shape line: time, event, then name=value pairs whose values are numbers or short plain words. Anything else
+    in a value is replaced, so no id, name, path or key can reach it."""
+    LINE = re.compile(r"[0-9T:Z-]{20} collector event=[a-z-]+( [a-z]+=[A-Za-z0-9_-]{1,40})*( \| [ -~]{1,200})?")
+
+    def __init__(self, stream=None, clock=time.time):
+        self.stream, self.clock = stream if stream is not None else sys.stderr, clock
+
+    def emit(self, event, **fields):
+        parts = []
+        for name, value in fields.items():
+            text = str(value)
+            parts.append("%s=%s" % (name, text if re.fullmatch(r"[A-Za-z0-9_-]{1,40}", text) else "x"))
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
+        print(" ".join(["%s collector event=%s" % (stamp, event)] + parts), file=self.stream, flush=True)
+
+    def warn(self, text):
+        """One of this module's own fixed sentences (a constant, never built from data)."""
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
+        print("%s collector event=warning | %s" % (stamp, text), file=self.stream, flush=True)
+
+
+# ---------------------------------------------------------------------------------------------- the key
+
+def find_age():
+    """The age program as a command list, or raise StartError. The search path never includes the current folder (Windows looks
+    there first, so a program of that name left in a downloads folder would be run with the key)."""
+    here = os.path.normcase(os.path.abspath(os.curdir))
+    folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p and os.path.normcase(os.path.abspath(p)) != here]
+    path = shutil.which("age", path=os.pathsep.join(folders))
+    if not path:
+        raise StartError("the age program was not found; install age and try again (the key cannot be read without it)")
+    return [path]
+
+
+def child_environment():
+    return {k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "LANG", "LC_ALL")}
+
+
+def check_age(age):
+    try:
+        done = subprocess.run(list(age) + ["--version"], capture_output=True, timeout=20, env=child_environment())
+    except (OSError, subprocess.SubprocessError):
+        raise StartError("the age program cannot be run")
+    if done.returncode != 0:
+        raise StartError("the age program does not answer --version; it is not usable")
+
+
+def private_file(path, what, need_mode=True):
+    """The path's real file, or raise StartError: it must exist and be a plain file, and (on a system with file modes) the
+    identity must not be readable by group or others."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        raise StartError("%s does not exist or cannot be read" % what)
+    if not stat.S_ISREG(info.st_mode):
+        raise StartError("%s is not a plain file" % what)
+    if need_mode and os.name != "nt" and info.st_mode & 0o077:
+        raise StartError("%s may be read by others: set its mode to 0400" % what)
+    return os.path.realpath(path)
+
+
+def decrypt_key(age, identity, encrypted):
+    """The console key, decrypted through pipes (the encrypted file goes in on standard input, the key comes out on standard
+    output), or raise StartError. Nothing is written anywhere and the key is not in any argument or message: the only things on the
+    command line are the program, `-d` and the path of the identity. Trailing white space (a newline, a carriage return) is cut;
+    anything else that is not one run of printable characters is refused without saying what it was."""
+    identity_path = private_file(identity, "the age identity")
+    key_path = private_file(encrypted, "the encrypted key file", need_mode=False)
+    if identity_path == key_path or os.path.dirname(identity_path) == os.path.dirname(key_path):
+        raise StartError("the age identity and the encrypted key must be in different folders")
+    try:
+        with open(key_path, "rb") as f:
+            cipher = f.read(65537)
+    except OSError:
+        raise StartError("the encrypted key file cannot be read")
+    if not cipher or len(cipher) > 65536:
+        raise StartError("the encrypted key file is empty or far too large")
+    try:
+        done = subprocess.run(list(age) + ["-d", "-i", identity_path], input=cipher, capture_output=True, timeout=30,
+                              env=child_environment())
+    except (OSError, subprocess.SubprocessError):
+        raise StartError("the age program could not be run to read the key")
+    if done.returncode != 0:
+        raise StartError("age could not decrypt the key with that identity (wrong identity, or not a file made for it)")
+    try:
+        key = done.stdout.decode("ascii").strip()
+    except UnicodeDecodeError:
+        raise StartError("the decrypted key is not plain text")
+    if not KEY_SHAPE.fullmatch(key):
+        raise StartError("the decrypted key is empty, too long, or holds spaces or odd characters")
+    return key
+
+
+# ---------------------------------------------------------------------------------------------- the console
+
+class Reader(console_api.Console):
+    """The collector's only door to the console: GET only (the parent has no other method), a path check, a pause between
+    reads, a count, and a hard limit. Failures are remembered so the caller can tell the console failing from a player's data
+    being unusable."""
+
+    def __init__(self, url, key, pin=None, allow_http=False, sleep=time.sleep, pause=0.5, hard=400):
+        super().__init__(url, key, pin, allow_http, sleep)
+        self.pause, self.hard, self.used, self.failed, self.refused = pause, hard, 0, False, False
+
+    def get(self, path, params=None):
+        if not isinstance(path, str) or API_PATH.fullmatch(path) is None or ".." in path:
+            raise console_api.ConsoleError("not a path this collector reads")
+        if path == "/api/sietches/dimensions":  # the console builds this answer by running a command: its argument is checked
+            ok = (isinstance(params, dict) and set(params) <= {"map", "ids"} and isinstance(params.get("map"), str)
+                  and SIETCH_MAP.fullmatch(params["map"]) is not None and params.get("ids", "1") == "1")
+            if not ok:
+                raise console_api.ConsoleError("not a path this collector reads")
+        if self.used >= self.hard:
+            raise Budget()
+        if self.used:
+            self.sleep(self.pause)
+        self.used += 1
+        try:
+            return super().get(path, params)
+        except console_api.ConsoleError as e:
+            self.failed = True
+            self.refused = self.refused or "refused the key" in str(e)
+            raise
+
+
+def noop(text):
+    pass
+
+
+def plain_file(path, limit):
+    """Raise OSError unless path is a plain file (not a link, pipe or folder) of at most `limit` bytes: the files the portal's
+    user may replace are never opened blind (a pipe would block the collector, a huge file would fill its memory)."""
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        raise OSError("not a plain file of a sane size")
+
+
+def sweep_leftovers(*folders, now=None):
+    """Remove `.tmp-*` files that a killed process left (they hold a complete or half written dataset or table)."""
+    now = time.time() if now is None else now
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+                if name.startswith(".tmp-") and stat.S_ISREG(info.st_mode) and now - info.st_mtime > STALE_TMP:
+                    os.remove(path)
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------------------------------------- the collector
+
+class Collector:
+    def __init__(self, url, key, datasets, links, state, spool, workdir, pin=None, allow_http=False, label=None, clock=time.time,
+                 sleep=time.sleep, log=None, pause=0.5, max_reads=400, max_builds=3, max_players=500, refresh=0,
+                 console_factory=None):
+        self.url, self.key, self.pin, self.allow_http, self.label = url, key, pin, allow_http, label
+        self.datasets, self.links, self.state_path, self.spool, self.workdir = (os.path.abspath(datasets), os.path.abspath(links),
+                                                                               os.path.abspath(state), os.path.abspath(spool),
+                                                                               os.path.abspath(workdir))
+        self.clock, self.sleep, self.log = clock, sleep, log if log is not None else Log(clock=clock)
+        self.pause, self.max_reads, self.max_builds, self.max_players, self.refresh = pause, max_reads, max_builds, max_players, refresh
+        self.console_factory = console_factory
+        self.pepper = secrets.token_bytes(32)  # keys the hash of each platform id held in memory; new every start
+        self.listing, self.listing_at = {}, 0.0  # actor id -> character name
+        self.profiles = {}                       # actor id -> (keyed hash of its Steam id, or None, when read)
+        self.negative = {}                       # keyed hash of a Steam id -> when it may be tried again
+        self.queue, self.built = [], {}          # [{"s", "t"}], {token: {"actor", "at"}}; saved in workdir
+        self.fail_streak = 0
+        self.lock_fd = None
+        self.load_state()
+
+    # -- own state ---------------------------------------------------------------------------------------------
+    def hash_of(self, steam_id):
+        return hmac.new(self.pepper, steam_id.encode("ascii"), hashlib.sha256).hexdigest()
+
+    def lock(self):
+        """Only one collector at a time may use the work folder. Returns False when another holds it."""
+        if fcntl is None:
+            return True
+        self.lock_fd = os.open(os.path.join(self.workdir, LOCK_FILE), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(self.lock_fd)
+            self.lock_fd = None
+            return False
+        return True
+
+    def load_state(self):
+        path = os.path.join(self.workdir, STATE_FILE)
+        try:
+            with open(path, encoding="utf-8") as f:
+                value = json.load(f)
+            queue = value["queue"]
+            built = value["built"]
+            if value.get("v") != 1 or set(value) != {"v", "queue", "built"} or not isinstance(queue, list) or not isinstance(built, dict):
+                raise ValueError("shape")
+            self.queue = [{"s": q["s"], "t": q["t"]} for q in queue if isinstance(q, dict) and set(q) == {"s", "t"}
+                          and isinstance(q["s"], str) and STEAM_ID.fullmatch(q["s"]) and type(q["t"]) is int][:MAX_QUEUE]
+            self.built = {t: {"actor": b["actor"], "at": b["at"]} for t, b in built.items()
+                          if build_hosted.TOKEN_FILE.fullmatch(t) and isinstance(b, dict) and set(b) == {"actor", "at"}
+                          and isinstance(b["actor"], str) and console_api.is_id(b["actor"]) and type(b["at"]) is int}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            self.log.emit("state-reset", err="Unreadable")  # the queue and the refresh list start empty; nothing else depends on them
+
+    def save_state(self):
+        value = {"v": 1, "queue": self.queue[:MAX_QUEUE], "built": self.built}
+        hosted_pilot.atomic_write(os.path.join(self.workdir, STATE_FILE), json.dumps(value).encode("utf-8"), 0o600)
+
+    # -- what the portal's files say ---------------------------------------------------------------------------
+    def portal_state(self):
+        """(revoked token names, pepper, tombstones) from the portal's own state file, read as strictly as the portal reads it.
+        Raises Unsafe when it cannot be read: without it a deleted player could be built again."""
+        try:
+            plain_file(self.state_path, MAX_STATE_FILE)
+            return hosted_pilot.Pilot.read_state(self.state_path)
+        except Exception:
+            raise Unsafe("StateUnreadable")
+
+    def tombstoned(self, steam_id, state):
+        _, pepper, tombstones = state
+        return bool(pepper and tombstones and hosted_pilot.tombstone(pepper, steam_id) in tombstones)
+
+    def link_table(self):
+        """The link table as read now: (the whole JSON object, its rows). A missing file is an empty table; a file that is there
+        and is not exactly what the portal reads raises Unsafe (it is never overwritten: it may hold the operator's own rows)."""
+        try:
+            plain_file(self.links, MAX_LINK_FILE)
+            with open(self.links, encoding="utf-8-sig") as f:
+                value = json.load(f)
+        except FileNotFoundError:
+            return {"links": []}, []
+        except (OSError, ValueError, RecursionError):
+            raise Unsafe("LinksUnreadable")
+        rows = value.get("links") if isinstance(value, dict) else None
+        if not isinstance(rows, list):
+            raise Unsafe("LinksUnreadable")
+        return value, rows
+
+    @staticmethod
+    def has_row(rows, steam_id):
+        return any(isinstance(r, dict) and r.get("steam_id") == steam_id for r in rows)
+
+    @staticmethod
+    def players_in(rows):
+        """How many different Steam ids the table already names (a row that is not understood counts as one: it holds a place)."""
+        return len({r.get("steam_id") if isinstance(r, dict) and isinstance(r.get("steam_id"), str) else id(r) for r in rows})
+
+    # -- the spool ---------------------------------------------------------------------------------------------
+    def ingest(self):
+        """Move the portal's spool file aside and read it. Returns (kept, refused). Lines that are not exactly what the portal
+        writes are counted and dropped; the queue is bounded; a Steam id already waiting or recently failed is not added again."""
+        source, work = os.path.join(self.spool, hosted_spool.FILE), os.path.join(self.spool, hosted_spool.WORK)
+        now = int(self.clock())
+        try:
+            if not os.path.lexists(work):
+                os.rename(source, work)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self.log.emit("spool", err="RenameFailed")
+        if not os.path.lexists(work):
+            return 0, 0
+        try:
+            ids, refused = hosted_spool.read_requests(work, now)
+        except OSError:
+            self.log.emit("spool", err="Unreadable")
+            ids, refused = [], 1
+        try:
+            os.remove(work)
+        except OSError:
+            try:
+                os.rmdir(work)  # a folder put in the file's place (by anything that can write the spool folder)
+            except OSError:
+                self.log.emit("spool", err="RemoveFailed")
+        waiting, kept = {q["s"] for q in self.queue}, 0
+        for sid in ids:
+            if sid in waiting or self.negative.get(self.hash_of(sid), 0) > now:
+                continue
+            if len(self.queue) >= MAX_QUEUE:
+                refused += 1
+                continue
+            waiting.add(sid)
+            self.queue.append({"s": sid, "t": now})
+            kept += 1
+        return kept, refused
+
+    # -- finding the player ------------------------------------------------------------------------------------
+    def refresh_listing(self, reader):
+        """The console's player list (actor id -> character name), read through GET /api/players/search with an empty query and
+        paged until a page adds nothing new. Reused for LIST_TTL seconds."""
+        now = self.clock()
+        if self.listing and now - self.listing_at < LIST_TTL:
+            return
+        seen = {}
+        for page in range(MAX_LIST_PAGES):
+            status, data = reader.get("/api/players/search", {"q": "", "page": page, "pageSize": 50})
+            rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
+            if status in (403, 404) or not isinstance(rows, list):
+                raise Transient("PlayersUnavailable")
+            added = 0
+            for row in rows:
+                if not isinstance(row, dict) or not console_api.is_id(row.get("actor_id")) or len(str(row["actor_id"])) > 20:
+                    continue
+                actor = str(int(str(row["actor_id"])))
+                name = row.get("character_name")
+                if actor not in seen and isinstance(name, str) and 0 < len(name.strip()) <= 100 and len(seen) < MAX_LISTED:
+                    seen[actor] = name.strip()
+                    added += 1
+            if not added:
+                break
+        self.listing, self.listing_at = seen, now
+        self.log.emit("listing", listed=len(seen))
+
+    def read_profiles(self, reader):
+        """Read the profile of every listed player not read yet (or read long ago), keeping only a keyed hash of its Steam id.
+        Returns True when every listed player has been read, False when the run's reads ran out first."""
+        now = self.clock()
+        ok = failed = 0
+        for actor in self.listing:
+            have = self.profiles.get(actor)
+            if have is not None and now - have[1] < (PROFILE_TTL if have[0] is not None else PROFILE_FAIL_TTL):
+                continue
+            if reader.used >= self.max_reads:
+                return False
+            sid, why = make_links.platform_of(reader, actor)
+            if why and why.startswith("the key may not read"):
+                failed += 1
+                if failed >= 5 and not ok:
+                    raise Transient("ProfilesUnavailable")
+            else:
+                ok += 1
+            self.profiles[actor] = (self.hash_of(sid) if sid else None, now)
+        return True
+
+    def actors_for(self, steam_id):
+        mine = self.hash_of(steam_id)
+        return [a for a in self.listing if self.profiles.get(a, (None,))[0] == mine][:hosted_pilot.MAX_PLAYER_DATASETS]
+
+    # -- building ----------------------------------------------------------------------------------------------
+    def build_dataset(self, reader, actor):
+        """One character's hosted dataset (a dict) through the existing hosted allow-list, or raise Unbuildable. Every read is a
+        GET. The character is read under the actor id the profile named; a name that now points at someone else is refused."""
+        name = self.listing[actor]
+        found = console_api._find_player(reader, name, noop, "collector")
+        if found is not None and found[0] != actor:
+            raise Unbuildable("NameMoved")
+        try:
+            feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor)
+            tabs = console_api.portal_player(reader, name, progress=noop) if found else None
+            status = console_api.player_status(reader, name, progress=noop) if found else None
+            feed = build_portal.with_console_parts(feed, tabs)
+            data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status)
+        except Budget:
+            raise Unbuildable("TooLarge")  # one dataset may use MAX_BUILD_READS reads; more is dropped, not retried every pass
+        except console_api.ConsoleError:
+            if reader.failed:
+                raise Transient("ConsoleFailed")
+            raise Unbuildable("ConsoleAnswer")
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            raise Unbuildable("Unusable")
+        try:
+            text = json.dumps(data, indent=1, allow_nan=False).encode("utf-8")
+            again = json.loads(text)
+        except (ValueError, RecursionError):
+            raise Unbuildable("Unusable")
+        # the portal's own test of a file before it serves it, applied before the file exists
+        if len(text) > MAX_DATASET or not isinstance(again, dict) or again.get("person") is not None or build_hosted.forbidden_keys(again):
+            raise Unbuildable("Unusable")
+        return text
+
+    def new_token(self, revoked, rows):
+        named = {r.get("dataset") for r in rows if isinstance(r, dict) and isinstance(r.get("dataset"), str)}
+        for _ in range(100):
+            token = secrets.token_hex(16) + ".json"
+            if token not in revoked and token not in named and not os.path.lexists(os.path.join(self.datasets, token)):
+                return token
+        raise Unsafe("NoToken")
+
+    def publish(self, steam_id, items):
+        """Write the dataset files, then the one link table with the new rows, atomically. items: [(token, bytes, actor)].
+        Just before the table is written the portal's state is read again, so a tombstone made while the data was being built
+        is honoured. Any failure removes the files written here. Returns the tokens."""
+        written = []
+        try:
+            for token, text, _ in items:
+                hosted_pilot.atomic_write(os.path.join(self.datasets, token), text, FILE_MODE)
+                written.append(token)
+            if self.tombstoned(steam_id, self.portal_state()):
+                raise Refused("refused")
+            value, rows = self.link_table()
+            if self.has_row(rows, steam_id):
+                raise Refused("linked")
+            if self.players_in(rows) >= self.max_players:
+                raise Refused("full")
+            rows = rows + [{"steam_id": steam_id, "dataset": token, "status": "active", "note": "made by tools/hosted_collector.py"}
+                           for token, _, _ in items]
+            value = dict(value, links=rows)
+            hosted_pilot.atomic_write(self.links, json.dumps(value, indent=1).encode("utf-8"), FILE_MODE)
+        except BaseException:
+            for token in written:
+                try:
+                    os.remove(os.path.join(self.datasets, token))
+                except OSError:
+                    pass
+            raise
+        return written
+
+    # -- one request -------------------------------------------------------------------------------------------
+    def drop(self, steam_id, why):
+        self.negative[self.hash_of(steam_id)] = self.clock() + NEGATIVE.get(why, NEGATIVE["unbuildable"])
+        return why
+
+    def handle(self, request, reader):
+        """What became of one request: "built", "wait" (kept in the queue), or the reason it was dropped."""
+        sid, now = request["s"], self.clock()
+        if STEAM_ID.fullmatch(sid) is None or now - request["t"] > hosted_spool.MAX_AGE:
+            return "stale"
+        if self.negative.get(self.hash_of(sid), 0) > now:
+            return "recent"
+        state = self.portal_state()
+        if self.tombstoned(sid, state):
+            return self.drop(sid, "refused")
+        _, rows = self.link_table()
+        if self.has_row(rows, sid):
+            return "linked"
+        if self.players_in(rows) >= self.max_players:
+            return "full"
+        reader.hard = self.max_reads
+        self.refresh_listing(reader)
+        if not self.read_profiles(reader):
+            return "wait"
+        actors = self.actors_for(sid)
+        if not actors:
+            return self.drop(sid, "missing")
+        items = []
+        for actor in actors:
+            reader.hard = reader.used + MAX_BUILD_READS
+            try:
+                text = self.build_dataset(reader, actor)
+            except Unbuildable as e:
+                self.log.emit("unbuildable", err=str(e))
+                continue
+            items.append((self.new_token(state[0], rows + [{"dataset": t} for t, _, _ in items]), text, actor))
+        if not items:
+            return self.drop(sid, "unbuildable")
+        try:
+            tokens = self.publish(sid, items)
+        except Refused as e:
+            return self.drop(sid, str(e)) if str(e) == "refused" else str(e)
+        for token in tokens:
+            self.built[token] = {"actor": next(a for t, _, a in items if t == token), "at": int(now)}
+        return "built"
+
+    # -- refreshing --------------------------------------------------------------------------------------------
+    def refresh_one(self, token, reader):
+        """Build one existing dataset again under the same file name. Skips (and forgets) anything the portal's files no longer
+        support: a revoked name, a vanished row or file, a Steam id with a tombstone, a character that now belongs to someone else."""
+        state = self.portal_state()
+        _, rows = self.link_table()
+        row = next((r for r in rows if isinstance(r, dict) and r.get("dataset") == token and r.get("status") == "active"), None)
+        sid = row.get("steam_id") if row else None
+        path = os.path.join(self.datasets, token)
+        if (token in state[0] or sid is None or STEAM_ID.fullmatch(sid) is None or self.tombstoned(sid, state)
+                or not os.path.isfile(path)):
+            return False
+        actor = self.built[token]["actor"]
+        reader.hard = self.max_reads
+        self.refresh_listing(reader)
+        if actor not in self.listing or not self.read_profiles(reader) or self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
+            return False
+        reader.hard = reader.used + MAX_BUILD_READS
+        text = self.build_dataset(reader, actor)
+        state = self.portal_state()  # again, just before the file is replaced
+        if token in state[0] or self.tombstoned(sid, state):
+            return False
+        hosted_pilot.atomic_write(path, text, FILE_MODE)
+        return True
+
+    # -- a run -------------------------------------------------------------------------------------------------
+    def make_reader(self):
+        if self.console_factory is not None:
+            return self.console_factory()
+        return Reader(self.url, self.key, self.pin, self.allow_http, self.sleep, self.pause, self.max_reads)
+
+    def run_once(self):
+        """One pass: take in the spool, handle waiting requests up to the build cap, then refresh old datasets up to what is left.
+        Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
+        next pass waits longer."""
+        counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0}
+        now = self.clock()
+        self.negative = {h: t for h, t in self.negative.items() if t > now}  # a remembered failure is forgotten when it expires
+        kept, refused = self.ingest()
+        counts["kept"], counts["refused"] = kept, refused
+        reader = None
+        try:
+            reader = self.make_reader()
+            builds = 0
+            for request in list(self.queue):  # a request leaves the queue the moment it is answered or dropped
+                if builds >= self.max_builds or reader.used >= self.max_reads:
+                    break
+                try:
+                    result = self.handle(request, reader)
+                except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
+                    raise  # the pass ends (below); the request waits
+                except Exception:  # anything unforeseen in one request: that request is dropped and not tried again for a while
+                    result = self.drop(request["s"], "unbuildable")
+                    self.log.emit("unbuildable", err="Unexpected")
+                if result == "wait":
+                    continue
+                self.queue.remove(request)
+                if result == "built":
+                    builds += 1
+                    counts["built"] += 1
+                else:
+                    counts["dropped"] += 1
+                    self.log.emit("dropped", why=result)
+            if self.refresh:
+                due = sorted((b["at"], t) for t, b in self.built.items() if self.clock() - b["at"] >= self.refresh)
+                for _, token in due:
+                    if builds >= self.max_builds or reader.used >= self.max_reads:
+                        break
+                    builds += 1
+                    try:
+                        ok = self.refresh_one(token, reader)
+                    except Unbuildable:
+                        self.built[token]["at"] = int(self.clock())  # the old file stays; try again after another interval
+                        continue
+                    if ok:
+                        self.built[token]["at"] = int(self.clock())
+                        counts["refreshed"] += 1
+                    else:
+                        del self.built[token]  # the portal's files no longer support it; never tried again
+            self.fail_streak = 0
+        except Budget:
+            pass
+        except Unsafe as e:
+            self.log.emit("run-stopped", err=str(e))
+            self.fail_streak += 1
+        except Transient as e:
+            self.log.emit("run-stopped", err=str(e))
+            self.fail_streak += 1
+        except console_api.ConsoleError:
+            if reader is not None and reader.refused:
+                raise Fatal()
+            self.log.emit("run-stopped", err="ConsoleFailed")
+            self.fail_streak += 1
+        except OSError:  # a folder or file the collector cannot write: the pass ends, the queue is kept, the next wait is longer
+            self.log.emit("run-stopped", err="FilesFailed")
+            self.fail_streak += 1
+        except Exception:  # never a traceback (it would name paths and the console's address): one plain word, the next pass waits longer
+            self.log.emit("run-stopped", err="Unexpected")
+            self.fail_streak += 1
+        finally:
+            if reader is not None:
+                try:
+                    reader.close()
+                except Exception:
+                    pass
+            try:
+                self.save_state()
+            except OSError:  # the queue is then only in memory; the pass still ends cleanly
+                self.log.emit("run-stopped", err="StateNotSaved")
+        counts["waiting"] = len(self.queue)
+        self.log.emit("run", **counts)
+        return counts
+
+    def delay(self, interval):
+        """Seconds to wait before the next pass: the interval, doubled for each pass in a row that failed, up to an hour."""
+        return min(3600, interval * (2 ** min(self.fail_streak, 6)))
+
+
+# ---------------------------------------------------------------------------------------------- starting
+
+def read_config(path):
+    """The collector's settings file (a JSON object), checked strictly, or raise StartError. Only these keys exist; "methods", if
+    given, must be exactly ["GET"]: a configuration that would allow another method is refused, not corrected."""
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            value = json.load(f)
+    except (OSError, ValueError, RecursionError):
+        raise StartError("the configuration file cannot be read as JSON")
+    if not isinstance(value, dict) or set(value) - CONFIG_KEYS:
+        raise StartError("the configuration file holds a setting this collector does not know")
+    if "methods" in value and value["methods"] != ["GET"]:
+        raise StartError("the configuration allows a method other than GET: refused (this collector only reads)")
+    url = value.get("url")
+    if not isinstance(url, str) or not url.strip():
+        raise StartError('the configuration needs "url", the console address')
+    for key in ("pin", "serverLabel"):
+        if key in value and not isinstance(value[key], str):
+            raise StartError('"%s" must be text' % key)
+    if "allowHttp" in value and not isinstance(value["allowHttp"], bool):
+        raise StartError('"allowHttp" must be true or false')
+    try:
+        console_api.Console(url, "x", value.get("pin") or None, value.get("allowHttp", False)).close()
+    except console_api.ConsoleError as e:
+        raise StartError(str(e))
+    return value
+
+
+def check_folders(a):
+    for path, what in ((a.datasets, "the datasets folder"), (a.spool, "the spool folder"), (a.workdir, "the work folder")):
+        if not os.path.isdir(path):
+            raise StartError("%s does not exist" % what)
+    if not os.path.isdir(os.path.dirname(os.path.abspath(a.links))):
+        raise StartError("the folder of the link table does not exist")
+    try:
+        hosted_pilot.Pilot.read_state(a.state)
+    except Exception:
+        raise StartError("the portal's state file (the revoked list) is missing or not in its strict shape: without it a deleted "
+                         "player could be built again")
+
+
+def build_collector(a, log=None, find=find_age, **kw):
+    """Everything start-up checks, then the collector with the decrypted key in memory. Raises StartError."""
+    config = read_config(a.config)
+    age = find()
+    check_age(age)
+    check_folders(a)
+    key = decrypt_key(age, a.identity, a.key_file)
+    log = log if log is not None else Log()
+    log.warn(SCOPE_WARNING)
+    collector = Collector(config["url"], key, a.datasets, a.links, a.state, a.spool, a.workdir, config.get("pin") or None,
+                          config.get("allowHttp", False), config.get("serverLabel"), log=log, pause=a.pause, max_reads=a.max_reads,
+                          max_builds=a.max_builds, max_players=a.max_players, refresh=int(a.refresh_hours * 3600), **kw)
+    if not collector.lock():
+        raise StartError("another collector is using the work folder")
+    sweep_leftovers(collector.datasets, os.path.dirname(collector.links), collector.workdir, now=collector.clock())
+    return collector
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="The collector of the hosted Player Portal: prepares data for players who sign in.")
+    ap.add_argument("--config", required=True, help='JSON: {"url": "https://<console>", "pin": "...", "allowHttp": false, "serverLabel": "..."}')
+    ap.add_argument("--key-file", required=True, help="the console key, encrypted to this collector's age public key (tools/encrypt_console_key.py)")
+    ap.add_argument("--identity", required=True, help="this collector's age identity file (mode 0400, in a different folder from the key file)")
+    ap.add_argument("--datasets", required=True, help="the portal's datasets folder")
+    ap.add_argument("--links", required=True, help="the portal's link table")
+    ap.add_argument("--state", required=True, help="the portal's state file (revoked list, tombstones); only read here")
+    ap.add_argument("--spool", required=True, help="the folder the portal appends requests to")
+    ap.add_argument("--workdir", required=True, help="this collector's own folder (queue, lock)")
+    ap.add_argument("--once", action="store_true", help="one pass, then stop")
+    ap.add_argument("--interval", type=int, default=60, help="seconds between passes (default 60)")
+    ap.add_argument("--pause", type=float, default=0.5, help="seconds between console reads (default 0.5)")
+    ap.add_argument("--max-reads", type=int, default=400, help="console reads per pass before new work stops (default 400)")
+    ap.add_argument("--max-builds", type=int, default=3, help="datasets built per pass (default 3)")
+    ap.add_argument("--max-players", type=int, default=500, help="Steam ids the link table may hold (default 500)")
+    ap.add_argument("--refresh-hours", type=float, default=0, help="build a dataset again when it is this old (default 0: never)")
+    a = ap.parse_args(argv)
+    for name in ("interval", "max_reads", "max_builds", "max_players"):
+        if getattr(a, name) < 1:
+            sys.exit("--%s must be at least 1" % name.replace("_", "-"))
+    if a.pause < 0 or a.refresh_hours < 0:
+        sys.exit("--pause and --refresh-hours cannot be negative")
+    try:
+        collector = build_collector(a)
+    except StartError as e:
+        print("collector: %s" % e, file=sys.stderr)
+        sys.exit(2)
+    try:
+        while True:
+            collector.run_once()
+            if a.once:
+                break
+            time.sleep(collector.delay(a.interval))
+    except Fatal:
+        collector.log.emit("stopped", err="KeyRefused")
+        sys.exit(3)
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

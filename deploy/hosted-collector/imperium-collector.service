@@ -1,0 +1,77 @@
+# Imperium collector (issue 58). A FILE to review and copy by hand: nothing here is installed by this repository.
+# Every path below is a suggestion: make them the folders the portal's own unit already uses (see
+# docs/HOSTED-PORTAL-DEPLOYMENT.md, section 8). Replace 192.0.2.10 with the console's address (see IPAddressAllow).
+[Unit]
+Description=Imperium collector: prepares a signing-in player's data with read-only console reads
+Documentation=https://github.com/Project-Arrakis/dune-storage-inventory/blob/main/docs/HOSTED-PORTAL-DEPLOYMENT.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=imperium-collector
+Group=imperium-collector
+# the group both the portal's user and this user belong to: it owns the datasets folder, the link table's folder and the spool folder
+SupplementaryGroups=imperium-data
+UMask=0027
+ExecStart=/usr/bin/python3 -I /opt/imperium/tools/hosted_collector.py \
+  --config /etc/imperium-collector/collector.json \
+  --key-file /etc/imperium-collector/key/console-key.age \
+  --identity /etc/imperium-collector/identity/collector.identity \
+  --datasets /var/lib/imperium/datasets \
+  --links /var/lib/imperium/links/hosted-links.json \
+  --state /var/lib/imperium/state/hosted-revoked.json \
+  --spool /var/lib/imperium/spool \
+  --workdir /var/lib/imperium/collector \
+  --refresh-hours 24
+# a failure (a console that refuses the key, a crash) waits five minutes: swapping the key is replacing the file and restarting
+Restart=on-failure
+RestartSec=300
+TimeoutStopSec=30
+
+# who it is and what it can touch
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# ONLY these folders are writable: the datasets, the link table's own folder, the spool, and this collector's own state.
+# The portal's state file (the revoked list and tombstones) is only READ.
+ReadWritePaths=/var/lib/imperium/datasets /var/lib/imperium/links /var/lib/imperium/spool /var/lib/imperium/collector
+ReadOnlyPaths=/var/lib/imperium/state /etc/imperium-collector /opt/imperium
+
+# the network: only the console (and this machine, for name lookups)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=192.0.2.10
+
+# size
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=32
+CPUQuota=50%
+LimitNOFILE=256
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
