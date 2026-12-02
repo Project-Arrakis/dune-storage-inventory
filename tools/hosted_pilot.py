@@ -100,7 +100,8 @@ MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more
 MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
 MAX_NONCES = 5000
 MAX_CONNECTIONS = 64         # connections served at the same time; the next one is closed at once
-REQUEST_DEADLINE = 30        # seconds from accept to the end of the answer: a client that drips bytes is cut off, not waited for
+TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake (only when --tls-cert is used)
+REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
 DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0)}
@@ -1117,11 +1118,12 @@ class Server(http.server.ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     BUSY_LOG_EVERY = 10  # seconds: a flood of refused connections leaves one line per this long, not one per connection
 
-    def __init__(self, address, app, deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS):
+    def __init__(self, address, app, deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, tls=None):
         self.app = app
+        self.tls = tls  # an ssl.SSLContext, or None for plain http (see load_tls)
         self.deadline = deadline  # seconds from accept to the end of the answer, per connection (see Handler.setup)
         self.slots = threading.BoundedSemaphore(max_connections)
-        self.active, self.refused, self.slot_lock, self.last_busy = 0, 0, threading.Lock(), None
+        self.active, self.refused, self.slot_lock, self.last_busy, self.last_tls = 0, 0, threading.Lock(), None, None
         self.sweeper, self.stop_sweep = None, threading.Event()
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
@@ -1145,9 +1147,35 @@ class Server(http.server.ThreadingHTTPServer):
 
     def process_request_thread(self, request, client_address):
         try:
+            if self.tls is not None:
+                request = self.handshake(request)
+                if request is None:
+                    return
             super().process_request_thread(request, client_address)
         finally:
             self.release_slot()
+
+    def handshake(self, request):
+        """The TLS handshake, in the connection's own thread (never in the accept loop, so a client that stalls in it holds one
+        of the places and nothing else) and with a short time limit. Returns the wrapped socket, or None after closing a
+        connection that did not complete it: a plain-http client, a scanner, a wrong protocol version."""
+        try:
+            request.settimeout(TLS_HANDSHAKE_TIMEOUT)
+            wrapped = self.tls.wrap_socket(request, server_side=True)
+            if wrapped.version() is None:  # the peer vanished before any handshake: never serve a socket that is not TLS
+                wrapped.close()
+                raise OSError("no handshake")
+            return wrapped
+        except (OSError, ValueError):
+            self.shutdown_request(request)
+            now = time.monotonic()
+            with self.slot_lock:
+                say = self.last_tls is None or now - self.last_tls >= self.BUSY_LOG_EVERY
+                if say:
+                    self.last_tls = now
+            if say:  # a fixed shape, throttled like the busy line: no address, no reason text
+                self.app.log.emit("tls", 400, secrets.token_hex(4), None, "Handshake", 0)
+            return None
 
     def release_slot(self):
         with self.slot_lock:
@@ -1191,6 +1219,26 @@ class Server(http.server.ThreadingHTTPServer):
         self.app.log.emit("conn", 499, secrets.token_hex(4), None, name or "Unknown", 0)
 
 
+def load_tls(cert, key):
+    """The server-side TLS settings for the hop from the operator's own tunnel connector to this server, or None when neither
+    file is given. TLS 1.2 or newer, no client certificate asked for (the port filter and the trusted-proxy address decide who
+    may connect; the encryption keeps the sessions and datasets unreadable on the way). The certificate is the operator's:
+    a self-signed one that the connector is told to trust is enough. Raises ValueError with a plain message when only one
+    file is given or a file cannot be used."""
+    if not cert and not key:
+        return None
+    if not (cert and key):
+        raise ValueError("--tls-cert and --tls-key go together")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.options |= ssl.OP_NO_RENEGOTIATION  # a peer cannot make the server repeat the handshake's work inside one connection
+    try:
+        context.load_cert_chain(cert, key, password=lambda: b"")  # a key with a passphrase fails at once, it never waits for a prompt
+    except (OSError, ssl.SSLError) as e:
+        raise ValueError("cannot use the TLS certificate and key (%s)" % (getattr(e, "strerror", None) or e.__class__.__name__))
+    return context
+
+
 def tokens_in(folder):
     """The dataset token files in a folder (none when it does not exist)."""
     try:
@@ -1200,7 +1248,8 @@ def tokens_in(folder):
 
 
 def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=None, allow_network=False, init_state=False,
-                deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, sweep_interval=SWEEP_INTERVAL, **kw):
+                deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, sweep_interval=SWEEP_INTERVAL,
+                tls_cert=None, tls_key=None, **kw):
     """The server, not yet serving. Listens on this computer unless allow_network, and then needs an https public_url.
 
     The revoked list (state) must already exist: a missing one would serve every dataset a player deleted. init_state=True
@@ -1225,7 +1274,8 @@ def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=
             wildcard = False
         if wildcard or host in ("", "0"):  # a proxy is trusted by its address, so listen on ONE address, not on every interface
             raise ValueError("with --trusted-proxy, --host must be the one address the proxy connects to, not a wildcard")
-    server = Server((host, port), None, deadline, max_connections)
+    tls = load_tls(tls_cert, tls_key)
+    server = Server((host, port), None, deadline, max_connections, tls)
     try:
         if init_state:  # after every check above and the bind: a start that fails leaves nothing behind
             os.makedirs(os.path.dirname(os.path.abspath(state)), exist_ok=True)
@@ -1264,13 +1314,17 @@ def main(argv=None):
     ap.add_argument("--trusted-proxy", action="append", default=[], metavar="ADDRESS",
                     help="an address your proxy connects from (repeatable); the forwarded header is then believed only from these, "
                          "not from this computer. Only used with --forwarded-header; --host must be one address, not a wildcard")
+    ap.add_argument("--tls-cert", help="a PEM certificate: serve https on this port instead of http (for the hop from your own tunnel "
+                    "connector; the players' address stays the https public-url)")
+    ap.add_argument("--tls-key", help="the PEM private key of --tls-cert (readable by the service user only)")
     a = ap.parse_args(argv)
     if not 0 <= a.port < 65536:
         sys.exit("--port must be between 0 and 65535")
     datasets, links, state = default_paths(a.datasets, a.links, a.state)
     try:
         server = make_server(datasets, links, state, a.host, a.port, a.public_url, a.allow_network, a.init_state,
-                             forwarded_header=a.forwarded_header, trusted_proxies=a.trusted_proxy)
+                             forwarded_header=a.forwarded_header, trusted_proxies=a.trusted_proxy,
+                             tls_cert=a.tls_cert, tls_key=a.tls_key)
     except ValueError as e:
         sys.exit(str(e))
     except OSError as e:
