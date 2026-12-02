@@ -21,7 +21,7 @@ ITEMS.json  game item catalog: {"columns": [...], "items": [[id, name, group, vo
             owned bases even when they hold none.
 
 Nothing here is hard-coded to a base, map, container type or item. New maps, bases and
-container names are picked up automatically. If the portal later adds a base id to
+container names are picked up automatically. If the portal adds a base id to
 containers (any of baseId / base / baseName / baseId fields), it is used automatically.
 
 Base resolution order per container:
@@ -95,11 +95,13 @@ def check_feed(feed):
     player = feed.get("player", feed)
     need(isinstance(player, dict), "player", "an object")
     storage = player.get("storage")
-    fields(storage, "storage", {}, {"truncated": _flag})
+    fields(storage, "storage", {}, {"truncated": _flag, "totalItemRows": _count, "totalContainers": _count,
+                                    "omittedItemRows": _count, "omittedContainers": _count})
     rows(storage.get("items"), "storage.items", {"containerId": _ident, "templateId": _text, "quantity": _count},
-         {"qualityLevel": _count, "containerName": _text, "map": _text})
+         {"qualityLevel": _count, "containerName": _text, "map": _text, "displayName": _text})
     rows(storage.get("containers"), "storage.containers", {"id": _ident},
-         dict({"name": _text, "map": _text}, **{field: _ident for field in BASE_FIELDS}))
+         dict({"name": _text, "map": _text, "typeName": _text, "ownerName": _text, "ownerId": _ident,
+               "partitionId": _ident}, **{field: _ident for field in BASE_FIELDS}))
     if "bases" in player:
         rows(player["bases"], "bases", {}, {"id": _ident, "name": _text, "map": _text, "ownership": _text,
                                             "partitionId": _ident, "sietch": _text})
@@ -152,10 +154,13 @@ def build(feed, cat, extra=None):
     storage = player["storage"]
     rows, containers = storage["items"], storage["containers"]
     warnings = []
+    omitted_rows, omitted_boxes = storage.get("omittedItemRows"), storage.get("omittedContainers")
     if storage.get("truncated"):
+        # a newer portal says how much it left out; an older one only says that it did
+        left = [text % n for n, text in ((omitted_rows, "%d more item rows"), (omitted_boxes, "%d more containers")) if n]
         warnings.append(
-            "Portal feed says storage is TRUNCATED (%d rows, %d containers). "
-            "Inventory may be incomplete." % (len(rows), len(containers)))
+            "Portal feed says storage is TRUNCATED (%d rows, %d containers%s). "
+            "Inventory may be incomplete." % (len(rows), len(containers), "; left out: " + " and ".join(left) if left else ""))
 
     # catalog, case-insensitive on id
     cols = cat["columns"]
@@ -176,11 +181,8 @@ def build(feed, cat, extra=None):
         base_by_name[b.get("name")].append(b)
     base_by_id = {str(b.get("id")): shown(b) for b in bases}
     record_by_id = {str(b["id"]): b for b in bases if b.get("id") is not None}
-    # an owned base with partition 0 has no Sietch: it is left over, yet the portal still lists its boxes
+    # an owned base with partition 0 has no Sietch: it is left over, and an older portal still listed its boxes
     stale = [b for b in bases if b.get("ownership") == "Owned" and b.get("partitionId") == 0]
-    if stale:
-        warnings.append("%d owned base(s) in the feed are in no Sietch and are probably gone; the feed "
-                        "does not say which boxes are theirs, so totals may be too high." % len(stale))
 
     def resolve_base(c):
         cid = str(c["id"])
@@ -189,6 +191,8 @@ def build(feed, cat, extra=None):
         for fld in BASE_FIELDS:
             if c.get(fld) not in (None, ""):
                 v = str(c[fld])
+                if v not in base_by_id and fld in ("baseId", "base_id") and c.get("baseName") not in (None, ""):
+                    return str(c["baseName"]), "feed"  # a base the feed's own list does not hold
                 return base_by_id.get(v, v), "feed"
         n = c.get("name")
         if n in by_name_override:
@@ -229,6 +233,15 @@ def build(feed, cat, extra=None):
 
     for c in containers:
         add_container(c)
+
+    # A portal that links each box to its base (and leaves out bases in no Sietch) needs no warning.
+    # The warning stays for boxes that are not linked, and for boxes linked to a base in no Sietch.
+    stale_ids = {str(b.get("id")) for b in stale}
+    doubtful = [c for c in cont.values() if c["baseSource"] != "feed" or c["baseId"] in stale_ids]
+    stale_flag = len(stale) if stale and doubtful else 0
+    if stale_flag:
+        warnings.append("%d owned base(s) in the feed are in no Sietch and are probably gone; the feed "
+                        "does not say which boxes are theirs, so totals may be too high." % len(stale))
 
     # Rows can point at containers the feed does not list. Keep them in the rollups,
     # using what the row itself says about the container.
@@ -308,7 +321,8 @@ def build(feed, cat, extra=None):
     return {
         "source": {"feedObservedAt": feed.get("observedAt"), "catalog": cat.get("source")},
         "warnings": warnings,
-        "flags": {"truncated": bool(storage.get("truncated")), "staleBases": len(stale),
+        "flags": {"truncated": bool(storage.get("truncated")), "staleBases": stale_flag,
+                  "omittedItemRows": omitted_rows, "omittedContainers": omitted_boxes,
                   "gradesRead": feed.get("grades") is not False},
         "totalQuantity": sum(h["quantity"] for h in out),
         "totalVolume": round(sum(h["totalVolume"] or 0 for h in out), 2),

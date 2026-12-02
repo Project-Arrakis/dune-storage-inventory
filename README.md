@@ -205,11 +205,16 @@ Scheduler. The profile folder holds session cookies: keep it out of git and clou
 
 ## Known limits of the feed
 
-- Containers carry only an id, a name and a map. There is no container-to-base link, so
-  bases come from `data/container_bases.json` (by container id or name) or from a base field if
-  the portal ever adds one. Unmapped containers are reported as `unassigned`.
+- An older portal sends containers with only an id, a name and a map, and the name is the base's
+  name, not the box's. Then bases come from `data/container_bases.json` (by container id or name).
+  Unmapped containers are reported as `unassigned`. A newer portal (Red-Blink's console v1.4.71 and
+  later, once the host has updated) adds `baseId`, `baseName`, `ownerId`, `typeName` and the box's
+  own name, and leaves out bases that are in no Sietch. The script uses `baseId` and `baseName` by
+  itself, and stops warning about bases in no Sietch when every box is linked to a live base.
 - The feed sets `truncated: true`; the script warns, because the inventory may be incomplete.
-  Container totals can agree with their rows even when whole containers are missing.
+  A newer portal also says how many item rows and containers it left out (`omittedItemRows`,
+  `omittedContainers`), and the warning repeats those counts. Container totals can agree with their
+  rows even when whole containers are missing.
 - Two bases can share a name, so a name alone is not used when it is ambiguous.
 
 ## Data stays out of git

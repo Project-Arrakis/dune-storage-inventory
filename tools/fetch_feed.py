@@ -226,9 +226,10 @@ def main():
         print("%s: could not write the file; close any program that has it open and run again (%s)" % (kept, e),
               file=sys.stderr)
         sys.exit(1)
-    print("Saved %s (%d item rows, %d containers, truncated=%s)" % (
-        a.out, len(feed["player"]["storage"]["items"]), len(feed["player"]["storage"]["containers"]),
-        feed["player"]["storage"].get("truncated")))
+    storage = feed["player"]["storage"]
+    left = ", left out: %s item rows, %s containers" % (storage.get("omittedItemRows"), storage.get("omittedContainers"))         if storage.get("omittedItemRows") is not None or storage.get("omittedContainers") is not None else ""
+    print("Saved %s (%d item rows, %d containers, truncated=%s%s)" % (
+        a.out, len(storage["items"]), len(storage["containers"]), storage.get("truncated"), left))
     if a.build:
         cmd = [sys.executable, os.path.join(os.path.dirname(__file__), "..", "build_inventory.py"),
                a.out, a.build, "--out", a.build_out]

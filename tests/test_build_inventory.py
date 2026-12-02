@@ -297,5 +297,78 @@ class CheckFeed(unittest.TestCase):
                 build_inventory.check_feed(bad)
 
 
+def scoped_feed(**storage):
+    """A feed as a portal that scopes storage to active owned bases sends it (invented names and ids)."""
+    boxes = [{"id": "11", "name": "Pantry", "typeName": "Medium Storage Container", "map": "M", "partitionId": 7,
+              "baseId": "5", "baseName": "Camp", "ownerId": "1", "ownerName": "Tester", "itemTypes": 1,
+              "totalQuantity": 4},
+             {"id": "12", "name": "Camp", "typeName": "Generator", "map": "M", "partitionId": 7,
+              "baseId": "6", "baseName": "Camp", "ownerId": "1", "ownerName": "Tester", "itemTypes": 1,
+              "totalQuantity": 2}]
+    rows = [{"containerId": "11", "containerName": "Pantry", "map": "M", "templateId": "oil", "displayName": "Oil",
+             "qualityLevel": 0, "stackCount": 1, "quantity": 4},
+            {"containerId": "12", "containerName": "Camp", "map": "M", "templateId": "oil", "displayName": "Oil",
+             "qualityLevel": 0, "stackCount": 1, "quantity": 2}]
+    bases = [{"id": "5", "name": "Camp", "ownership": "Owned", "partitionId": 7, "map": "M"},
+             {"id": "6", "name": "Camp", "ownership": "Owned", "partitionId": 7, "map": "M"},
+             {"id": "9", "name": "Gone", "ownership": "Owned", "partitionId": 0, "map": "M"}]
+    return {"observedAt": "t", "player": {"storage": dict({"items": rows, "containers": boxes,
+                                                           "truncated": False}, **storage), "bases": bases}}
+
+
+class ScopedPortalStorage(unittest.TestCase):
+    def test_the_new_fields_pass_the_check_and_name_each_box_base(self):
+        f = scoped_feed()
+        self.assertIsNone(build_inventory.check_feed(f))
+        made = build_inventory.build(f, CATALOG)
+        self.assertEqual({c["containerId"]: (c["base"], c["baseId"], c["baseSource"]) for c in made["containers"]},
+                         {"11": ("Camp", "5", "feed"), "12": ("Camp", "6", "feed")})  # same name, told apart by id
+        self.assertEqual((made["flags"]["staleBases"], made["warnings"]), (0, []))  # a base in no Sietch, no box in it
+        self.assertEqual(made["holdings"][0]["id"], "oil")  # ids arrive lower case; the catalog match ignores case
+        self.assertEqual(made["holdings"][0]["name"], "Fuel Cell")
+
+    def test_a_box_in_a_base_with_no_sietch_still_warns(self):
+        f = scoped_feed()
+        f["player"]["storage"]["containers"][1]["baseId"] = "9"
+        made = build_inventory.build(f, CATALOG)
+        self.assertEqual(made["flags"]["staleBases"], 1)
+        self.assertIn("no Sietch", made["warnings"][0])
+
+    def test_a_box_without_a_base_link_still_warns(self):
+        f = scoped_feed()
+        for key in ("baseId", "baseName"):
+            del f["player"]["storage"]["containers"][1][key]
+        made = build_inventory.build(f, CATALOG)
+        self.assertEqual(made["flags"]["staleBases"], 1)
+
+    def test_the_base_name_stands_in_for_a_base_the_list_lacks(self):
+        f = scoped_feed()
+        f["player"]["bases"] = []
+        made = build_inventory.build(f, CATALOG)
+        self.assertEqual({c["base"] for c in made["containers"]}, {"Camp"})
+
+    def test_a_cut_off_feed_says_how_much_was_left_out(self):
+        f = scoped_feed(truncated=True, totalItemRows=40, totalContainers=9, omittedItemRows=38, omittedContainers=7)
+        self.assertIsNone(build_inventory.check_feed(f))
+        made = build_inventory.build(f, CATALOG)
+        self.assertIn("TRUNCATED", made["warnings"][0])
+        self.assertIn("38 more item rows and 7 more containers", made["warnings"][0])
+        self.assertEqual((made["flags"]["omittedItemRows"], made["flags"]["omittedContainers"]), (38, 7))
+        older = build_inventory.build(scoped_feed(truncated=True), CATALOG)  # no counts: the old wording
+        self.assertNotIn("left out:", older["warnings"][0])
+        self.assertEqual(older["flags"]["omittedItemRows"], None)
+
+    def test_wrong_types_in_the_new_fields_are_named(self):
+        for place, key, value in (("storage", "omittedItemRows", -1), ("storage", "totalContainers", "9"),
+                                  ("box", "typeName", 5), ("box", "ownerId", {}), ("box", "partitionId", []),
+                                  ("item", "displayName", 3)):
+            bad = scoped_feed()
+            target = {"storage": bad["player"]["storage"], "box": bad["player"]["storage"]["containers"][0],
+                      "item": bad["player"]["storage"]["items"][0]}[place]
+            target[key] = value
+            with self.assertRaisesRegex(ValueError, "^the feed is not usable: .*%s must be " % key):
+                build_inventory.check_feed(bad)
+
+
 if __name__ == "__main__":
     unittest.main()
