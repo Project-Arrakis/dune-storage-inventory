@@ -101,6 +101,41 @@ class Hosted(unittest.TestCase):
         self.assertNotIn("7001", text["alpha"])  # the height of the character's position
         self.assertEqual(data["player"]["overview"]["x"], 101)  # x and y stay for the owner's own view
 
+    def test_the_platform_id_and_name_never_reach_a_dataset(self):
+        # the console's profile carries them (a real console, 2026-12-01); the feed should not, and if one ever does, the hosted
+        # allow-list still drops them wherever they sit
+        sid = "7656119" + "0123456789"
+        alpha = feed("Aaa", 1)
+        alpha["player"]["platform_id"] = sid
+        alpha["player"]["platform_name"] = "Steam"
+        alpha["player"]["overview"].update({"platform_id": sid, "platformName": "Steam", "platformId": sid})
+        alpha["player"]["wallet"]["platform_id"] = sid
+        alpha["player"]["vehicles"][0]["platform_id"] = sid
+        alpha["player"]["bases"][0]["platform_name"] = "Steam"
+        self.add("alpha", alpha)
+        count, problems = self.build(["alpha"])
+        self.assertEqual(count, 1, problems)
+        _, text = self.files()
+        for never in (sid, "platform_id", "platform_name", "platformId", "platformName"):
+            self.assertNotIn(never, text["alpha"], never)
+        self.assertNotIn(sid, " ".join(problems))
+        self.assertEqual(build_hosted.forbidden_keys(json.loads(text["alpha"])), [])
+        # the check itself fires on both shapes, so the allow-list is not the only line of defence
+        self.assertEqual(build_hosted.forbidden_keys({"a": {"platform_id": sid}}), ["a.platform_id", "a.platform_id (a text shaped like a Steam id)"])
+        self.assertEqual(build_hosted.forbidden_keys({"a": {"platform_name": "Steam"}}), [])  # a name alone is cut by the allow-list, not this check
+        self.assertEqual(build_hosted.forbidden_keys({"a": ["x " + sid + " y"]}), ["a[0] (a text shaped like a Steam id)"])
+
+    def test_a_text_shaped_like_a_steam_id_stops_the_dataset_and_is_not_repeated(self):
+        sid = "7656119" + "0123456789"
+        alpha = feed("Aaa", 1)
+        alpha["player"]["overview"]["characterName"] = "Name " + sid  # a name that holds one
+        self.add("alpha", alpha)
+        count, problems = self.build(["alpha"])
+        self.assertEqual(count, 0)
+        self.assertEqual(len(problems), 1)
+        self.assertNotIn(sid, problems[0])  # the path is named, never the text
+        self.assertFalse(os.path.exists(os.path.join(self.out, "index.json")) and self.files()[0])
+
     def test_the_guild_is_a_name_a_count_and_the_viewers_own_role(self):
         self.add("alpha", feed("Aaa", 1))
         self.build(["alpha"])

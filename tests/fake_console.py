@@ -27,6 +27,8 @@ SLOTS = {
                {"templateId": "Oil", "quantity": 5, "qualityLevel": 0}],
     "987603": [{"templateId": "Blade", "quantity": 1, "qualityLevel": 3}],
 }
+# The platform id a real console puts on the player profile, as made-up text built from parts (never a real id).
+STEAM_TEST_ID = "7656119" + "0123456789"
 PLAYER_ROUTES = {
     "progression": {"capabilities": {"progression": True}, "xp": "229266", "level": 189,
                     "totalSkillPoints": "194", "unspentSkillPoints": "6"},
@@ -43,6 +45,7 @@ PLAYER_ROUTES = {
 TAB_ROUTES = {
     "": {"capabilities": {"inventory": True}, "player": {
         "actor_id": "501", "account_id": "NOT-COPIED", "fls_id": "NOT-COPIED", "character_name": "Tester", "map": "HaggaBasin",
+        "platform_id": STEAM_TEST_ID, "platform_name": "Steam",
         "online_status": "Offline", "faction": "Atreides", "faction_assigned": True, "guild": "Example Guild"}},
     "position": {"capabilities": {"position": True}, "position": {"actor_id": "NOT-COPIED", "map": "HaggaBasin", "serial": "NOT-COPIED",
                                                                   "x": 1000.5, "y": -2000, "z": 30, "yaw": 1}},
