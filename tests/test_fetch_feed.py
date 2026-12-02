@@ -25,6 +25,15 @@ class Folder(unittest.TestCase):
             return json.load(f)
 
 
+class SavedLine(unittest.TestCase):
+    def test_what_a_newer_portal_left_out_is_named_and_a_missing_count_reads_zero(self):
+        storage = {"items": [{}] * 3, "containers": [{}], "truncated": True}
+        self.assertEqual(ff.saved_line("f.json", storage), "Saved f.json (3 item rows, 1 containers, truncated=True)")
+        storage["omittedItemRows"] = 7
+        self.assertEqual(ff.saved_line("f.json", storage),
+                         "Saved f.json (3 item rows, 1 containers, truncated=True, left out: 7 item rows, 0 containers)")
+
+
 class Validate(unittest.TestCase):
     def test_ok(self):
         self.assertIsNone(ff.validate({"player": {"storage": {"items": [], "containers": []}}}))

@@ -359,15 +359,54 @@ class ScopedPortalStorage(unittest.TestCase):
         self.assertEqual(older["flags"]["omittedItemRows"], None)
 
     def test_wrong_types_in_the_new_fields_are_named(self):
-        for place, key, value in (("storage", "omittedItemRows", -1), ("storage", "totalContainers", "9"),
-                                  ("box", "typeName", 5), ("box", "ownerId", {}), ("box", "partitionId", []),
-                                  ("item", "displayName", 3)):
+        for key, value in (("omittedItemRows", -1), ("omittedContainers", "9"), ("omittedContainers", 1.5)):
             bad = scoped_feed()
-            target = {"storage": bad["player"]["storage"], "box": bad["player"]["storage"]["containers"][0],
-                      "item": bad["player"]["storage"]["items"][0]}[place]
-            target[key] = value
+            bad["player"]["storage"][key] = value
             with self.assertRaisesRegex(ValueError, "^the feed is not usable: .*%s must be " % key):
                 build_inventory.check_feed(bad)
+
+    def test_fields_the_tool_never_reads_are_not_checked(self):
+        f = scoped_feed(totalContainers="9")
+        f["player"]["storage"]["containers"][0].update(typeName=5, ownerId={}, partitionId=[], ownerName=1)
+        f["player"]["storage"]["items"][0]["displayName"] = 3
+        self.assertIsNone(build_inventory.check_feed(f))
+
+    def test_a_box_that_only_its_rows_name_still_raises_the_stale_base_warning(self):
+        gone = [{"id": "9", "name": "Gone", "ownership": "Owned", "partitionId": 0, "map": "M"}]
+        row = {"containerId": "99", "containerName": "Gone", "map": "M", "templateId": "Oil", "quantity": 3}
+        for f in (feed([row], [], gone), feed([row], scoped_feed()["player"]["storage"]["containers"], gone)):
+            f["player"]["storage"]["items"] += scoped_feed()["player"]["storage"]["items"] if f["player"]["storage"]["containers"] else []
+            made = build_inventory.build(f, CATALOG)
+            self.assertEqual(made["flags"]["staleBases"], 1)
+            self.assertTrue(any("no Sietch" in w for w in made["warnings"]))
+
+    def test_a_base_id_the_list_lacks_never_borrows_a_same_named_base(self):
+        f = scoped_feed()
+        f["player"]["bases"] = [{"id": "9", "name": "Camp", "ownership": "Shared", "partitionId": 0, "sietch": "S-old", "map": "M"}]
+        made = build_inventory.build(f, CATALOG)
+        for c in made["containers"]:
+            self.assertEqual((c["base"], c["baseId"], c["sietch"]), ("Camp", None, ""))
+
+    def test_a_name_only_link_to_a_name_a_base_in_no_sietch_shares_still_warns(self):
+        f = scoped_feed()
+        for c in f["player"]["storage"]["containers"]:
+            del c["baseId"]
+        f["player"]["bases"] = [{"id": "9", "name": "Camp", "ownership": "Owned", "partitionId": 0, "map": "M"},
+                                {"id": "5", "name": "Camp", "ownership": "Owned", "partitionId": 7, "map": "M"}]
+        made = build_inventory.build(f, CATALOG)
+        self.assertEqual(made["flags"]["staleBases"], 1)
+
+    def test_the_warning_says_boxes_are_linked_when_they_are(self):
+        f = scoped_feed()
+        f["player"]["storage"]["containers"][1]["baseId"] = "9"
+        warning = build_inventory.build(f, CATALOG)["warnings"][0]
+        self.assertIn("boxes are linked to them", warning)
+        self.assertNotIn("does not say which boxes", warning)
+
+    def test_omitted_counts_with_no_truncated_flag_still_warn(self):
+        made = build_inventory.build(scoped_feed(omittedItemRows=5, omittedContainers=0), CATALOG)
+        self.assertIn("not truncated, yet it names 5 item rows and 0 containers", made["warnings"][0])
+        self.assertEqual(build_inventory.build(scoped_feed(omittedItemRows=0, omittedContainers=0), CATALOG)["warnings"], [])
 
 
 if __name__ == "__main__":
