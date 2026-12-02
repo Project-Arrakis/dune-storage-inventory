@@ -1,5 +1,5 @@
 """A stand-in for a Dune console on localhost, with made-up bases and boxes."""
-import json, ssl, threading
+import copy, json, ssl, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -167,7 +167,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, PLAYER_ROUTES[parts[3]])
             if len(parts) in (3, 4) and (parts[3] if len(parts) == 4 else "") in TAB_ROUTES and console.tabs:
                 console.tab_queries.append((parts[3] if len(parts) == 4 else "", query))
-                return self.reply(200, TAB_ROUTES[parts[3] if len(parts) == 4 else ""])
+                body = TAB_ROUTES[parts[3] if len(parts) == 4 else ""]
+                if len(parts) == 3 and parts[2] in console.platforms:  # this character's own platform fields (None leaves one out)
+                    body = copy.deepcopy(body)
+                    body["player"]["actor_id"] = parts[2]  # the profile says whose it is
+                    body["player"].update(console.platforms[parts[2]])
+                    body["player"] = {k: v for k, v in body["player"].items() if v is not None}
+                return self.reply(200, body)
         if url.path == "/api/exchange/stats" and console.tabs:
             return self.reply(200, EXCHANGE_STATS)
         if url.path == "/api/exchange/market" and console.tabs:
@@ -211,6 +217,7 @@ class FakeConsole:
         self.connections, self.hang_up, self.title = 0, False, None  # title: what the status answer says
         self.players = None  # [(actor id, character name)] once the players routes are switched on
         self.exchange_items = 3
+        self.platforms = {}  # actor id -> fields that replace the profile's platform_id / platform_name for that character
         self.tabs, self.tab_queries = False, []  # tabs: also answer the profile, position, specs, vehicles, bases and guild routes
         self.characters = [("101", "Tester"), ("102", "Other"), ("103", "Tester Two")]
         # who may use each base: (player id, rank), rank 1 being the owner
