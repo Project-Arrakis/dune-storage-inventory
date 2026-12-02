@@ -1134,7 +1134,11 @@ class RealAge(unittest.TestCase):
         os.mkdir(os.path.join(work, "i"))
         os.mkdir(os.path.join(work, "k"))
         identity = os.path.join(work, "i", "id.txt")
-        made = subprocess.run(["age-keygen", "-o", identity], capture_output=True, text=True)
+        # age 1.4 and later make post-quantum keys (age1pq1...) unless told otherwise; the helper takes the classic shape,
+        # and older age programs do not know the flag, so try it first and fall back to the plain call.
+        made = subprocess.run(["age-keygen", "-pq=false", "-o", identity], capture_output=True, text=True)
+        if made.returncode != 0:
+            made = subprocess.run(["age-keygen", "-o", identity], capture_output=True, text=True)
         recipient = re.search(r"age1[a-z0-9]{58}", made.stdout + made.stderr).group(0)
         os.chmod(identity, 0o400)
         encrypted = os.path.join(work, "k", "key.age")
