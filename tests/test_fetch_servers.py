@@ -6,7 +6,7 @@ ROOT = os.path.dirname(HERE)
 sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
 
 import build_page, console_api, fetch_feed, fetch_servers, servers  # noqa: E402
-from fake_console import KEY, FakeConsole  # noqa: E402
+from fake_console import KEY, STEAM_TEST_ID, FakeConsole  # noqa: E402
 
 CATALOG = {"source": "test", "columns": ["id", "name", "group", "volume", "maxStack", "sold"], "items": [
     ["Oil", "Fuel Cell", "Fuel", 0.5, 500, False], ["Blade", "Ambition", "Weapons and tools", 2, 1, True]]}
@@ -192,6 +192,10 @@ class CharacterTabs(Base):
         self.assertFalse([p for _, p in self.fake.requests if "/502" in p])
         self.assertIn("/api/guilds/77/members", [p for _, p in self.fake.requests])  # your guild, not the other one with a like name
         self.assertNotIn("NOT-COPIED", self.everything())  # no id, account, roster or description reached any saved file
+        # the profile carries a platform id and name; neither reaches the saved feed, the dataset or any other file
+        for never in (STEAM_TEST_ID, "platform_id", "platform_name", "platformId", "platformName"):
+            self.assertNotIn(never, self.everything())
+        self.assertNotIn(STEAM_TEST_ID, text)  # nor the program's own output
 
     def test_the_dataset_holds_the_sections_and_the_page_data_names_nothing_else(self):
         self.add("127.0.0.1", self.api())
