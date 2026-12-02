@@ -128,3 +128,21 @@ test("a tank with no reported percent is not a low tank", () => {
   const [a] = bases({ bases: [{ name: "A", waterContainers: [{ stored: 1, capacity: 10, percent: null }, { stored: 1, capacity: 10, percent: "" }] }] });
   assert.equal(a.lowWater, false);
 });
+
+test("a school counts the skills with a rank, and adds rank points only when every skill gives both numbers", () => {
+  const s = skills({ specializations: { skills: [
+    { name: "A", type: "Ability", rank: 2, maxRank: 3 }, { name: "B", type: "Ability", rank: 0, maxRank: 3 },
+    { name: "C", type: "Passive", rank: 1, maxRank: 5 }, { name: "D", type: "Passive" },
+  ] } });
+  const [ability, passive] = s.groups;
+  assert.deepEqual([ability.known, ability.learned, ability.points], [2, 1, { have: 2, max: 6 }]);
+  assert.deepEqual([passive.known, passive.learned, passive.points], [1, 1, null]); // one skill with no numbers: no total, not a total of the rest
+});
+
+test("a school with no ranks known has no counts, and one with ranks but none learned counts zero", () => {
+  const s = skills({ specializations: { skills: [{ name: "A", type: "X" }, { name: "B", type: "Y", rank: 0, maxRank: 3 }] } });
+  const [x, y] = s.groups;
+  assert.deepEqual([x.known, x.learned, x.points], [0, 0, null]);
+  assert.deepEqual([y.known, y.learned, y.points], [1, 0, { have: 0, max: 3 }]);
+  assert.deepEqual(skills({ specializations: { skills: [] } }).groups, []);
+});

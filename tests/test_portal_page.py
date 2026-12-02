@@ -122,6 +122,15 @@ class PortalPage(unittest.TestCase):
         text = page.inner_text("#panel-skills")
         for expected in ("SKILLS WITH A RANK", "3 of 5", "Assault Seeker", "3 of 3", "ABILITY SKILLS", "PASSIVE SKILLS"):
             self.assertIn(expected, text)
+        for expected in ("SKILL SCHOOLS", "Rank points", "4 of 7", "Showing all schools, 5 skills"):
+            self.assertIn(expected, text)
+        page.click("#panel-skills .seg button >> nth=2")  # the Passive school only
+        self.assertEqual(page.inner_text("#panel-skills [role=status]"), "Showing Passive, 2 of 5 skills, list below")
+        self.assertEqual(page.locator("#panel-skills .seg button[aria-pressed=true]").count(), 1)
+        self.assertEqual(page.locator("#panel-skills section.panel:not([hidden]) table caption").all_inner_texts(), ["PASSIVE SKILLS"])
+        self.assertEqual(page.locator("#panel-skills section.panel .cut[aria-current=true], #panel-skills li[aria-current=true]").count(), 1)  # the chosen school's card is marked
+        page.click("#panel-skills .seg button >> nth=0")
+        self.assertEqual(page.inner_text("#panel-skills [role=status]"), "Showing all schools, 5 skills")
         page.click("#tab-specializations")
         text = page.inner_text("#panel-specializations")
         for expected in ("COMBAT", "4 of 41", "5,400", "UNSPENT SKILL POINTS", "TRACKS AT TOP LEVEL", "0 of 5", "KEYSTONES BOUGHT", "7 of 205"):
