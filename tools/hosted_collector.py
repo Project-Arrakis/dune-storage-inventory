@@ -29,7 +29,7 @@ Limits per run: console reads (and a pause between them), datasets built, reques
 makes the console client wait as the console asks; a console that keeps failing makes the whole run stop and the next one wait
 longer. The log holds event names and counts only: never an id, a name, a path or a key.
 """
-import argparse, hashlib, hmac, json, os, re, secrets, shutil, stat, subprocess, sys, time
+import argparse, collections, hashlib, hmac, json, os, re, secrets, shutil, stat, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -51,7 +51,11 @@ FILE_MODE = 0o640            # datasets and the link table: the portal's user re
 LIST_TTL = 300               # seconds a read of the console's player list is reused
 PROFILE_TTL = 24 * 3600      # seconds a read of one player's profile is reused (a platform id does not change)
 MAX_LISTED = 5000            # players read from the list at most
-MAX_LIST_PAGES = 100
+SEARCH_CAP = 50              # rows the console's player search answers at most (it ignores paging)
+MAX_LIST_QUERIES = 300       # player searches made to build one list, at most
+MAX_LIST_DEPTH = 3           # characters in the longest query tried
+LIST_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
+LIST_EXTRA = " _-."
 PROFILE_FAIL_TTL = 900       # seconds a profile that gave no Steam id is trusted (a hiccup must not hide a player for a day)
 MAX_STATE_FILE = 1 << 20     # the portal's state file is never read past this
 MAX_LINK_FILE = 8 << 20
@@ -393,18 +397,26 @@ class Collector:
 
     # -- finding the player ------------------------------------------------------------------------------------
     def refresh_listing(self, reader):
-        """The console's player list (actor id -> character name), read through GET /api/players/search with an empty query and
-        paged until a page adds nothing new. Reused for LIST_TTL seconds."""
+        """The console's player list (actor id -> character name), read through GET /api/players/search. The console answers
+        at most SEARCH_CAP rows whatever the paging says, so an empty query is read first, then, while the console's own total
+        says players are still missing, one query per character (and, for any query that fills the cap, that query plus one more
+        character), the union kept. Reused for LIST_TTL seconds. A list that stays short of the console's total is logged."""
         now = self.clock()
         if self.listing and now - self.listing_at < LIST_TTL:
             return
         seen = {}
-        for page in range(MAX_LIST_PAGES):
-            status, data = reader.get("/api/players/search", {"q": "", "page": page, "pageSize": 50})
+        total = None
+
+        def ask(q):
+            nonlocal total
+            status, data = reader.get("/api/players/search", {"q": q, "page": 0, "pageSize": SEARCH_CAP})
             rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
             if status in (403, 404) or not isinstance(rows, list):
                 raise Transient("PlayersUnavailable")
-            added = 0
+            if q == "":
+                counts = [data.get(k) for k in ("totalPlayers", "totalCount")]
+                counts = [c for c in counts if isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= MAX_LISTED]
+                total = max(counts) if counts else None
             for row in rows:
                 if not isinstance(row, dict) or not console_api.is_id(row.get("actor_id")) or len(str(row["actor_id"])) > 20:
                     continue
@@ -412,11 +424,24 @@ class Collector:
                 name = row.get("character_name")
                 if actor not in seen and isinstance(name, str) and 0 < len(name.strip()) <= 100 and len(seen) < MAX_LISTED:
                     seen[actor] = name.strip()
-                    added += 1
-            if not added:
-                break
+            return len(rows)
+
+        def complete():
+            return total is not None and len(seen) >= total
+
+        first = ask("")
+        asked = 1
+        if first >= SEARCH_CAP or (total is not None and len(seen) < total):
+            todo = collections.deque(LIST_ALPHABET)
+            while todo and asked < MAX_LIST_QUERIES and not complete():
+                q = todo.popleft()
+                asked += 1
+                if ask(q) >= SEARCH_CAP and len(q) < MAX_LIST_DEPTH:
+                    todo.extend(q + c for c in LIST_ALPHABET + LIST_EXTRA)
         self.listing, self.listing_at = seen, now
-        self.log.emit("listing", listed=len(seen))
+        self.log.emit("listing", listed=len(seen), total=total if total is not None else "unknown", queries=asked)
+        if total is not None and len(seen) < total:
+            self.log.emit("listing-incomplete", listed=len(seen), total=total)
 
     def read_profiles(self, reader):
         """Read the profile of every listed player not read yet (or read long ago), keeping only a keyed hash of its Steam id.
