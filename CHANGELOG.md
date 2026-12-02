@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The inventory reads the fields a newer Player Portal sends for storage (Red-Blink's console v1.4.71): a box's `baseId` and `baseName` place it in its base (the base name stands in when the feed's base list lacks the id), `omittedItemRows` and `omittedContainers` are named in the truncated warning and kept in the result's flags, and the "bases in no Sietch" warning appears only for boxes that are not linked to a base or are linked to one. The new optional fields are type-checked. Nothing changes for a feed in the older shape. Not yet seen on a live server: the one checked on 2026-12-01 still sent the older shape.
+
 - Hosted portal Phase B fails closed on vehicles: a vehicle is kept only when its own row says the viewer owns it (the real portal feed carries no ownership field on a vehicle, so its vehicles are dropped and counted in the problems list); care package rows that carry an owner field follow the same rule (still unconfirmed, the real feed has none). Console vehicle rows now carry `ownership` Owned.
 - The Player Portal hardening pass (slice 8): forced-colour rules, higher contrast for the Live Map plot and 12 px smallest text, Live Map markers
   reachable with the keyboard, a fade on a phone's tab row, equal-height tiles, activity dates with the year, long skill groups closed until
