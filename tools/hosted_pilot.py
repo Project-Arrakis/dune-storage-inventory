@@ -768,7 +768,7 @@ NOTICE = ("<dl class=\"facts\">"
           "and nothing else.</dd></div>"
           "<div><dt>How long it is kept</dt><dd>Until you delete it or the operator removes it. Nothing is sold or shared.</dd></div>"
           "<div><dt>Your choice</dt><dd>Sign in and press \"Unlink and delete my data\". Your character data is deleted from this site at once "
-          "and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it.</dd></div>"
+          "and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it, and a one-way marker of your Steam id is kept so your data is never shown again.</dd></div>"
           "<div><dt>Cookies</dt><dd>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. "
           "No tracking, no ads, nothing loaded from other sites.</dd></div>"
           "</dl>")

@@ -333,6 +333,38 @@ class Hosted(unittest.TestCase):
         os.remove(index)
         self.assertEqual(build_hosted.build(self.root, self.out, ["alpha", "beta"], revoked=set()), 2)
 
+    def test_a_damaged_index_builds_nothing_even_when_the_revoked_list_is_empty(self):
+        # the memory of deleted players lives in index.json: a damaged one must never be rewritten from scratch, whatever the
+        # revoked list holds (it may simply not have been copied back yet)
+        self.add("alpha", feed("Aaa", 1))
+        self.build(["alpha"])
+        before = self.alpha_token()
+        index = os.path.join(self.out, "index.json")
+        with open(index, "w", encoding="utf-8") as f:
+            f.write("{ not json")
+        problems = []
+        self.assertEqual(build_hosted.build(self.root, self.out, ["alpha"], problems=problems, revoked=set()), 0)
+        self.assertIn("REFUSED", problems[0])
+        with open(index, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{ not json")  # left exactly as found
+        self.assertTrue(os.path.exists(os.path.join(self.out, before)))
+        problems = []
+        self.assertEqual(build_hosted.build(self.root, self.out, ["alpha"], problems=problems, revoked=set(), ignore_missing_index=True), 1)
+
+    def test_an_index_saved_with_a_byte_order_mark_is_still_read(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.build(["alpha"])
+        token = self.alpha_token()
+        index = os.path.join(self.out, "index.json")
+        with open(index, "rb") as f:
+            raw = f.read()
+        with open(index, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + raw)  # what a hand edit in a Windows editor can leave
+        problems = []
+        self.assertEqual(build_hosted.build(self.root, self.out, ["alpha"], problems=problems, revoked=set()), 1)
+        self.assertEqual(problems, [])
+        self.assertEqual(self.alpha_token(), token)  # the same file name: the index was understood
+
     def test_the_flag_builds_anyway_and_says_so(self):
         self.add("alpha", feed("Aaa", 1))
         self.build(["alpha"])

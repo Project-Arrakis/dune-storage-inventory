@@ -211,7 +211,7 @@ def read_index_rows(out):
     if not os.path.exists(path):
         return "missing", []
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             rows = json.load(f).get("players")
         if not isinstance(rows, list):
             raise ValueError("no players list")
@@ -285,7 +285,7 @@ def build(root, out, wanted, now=None, problems=None, revoked=frozenset(), ignor
     problems = [] if problems is None else problems
     revoked = set(revoked)
     state, old_rows = read_index_rows(out)
-    if state != "ok" and revoked:
+    if state == "unreadable" or (state != "ok" and revoked):
         if not ignore_missing_index:
             problems.append("REFUSED: index.json in %s is %s, and the revoked list names %d deleted dataset%s. index.json is where deleted "
                             "players are remembered, so nothing is built (a fresh start would write a deleted player again). Restore index.json "

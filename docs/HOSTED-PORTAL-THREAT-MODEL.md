@@ -222,7 +222,7 @@ Consequences:
 | Steam id | As a keyed hash (HMAC with a secret stored apart from the database) in the link table. Lookup at login hashes the verified id. A database leak alone does not reveal Steam ids or which one owns which actor. | Until unlink or deletion. |
 | Link (server, actor id, when/how) | Encrypted at rest. | Until unlink or deletion. |
 | Dataset | Latest snapshot only, one per (player, server), encrypted at rest. No history in the first release. | Overwritten each refresh; deleted on unlink or deletion. |
-| Tombstone (pilot) | A salted hash of the Steam id of a player who deleted their data, in the pilot's state file with the revoked file names and a random pepper. It exists so that a new dataset name built later for the same person is not served; it is not a copy of the data. | Until the operator removes it by hand. |
+| Tombstone (pilot) | A salted hash of the Steam id of a player who deleted their data, in the pilot's state file with the revoked file names and a random pepper. It exists so that a new dataset name built later for the same person is not served; it is not a copy of the data, but it is a stable pseudonymous marker of the player (a Steam id has only about ten billion possible values and the pepper is in the same file), so the state file is personal data. | Until the operator removes it by hand. |
 | Session | Server-side. | Until expiry, sign-out or deletion. |
 | Logs | As above. | A short, stated window. |
 | Backups | Encrypted; contain links and datasets. | Expire within a stated window (for example 30 days), after which a deleted player is gone from backups too. |
