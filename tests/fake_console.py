@@ -133,6 +133,13 @@ class Handler(BaseHTTPRequestHandler):
         if console.limit_once:
             console.limit_once = False
             return self.reply(429, {}, [("retry-after", "3")])
+        found = url.path.strip("/").split("/")
+        if found == ["api", "players", "deleted-characters"]:  # never a character's tab: a console without the route answers 404
+            if console.deleted is None:
+                return self.reply(404, {})
+            return self.reply(*console.deleted) if isinstance(console.deleted, tuple) else self.reply(200, console.deleted)
+        if len(found) == 4 and found[:2] == ["api", "bases"] and found[3] == "water" and found[2] in console.water:
+            return self.reply(*console.water[found[2]]) if isinstance(console.water[found[2]], tuple) else self.reply(200, console.water[found[2]])
         if url.path == "/api/bases":  # two to a page, and no total count
             page = int(query["page"])
             return self.reply(200, {"capabilities": {"bases": True}, "rows": console.bases[page * 2:page * 2 + 2]})
@@ -224,6 +231,8 @@ class FakeConsole:
         self.omit_totals = False  # a console that gives no counts
         self.searches = []  # the search texts asked, in order
         self.exchange_items = 3
+        self.water = {}  # base id (text) -> the answer of that base's water route (or a (status, body) pair)
+        self.deleted = None  # the answer of the deleted-characters route (or a (status, body) pair); None: the route does not exist
         self.platforms = {}  # actor id -> fields that replace the profile's platform_id / platform_name for that character
         self.actor_tabs = {}  # actor id -> {route ("" is the profile) -> answer}: replaces the shared TAB_ROUTES answer for that character
         self.tabs, self.tab_queries = False, []  # tabs: also answer the profile, position, specs, vehicles, bases and guild routes

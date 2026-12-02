@@ -93,6 +93,10 @@ this form, the tools stop with a message; `fetch_servers.py` does so before fetc
 In the console, under **Settings**, **API Keys**, create a key with **Read** on **Bases** and on
 **Sietches**, nothing else, and give it an expiry date (without one it never expires).
 
+Optionally add Read on **Players**: with it, a base the console lists under a deleted character is
+said so ("belongs to a deleted character") instead of just "no Sietch". Without it nothing changes. The tool
+keeps only the id and name of such a base from that answer, nothing about the deleted characters.
+
 Optionally add Read on **Server** so the page can show the game server's own name. The tool only
 reads the server's title from that answer and saves nothing else of it. Without it, set `label` in
 `server.json`.
@@ -121,6 +125,8 @@ shows).
 
 With `api`, only bases your character owns and that are in a Sietch are read, and the page says how
 many bases in no Sietch were left out.
+Water per base is read from the base's own water route (Read on Bases) for the character tabs of a console
+server; a base with no answer shows "not reported".
 
 The console's base list names an owner but gives no player id. If two or more players on a server
 have your character name (ignoring case), that server fails, and the terminal lists each matching
