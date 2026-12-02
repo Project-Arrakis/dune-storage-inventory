@@ -134,7 +134,9 @@ class Handler(BaseHTTPRequestHandler):
             console.limit_once = False
             return self.reply(429, {}, [("retry-after", "3")])
         found = url.path.strip("/").split("/")
-        if found == ["api", "players", "deleted-characters"] and console.deleted is not None:
+        if found == ["api", "players", "deleted-characters"]:  # never a character's tab: a console without the route answers 404
+            if console.deleted is None:
+                return self.reply(404, {})
             return self.reply(*console.deleted) if isinstance(console.deleted, tuple) else self.reply(200, console.deleted)
         if len(found) == 4 and found[:2] == ["api", "bases"] and found[3] == "water" and found[2] in console.water:
             return self.reply(*console.water[found[2]]) if isinstance(console.water[found[2]], tuple) else self.reply(200, console.water[found[2]])
