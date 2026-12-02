@@ -25,7 +25,14 @@ find "$DST" -mindepth 1 -maxdepth 1 -type d -name '.tmp.*' -mmin +1440 -exec rm 
 tmp=$(mktemp -d "$DST/.tmp.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' HUP INT TERM  # a signal ends the script (the EXIT trap then cleans up), it does not carry on
-cp -p "$SRC/hosted-revoked.json" "$SRC/hosted-links.json" "$tmp/"
+# the files may sit directly in $SRC (the first layout) or in $SRC/state and $SRC/links (the layout with a collector); an explicit
+# IMPERIUM_STATE_FILE / IMPERIUM_LINKS_FILE wins. Whichever is used, it is copied under the fixed names the checker expects.
+STATE_FILE="${IMPERIUM_STATE_FILE:-}"
+LINKS_FILE="${IMPERIUM_LINKS_FILE:-}"
+[ -n "$STATE_FILE" ] || { if [ -f "$SRC/state/hosted-revoked.json" ]; then STATE_FILE="$SRC/state/hosted-revoked.json"; else STATE_FILE="$SRC/hosted-revoked.json"; fi; }
+[ -n "$LINKS_FILE" ] || { if [ -f "$SRC/links/hosted-links.json" ]; then LINKS_FILE="$SRC/links/hosted-links.json"; else LINKS_FILE="$SRC/hosted-links.json"; fi; }
+cp -p "$STATE_FILE" "$tmp/hosted-revoked.json"
+cp -p "$LINKS_FILE" "$tmp/hosted-links.json"
 # never keep a copy the server itself would refuse: a bad copy is worse than none
 "$PYTHON" -I -B "$APP/tools/check_state_backup.py" "$tmp"
 (cd "$tmp" && sha256sum hosted-revoked.json hosted-links.json > SHA256SUMS)

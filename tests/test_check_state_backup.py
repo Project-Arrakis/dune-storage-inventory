@@ -119,6 +119,28 @@ class BackupScript(unittest.TestCase):
         self.assertIn("20990101T000000Z", names)
         self.assertEqual(len(names), 2)
 
+    def test_the_files_are_found_in_the_collector_layout_too_and_an_explicit_path_wins(self):
+        os.makedirs(os.path.join(self.src, "state"))
+        os.makedirs(os.path.join(self.src, "links"))
+        write(os.path.join(self.src, "state"), state={"revoked": ["2" * 32 + ".json"]}, links=None)
+        write(os.path.join(self.src, "links"), state=None, links=GOOD_LINKS)
+        os.remove(os.path.join(self.src, "hosted-revoked.json"))
+        os.remove(os.path.join(self.src, "hosted-links.json"))
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (name,) = self.copies()
+        with open(os.path.join(self.dst, name, "hosted-revoked.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"revoked": ["2" * 32 + ".json"]})
+        other = os.path.join(self.work, "elsewhere.json")
+        with open(other, "w", encoding="utf-8") as f:
+            json.dump({"revoked": ["3" * 32 + ".json"]}, f)
+        time.sleep(1.1)  # the copies are named by the second
+        r = self.run_script(IMPERIUM_STATE_FILE=other)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        newest = self.copies()[-1]
+        with open(os.path.join(self.dst, newest, "hosted-revoked.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"revoked": ["3" * 32 + ".json"]})
+
     def age(self, name, days):
         path = os.path.join(self.dst, name)
         stamp = time.time() - days * 86400
