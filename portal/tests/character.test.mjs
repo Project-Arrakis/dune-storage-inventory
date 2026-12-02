@@ -28,8 +28,10 @@ test("bases add the water of every tank, and say nothing when a tank or the capa
 
 test("vehicles keep fuel and condition as not reported when the feed does not say", () => {
   const [v, w] = vehicles({ vehicles: [{ type: "Buggy", name: "Hopper", condition_percent: 90, condition_estimated: true, fuel_percent: null }, { fuel_percent: 0, condition_percent: "" }, 5, null] });
-  assert.deepEqual(v, { name: "Hopper", type: "Buggy", map: "", condition: 90, estimated: true, fuel: null });
+  assert.deepEqual(v, { name: "Hopper", type: "Buggy", map: "", condition: 90, estimated: true, fuel: null, poor: false, lowFuel: false });
   assert.equal(w.fuel, 0);
+  assert.equal(w.poor, false); // an empty condition is not reported, so it is not poor
+  assert.equal(w.lowFuel, true); // a fuel of zero is reported, and low
   assert.equal(w.condition, null);
   assert.equal(w.type, "Vehicle");
 });
@@ -97,4 +99,32 @@ test("landsraad: tiers and state come from your contribution; without it nothing
   assert.deepEqual([unknown.houses[0].mine, unknown.houses[0].state, unknown.houses[0].reached, unknown.top, unknown.contributed], [null, null, null, null, null]);
   assert.equal(landsraad({}), null);
   assert.equal(landsraad({ landsraad: { houses: [] } }), null);
+});
+
+test("the card flags follow the same rules as the alert lines, and never read a missing figure as zero", () => {
+  const [a, b, c] = bases({ bases: [
+    { name: "A", generatorCount: 2, generatorRuntimeSeconds: 3600, waterContainers: [{ stored: 1, capacity: 10, percent: 10 }, { stored: 2, capacity: 10, percent: 20 }] },
+    { name: "B", generatorCount: 2, generatorRuntimeSeconds: "", waterContainers: [{ stored: 9, capacity: 10, percent: 90 }, { stored: 1, capacity: 10, percent: 10 }] },
+    { name: "C", generatorCount: 0, generatorRuntimeSeconds: 0 },
+  ] });
+  assert.deepEqual([a.lowPower, a.lowWater], [true, true]);
+  assert.deepEqual([b.lowPower, b.lowWater], [false, false]); // no runtime reported; one full tank
+  assert.deepEqual([c.lowPower, c.lowWater], [false, false]); // no generators, no tanks
+  const [v] = vehicles({ vehicles: [{ name: "V", condition_percent: 10, fuel_percent: 14 }] });
+  assert.deepEqual([v.poor, v.lowFuel], [true, true]);
+});
+
+test("a card and its alert line call a base or a vehicle by the same name", async () => {
+  const { attention } = await import("../js/attention.js");
+  const player = { bases: [{ name: "", generatorCount: 1, generatorRuntimeSeconds: 60 }], vehicles: [{ custom_name: "Hopper", type: "BP_Buggy", condition_percent: 5 }, { type: "BP_Sand_Bike2", fuel_percent: 1 }] };
+  const text = attention(player).map((a) => a.text).join(" | ");
+  assert.match(text, /Unnamed base has less than six hours/);
+  assert.match(text, /Hopper is in poor condition/);
+  assert.match(text, /Sand Bike2 is low on fuel/);
+  assert.deepEqual([bases(player)[0].name, vehicles(player)[0].name, vehicles(player)[1].name], ["Unnamed base", "Hopper", "Sand Bike2"]);
+});
+
+test("a tank with no reported percent is not a low tank", () => {
+  const [a] = bases({ bases: [{ name: "A", waterContainers: [{ stored: 1, capacity: 10, percent: null }, { stored: 1, capacity: 10, percent: "" }] }] });
+  assert.equal(a.lowWater, false);
 });
