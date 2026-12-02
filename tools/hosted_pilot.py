@@ -36,7 +36,7 @@ What it does (threat model sections 5 to 12):
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
   * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
 """
-import argparse, calendar, hashlib, hmac, html, http.client, http.cookies, http.server, ipaddress, json, os, re, secrets
+import argparse, calendar, collections, hashlib, hmac, html, http.client, http.cookies, http.server, ipaddress, json, os, re, secrets
 import socket, ssl, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -72,6 +72,8 @@ ABSOLUTE_EXPIRY = 7 * 24 * 3600
 MAX_BODY = 2048
 MAX_QUERY = 4096
 MAX_DATASET = 8 << 20
+CACHE_ENTRIES = 256           # parsed datasets kept in memory: at most this many ...
+CACHE_BYTES = 64 << 20        # ... and at most this many bytes in all (the least recently used go first)
 MAX_STATES = 2000
 MAX_SESSIONS = 5000
 MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more is cut here (and flagged)
@@ -166,10 +168,10 @@ class Links:
         for player, tokens in by_player.items():
             if player in self.frozen_players:
                 continue
+            self.owned[player] = list(tokens)  # EVERY token this player owns (never cut), for unlink: even a revoked one, even past the limit
             if len(tokens) > MAX_PLAYER_DATASETS:
                 cut += 1
-                tokens = tokens[:MAX_PLAYER_DATASETS]
-            self.owned[player] = list(tokens)  # every token this player owns, for unlink (even a revoked one)
+                tokens = tokens[:MAX_PLAYER_DATASETS]  # only what is SERVED is cut
             live = [t for t in tokens if t not in revoked]
             if live:
                 self.active[player] = live
@@ -188,7 +190,7 @@ class Links:
         return list(self.active.get(player, ()))
 
     def owned_by(self, player):
-        """Every token of an unfrozen player's rows (what unlink must revoke and delete), or []."""
+        """Every token of an unfrozen player's rows, including any past the serving limit (what unlink must revoke and delete), or []."""
         return list(self.owned.get(player, ()))
 
     def is_frozen(self, player):
@@ -300,7 +302,7 @@ class Pilot:
         self.limiter = Limiter(limits or DEFAULT_LIMITS, self.key, clock)
         self.lock = threading.RLock()
         self.sessions, self.states, self.nonces = {}, {}, {}
-        self.cache = {}
+        self.cache, self.cache_bytes = collections.OrderedDict(), 0  # token -> (signature, body or None); see remember()
         self._links, self._revoked, self._signature = Links([], self.key), set(), None
         self.cookie_session = "__Host-sid" if self.secure else "sid"
         self.cookie_state = "__Host-ls" if self.secure else "ls"
@@ -366,6 +368,7 @@ class Pilot:
             for flag in self._links.flags:
                 self.log.emit("links-flag", 200, "00000000", err="Flagged")
             self.cache.clear()
+            self.cache_bytes = 0
 
     def trusts(self, peer):
         """Whether the forwarded-address header is believed from this TCP peer: only from a proxy the operator named with
@@ -398,13 +401,23 @@ class Pilot:
             return None
         try:
             st = os.stat(path)
-            signature = (st.st_mtime_ns, st.st_size)
-            with self.lock:
-                hit = self.cache.get(token)
-                if hit and hit[0] == signature:
-                    return hit[1]
-            if st.st_size > MAX_DATASET:
-                return None
+        except OSError:
+            return None
+        signature = (st.st_mtime_ns, st.st_size)
+        with self.lock:
+            hit = self.cache.get(token)
+            if hit and hit[0] == signature:  # the file is unchanged since it was read (or refused): do not read or parse it again
+                self.cache.move_to_end(token)
+                return hit[1]
+        body = self._read_dataset(path, st)
+        self.remember(token, signature, body)
+        return body
+
+    @staticmethod
+    def _read_dataset(path, st):
+        if st.st_size > MAX_DATASET:
+            return None
+        try:
             with open(path, encoding="utf-8") as f:
                 data = json.load(f)
         except (OSError, ValueError, RecursionError):
@@ -412,20 +425,32 @@ class Pilot:
         # defence in depth: whatever the file holds now must still pass the check it passed when it was cut
         if not isinstance(data, dict) or data.get("person") is not None or build_hosted.forbidden_keys(data):
             return None
-        body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        try:
+            return json.dumps(data, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        except ValueError:
+            return None
+
+    def remember(self, token, signature, body):
+        """Keep a dataset's answer (its body, or None when it is unreadable or not clean, so a bad file is not parsed again
+        on every request) under a bound: at most CACHE_ENTRIES entries and CACHE_BYTES bytes, least recently used first."""
+        size = len(body) if body is not None else 0
         with self.lock:
-            self.cache[token] = (signature, body)  # one entry per dataset: a new push replaces the old one
-        return body
+            old = self.cache.pop(token, None)
+            if old and old[1] is not None:
+                self.cache_bytes -= len(old[1])
+            self.cache[token] = (signature, body)
+            self.cache_bytes += size
+            while self.cache and (len(self.cache) > CACHE_ENTRIES or self.cache_bytes > CACHE_BYTES):
+                _, (_, gone) = self.cache.popitem(last=False)
+                if gone is not None:
+                    self.cache_bytes -= len(gone)
 
     def player_datasets(self, player):
-        """The bodies of this player's own datasets that can be served right now, in table order. The list is a function of the
-        session's player alone; a dataset that is missing or not clean is left out, so position n is always a readable one."""
-        out = []
-        for token in self.dataset_tokens(player):
-            body = self.dataset_bytes(token)
-            if body is not None:
-                out.append(body)
-        return out
+        """This player's own datasets in the order of the link table: one slot per linked dataset, holding its body, or None when
+        the file is missing, too big or not clean right now. A slot's position comes from the table alone, never from which
+        files happen to be readable, so a half-written file cannot move another dataset to a different number between the
+        profile request and the requests for the datasets. The list is a function of the session's player alone."""
+        return [self.dataset_bytes(token) for token in self.dataset_tokens(player)]
 
     # -- signing in --------------------------------------------------------------------------------------------
     def return_to(self, state):
@@ -547,7 +572,7 @@ class Pilot:
         with self.lock:
             self.refresh()
             tokens = self._links.owned_by(player)
-            if not tokens or not self._links.datasets_for(player):  # nothing linked, frozen, or everything already revoked
+            if not tokens or all(t in self._revoked for t in tokens):  # nothing linked, frozen, or everything already revoked
                 return False
             revoked = sorted(self._revoked | set(tokens))
             os.makedirs(os.path.dirname(os.path.abspath(self.state_path)), exist_ok=True)
@@ -743,7 +768,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if session is None:
             body = NOTICE + "<p><a href=\"/login\">Sign in with Steam</a></p>"
             return self.send(200, page("Player Portal pilot", body))
-        ready = bool(app.player_datasets(session["player"]))
+        ready = any(body is not None for body in app.player_datasets(session["player"]))
         csrf = html.escape(session["csrf"])
         out = ["<p><a href=\"/portal/\">Open my portal</a></p>" if ready
                else "<p>Nothing to show yet. If you expect your data here, ask the operator.</p>"]
@@ -788,7 +813,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         found = DATA.fullmatch(path)
         mine = self.app.player_datasets(session["player"]) if session else []
         number = int(found.group(2)) if found and found.group(2) else 0
-        if not mine or (not found.group(1) and not 1 <= number <= len(mine)):  # not signed in, not linked, frozen, revoked, missing, or past the end
+        # not signed in, not linked, frozen, revoked, nothing readable, past the end, or this one's file is unreadable right now
+        if not any(body is not None for body in mine) or (not found.group(1) and (not 1 <= number <= len(mine) or mine[number - 1] is None)):
             return self.plain(404, "Nothing to show")
         if found.group(1):
             body = json.dumps({"schema": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.app.clock())),

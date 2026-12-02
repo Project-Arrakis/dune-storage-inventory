@@ -197,8 +197,11 @@ class Links(Env):
         self.add("localhost", "Tester Two", "TEST_DUNE_KEY_TWO", host="localhost")
         self.rows[1]["file"] = self.rows[0]["file"]
         self.finish()
-        self.assertEqual(self.run_tool()[0], 0)
+        code, out, err = self.run_tool()
+        self.assertEqual(code, 0, err)
         self.assertEqual(len(self.table()), 1)
+        self.assertIn("127.0.0.1 and localhost: both point at the same dataset under the same Steam id", err)  # warned, by folder names only
+        self.assertNotIn(SID_A, out + err)
 
     def test_a_key_variable_shared_with_another_console_is_not_used_even_if_that_folder_is_not_wanted(self):
         self.add("127.0.0.1", "Tester")

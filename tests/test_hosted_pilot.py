@@ -5,7 +5,7 @@ Steam's answer is a stub; nothing here reaches the internet. Every marker is bui
 import ipaddress
 from unittest import mock
 from unittest.mock import patch as mock_patch
-import contextlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest
+import contextlib, hashlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -582,7 +582,9 @@ class Frozen(unittest.TestCase):
         env.sign_in(b, STEAM_B)
         self.assertEqual(a.get("/portal/data/d1.json")[0], 404)  # the disputed row freezes its player
         self.assertEqual(b.get("/portal/data/d1.json")[0], 200)  # a second row for B (a file that is not there yet) is no freeze
-        self.assertEqual(json.loads(b.get("/portal/data/profile.json")[2])["datasets"], [{"id": "d1", "file": "d1.json"}])
+        self.assertEqual(json.loads(b.get("/portal/data/profile.json")[2])["datasets"],
+                         [{"id": "d1", "file": "d1.json"}, {"id": "d2", "file": "d2.json"}])  # its slot is kept, so d2 is a 404
+        self.assertEqual(b.get("/portal/data/d2.json")[0], 404)
         flags = " ".join(env.app.flags())
         self.assertIn("disputed", flags)
         self.assertNotIn("more than one dataset", flags)
@@ -652,9 +654,11 @@ class SeveralDatasets(unittest.TestCase):
 
     def test_a_player_never_fetches_anothers_dataset_by_index_token_path_or_replayed_session(self):
         for me, theirs in ((self.a, markers("Bbb")), (self.b, markers("Aaa") + markers("Aab"))):
-            # by position: whatever number is asked for, only the asker's own list answers
+            # by position: whatever number is asked for, only the asker's own list answers, and past its end it is a 404
+            own = 2 if me is self.a else 1
             for n in range(1, 101):
                 status, _, body = me.get("/portal/data/d%d.json" % n)
+                self.assertEqual(status, 200 if n <= own else 404, n)
                 self.assertEqual(has(body.decode(), theirs + self.all_tokens), [], n)
             # by token, by traversal, by parameter, by header
             for token in self.all_tokens:
@@ -680,13 +684,13 @@ class SeveralDatasets(unittest.TestCase):
         # a session of B asking for A's count of datasets does not get a second one
         self.assertEqual(self.b.get("/portal/data/d2.json")[0], 404)
 
-    def test_two_datasets_for_one_steam_id_are_not_a_flag_and_a_missing_file_is_skipped_in_order(self):
+    def test_two_datasets_for_one_steam_id_are_not_a_flag_and_a_missing_file_keeps_the_others_numbers(self):
         self.assertEqual(self.env.app.flags(), [])
-        os.remove(os.path.join(self.env.datasets, self.env.tokens["Aaa"]))  # the first one is gone: the second becomes d1
+        os.remove(os.path.join(self.env.datasets, self.env.tokens["Aaa"]))  # the first one is gone: its slot answers 404, d2 stays d2
         status, listed, _ = self.profile(self.a)
-        self.assertEqual(listed, [{"id": "d1", "file": "d1.json"}])
-        self.assertIn("CharAab", self.a.get("/portal/data/d1.json")[2].decode())
-        self.assertEqual(self.a.get("/portal/data/d2.json")[0], 404)
+        self.assertEqual(listed, [{"id": "d1", "file": "d1.json"}, {"id": "d2", "file": "d2.json"}])
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)
+        self.assertIn("CharAab", self.a.get("/portal/data/d2.json")[2].decode())
 
     def test_the_tables_order_is_the_order_the_page_gets(self):
         self.env.write_links(list(reversed(self.env.rows)))
@@ -750,15 +754,21 @@ class SeveralDatasets(unittest.TestCase):
 
     def test_when_one_file_cannot_be_deleted_everything_is_still_revoked_and_the_sessions_end(self):
         real = os.remove
-        stuck = os.path.join(self.env.datasets, self.env.tokens["Aaa"])
+        stuck = os.path.realpath(os.path.join(self.env.datasets, self.env.tokens["Aaa"]))
+        refused = []
 
         def remove(path, *a, **k):
-            if path == stuck:
+            if os.path.realpath(path) == stuck:
+                refused.append(path)
                 raise PermissionError("held open")
             return real(path, *a, **k)
 
         with mock_patch("os.remove", remove):
             self.assertEqual(self.a.post("/unlink", {"confirm": "delete"})[0], 303)
+            self.assertTrue(refused)  # the failure really happened (the path is compared by its real path)
+            self.assertTrue(os.path.exists(stuck))
+            self.assertIn("event=unlink status=500", self.env.logbuf.getvalue())
+            self.assertIn("err=DeleteFailed", self.env.logbuf.getvalue())
         with open(self.env.state_path, encoding="utf-8") as f:
             self.assertEqual(sorted(json.load(f)["revoked"]), sorted([self.env.tokens["Aaa"], self.env.tokens["Aab"]]))
         self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)  # signed out, and never served again
@@ -772,19 +782,153 @@ class SeveralDatasets(unittest.TestCase):
         extra = [{"steam_id": STEAM_A, "dataset": secrets.token_hex(16) + ".json"} for _ in range(hosted_pilot.MAX_PLAYER_DATASETS)]
         self.env.write_links(self.env.rows + extra)
         self.assertTrue(any("more than %d datasets" % hosted_pilot.MAX_PLAYER_DATASETS in f for f in self.env.app.flags()))
-        self.assertEqual(len(self.profile(self.a)[1]), 2)  # the two real ones are within the first 20; the others have no file
+        self.assertEqual(len(self.profile(self.a)[1]), hosted_pilot.MAX_PLAYER_DATASETS)  # one slot per row, up to the limit
+        self.assertEqual(self.a.get("/portal/data/d2.json")[0], 200)  # the two real ones are within the first 20 ...
+        self.assertEqual(self.a.get("/portal/data/d3.json")[0], 404)  # ... the others have no file
+        self.assertEqual(self.a.get("/portal/data/d%d.json" % (hosted_pilot.MAX_PLAYER_DATASETS + 1))[0], 404)  # nothing past the limit
         links = hosted_pilot.Links(self.env.rows + extra, b"k" * 32)
         self.assertEqual(max(len(v) for v in links.active.values()), hosted_pilot.MAX_PLAYER_DATASETS)
+        self.assertEqual(max(len(v) for v in links.owned.values()), 2 + len(extra))  # unlink still knows every one of them
 
     def test_the_log_has_no_position_token_or_id_for_any_of_it(self):
+        before = len(self.env.logbuf.getvalue().splitlines())
         for n in (1, 2, 3):
             self.a.get("/portal/data/d%d.json" % n)
         self.a.get("/portal/data/profile.json")
         self.a.post("/unlink", {"confirm": "delete"})
         text = self.env.logbuf.getvalue()
-        self.assertEqual(has(text, self.all_tokens + [STEAM_A, STEAM_B, "d2.json", "d3.json"] + markers("Aaa") + markers("Aab")), [])
-        for line in text.splitlines():
-            self.assertRegex(line, hosted_pilot.Log.LINE)
+        lines = text.splitlines()
+        self.assertGreaterEqual(len(lines) - before, 5)  # one line per request: the test does look at the lines it is about
+        self.assertEqual(has("x d2.json x", ["d2.json"]), ["d2.json"])  # the check itself finds what it looks for
+        self.assertEqual(has(text, self.all_tokens + [STEAM_A, STEAM_B, "d1.json", "d2.json", "d3.json", "profile"] + markers("Aaa") + markers("Aab")), [])
+        for line in lines:
+            self.assertIsNotNone(hosted_pilot.Log.LINE.fullmatch(line), line)  # the fixed fields and nothing after them
+
+
+class SlotsOwnershipCache(unittest.TestCase):
+    """The review's findings: unlink knows every dataset (even past the serving limit), positions come from the table alone,
+    and the cache is bounded and does not read an unchanged file twice."""
+
+    def roomy(self):
+        return dict(hosted_pilot.DEFAULT_LIMITS, login=(10**6, 1e3), callback=(10**6, 1e3), post=(10**6, 1e3), read=(10**6, 1e3), all=(10**6, 1e3))
+
+    def test_unlink_revokes_and_deletes_every_dataset_even_past_the_serving_limit(self):
+        count = hosted_pilot.MAX_PLAYER_DATASETS + 3  # 23 datasets of one Steam id; 20 are served
+        players = tuple(("Z%02d" % n, n + 1, STEAM_A) for n in range(count)) + (("Bbb", 2, STEAM_B),)
+        env = Env(self, players=players, limits=self.roomy())
+        a, b = Browser(env), Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.sign_in(b, STEAM_B)
+        tokens = [env.tokens["Z%02d" % n] for n in range(count)]
+        self.assertEqual(len(json.loads(a.get("/portal/data/profile.json")[2])["datasets"]), hosted_pilot.MAX_PLAYER_DATASETS)
+        self.assertEqual(a.get("/portal/data/d%d.json" % hosted_pilot.MAX_PLAYER_DATASETS)[0], 200)
+        self.assertEqual(a.get("/portal/data/d%d.json" % (hosted_pilot.MAX_PLAYER_DATASETS + 1))[0], 404)  # served: the first 20 only
+        self.assertEqual(a.post("/unlink", {"confirm": "delete"})[0], 303)
+        with open(env.state_path, encoding="utf-8") as f:
+            self.assertEqual(sorted(json.load(f)["revoked"]), sorted(tokens))  # all 23, not the first 20
+        self.assertEqual([t for t in tokens if os.path.exists(os.path.join(env.datasets, t))], [])  # and every file is gone
+        self.assertTrue(os.path.exists(os.path.join(env.datasets, env.tokens["Bbb"])))  # nobody else's is touched
+        self.assertEqual(b.get("/portal/data/d1.json")[0], 200)
+
+    def test_unlink_still_finishes_the_rest_when_the_served_ones_are_already_revoked(self):
+        count = hosted_pilot.MAX_PLAYER_DATASETS + 2
+        env = Env(self, players=tuple(("Z%02d" % n, n + 1, STEAM_A) for n in range(count)), limits=self.roomy())
+        tokens = [env.tokens["Z%02d" % n] for n in range(count)]
+        with open(env.state_path, "w", encoding="utf-8") as f:  # the operator revoked the first 20 by hand; two past the limit are left
+            json.dump({"revoked": tokens[:hosted_pilot.MAX_PLAYER_DATASETS]}, f)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(a.post("/unlink", {"confirm": "delete"})[0], 303)  # there was something left to delete
+        with open(env.state_path, encoding="utf-8") as f:
+            self.assertEqual(sorted(json.load(f)["revoked"]), sorted(tokens))
+        self.assertEqual([t for t in tokens if os.path.exists(os.path.join(env.datasets, t))], [])
+
+    def test_the_serving_limit_does_not_hide_the_rest_from_unlink_even_when_the_first_ones_are_revoked(self):
+        key = b"k" * 32
+        tokens = [secrets.token_hex(16) + ".json" for _ in range(hosted_pilot.MAX_PLAYER_DATASETS + 2)]
+        links = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": t} for t in tokens], key, revoked=set(tokens[:2]))
+        player = hashlib.sha256(key + b"|player|" + STEAM_A.encode("ascii")).hexdigest()
+        self.assertEqual(links.owned_by(player), tokens)  # every token, revoked or past the limit
+        self.assertEqual(links.datasets_for(player), tokens[2:hosted_pilot.MAX_PLAYER_DATASETS])  # what is served
+
+    PLAYERS = (("Aaa", 1, STEAM_A), ("Aab", 3, STEAM_A), ("Aac", 4, STEAM_A))
+
+    def test_a_damaged_middle_file_does_not_move_the_others(self):
+        env = Env(self, players=self.PLAYERS, limits=self.roomy())
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        slots = [{"id": "d%d" % n, "file": "d%d.json" % n} for n in (1, 2, 3)]
+        self.assertEqual(json.loads(a.get("/portal/data/profile.json")[2])["datasets"], slots)
+        self.assertIn("CharAac", a.get("/portal/data/d3.json")[2].decode())
+        middle = os.path.join(env.datasets, env.tokens["Aab"])
+        with open(middle, "w", encoding="utf-8") as f:  # a push cut off in the middle
+            f.write('{"schema": 1, "players": [')
+        profile = json.loads(a.get("/portal/data/profile.json")[2])["datasets"]
+        self.assertEqual(profile, slots)  # the profile still lists three: the numbers do not depend on what is readable now
+        self.assertEqual(a.get("/portal/data/d2.json")[0], 404)  # the damaged slot is a 404 ...
+        self.assertIn("CharAaa", a.get("/portal/data/d1.json")[2].decode())
+        self.assertIn("CharAac", a.get("/portal/data/d3.json")[2].decode())  # ... and d3 is still the third dataset
+        os.remove(middle)  # the same when the file is simply gone
+        self.assertEqual(a.get("/portal/data/d2.json")[0], 404)
+        self.assertIn("CharAac", a.get("/portal/data/d3.json")[2].decode())
+        # every file damaged: nothing to show at all (the same 404 as an unlinked player)
+        for tag in ("Aaa", "Aac"):
+            with open(os.path.join(env.datasets, env.tokens[tag]), "w", encoding="utf-8") as f:
+                f.write("not json")
+        self.assertEqual(a.get("/portal/data/profile.json")[0], 404)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 404)
+        self.assertIn(b"Nothing to show yet", a.get("/")[2])  # and the home page does not offer the portal
+
+    def test_an_unchanged_file_is_read_once_good_or_bad_and_a_changed_one_again(self):
+        env = Env(self, players=self.PLAYERS, limits=self.roomy())
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        bad = os.path.join(env.datasets, env.tokens["Aab"])
+        with open(bad, "w", encoding="utf-8") as f:
+            f.write("not json")
+        reads = []
+        real = hosted_pilot.Pilot._read_dataset
+
+        def counting(path, st):
+            reads.append(os.path.basename(path))
+            return real(path, st)
+
+        with mock.patch.object(hosted_pilot.Pilot, "_read_dataset", staticmethod(counting)):
+            for _ in range(3):
+                for path in ("/portal/data/profile.json", "/portal/data/d1.json", "/portal/data/d2.json", "/portal/data/d3.json", "/"):
+                    a.get(path)
+            self.assertEqual(sorted(reads), sorted(env.tokens[t] for t in ("Aaa", "Aab", "Aac")))  # once each, the bad one included
+            reads.clear()
+            with open(bad, "w", encoding="utf-8") as f:  # fixed: a new signature, read again
+                json.dump(build_hosted.hosted_dataset(feed("Aab", 3), {}, 3, "S3"), f)
+            self.assertEqual(a.get("/portal/data/d2.json")[0], 200)
+            self.assertEqual(reads, [env.tokens["Aab"]])
+
+    def test_the_cache_is_bounded_by_entries_and_by_bytes_and_drops_the_least_recently_used(self):
+        players = tuple(("Y%d" % n, n + 1, STEAM_A) for n in range(5))
+        env = Env(self, players=players, limits=self.roomy())
+        app = env.app
+        tokens = [env.tokens["Y%d" % n] for n in range(5)]
+        with mock.patch.object(hosted_pilot, "CACHE_ENTRIES", 3):
+            bodies = [app.dataset_bytes(t) for t in tokens]
+            self.assertTrue(all(bodies))
+            self.assertEqual(list(app.cache), tokens[2:])  # the two oldest went
+            app.dataset_bytes(tokens[2])  # touched: now the newest
+            app.dataset_bytes(tokens[0])  # read again: pushes out the least recently used (tokens[3])
+            self.assertEqual(list(app.cache), [tokens[4], tokens[2], tokens[0]])
+            self.assertEqual(app.cache_bytes, sum(len(app.cache[t][1]) for t in app.cache))
+        size = len(bodies[0])
+        app.cache.clear()
+        app.cache_bytes = 0
+        with mock.patch.object(hosted_pilot, "CACHE_BYTES", size * 2 + 1):
+            for t in tokens:
+                app.dataset_bytes(t)
+            self.assertLessEqual(app.cache_bytes, size * 2 + 1)
+            self.assertLessEqual(len(app.cache), 2)
+            self.assertEqual(app.cache_bytes, sum(len(app.cache[t][1]) for t in app.cache))
+        env.write_links(env.rows[:2])  # a changed link table empties the cache and its byte count
+        app.refresh()
+        self.assertEqual((len(app.cache), app.cache_bytes), (0, 0))
 
 
 class Surface(unittest.TestCase):

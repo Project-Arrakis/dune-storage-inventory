@@ -151,11 +151,13 @@ def make(root, hosted, wanted, problems, revoked=frozenset(), pause=1.0, sleep=t
     claimants = {}
     for folder, sid, token in resolved:
         claimants.setdefault(token, set()).add(sid)
-    rows, seen = [], set()
+    rows, seen = [], {}
     for folder, sid, token in resolved:
         if (sid, token) in seen:  # two folders that point at the same dataset for the same Steam id are one row
+            problems.append("%s and %s: both point at the same dataset under the same Steam id; one row made (check that the second folder is not a copy)"
+                            % (seen[(sid, token)], folder))
             continue
-        seen.add((sid, token))
+        seen[(sid, token)] = folder
         disputed = len(claimants[token]) > 1
         # the note travels to the host with the table, so it names no server folder (a folder is named after a console's address)
         if disputed:
