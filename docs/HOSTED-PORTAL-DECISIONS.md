@@ -17,6 +17,26 @@ Decided on 2026-12-01 (Q1, Q2, Q4, Q5 in the first round, the rest in a second r
 | Q9. Show a player's own base positions on a hosted page? | **Yes, only the signed-in owner's own.** | Live Map and base positions are offered hosted, never anyone else's, and positions stay the most sensitive field (asset C): no position in logs, errors or any aggregate. |
 | Q10. Do the publisher's or host's terms allow a third-party site to read player data from a console? | **Checked by the operator: allowed.** | Recorded on the operator's word; this repository holds no copy of those terms. Phase C no longer waits on this check. If the terms or the answer change, hosting stops until it is re-checked. |
 
+## Deployment choices, answered 2026-12-02
+
+The fifteen choices in [`HOSTED-PORTAL-DEPLOYMENT.md`](HOSTED-PORTAL-DEPLOYMENT.md) section 5 (same numbering). They record the operator's plan; **nothing was checked or changed on the host**, because a production change needs the operator's say-so.
+
+| # | Choice | Answer |
+|---|---|---|
+| 1 | Where it runs | The operator's existing Discord-bot VM, through the operator's jump host. Conditions: its own unprivileged user (never the bot's); its own systemd unit with `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`, `ProtectHome` and a write path of its own folder only; one address only (never a wildcard) behind the TLS front: the VM's LAN address with `--trusted-proxy`, since the front is on another machine; no read access to the bot's folders or secrets; no shared deploy hook or `sudo`. |
+| 2 | Public address and name | **Not yet named** by the operator. |
+| 3, 4 | TLS front | Piggyback on the bot's setup. **Checked read-only:** the public front is an existing Cloudflare Tunnel connector on the VM's host machine (the tunnel host), not on the VM; the VM has no web server of its own and its firewall is inactive. The pilot is a **new host name with its own ingress rule**, never a path under the bot setup portal's host name (same-origin hosting would share cookies and the page security policy). It listens on the VM's LAN address with `--trusted-proxy`; the VM's firewall must allow that port only from the tunnel host (an operator action that must not lock out the bot or SSH); DNS, the ingress rule and the firewall are changed only on the operator's say-so. The tunnel's client-address header is used for `--forwarded-header` only after the operator confirms what it passes through. The LAN hop is plain `http`: an accepted risk to confirm. `Host` passes unchanged. |
+| 5 | How datasets travel | SSH push with a restricted key, write-only to one datasets folder, no credential back to the operator's PC, every 30 minutes. |
+| 6, 7 | Port, firewall, supervision | One address on a free port (default 8090): the VM's LAN address behind `--trusted-proxy`; the firewall allows only the tunnel host to reach it; systemd supervises and restarts on failure; journald holds standard error; the operator reads it. |
+| 8, 9, 10 | Retention, backups, encryption | Logs 14 days (the front's access logs too); backups 30 days; disk encrypted at rest. |
+| 11 | Rate limits | Keep the defaults. |
+| 12 | Privacy notice | The pilot page's short notice stands; the operator is the responsible party and confirms the applicable law for themself. |
+| 13 | A `FLAG:` line | A Discord message, from a **separate watcher process** that reads the `FLAG:` lines and posts them through a webhook URL (a post-only secret) to a private channel only the operator can see. The portal never holds the webhook and its only outbound connection stays Steam's check. A webhook cannot send a literal direct message. Documented, **not built**. |
+| 14 | Incident contact | The operator; the response is to stop the portal unit, then check the logs and datasets. No key is held, so nothing is rotated. |
+| 15 | Several datasets per Steam id | **Yes.** A Steam id may link to several datasets (several characters or servers of one person). A dataset claimed by two Steam ids and a `disputed` row stay frozen. Built in its own change. |
+
+**Accepted risk (the operator's choice): shared host.** Another service's secret token and the portal live on one VM, so a flaw in either one sits next to the other's secrets. The conditions in row 1 limit what the portal can reach; they do not remove the risk. Q7's narrowing above is unchanged.
+
 ## Still open
 
 All ten questions are decided. One **fact** was open: whether any console route can tie a Steam id to a character (Q1). It is **answered by a test on a real console, for one character, and the match was confirmed by the operator on 2026-12-01.**
