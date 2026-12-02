@@ -1,9 +1,9 @@
 // One character's tabs: Bases, Vehicles, Skills and Specializations. Everything is text; nothing here changes anything.
 // What a dataset does not carry is said so, never shown as zero.
-import { h } from "./dom.js";
+import { h, replace } from "./dom.js";
 import { number, runtime, stamp, ago, dated, coordinates, NOT_REPORTED } from "./format.js";
 import { table, tile } from "./views.js";
-import { bases, vehicles, skills, tracks, kind } from "./character.js";
+import { bases, vehicles, skills, tracks, kind, TOP_LEVEL } from "./character.js";
 import { landsraad } from "./landsraad.js";
 import { market } from "./market.js";
 import { server } from "./server.js";
@@ -71,16 +71,87 @@ export function renderSkills(feed) {
     }));
 }
 
+// Our own plain shapes for the five known paths (the game's pictures are not ours to ship); any other path gets a diamond.
+const LANE_GLYPHS = {
+  crafting: () => [s("polygon", { points: "15,4 27,25 3,25", class: "line" }), s("polygon", { points: "15,12 21,22 9,22", class: "solid" })],
+  gathering: () => [s("polygon", { points: "3,6 27,6 15,26", class: "line" }), s("circle", { cx: 15, cy: 12, r: 3, class: "solid" })],
+  exploration: () => [s("line", { x1: 15, y1: 3, x2: 15, y2: 27, class: "line" }), s("line", { x1: 3, y1: 15, x2: 27, y2: 15, class: "line" }), s("circle", { cx: 15, cy: 15, r: 5, class: "solid" })],
+  combat: () => [s("polyline", { points: "3,22 15,6 27,22", class: "line" }), s("circle", { cx: 15, cy: 12, r: 3, class: "solid" })],
+  sabotage: () => [s("line", { x1: 5, y1: 5, x2: 25, y2: 25, class: "line" }), s("line", { x1: 25, y1: 5, x2: 5, y2: 25, class: "line" })],
+};
+// Own keys only: a path called "constructor" or "toString" must not reach a function of Object.
+const laneGlyph = (name) => { const key = String(name).toLowerCase(); return s("svg", { viewBox: "0 0 30 30", class: "glyph", "aria-hidden": "true", focusable: "false" },
+  (Object.hasOwn(LANE_GLYPHS, key) ? LANE_GLYPHS[key] : () => [s("polygon", { points: "15,3 27,15 15,27 3,15", class: "line" })])()); };
+// The bars repeat what the words beside them say, so a reader hears the words once and never a percentage of its own.
+const meter = (value, max) => h("progress", { class: "meter", value, max, "aria-hidden": "true" });
+const keystoneText = (k) => (k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : k.keystoneTotal === 0 ? "None on this path" : `${number(k.keystones)} of ${number(k.keystoneTotal)}`);
+const levelText = (k) => (k.level === null ? NOT_REPORTED : `${number(k.level)} of ${TOP_LEVEL}`);
+const xpText = (k) => (k.xp === null ? NOT_REPORTED : `${number(k.xp)} XP`);
+// One sentence a reader gets when a path is chosen, and the button's name: the same facts in the same order.
+const laneSentence = (k) => `${k.name}, level ${levelText(k)}, ${k.xp === null ? "XP not reported" : xpText(k)}, keystones ${keystoneText(k).toLowerCase()}`;
+
 export function renderSpecializations(feed) {
   const t = tracks(feed.player);
   if (!t) return missing("Specializations", "This copy has no specialization tracks for this character.");
+  if (!t.tracks.length) return missing("Specializations", "This copy lists no specialization tracks for this character.");
+  const dossier = h("section", { class: "panel cut dossier", id: "spec-dossier", "aria-label": "Selected path" });
+  const status = h("p", { class: "sr", role: "status" });
+  const lanes = h("ul", { class: "lanes", "aria-label": "Specialization paths" });
+  const buttons = new Map();
+  function show(k, byUser) {
+    for (const [track, b] of buttons) {
+      const here = track === k;
+      if (here) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+      b.setAttribute("aria-label", laneSentence(track) + (here ? ", selected" : ""));
+    }
+    const known = k.level !== null, top = known && k.level >= TOP_LEVEL;
+    replace(dossier,
+      h("p", { class: "eyebrow" }, "Selected path"),
+      h("h3", { class: "heading" }, k.name),
+      h("div", { class: "dossier-grid" },
+        h("div", { class: "level-block" },
+          h("span", { class: "tile-label" }, "Specialization level"),
+          h("p", { class: "big-level" },
+            known ? [h("span", { class: "sr" }, `Level ${levelText(k)}`), h("b", { "aria-hidden": "true" }, number(k.level)), h("span", { "aria-hidden": "true" }, ` / ${TOP_LEVEL}`)] : h("b", { class: "unknown" }, NOT_REPORTED)),
+          known ? meter(Math.min(k.level, TOP_LEVEL), TOP_LEVEL) : null,
+          known ? h("p", { class: "scale", "aria-hidden": "true" }, [0, 25, 50, 75, 100].map((n) => h("span", null, `Lv ${n}`))) : null,
+          top ? h("p", { class: "top-chip" }, k.level > TOP_LEVEL ? `Above the reference top level, ${TOP_LEVEL}` : "Top level") : null),
+        h("div", { class: "stat-block" },
+          h("dl", { class: "rows" },
+            h("div", null, h("dt", null, "XP acquired"), h("dd", null, count(k.xp))),
+            h("div", null, h("dt", null, "Keystones bought"), h("dd", null, keystoneText(k)))),
+          k.keystones !== null && k.keystoneTotal ? meter(Math.min(k.keystones, k.keystoneTotal), k.keystoneTotal) : null)),
+      h("p", { class: "note" }, `The level scale uses the game's top level, ${TOP_LEVEL}, as a reference; your server does not send it. Keystone names are not in your server's data, so only the count is shown.`));
+    if (byUser) {
+      status.textContent = `${laneSentence(k)} selected`;
+      // on a phone the dossier is below the path list: bring it into view, and keep still when motion is switched off
+      if (dossier.getBoundingClientRect().bottom > innerHeight) dossier.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    }
+  }
+  for (const k of t.tracks) {
+    const b = h("button", { class: "lane cut", type: "button" },
+      laneGlyph(k.name),
+      h("span", { class: "lane-name" }, k.name),
+      h("span", { class: "lane-level" }, k.level === null ? `Level: ${NOT_REPORTED}` : `Level ${levelText(k)}`),
+      k.level === null ? h("span", { class: "meter-gap" }) : meter(Math.min(k.level, TOP_LEVEL), TOP_LEVEL),
+      h("span", { class: "lane-sub" }, `${k.xp === null ? `XP: ${NOT_REPORTED}` : xpText(k)} · ${k.keystones === null ? `Keystones: ${NOT_REPORTED}` : `${keystoneText(k)}${k.keystoneTotal === 0 ? "" : " keystones"}`}`),
+      h("span", { class: "selmark", "aria-hidden": "true" }, "✓ Selected"));
+    b.addEventListener("click", () => show(k, true));
+    buttons.set(k, b);
+    lanes.append(h("li", null, b));
+  }
+  show(t.tracks[0], false);
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Specializations"),
-      h("div", { class: "tiles" }, tile("Tracks", number(t.tracks.length)), tile("Unspent skill points", count(t.unspent)))),
-    h("section", { class: "panel cut" },
-      table("Specialization tracks", [["Track"], ["Level", true], ["Keystones", true], ["XP", true]],
-        t.tracks.map((k) => [[k.name], [count(k.level), true], [k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : `${number(k.keystones)} of ${number(k.keystoneTotal)}`, true], [count(k.xp), true]]))));
+      h("p", { class: "dim" }, "One progression record per path. This page only shows what your server reports."),
+      h("div", { class: "tiles" },
+        tile("Tracks at top level", t.atTop === null ? NOT_REPORTED : `${number(t.atTop)} of ${number(t.tracks.length)}`, "big"),
+        tile("Keystones bought", t.keystones === null ? NOT_REPORTED : `${number(t.keystones.have)} of ${number(t.keystones.total)}`, "big"),
+        tile("Unspent skill points", count(t.unspent), "big")),
+      t.atTop === null || t.keystones === null ? h("p", { class: "note" }, "A total is not shown when any path has no number for it, because it would leave that path out as zero.") : null),
+    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Choose a path to view"), lanes, status),
+    dossier);
 }
 
 export function renderLandsraad(feed) {

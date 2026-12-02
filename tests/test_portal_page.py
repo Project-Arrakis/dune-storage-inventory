@@ -124,8 +124,22 @@ class PortalPage(unittest.TestCase):
             self.assertIn(expected, text)
         page.click("#tab-specializations")
         text = page.inner_text("#panel-specializations")
-        for expected in ("Combat", "4 of 41", "5,400", "UNSPENT SKILL POINTS"):
+        for expected in ("COMBAT", "4 of 41", "5,400", "UNSPENT SKILL POINTS", "TRACKS AT TOP LEVEL", "0 of 5", "KEYSTONES BOUGHT", "7 of 205"):
             self.assertIn(expected, text)
+        self.assertEqual(page.locator("#panel-specializations .lane").count(), 5)
+        self.assertTrue(page.eval_on_selector("#panel-specializations .lane[aria-current]", "b => b.textContent.includes('Combat')"))
+        self.assertIn("12", page.inner_text("#spec-dossier"))  # the first path is open, with its level
+        page.click("#panel-specializations .lane >> nth=3")  # the Gathering path
+        dossier = page.inner_text("#spec-dossier")
+        for expected in ("GATHERING", "3,300", "2 of 41", "/ 100"):
+            self.assertIn(expected, dossier)
+        self.assertEqual(page.locator("#panel-specializations .lane[aria-current]").count(), 1)  # one path is current at a time
+        self.assertEqual(page.eval_on_selector("#spec-dossier progress", "p => [p.value, p.max]"), [9, 100])
+        # a reader gets one sentence when a path is chosen, the button's name says the same and which path is current, and
+        # the bars (which only repeat the words) are hidden from it
+        self.assertEqual(page.inner_text("#panel-specializations [role=status]"), "Gathering, level 9 of 100, 3,300 XP, keystones 2 of 41 selected")
+        self.assertEqual(page.get_attribute("#panel-specializations .lane >> nth=3", "aria-label"), "Gathering, level 9 of 100, 3,300 XP, keystones 2 of 41, selected")
+        self.assertEqual(page.locator("#panel-specializations progress:not([aria-hidden=true])").count(), 0)
         self.assertFalse(any("Coming soon" in t for t in page.locator(".tab-panel").all_inner_texts()))  # every tab is built now
         self.assertEqual(self.problems, [])
 

@@ -53,12 +53,24 @@ export function skills(player) {
   return { groups: sorted, total: known.length, unknown: all.length - known.length, learned: known.filter((k) => k.rank > 0).length, unspent: num(s.unspentSkillPoints ?? s.unspentPoints) };
 }
 
+// The game's top specialization level. It is a fact about the game, not a field the server sends, so the page says it is a
+// reference when it shows "of 100".
+export const TOP_LEVEL = 100;
+
 export function tracks(player) {
   const s = player.specializations;
   const list = s && typeof s === "object" ? rows(s.tracks) : null;
   if (!list) return null;
+  const count = (v) => { const n = num(v); return n !== null && n >= 0 ? n : null; }; // a negative count is a bad number, not a value
+  const all = list.map((t) => ({ name: text(t.name) || "Track", level: count(t.level), xp: count(t.xp), keystones: count(t.keystones), keystoneTotal: count(t.keystoneTotal) }));
+  // A total is only given when every track has its number: a missing one is not 0.
+  const levels = all.every((t) => t.level !== null);
+  const stones = all.every((t) => t.keystones !== null && t.keystoneTotal !== null);
   return {
     unspent: num(s.unspentSkillPoints ?? s.unspentPoints),
-    tracks: list.map((t) => ({ name: text(t.name) || "Track", level: num(t.level), xp: num(t.xp), keystones: num(t.keystones), keystoneTotal: num(t.keystoneTotal) })),
+    tracks: all,
+    top: TOP_LEVEL,
+    atTop: levels ? all.filter((t) => t.level >= TOP_LEVEL).length : null,
+    keystones: stones ? { have: all.reduce((n, t) => n + t.keystones, 0), total: all.reduce((n, t) => n + t.keystoneTotal, 0) } : null,
   };
 }
