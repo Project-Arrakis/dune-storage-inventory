@@ -141,6 +141,21 @@ class Env:
         os.utime(self.links_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000 * (getattr(self, "_bump", 0) + 1)))
         self._bump = getattr(self, "_bump", 0) + 1
 
+    def write_state(self, value):
+        """Replace the state file with any JSON value (and make sure the server sees that it changed)."""
+        with open(self.state_path, "w", encoding="utf-8") as f:
+            json.dump(value, f)
+        st = os.stat(self.state_path)
+        self._sbump = getattr(self, "_sbump", 0) + 1
+        os.utime(self.state_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000 * self._sbump))
+
+    def add_dataset(self, tag, n, name=None):
+        """A clean dataset file under a new token; returns the token."""
+        token = name or secrets.token_hex(16) + ".json"
+        with open(os.path.join(self.datasets, token), "w", encoding="utf-8") as f:
+            json.dump(build_hosted.hosted_dataset(feed(tag, n), {}, n, "S%d" % n), f)
+        return token
+
     def assertion(self, return_to, steam_id, **over):
         nonce = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock())) + secrets.token_hex(4)
         who = "https://steamcommunity.com/openid/id/" + steam_id
@@ -491,7 +506,10 @@ class Actions(unittest.TestCase):
         self.assertEqual(self.a.post("/unlink", {"confirm": "delete"})[0], 303)
         self.assertFalse(os.path.exists(path))
         with open(self.env.state_path, encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"revoked": [token]})
+            state = json.load(f)
+        self.assertEqual(state["revoked"], [token])
+        self.assertEqual(set(state), {"revoked", "pepper", "tombstones"})  # the player's own tombstone is recorded with the revoked name
+        self.assertEqual(state["tombstones"], [hosted_pilot.tombstone(state["pepper"], STEAM_A)])
         for browser in (self.a, second):
             self.assertEqual(browser.get("/portal/data/d1.json")[0], 404)
         # the same player signs in again: nothing; and a later push of the same file is not served
@@ -1456,11 +1474,17 @@ class Hardening(unittest.TestCase):
             hosted_pilot.make_server(env.datasets, env.links_path, missing, port=0)
         self.assertIn("--init-state", str(caught.exception))
         self.assertFalse(os.path.exists(missing))
-        server = hosted_pilot.make_server(env.datasets, env.links_path, missing, port=0, init_state=True)
+        # the very first run has no link table and no dataset file: a clean place of its own
+        fresh = os.path.join(env.work, "first")
+        os.mkdir(fresh)
+        first = (os.path.join(fresh, "hosted"), os.path.join(fresh, "links.json"), os.path.join(fresh, "revoked.json"))
+        os.mkdir(first[0])
+        quiet = hosted_pilot.Log(io.StringIO())
+        server = hosted_pilot.make_server(*first, port=0, init_state=True, log=quiet)
         server.server_close()
-        with open(missing, encoding="utf-8") as f:
+        with open(first[2], encoding="utf-8") as f:
             self.assertEqual(json.load(f), {"revoked": []})
-        hosted_pilot.make_server(env.datasets, env.links_path, missing, port=0).server_close()  # now it starts without the flag
+        hosted_pilot.make_server(*first, port=0, log=quiet).server_close()  # now it starts without the flag
         with self.assertRaises(SystemExit) as stop:
             hosted_pilot.main(["--datasets", env.datasets, "--links", env.links_path, "--state", os.path.join(env.work, "nope.json"),
                                "--port", "0"])
@@ -1683,6 +1707,615 @@ class Verifier(unittest.TestCase):
         (status, _, _), _, _ = env.sign_in(a, STEAM_A)
         self.assertEqual(status, 400)
         self.assertNotIn(env.app.cookie_session, a.jar)
+
+
+def digest(pepper, steam_id):
+    """What the documented tombstone is, written out independently of the server's own function."""
+    return hashlib.sha256((pepper + ":" + steam_id).encode()).hexdigest()
+
+
+def pilot_only(env, **kw):
+    """A Pilot on the env's files without a listening server (what a restart builds)."""
+    return hosted_pilot.Pilot(env.datasets, env.links_path, env.state_path, "http://127.0.0.1:1", log=hosted_pilot.Log(io.StringIO()), **kw)
+
+
+class Tombstones(unittest.TestCase):
+    """Finding 1: unlink records the PLAYER, not only the file names, so a new dataset name cannot bring them back."""
+
+    def setUp(self):
+        self.env = Env(self)
+        self.a, self.b = Browser(self.env), Browser(self.env)
+        self.env.sign_in(self.a, STEAM_A)
+        self.env.sign_in(self.b, STEAM_B)
+
+    def state(self):
+        with open(self.env.state_path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def unlink(self, browser):
+        self.assertEqual(browser.post("/unlink", {"confirm": "delete"})[0], 303)
+
+    def rebuilt(self, tag="Aaa", n=1, sid=STEAM_A):
+        """The operator's tooling builds the same person's data again under a NEW token and the link table names it."""
+        token = self.env.add_dataset(tag, n)
+        self.env.write_links(self.env.rows + [{"steam_id": sid, "dataset": token, "note": "rebuilt"}])
+        return token
+
+    def test_the_state_file_has_exactly_the_documented_shape_and_the_pepper_is_made_once(self):
+        self.assertEqual(self.state(), {"revoked": []})  # a file from before tombstones: it loads, and gets its pepper lazily
+        self.unlink(self.a)
+        state = self.state()
+        self.assertEqual(list(state), ["revoked", "pepper", "tombstones"])
+        self.assertRegex(state["pepper"], r"[0-9a-f]{64}")
+        self.assertEqual(state["tombstones"], [digest(state["pepper"], STEAM_A)])
+        self.assertEqual(state["revoked"], [self.env.tokens["Aaa"]])
+        self.assertNotIn(STEAM_A, json.dumps(state))  # a salted hash, never the id
+        self.unlink(self.b)
+        later = self.state()
+        self.assertEqual(later["pepper"], state["pepper"])  # never regenerated while the file exists
+        self.assertEqual(sorted(later["tombstones"]), sorted([digest(state["pepper"], STEAM_A), digest(state["pepper"], STEAM_B)]))
+
+    def test_a_player_who_unlinked_is_not_served_again_under_a_new_token_and_sees_what_an_unlinked_player_sees(self):
+        self.unlink(self.a)
+        new = self.rebuilt()
+        again, stranger = Browser(self.env), Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        self.env.sign_in(stranger, STEAM_C)  # signed in, never linked
+        for browser in (again, stranger):
+            self.assertEqual(browser.get("/portal/data/d1.json")[0], 404)
+            self.assertEqual(browser.get("/portal/data/profile.json")[0], 404)
+        pages = [re.sub(rb'value="[^"]+"', b"", x.get("/")[2]) for x in (again, stranger)]
+        self.assertEqual(pages[0], pages[1])  # the same page: nobody learns that a tombstone exists
+        answers = [x.post("/unlink", {"confirm": "delete"}) for x in (again, stranger)]  # and it cannot be used a second time
+        self.assertEqual((answers[0][0], answers[0][2]), (answers[1][0], answers[1][2]))
+        self.assertEqual(answers[0][0], 200)
+        self.assertIn(b"Nothing was deleted", answers[0][2])
+        self.assertTrue(os.path.exists(os.path.join(self.env.datasets, new)))  # nothing was touched by that
+        self.assertTrue(any("deleted their data" in f for f in self.env.app.flags()))
+        self.assertIn("event=links-flag", self.env.logbuf.getvalue())
+        self.assertNotIn(STEAM_A, self.env.logbuf.getvalue())
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)  # nobody else is touched
+
+    def test_every_row_of_the_player_is_refused_including_rows_added_later_and_other_players_keep_theirs(self):
+        self.unlink(self.a)
+        extra = [self.env.add_dataset("Aab", 3), self.env.add_dataset("Aac", 4)]
+        self.env.write_links(self.env.rows + [{"steam_id": STEAM_A, "dataset": t} for t in extra])
+        links = pilot_only(self.env)
+        mine, other = links.player_for(STEAM_A), links.player_for(STEAM_B)
+        self.assertEqual(links.dataset_tokens(mine), [])
+        self.assertTrue(links._links.is_frozen(mine))
+        self.assertEqual(links._links.owned_by(mine), [])
+        self.assertEqual(links.dataset_tokens(other), [self.env.tokens["Bbb"]])
+
+    def test_the_tombstone_survives_a_restart_and_only_removing_it_by_hand_lifts_it(self):
+        self.unlink(self.a)
+        new = self.rebuilt()
+        restarted = pilot_only(self.env)
+        player = restarted.player_for(STEAM_A)
+        self.assertEqual(restarted.dataset_tokens(player), [])
+        state = self.state()
+        state["tombstones"] = []  # the operator takes the entry out
+        self.env.write_state(state)
+        restarted.refresh()
+        self.assertEqual(restarted.dataset_tokens(player), [new])  # the old name stays revoked; the new one is served again
+
+    def test_a_player_whose_names_were_all_revoked_before_tombstones_existed_gets_one_when_asking_again(self):
+        self.env.write_state({"revoked": [self.env.tokens["Aaa"]]})  # the older version's file: a revoked name and no player
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)
+        self.unlink(self.a)
+        self.assertEqual(self.state()["tombstones"], [digest(self.state()["pepper"], STEAM_A)])
+        restarted = pilot_only(self.env)
+        self.assertEqual(restarted.dataset_tokens(restarted.player_for(STEAM_A)), [])
+
+    def test_nothing_is_deleted_and_nothing_written_when_the_table_changed_under_the_unlink(self):
+        before = self.state()
+        with mock_patch.object(self.env.app, "_steam_id_of", return_value=None):
+            status, _, body = self.a.post("/unlink", {"confirm": "delete"})
+        self.assertEqual(status, 200)
+        self.assertIn(b"Nothing was deleted", body)
+        self.assertEqual(self.state(), before)
+        self.assertTrue(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Aaa"])))
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 200)
+
+
+class StrictState(unittest.TestCase):
+    """Finding 2: a state file that is not exactly the documented shape serves nobody."""
+
+    WRONG = [{}, {"revoked": "x"}, {"revokd": []}, {"revoked": None}, {"revoked": [1]}, {"revoked": ["../x.json"]}, [], "text", None, 5,
+             {"revoked": [], "pepper": "zz"}, {"revoked": [], "pepper": None}, {"revoked": [], "pepper": "0" * 63},
+             {"revoked": [], "tombstones": "x"}, {"revoked": [], "tombstones": None}, {"revoked": [], "tombstones": ["abc"]},
+             {"revoked": [], "tombstones": ["0" * 64]},  # tombstones without a pepper cannot be checked
+             {"revoked": [], "pepper": "0" * 64, "tombstones": ["A" * 64]}, {"revoked": [], "tombstone": []}, {"revoked": [], "x": 1}]
+
+    def test_every_wrong_shape_serves_nobody_while_running_and_the_right_one_serves_again(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
+        for bad in self.WRONG:
+            env.write_state(bad)
+            self.assertEqual(a.get("/portal/data/d1.json")[0], 404, bad)
+            env.write_state({"revoked": []})
+            self.assertEqual(a.get("/portal/data/d1.json")[0], 200, bad)
+        self.assertIn("err=StateUnreadable", env.logbuf.getvalue())
+        self.assertNotIn("err=TypeError", env.logbuf.getvalue())
+
+    def test_at_start_a_wrong_shape_neither_crashes_nor_serves(self):
+        env = Env(self)
+        for bad in self.WRONG:
+            env.write_state(bad)
+            app = pilot_only(env)
+            self.assertEqual(app.dataset_tokens(app.player_for(STEAM_A)), [], bad)
+
+    def test_a_good_file_with_every_field_is_read(self):
+        env = Env(self)
+        env.write_state({"revoked": [env.tokens["Bbb"]], "pepper": "ab" * 32, "tombstones": [digest("ab" * 32, STEAM_C)]})
+        app = pilot_only(env)
+        self.assertEqual(app.dataset_tokens(app.player_for(STEAM_A)), [env.tokens["Aaa"]])
+        self.assertEqual(app.dataset_tokens(app.player_for(STEAM_B)), [])  # revoked
+
+    def test_a_reload_that_fails_half_way_is_tried_again_at_the_next_request_without_a_file_change(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.write_state({"revoked": []})  # a change: the next request reloads
+        empty = hosted_pilot.Links([], b"k" * 32)
+        with mock_patch.object(hosted_pilot, "Links", side_effect=[empty, RuntimeError("boom")]):
+            self.assertEqual(a.get("/portal/data/d1.json")[0], 500)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)  # not stuck: the signature was not recorded
+
+
+class MalformedRows(unittest.TestCase):
+    """Finding 3: a row that cannot be understood must freeze, not vanish and leave a single claimant."""
+
+    key = b"k" * 32
+
+    def player(self, sid):
+        return hashlib.sha256(self.key + b"|player|" + sid.encode("ascii")).hexdigest()
+
+    def tokens(self, n):
+        return [secrets.token_hex(16) + ".json" for _ in range(n)]
+
+    def test_an_unknown_status_on_a_second_row_freezes_the_dataset_and_both_claimants(self):
+        ta, = self.tokens(1)
+        for status in ("Disputed", "frozen", "hold", "ACTIVE", "Active", "", None, 1, ["active"], {}):
+            links = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": ta}, {"steam_id": STEAM_B, "dataset": ta, "status": status}], self.key)
+            self.assertEqual(links.active, {}, status)
+            self.assertTrue(links.is_frozen(self.player(STEAM_A)) and links.is_frozen(self.player(STEAM_B)), status)
+            self.assertEqual(links.owned, {}, status)  # and nobody may unlink it
+            self.assertIn("frozen", " ".join(links.flags))
+
+    def test_a_bad_steam_id_next_to_a_usable_dataset_freezes_that_dataset(self):
+        ta, = self.tokens(1)
+        for sid in ("123", "7656119" + "9" * 9, "7656119" + "9" * 11, None, 12345678901234567, STEAM_A + " ", "x" + STEAM_A):
+            links = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": ta}, {"steam_id": sid, "dataset": ta}], self.key)
+            self.assertEqual(links.active, {}, sid)
+            self.assertTrue(links.is_frozen(self.player(STEAM_A)), sid)
+
+    def test_a_good_steam_id_with_a_bad_status_is_frozen_with_everything_it_owns_and_others_are_not(self):
+        ta, tb, tc = self.tokens(3)
+        links = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": ta}, {"steam_id": STEAM_A, "dataset": tb, "status": "hold"},
+                                    {"steam_id": STEAM_B, "dataset": tc}], self.key)
+        self.assertEqual(links.active, {self.player(STEAM_B): [tc]})
+        self.assertTrue(links.is_frozen(self.player(STEAM_A)))
+        self.assertEqual(links.owned_by(self.player(STEAM_A)), [])
+
+    def test_a_row_whose_dataset_is_itself_unusable_is_only_dropped_and_flagged(self):
+        ta, = self.tokens(1)
+        links = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": ta}, {"steam_id": STEAM_A, "dataset": "../x.json", "status": "hold"},
+                                    {"steam_id": STEAM_A, "dataset": None}, "junk"], self.key)
+        self.assertEqual(links.active, {self.player(STEAM_A): [ta]})  # still served
+        self.assertFalse(links.is_frozen(self.player(STEAM_A)))
+        self.assertEqual(len(links.flags), 1)
+        self.assertIn("3 link rows ignored", links.flags[0])
+        self.assertNotIn("frozen", links.flags[0])
+
+    def test_over_http_the_remaining_claimant_is_not_served(self):
+        env = Env(self)
+        env.write_links(env.rows + [{"steam_id": STEAM_C, "dataset": env.tokens["Aaa"], "status": "Disputed"}])
+        a, b = Browser(env), Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.sign_in(b, STEAM_B)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 404)
+        self.assertEqual(b.get("/portal/data/d1.json")[0], 200)
+        self.assertTrue(any("ignored" in f and "frozen" in f for f in env.app.flags()))
+        status, _, body = a.post("/unlink", {"confirm": "delete"})
+        self.assertIn(b"Nothing was deleted", body)
+        self.assertTrue(os.path.exists(os.path.join(env.datasets, env.tokens["Aaa"])))
+
+
+class StrictCookies(unittest.TestCase):
+    """Finding 4: the cookie header is read by hand, exactly."""
+
+    def setUp(self):
+        self.env = Env(self)
+        self.sid, self.ls = secrets.token_urlsafe(32), secrets.token_hex(16)
+        self.assertEqual((len(self.sid), len(self.ls)), (43, 32))
+
+    def read(self, *lines):
+        handler = hosted_pilot.Handler.__new__(hosted_pilot.Handler)
+        handler.server = self.env.server
+        message = http.client.HTTPMessage()
+        for line in lines:
+            message["Cookie"] = line
+        handler.headers = message
+        return hosted_pilot.Handler.cookies(handler)
+
+    def test_the_plain_case(self):
+        self.assertEqual(self.read("sid=%s; ls=%s" % (self.sid, self.ls)), {"sid": self.sid, "ls": self.ls})
+        self.assertEqual(self.read("other=1;sid=%s;;  ls=%s ; x" % (self.sid, self.ls)), {"sid": self.sid, "ls": self.ls})
+        self.assertEqual(self.read(), {})
+
+    def test_a_name_that_occurs_twice_is_absent_whether_in_one_line_or_two_and_whichever_value_comes_first(self):
+        other = secrets.token_urlsafe(32)
+        self.assertEqual(self.read("sid=%s; sid=%s" % (self.sid, other)), {})
+        self.assertEqual(self.read("sid=%s" % self.sid, "sid=%s" % self.sid), {})
+        self.assertEqual(self.read("sid=%s; ls=%s; sid=%s" % (other, self.ls, self.sid)), {"ls": self.ls})
+        self.assertEqual(self.read("ls=%s; ls=%s" % (self.ls, self.ls)), {})
+
+    def test_two_pairs_in_one_piece_do_not_count_and_do_not_hide_anything(self):
+        self.assertEqual(self.read("sid=%s ls=%s" % (self.sid, self.ls)), {})  # a space is not a separator, and not a valid value
+        self.assertEqual(self.read("ls=%s; sid=%s ls=%s" % (self.ls, self.sid, self.ls)), {"ls": self.ls})
+
+    def test_a_quoted_value_hides_nothing_and_is_never_a_cookie(self):
+        # a library that honours quotes reads this as ONE cookie named x and never sees ls
+        self.assertEqual(self.read('x="a; ls=%s; y="' % self.ls), {"ls": self.ls})
+        self.assertEqual(self.read('sid="%s"' % self.sid), {})
+        self.assertEqual(self.read('ls="%s"; sid=%s' % (self.ls, self.sid)), {"sid": self.sid})
+
+    def test_odd_names_and_odd_values_are_absent(self):
+        for line in ("SID=%s" % self.sid, "Sid=%s" % self.sid, "sid =%s" % self.sid, "sid= %s" % self.sid, "sid=%s!" % self.sid,
+                     "sid=%s" % self.sid[:-1], "sid=%s" % (self.sid + "A"), "sid=", "sid", "sid=%s\x01" % self.sid, "sid=%s\xe9" % self.sid[:-1],
+                     "sid=%s%%41" % self.sid[:-3], "ls=%s" % self.ls.upper(), "ls=%s" % self.ls[:-1], "ls=%s;" % (self.ls + "g")):
+            self.assertEqual(self.read(line).get("sid"), None, line)
+            self.assertEqual(self.read(line).get("ls"), None, line)
+
+    def test_a_forged_session_cookie_over_a_real_connection_gets_nothing(self):
+        env = self.env
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        sid = a.sid()
+        browser = Browser(env)
+        one = browser.request("GET", "/portal/data/d1.json", headers=[("Cookie", "sid=%s" % sid)], cookies=False)[0]
+        self.assertEqual(one, 200)
+        for cookie in ("sid=%s; sid=%s" % (sid, sid), "sid=%s sid=%s" % (sid, sid), 'sid="%s"' % sid):
+            self.assertEqual(browser.request("GET", "/portal/data/d1.json", headers=[("Cookie", cookie)], cookies=False)[0], 404, cookie)
+        two_lines = browser.request("GET", "/portal/data/d1.json", headers=[("Cookie", "sid=%s" % sid), ("Cookie", "sid=%s" % sid)], cookies=False)
+        self.assertEqual(two_lines[0], 404)  # the same cookie twice across two header lines is a duplicate too
+
+    def test_the_secure_names_are_matched_exactly_too(self):
+        env = Env(self, https=True)
+        self.env = env
+        self.assertEqual(self.read("__Host-sid=%s; __Host-ls=%s" % (self.sid, self.ls)), {"__Host-sid": self.sid, "__Host-ls": self.ls})
+        self.assertEqual(self.read("sid=%s; __host-sid=%s; ls=%s" % (self.sid, self.sid, self.ls)), {})  # the plain names are not ours here
+
+
+class ClientKeysAndStates(unittest.TestCase):
+    """Finding 5: one key per household for IPv6, and one client cannot fill the sign-in table."""
+
+    def test_ipv4_mapped_is_the_ipv4_address_and_ipv6_is_counted_by_its_64(self):
+        env = Env(self)
+        who = env.app.limiter.who
+        self.assertEqual(who("::ffff:192.0.2.9"), who("192.0.2.9"))
+        self.assertEqual(who("::ffff:c000:209"), who("192.0.2.9"))
+        self.assertNotEqual(who("192.0.2.9"), who("192.0.2.10"))
+        self.assertEqual(who("2001:db8:1:2:3:4:5:6"), who("2001:db8:1:2:ffff:ffff:ffff:ffff"))
+        self.assertEqual(who("2001:db8:1:2::1"), who("2001:db8:1:2:0:0:0:2"))
+        self.assertNotEqual(who("2001:db8:1:2::1"), who("2001:db8:1:3::1"))
+        self.assertEqual(who("2001:db8:1:2::1%2"), who("2001:db8:1:2::1"))  # a zone name is not part of the client
+        self.assertEqual(hosted_pilot.client_address("2001:db8:1:2::1"), "2001:db8:1:2::/64")
+        self.assertEqual(hosted_pilot.client_address("not an address"), "not an address")
+        self.assertNotIn("2001", who("2001:db8:1:2::1"))  # still only a keyed hash
+
+    def test_the_limit_is_shared_by_a_whole_64_over_a_real_connection(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, read=(3, 0.0001)))
+        env.app.forwarded_header = "X-Real"
+        codes = [Browser(env).request("GET", "/nothing", headers=[("X-Real", "2001:db8:1:2:%x::1" % n)])[0] for n in range(1, 6)]
+        self.assertEqual(codes, [404, 404, 404, 429, 429])  # five addresses of one /64 are one client
+
+    def test_one_client_cannot_hold_more_than_its_share_of_sign_in_states(self):
+        env = Env(self)
+        app = env.app
+        for _ in range(hosted_pilot.MAX_STATES_PER_CLIENT):
+            self.assertIsNotNone(app.start_login("client-one")[0])
+        self.assertEqual(app.start_login("client-one"), (None, None))
+        self.assertIsNotNone(app.start_login("client-two")[0])  # another client still can
+        env.clock.now += hosted_pilot.STATE_LIFETIME + 1
+        self.assertIsNotNone(app.start_login("client-one")[0])  # and the first one's expire
+        self.assertLess(len(app.states), hosted_pilot.MAX_STATES)
+
+    def test_over_http_the_next_login_of_a_full_client_is_the_same_503_and_another_client_is_not_affected(self):
+        env = Env(self)
+        browser = Browser(env)
+        codes = [browser.get("/login")[0] for _ in range(hosted_pilot.MAX_STATES_PER_CLIENT + 2)]
+        self.assertEqual(codes, [302] * hosted_pilot.MAX_STATES_PER_CLIENT + [503, 503])
+        self.assertEqual(len(env.app.states), hosted_pilot.MAX_STATES_PER_CLIENT)
+        env.app.forwarded_header = "X-Real"  # the test client is this computer: believed
+        self.assertEqual(Browser(env).request("GET", "/login", headers=[("X-Real", "198.51.100.77")])[0], 302)
+
+    def test_a_sign_in_still_finishes_with_the_client_recorded_in_the_state(self):
+        env = Env(self)
+        a = Browser(env)
+        (status, _, _), _, _ = env.sign_in(a, STEAM_A)
+        self.assertEqual(status, 303)
+        self.assertEqual(env.app.states, {})  # consumed
+
+
+class Capacity(unittest.TestCase):
+    """Finding 6: a whole-request deadline and a cap on concurrent connections, with real sockets."""
+
+    def wait(self, condition, seconds=10.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if condition():
+                return True
+            time.sleep(0.02)
+        return condition()
+
+    def test_a_client_that_sends_one_byte_at_a_time_is_cut_off_at_the_deadline(self):
+        env = Env(self, app_kw=dict(deadline=1.0))
+        s = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+        self.addCleanup(s.close)
+        data = b"GET /portal/data/d1.json HTTP/1.1\r\nX-Slow: " + b"a" * 400
+        start, cut = time.monotonic(), None
+        for i in range(len(data)):  # a byte every quarter second: far inside the 20 second per-read timeout
+            if time.monotonic() - start > 8:
+                break
+            try:
+                s.sendall(data[i:i + 1])
+                s.settimeout(0.25)
+                if s.recv(1) == b"":
+                    cut = time.monotonic() - start
+                    break
+            except TimeoutError:
+                continue
+            except OSError:
+                cut = time.monotonic() - start
+                break
+        self.assertIsNotNone(cut, "the connection was still open")
+        self.assertGreaterEqual(cut, 0.9)
+        self.assertLess(cut, 4.0)
+        self.assertTrue(self.wait(lambda: "event=deadline status=408" in env.logbuf.getvalue()), env.logbuf.getvalue())
+        for line in env.logbuf.getvalue().strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+        if os.name != "nt":  # the shut-down ends the blocked read at once; Windows lets it run to its own read timeout
+            self.assertTrue(self.wait(lambda: env.server.active == 0))
+        self.assertEqual(Browser(env).get("/")[0], 200)  # the server carries on
+
+    def test_a_request_that_is_answered_in_time_is_never_cut_afterwards(self):
+        env = Env(self, app_kw=dict(deadline=1.0))
+        self.assertEqual(Browser(env).get("/")[0], 200)
+        time.sleep(1.8)  # well past the deadline: the timer of that finished connection was cancelled
+        self.assertNotIn("event=deadline", env.logbuf.getvalue())
+
+    def test_the_defaults_are_the_documented_ones(self):
+        self.assertEqual((hosted_pilot.MAX_CONNECTIONS, hosted_pilot.REQUEST_DEADLINE, hosted_pilot.SWEEP_INTERVAL), (64, 30, 60))
+        self.assertEqual(hosted_pilot.Server.daemon_threads, True)
+
+    def test_the_65th_concurrent_connection_is_refused_and_normal_requests_work_once_the_idle_ones_are_dropped(self):
+        env = Env(self)
+        idle = []
+        self.addCleanup(lambda: [c.close() for c in idle])
+        for _ in range(hosted_pilot.MAX_CONNECTIONS):
+            idle.append(socket.create_connection(("127.0.0.1", env.port), timeout=10))
+        self.assertTrue(self.wait(lambda: env.server.active == hosted_pilot.MAX_CONNECTIONS), env.server.active)
+        for n in (1, 2):
+            extra = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+            self.addCleanup(extra.close)
+            try:
+                answer = extra.recv(100)
+            except OSError:
+                answer = b""
+            self.assertEqual(answer, b"")  # closed at once, with no answer and no waiting
+            self.assertTrue(self.wait(lambda: env.server.refused == n), env.server.refused)
+        text = env.logbuf.getvalue()
+        self.assertEqual(text.count("event=busy status=503"), 1)  # a flood leaves one fixed-shape line, not one per connection
+        for line in text.strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+            self.assertNotIn("127.0.0.1", line)
+        self.assertEqual(env.server.active, hosted_pilot.MAX_CONNECTIONS)  # the refused ones took no place
+        for c in idle:
+            c.close()
+        idle.clear()
+        self.assertTrue(self.wait(lambda: env.server.active == 0), env.server.active)
+        self.assertEqual(Browser(env).get("/")[0], 200)
+        self.assertEqual(Browser(env).get("/portal/data/d1.json")[0], 404)
+
+    def test_the_place_is_given_back_when_a_request_fails(self):
+        env = Env(self, app_kw=dict(max_connections=2))
+        for _ in range(6):
+            Hardening.raw(self, env, b"GARBAGE\r\n\r\n")
+        self.assertTrue(self.wait(lambda: env.server.active == 0))
+        self.assertEqual(Browser(env).get("/")[0], 200)
+
+
+class Sweeper(unittest.TestCase):
+    """Finding 7: the sweep runs by itself, and orphans are flagged (and kept)."""
+
+    def test_a_revoked_file_that_comes_back_is_removed_by_the_timer_without_any_request(self):
+        env = Env(self, app_kw=dict(sweep_interval=0.1))
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        path = os.path.join(env.datasets, env.tokens["Aaa"])
+        self.assertEqual(a.post("/unlink", {"confirm": "delete"})[0], 303)
+        self.assertFalse(os.path.exists(path))
+        with open(path, "w", encoding="utf-8") as f:  # the operator's next push writes it back, and nobody visits the site
+            f.write("{}")
+        for _ in range(100):
+            if not os.path.exists(path):
+                break
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(path))
+
+    def test_the_timer_is_a_daemon_that_stops_when_the_server_is_closed(self):
+        env = Env(self, app_kw=dict(sweep_interval=0.05))
+        thread = env.server.sweeper
+        self.assertTrue(thread.is_alive() and thread.daemon)
+        env.close()
+        self.assertFalse(thread.is_alive())
+
+    def test_the_default_interval_is_a_minute_and_zero_means_no_timer(self):
+        env = Env(self)
+        self.assertTrue(env.server.sweeper.is_alive())
+        server = hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, port=0, sweep_interval=0, log=hosted_pilot.Log(io.StringIO()))
+        self.addCleanup(server.server_close)
+        self.assertIsNone(server.sweeper)
+
+    def test_a_token_file_no_link_row_names_is_flagged_once_per_tick_in_a_fixed_shape_and_never_deleted(self):
+        env = Env(self)
+        env.app.maintain()
+        self.assertNotIn("orphans-flag", env.logbuf.getvalue())
+        name = secrets.token_hex(16) + ".json"
+        orphan = os.path.join(env.datasets, name)
+        with open(orphan, "w", encoding="utf-8") as f:
+            f.write("{}")
+        env.app.maintain()
+        lines = [l for l in env.logbuf.getvalue().splitlines() if "orphans-flag" in l]
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], hosted_pilot.Log.LINE)
+        self.assertIn("event=orphans-flag status=200", lines[0])
+        env.app.maintain()
+        self.assertEqual(len([l for l in env.logbuf.getvalue().splitlines() if "orphans-flag" in l]), 2)
+        self.assertNotIn(name, env.logbuf.getvalue())
+        self.assertNotIn(env.datasets, env.logbuf.getvalue())
+        self.assertTrue(os.path.exists(orphan))  # only the operator decides
+        for token in env.tokens.values():  # the named ones are not orphans
+            self.assertNotIn(token, env.logbuf.getvalue())
+
+    def test_no_flag_while_a_file_cannot_be_read_and_revoked_files_are_not_orphans(self):
+        env = Env(self)
+        with open(os.path.join(env.datasets, secrets.token_hex(16) + ".json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        with open(env.links_path, "w", encoding="utf-8") as f:
+            f.write("{ not json")
+        os.utime(env.links_path, ns=(1, 1))
+        env.app.maintain()
+        self.assertNotIn("orphans-flag", env.logbuf.getvalue())  # with no table every file would be one
+        env.write_links(env.rows)
+        env.app.maintain()
+        self.assertEqual(env.logbuf.getvalue().count("orphans-flag"), 1)
+
+    def test_a_failing_tick_logs_its_class_and_does_not_raise(self):
+        env = Env(self)
+        with mock_patch.object(env.app, "refresh", side_effect=RuntimeError("secret detail")):
+            env.app.maintain()
+        self.assertIn("event=sweep status=500", env.logbuf.getvalue())
+        self.assertIn("err=RuntimeError", env.logbuf.getvalue())
+        self.assertNotIn("secret detail", env.logbuf.getvalue())
+
+
+class InitState(unittest.TestCase):
+    """Finding 8: --init-state is only for the very first run."""
+
+    def fresh(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        paths = (os.path.join(work, "hosted"), os.path.join(work, "links.json"), os.path.join(work, "revoked.json"))
+        os.mkdir(paths[0])
+        return paths
+
+    def test_the_first_run_works(self):
+        datasets, links, state = self.fresh()
+        hosted_pilot.make_server(datasets, links, state, port=0, init_state=True, log=hosted_pilot.Log(io.StringIO())).server_close()
+        with open(state, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"revoked": []})
+
+    def test_it_is_refused_when_the_link_table_exists_and_nothing_is_created(self):
+        datasets, links, state = self.fresh()
+        with open(links, "w", encoding="utf-8") as f:
+            f.write('{"links": []}')
+        with self.assertRaisesRegex(ValueError, "--init-state"):
+            hosted_pilot.make_server(datasets, links, state, port=0, init_state=True)
+        self.assertFalse(os.path.exists(state))  # an empty list is not made after a restore
+
+    def test_it_is_refused_when_any_token_file_is_in_the_datasets_folder(self):
+        datasets, links, state = self.fresh()
+        with open(os.path.join(datasets, "index.json"), "w", encoding="utf-8") as f:
+            f.write("{}")  # not a token file: does not count
+        with open(os.path.join(datasets, secrets.token_hex(16) + ".json"), "w", encoding="utf-8") as f:
+            f.write("{}")
+        with self.assertRaisesRegex(ValueError, "--init-state"):
+            hosted_pilot.make_server(datasets, links, state, port=0, init_state=True)
+        self.assertFalse(os.path.exists(state))
+
+    def test_it_is_refused_when_the_state_file_exists_instead_of_silently_doing_nothing(self):
+        datasets, links, state = self.fresh()
+        with open(state, "w", encoding="utf-8") as f:
+            f.write('{"revoked": []}')
+        with self.assertRaisesRegex(ValueError, "--init-state"):
+            hosted_pilot.make_server(datasets, links, state, port=0, init_state=True)
+
+    def test_the_command_line_exits_with_the_message(self):
+        datasets, links, state = self.fresh()
+        with open(links, "w", encoding="utf-8") as f:
+            f.write('{"links": []}')
+        with self.assertRaises(SystemExit) as stop:
+            hosted_pilot.main(["--datasets", datasets, "--links", links, "--state", state, "--port", "0", "--init-state"])
+        self.assertIn("very first run", str(stop.exception.code))
+        self.assertFalse(os.path.exists(state))
+
+    def test_a_failed_start_leaves_no_state_file_behind(self):
+        datasets, links, state = self.fresh()
+        with self.assertRaises(ValueError):
+            hosted_pilot.make_server(datasets, links, state, host="0.0.0.0", port=0, init_state=True)
+        self.assertFalse(os.path.exists(state))
+
+
+class Durability(unittest.TestCase):
+    """Finding 9a: the state file is flushed to disk before the rename and the folder after it."""
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.path = os.path.join(self.work, "state.json")
+
+    def test_the_file_is_synced_before_the_rename_and_the_folder_after_it(self):
+        events = []
+        real_fsync, real_replace = os.fsync, os.replace
+        real_open = os.open
+
+        def fsync(fd):
+            events.append("fsync")
+            return real_fsync(fd)
+
+        def replace(src, dst):
+            events.append("replace")
+            return real_replace(src, dst)
+
+        def opened(path, *a, **k):
+            fd = real_open(path, *a, **k)
+            if os.path.isdir(path):
+                events.append("open-folder")
+            return fd
+        with mock_patch("os.fsync", fsync), mock_patch("os.replace", replace), mock_patch("os.open", opened):
+            hosted_pilot.atomic_write(self.path, b'{"revoked": []}')
+        self.assertEqual(events[:2], ["fsync", "replace"])  # the data first, then the rename
+        if os.name != "nt":  # a folder can be opened and synced on POSIX; on Windows opening it fails and that part is skipped
+            self.assertEqual(events, ["fsync", "replace", "open-folder", "fsync"])
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), b'{"revoked": []}')
+        self.assertEqual(os.listdir(self.work), ["state.json"])  # no temporary file left
+
+    def test_a_platform_that_cannot_open_a_folder_still_writes(self):
+        real_open = os.open
+
+        def refuse(path, *a, **k):
+            if os.path.isdir(path):
+                raise PermissionError("cannot open a folder")
+            return real_open(path, *a, **k)
+        with mock_patch("os.open", refuse):
+            hosted_pilot.atomic_write(self.path, b"x")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), b"x")
+
+    def test_a_failing_sync_leaves_the_old_file_and_no_temporary_file(self):
+        hosted_pilot.atomic_write(self.path, b"old")
+        with mock_patch("os.fsync", side_effect=OSError("disk gone")):
+            with self.assertRaises(OSError):
+                hosted_pilot.atomic_write(self.path, b"new")
+        with open(self.path, "rb") as f:
+            self.assertEqual(f.read(), b"old")
+        self.assertEqual(os.listdir(self.work), ["state.json"])
 
 
 if __name__ == "__main__":

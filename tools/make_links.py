@@ -21,6 +21,11 @@ the pilot serves them all to that player, in the order of the players file. Only
 to is a dispute: every row for it is written with "status": "disputed" and a note saying so, and the pilot shows neither
 claimant anything until the operator decides (nothing is merged silently).
 
+A player who deleted their data is never linked again, by three checks: the dataset's file name on the revoked list; a row marked
+"revoked" in index.json (build_hosted.py writes it; it matches the folder by label or fingerprint); and, when the revoked list
+(the pilot's state file) also holds a pepper and tombstones, a Steam id whose hash sha256(pepper + ":" + id) is a tombstone. The
+warning names the folder, never the id. A list without those keys (an older format) is read as before.
+
 Safety, in this order:
   * GET only. The key comes from the folder's api.key (Windows-encrypted) or its keyEnv variable, as for every console tool;
     it is never printed. Nothing here posts, writes to the console or calls the addon bridge. The key stays on this computer.
@@ -31,7 +36,7 @@ Safety, in this order:
   * At most 10 players, one profile read each, with a pause between players (--pause, default one second) and the usual wait
     when the console says 429.
 """
-import argparse, json, os, re, sys, time
+import argparse, hashlib, json, os, re, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -40,6 +45,7 @@ import build_hosted, console_api, fetch_feed, servers  # noqa: E402
 
 STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id (the same shape the hosted check refuses)
 LONG_NUMBER = re.compile(r"[0-9]{15,}")
+HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 DEFAULT_OUT = os.path.join("data", "hosted-links.json")
 
 
@@ -48,8 +54,8 @@ def scrub(text):
     return LONG_NUMBER.sub("<number>", str(text))
 
 
-def read_index(hosted):
-    """{folder name (as the file system compares it): index row} from data/hosted/index.json, or raise ValueError."""
+def read_index_rows(hosted):
+    """The row objects of data/hosted/index.json, or raise ValueError."""
     path = os.path.join(hosted, build_hosted.INDEX)
     try:
         with open(path, encoding="utf-8-sig") as f:
@@ -58,11 +64,49 @@ def read_index(hosted):
         raise ValueError("%s cannot be read: run tools/build_hosted.py first" % path)
     if not isinstance(rows, list):
         raise ValueError("%s has no players list: run tools/build_hosted.py again" % path)
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def read_index(hosted):
+    """{folder name (as the file system compares it): index row} from data/hosted/index.json, or raise ValueError. A row marked
+    revoked is not in it (see revoked_marks)."""
     out = {}
-    for row in rows:
-        if isinstance(row, dict) and isinstance(row.get("label"), str) and build_hosted.TOKEN_FILE.fullmatch(str(row.get("file", ""))):
+    for row in read_index_rows(hosted):
+        if not row.get("revoked") and isinstance(row.get("label"), str) and build_hosted.TOKEN_FILE.fullmatch(str(row.get("file", ""))):
             out[os.path.normcase(row["label"])] = row
     return out
+
+
+def revoked_marks(rows):
+    """(labels, fingerprints) of the rows that build_hosted marked "revoked" (a player deleted their data)."""
+    gone = [r for r in rows if r.get("revoked")]
+    return ({os.path.normcase(r["label"]) for r in gone if isinstance(r.get("label"), str)},
+            {r["fp"] for r in gone if isinstance(r.get("fp"), str)})
+
+
+def read_tombstones(path):
+    """(pepper, set of tombstones) from the pilot server's state file, or ("", empty set) when the file is not there or has no
+    tombstones (an older format). A tombstone is sha256(pepper + ":" + Steam id) in hex. A file that has tombstones but no usable
+    pepper, or one that cannot be read, raises ValueError: linking on without knowing could link a deleted player again."""
+    if not path or not os.path.exists(path):
+        return "", frozenset()
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            value = json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        raise ValueError("the revoked list %s cannot be read (%s)" % (path, type(e).__name__))
+    if not isinstance(value, dict) or value.get("tombstones") in (None, []):
+        return "", frozenset()
+    pepper, tombs = value.get("pepper"), value.get("tombstones")
+    if not (isinstance(pepper, str) and HEX64.fullmatch(pepper) and isinstance(tombs, list)):
+        raise ValueError("the revoked list %s has tombstones but no usable pepper; it is damaged" % path)
+    return pepper, frozenset(t.casefold() for t in tombs if isinstance(t, str) and HEX64.fullmatch(t.casefold()))
+
+
+def tombstoned(sid, tombstones):
+    """True when this Steam id hashes to one of the tombstones (a player who deleted their data on the host)."""
+    pepper, tombs = tombstones
+    return bool(tombs) and hashlib.sha256((pepper + ":" + sid).encode("utf-8")).hexdigest() in tombs
 
 
 def platform_of(console, actor_id):
@@ -110,10 +154,12 @@ def resolve(server, everyone):
         return None, "the answer could not be used (%s)" % type(e).__name__
 
 
-def make(root, hosted, wanted, problems, revoked=frozenset(), pause=1.0, sleep=time.sleep, say=None):
+def make(root, hosted, wanted, problems, revoked=frozenset(), pause=1.0, sleep=time.sleep, say=None, tombstones=("", frozenset())):
     """The link rows for the wanted server folders, in order. Problems (folder names and reasons, never an id) go to `problems`.
-    say(folder, steam id, disputed) is called for each row made (the caller decides what, if anything, to print)."""
+    say(folder, steam id, disputed) is called for each row made (the caller decides what, if anything, to print).
+    tombstones is (pepper, set of hashes) from read_tombstones: a player whose Steam id hashes to one gets no row."""
     index = read_index(hosted)
+    gone_labels, gone_fps = revoked_marks(read_index_rows(hosted))
     found, bad = servers.load(root, only=wanted)
     problems.extend(bad)
     everyone, _ = servers.load(root)  # the key check looks at every configured server, not only the wanted ones
@@ -124,6 +170,11 @@ def make(root, hosted, wanted, problems, revoked=frozenset(), pause=1.0, sleep=t
         if server is None:
             if not any(p.startswith(name + ":") for p in bad):
                 problems.append("%s: server is disabled or unusable, skipped" % name)
+            continue
+        if os.path.normcase(server["name"]) in gone_labels or (
+                build_hosted.has_identity(server["config"]) and build_hosted.fingerprint(server["config"]) in gone_fps):
+            problems.append("%s: index.json marks this server folder revoked (a player deleted their data); no link made. To let it back, "
+                            "delete that row from index.json by hand" % name)
             continue
         if server["config"]["source"] != "api":
             problems.append("%s: not a console (api) server, so it has no player profile to read; skipped" % name)
@@ -144,6 +195,9 @@ def make(root, hosted, wanted, problems, revoked=frozenset(), pause=1.0, sleep=t
         sid, why = resolve(server, everyone)
         if why:
             problems.append("%s: no link made: %s" % (name, why))
+            continue
+        if tombstoned(sid, tombstones):
+            problems.append("%s: this player deleted their data (the host's revoked list holds a tombstone for them); no link made" % name)
             continue
         resolved.append((server["name"], sid, row["file"]))
     # Several datasets for ONE Steam id are normal (several characters or servers of one person): one active row each. Only a
@@ -199,7 +253,9 @@ def main(argv=None):
         sys.exit("players file: %s" % scrub(e))
     default = os.path.join("data", "hosted-revoked.json")
     try:
-        revoked = build_hosted.read_revoked(a.revoked or (default if os.path.exists(default) else None))
+        state = a.revoked or (default if os.path.exists(default) else None)
+        revoked = build_hosted.read_revoked(state)
+        tombstones = read_tombstones(state)
         problems = []
         tails = []
 
@@ -207,7 +263,7 @@ def main(argv=None):
             tails.append("%s: %s%s" % (folder, "DISPUTED, frozen" if disputed else "linked",
                                        " (Steam id ends %s)" % sid[-4:] if a.show_tail else ""))
 
-        rows = make(a.root, a.hosted, wanted, problems, revoked, max(0.0, a.pause), say=say)
+        rows = make(a.root, a.hosted, wanted, problems, revoked, max(0.0, a.pause), say=say, tombstones=tombstones)
     except ValueError as e:
         sys.exit(scrub(e))
     for line in tails:
@@ -217,15 +273,19 @@ def main(argv=None):
     if not rows:
         print("no link rows made; nothing written", file=sys.stderr)
         sys.exit(1)
+    previous = None
     if os.path.exists(a.out):  # only reachable with --replace
         base, ext = os.path.splitext(a.out)
+        previous = base + ".previous" + ext
         with open(a.out, "rb") as f:
-            fetch_feed.write_atomic(base + ".previous" + ext, f.read())
+            fetch_feed.write_atomic(previous, f.read())
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     fetch_feed.write_atomic(a.out, json.dumps({"links": rows}, indent=1).encode("utf-8"))
     frozen = sum(r["status"] == "disputed" for r in rows)
     print("%d link row%s written to %s%s (the file holds Steam ids: git ignores data/; copy it only to the host the pilot runs on)"
           % (len(rows), "" if len(rows) == 1 else "s", a.out, ", %d marked disputed" % frozen if frozen else ""))
+    if previous:
+        print("REMINDER: %s holds the old table, with Steam ids; check the new table, then delete that file (it is never deleted for you)" % previous)
     sys.exit(0)
 
 
