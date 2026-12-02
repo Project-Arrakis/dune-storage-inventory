@@ -988,6 +988,26 @@ class Surface(unittest.TestCase):
         self.assertNotIn("Everything linked to you", signed_in)
         self.assertIn("link record", signed_in)
 
+    def test_the_signed_in_portal_page_says_imperium_and_nothing_local(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        status, headers, body = a.get("/portal/")
+        text = body.decode()
+        self.assertEqual(status, 200)
+        self.assertIn("<title>Imperium</title>", text)
+        self.assertIn("Imperium<small>", text)
+        for gone in ("Smuggler", "Player Portal", "fetch_servers", "this computer", "#sample"):
+            self.assertNotIn(gone, text)
+        # a changed page is never guessed at: if an expected line is missing, the page is not served
+        path = os.path.join(env.app.portal_dir, "index.html")
+        original = open(path, "rb").read()
+        try:
+            with mock.patch.object(hosted_pilot, "BRAND", ((b"<this text is not in the page>", b"x"),)):
+                self.assertEqual(a.get("/portal/")[0], 500)
+        finally:
+            self.assertEqual(open(path, "rb").read(), original)
+
     def run_surface(self, https):
         env = Env(self, https=https)
         a = Browser(env)

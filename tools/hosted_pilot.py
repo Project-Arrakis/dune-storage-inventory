@@ -64,6 +64,17 @@ ASSET = re.compile(r"/assets/imperium\.css")  # the one file a signed-out visito
 SITE = "https://mentat-link.darkdante.org"  # the site this one belongs to (home, privacy and terms pages)
 DATA = re.compile(r"/portal/data/(?:(profile)|d([1-9][0-9]?))\.json")  # d1 ... d99: a position in the session's own list
 OMIT = b'credentials: "omit"'
+# The portal page was written for one person on their own computer. Served here it must say Imperium and must not tell a visitor
+# to run a local script or open the invented sample (the sample files are not served). Each line is replaced exactly once or the
+# page is not served at all: a changed page is never guessed at.
+BRAND = ((b"<title>Player Portal</title>", b"<title>Imperium</title>"),
+         (b"Smuggler's Ledger<small>Player Portal</small>", b"Imperium<small>Your Dune: Awakening data</small>"),
+         (b"Private, on this computer only", b"Private: only you can see this"),
+         (b'<h1 class="heading">Player Portal</h1>', b'<h1 class="heading">Imperium</h1>'),
+         (b"This page shows a copy of your own data, made by the Smuggler's Ledger tools.", b"This page shows a copy of your own data, prepared by the operator."),
+         (b'<p class="dim">To look at invented data first, open <a href="./#sample">the sample</a>.</p>', b""),
+         (b'aria-label="Player Portal sections"', b'aria-label="Imperium sections"'))
+LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</li>")  # the one line that tells a visitor to run a local script
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".json": "application/json"}
 
@@ -870,6 +881,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.err = "PageChanged"
                 return self.plain(500, "Not available")
             body = body.replace(OMIT, b'credentials: "same-origin"', 1)
+        if name == "index.html":
+            for old, new in BRAND:
+                if body.count(old) != 1:
+                    self.err = "PageChanged"
+                    return self.plain(500, "Not available")
+                body = body.replace(old, new, 1)
+            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
+            if steps != 1:
+                self.err = "PageChanged"
+                return self.plain(500, "Not available")
         self.send(200, body, KINDS[os.path.splitext(name)[1]])
 
     # -- the actions -------------------------------------------------------------------------------------------
