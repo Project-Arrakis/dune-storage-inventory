@@ -58,9 +58,13 @@ class Hosted(unittest.TestCase):
         count = build_hosted.build(self.root, self.out, wanted, problems=problems)
         return count, problems
 
-    def files(self):
+    def index_rows(self):
         with open(os.path.join(self.out, "index.json"), encoding="utf-8") as f:
-            rows = json.load(f)["players"]
+            return json.load(f)["players"]
+
+    def files(self):
+        """The live rows of index.json (a row marked revoked has no file) and their file texts, by label."""
+        rows = [r for r in self.index_rows() if not r.get("revoked")]
         out = {}
         for r in rows:
             with open(os.path.join(self.out, r["file"]), encoding="utf-8") as f:
@@ -188,7 +192,7 @@ class Hosted(unittest.TestCase):
         real = build_hosted.secrets.token_hex
         build_hosted.secrets.token_hex = lambda n: next(names)
         self.addCleanup(setattr, build_hosted.secrets, "token_hex", real)
-        count = build_hosted.build(self.root, self.out, ["alpha"], revoked={revoked})
+        count = build_hosted.build(self.root, self.out, ["alpha"], revoked={revoked}, ignore_missing_index=True)  # no index yet
         self.assertEqual(count, 1)
         written = [r["file"] for r in self.files()[0]]
         self.assertNotIn(revoked, written)
@@ -212,6 +216,155 @@ class Hosted(unittest.TestCase):
         self.assertIn("WARNING: alpha: not written", err.getvalue())
         self.assertIn("1 hosted dataset written", out.getvalue())
         self.assertEqual([r["label"] for r in self.files()[0]], ["beta"])
+
+    def disk_text(self):
+        """Everything in the output folder except index.json, as one text."""
+        text = ""
+        for name in os.listdir(self.out):
+            if name != "index.json":
+                with open(os.path.join(self.out, name), encoding="utf-8") as f:
+                    text += f.read()
+        return text
+
+    def alpha_token(self):
+        return [r["file"] for r in self.index_rows() if r["label"] == "alpha" and not r.get("revoked")][0]
+
+    def test_a_deleted_player_is_never_written_again_over_three_builds(self):
+        # the reviewer's sequence: build, revoke, build, build (and one more, with the revoked list no longer naming the file)
+        self.add("alpha", feed("Aaa", 1))
+        self.add("beta", feed("Bbb", 2))
+        self.build(["alpha", "beta"])
+        gone = self.alpha_token()
+        beta = [r["file"] for r in self.files()[0] if r["label"] == "beta"][0]
+        count = build_hosted.build(self.root, self.out, ["alpha", "beta"], problems=[], revoked={gone})  # build 2
+        self.assertEqual(count, 1)
+        mark = [r for r in self.index_rows() if r.get("revoked")]
+        self.assertEqual(len(mark), 1)
+        self.assertEqual((mark[0]["label"], mark[0]["file"], mark[0]["revoked"]), ("alpha", gone, True))
+        self.assertEqual(mark[0]["fp"], build_hosted.fingerprint({"source": "file"}))
+        for listed in ({gone}, {gone}, set(), set()):  # builds 3 to 6: the list names the file, then no longer does
+            problems = []
+            count = build_hosted.build(self.root, self.out, ["alpha", "beta"], problems=problems, revoked=listed)
+            self.assertEqual(count, 1)
+            self.assertNotIn("Aaa", self.disk_text())  # nothing of the deleted player is on disk
+            self.assertEqual([r["label"] for r in self.files()[0]], ["beta"])
+            self.assertEqual(self.files()[0][0]["file"], beta)  # the other player keeps their file name
+            self.assertEqual(len([r for r in self.index_rows() if r.get("revoked")]), 1)  # the mark stays, once
+            self.assertEqual(len(problems), 1)
+            self.assertTrue(problems[0].startswith("alpha: not written"), problems)  # the folder, never a person
+            self.assertEqual([m for m in markers("Aaa") if m in problems[0]], [])
+            self.assertNotIn(gone, problems[0])
+        self.assertFalse(os.path.exists(os.path.join(self.out, gone)))
+
+    def test_a_revoked_row_is_kept_when_the_folder_leaves_the_players_list(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.add("beta", feed("Bbb", 2))
+        self.build(["alpha", "beta"])
+        gone = self.alpha_token()
+        build_hosted.build(self.root, self.out, ["beta"], revoked={gone})  # alpha is not even wanted now
+        self.assertEqual([(r["label"], r["file"]) for r in self.index_rows() if r.get("revoked")], [("alpha", gone)])
+        problems = []
+        self.assertEqual(build_hosted.build(self.root, self.out, ["alpha", "beta"], problems=problems), 1)  # later: back on the list
+        self.assertEqual(len(problems), 1)
+        self.assertNotIn("Aaa", self.disk_text())
+
+    def test_a_folder_with_the_same_label_but_another_character_is_still_refused(self):
+        console = {"source": "api", "url": "https://console.example.com", "character": "One"}
+        self.add("alpha", feed("Aaa", 1), console)
+        self.build(["alpha"])
+        gone = self.alpha_token()
+        build_hosted.build(self.root, self.out, ["alpha"], revoked={gone})
+        with open(os.path.join(self.root, "alpha", "server.json"), "w", encoding="utf-8") as f:
+            json.dump(dict(console, character="Two"), f)  # the fingerprint changes, the label does not
+        problems = []
+        self.assertEqual(build_hosted.build(self.root, self.out, ["alpha"], problems=problems), 0)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("alpha: not written"))
+        self.assertIn("by hand", problems[0])
+        self.assertEqual([f for f in os.listdir(self.out) if f != "index.json"], [])
+
+    def test_a_renamed_folder_with_the_same_fingerprint_is_still_refused(self):
+        console = {"source": "api", "url": "https://console.example.com", "character": "One"}
+        self.add("alpha", feed("Aaa", 1), console)
+        self.build(["alpha"])
+        build_hosted.build(self.root, self.out, ["alpha"], revoked={self.alpha_token()})
+        os.rename(os.path.join(self.root, "alpha"), os.path.join(self.root, "gamma"))  # another label, the same console and character
+        problems = []
+        self.assertEqual(build_hosted.build(self.root, self.out, ["gamma"], problems=problems), 0)
+        self.assertEqual(len(problems), 1)
+        self.assertTrue(problems[0].startswith("gamma: not written"))
+        self.assertEqual([f for f in os.listdir(self.out) if f != "index.json"], [])
+
+    def test_the_operator_lifts_a_refusal_by_deleting_the_row_by_hand(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.build(["alpha"])
+        gone = self.alpha_token()
+        build_hosted.build(self.root, self.out, ["alpha"], revoked={gone})
+        path = os.path.join(self.out, "index.json")
+        with open(path, encoding="utf-8") as f:
+            index = json.load(f)
+        index["players"] = [r for r in index["players"] if not r.get("revoked")]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(index, f)
+        self.assertEqual(build_hosted.build(self.root, self.out, ["alpha"], revoked=set()), 1)
+        self.assertNotEqual(self.alpha_token(), gone)  # the old name is not reused
+
+    def test_a_lost_or_damaged_index_with_a_revoked_list_builds_nothing(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.add("beta", feed("Bbb", 2))
+        self.build(["alpha", "beta"])
+        gone = self.alpha_token()
+        before = sorted(os.listdir(self.out))
+        index = os.path.join(self.out, "index.json")
+        for how in ("missing", "unreadable", "no list"):
+            if how == "missing":
+                os.remove(index)
+            else:
+                with open(index, "w", encoding="utf-8") as f:
+                    f.write("{ not json" if how == "unreadable" else '{"players": 5}')
+            problems = []
+            self.assertEqual(build_hosted.build(self.root, self.out, ["alpha", "beta"], problems=problems, revoked={gone}), 0, how)
+            self.assertEqual(len(problems), 1, how)
+            self.assertTrue(problems[0].startswith("REFUSED"), problems)
+            self.assertIn("--ignore-missing-index", problems[0])
+            self.assertNotIn("alpha", problems[0])
+            self.assertEqual(sorted(os.listdir(self.out)), [n for n in before if n != "index.json"] if how == "missing" else before, how)
+        # without revoked entries a missing index is an ordinary first build
+        os.remove(index)
+        self.assertEqual(build_hosted.build(self.root, self.out, ["alpha", "beta"], revoked=set()), 2)
+
+    def test_the_flag_builds_anyway_and_says_so(self):
+        self.add("alpha", feed("Aaa", 1))
+        self.build(["alpha"])
+        gone = self.alpha_token()
+        os.remove(os.path.join(self.out, "index.json"))
+        problems = []
+        count = build_hosted.build(self.root, self.out, ["alpha"], problems=problems, revoked={gone}, ignore_missing_index=True)
+        self.assertEqual(count, 1)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("building anyway", problems[0])
+        self.assertNotEqual(self.alpha_token(), gone)  # still never the revoked name
+
+    def test_the_command_line_refuses_a_lost_index_and_the_flag_lifts_it(self):
+        self.add("alpha", feed("Aaa", 1))
+        players = os.path.join(self.work, "players.json")
+        with open(players, "w", encoding="utf-8") as f:
+            json.dump({"players": ["alpha"]}, f)
+        self.build(["alpha"])
+        revoked = os.path.join(self.work, "revoked.json")
+        with open(revoked, "w", encoding="utf-8") as f:
+            json.dump({"revoked": [self.alpha_token()]}, f)
+        os.remove(os.path.join(self.out, "index.json"))
+        argv = ["--players", players, "--root", self.root, "--out", self.out, "--revoked", revoked]
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stop:
+            build_hosted.main(argv)
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("WARNING: REFUSED", err.getvalue())
+        self.assertFalse(os.path.exists(os.path.join(self.out, "index.json")))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+            build_hosted.main(argv + ["--ignore-missing-index"])
+        self.assertEqual(stop.exception.code, 0)
 
     def test_the_revoked_list_is_read_strictly(self):
         path = os.path.join(self.work, "revoked.json")
@@ -455,6 +608,26 @@ class Check(unittest.TestCase):
         self.assertEqual(len(build_hosted.forbidden_keys({"vehicles": [{"name": shaped}]})), 1)
         self.assertEqual(len(build_hosted.forbidden_keys({"a": {"b": ["x " + shaped + " y"]}})), 1)
         self.assertEqual(build_hosted.forbidden_keys({"name": "76561198 is not long enough"}), [])
+
+    def test_a_number_shaped_like_a_steam_id_is_refused_wherever_it_is(self):
+        shaped = 7656119 * 10 ** 10 + 123
+        low, high = build_hosted.STEAM_LOW, build_hosted.STEAM_HIGH
+        for value in (shaped, low, high, float(shaped)):
+            found = build_hosted.forbidden_keys({"a": {"count": value}})
+            self.assertEqual(found, ["a.count (a number shaped like a Steam id)"], value)
+            self.assertNotIn(str(shaped), " ".join(found))  # the path, never the number
+        self.assertEqual(len(build_hosted.forbidden_keys({"a": [1, [shaped], {"n": shaped}]})), 2)  # nested in lists
+        self.assertEqual(len(build_hosted.forbidden_keys([shaped])), 1)
+        for value in (low - 1, high + 1, 0, 1234567, -shaped, 1.5e12, True, False, None, float("nan"), float("inf"), float(low - 10 ** 4)):
+            self.assertEqual(build_hosted.forbidden_keys({"a": value}), [], value)
+
+    def test_a_dataset_with_a_numeric_steam_id_is_not_written(self):
+        value = feed("Aaa", 1)
+        value["player"]["wallet"]["solaris"] = 7656119 * 10 ** 10 + 5  # an allowed numeric field
+        self.assertEqual(len(build_hosted.forbidden_keys(build_hosted.build_portal.dataset(value, {}, 1, "S", None, allow=build_hosted.HOSTED_ALLOW))), 1)
+        with self.assertRaises(ValueError) as stop:
+            build_hosted.hosted_dataset(value, {}, 1, "S")
+        self.assertNotIn("7656119", str(stop.exception))  # the id is not repeated in the error
 
 
 class Allowlist(unittest.TestCase):

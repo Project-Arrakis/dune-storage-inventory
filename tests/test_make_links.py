@@ -242,6 +242,84 @@ class Links(Env):
         code, out, err = self.run_tool()
         self.assertIn("127.0.0.1: no dataset for this folder in index.json", err)
 
+    def state_file(self, **value):
+        path = os.path.join("data", "hosted-revoked.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(dict({"revoked": []}, **value), f)
+        return path
+
+    def test_a_folder_marked_revoked_in_the_index_is_not_linked_by_label_or_fingerprint(self):
+        self.add("127.0.0.1", "Tester")
+        self.add("localhost", "Other", "TEST_DUNE_KEY_TWO", host="localhost")
+        self.rows[0]["revoked"] = True  # by label (and its own fingerprint)
+        self.finish()
+        code, out, err = self.run_tool()
+        self.assertEqual(code, 0, err)
+        self.assertEqual([r["dataset"] for r in self.table()], [self.tokens["localhost"]])
+        self.assertIn("127.0.0.1: index.json marks this server folder revoked", err)
+        self.assertEqual([p for _, p in self.fake.requests if "501" in p], [])  # no console call for it
+        self.assertNotIn(SID_A, out + err)
+        # by fingerprint: the folder's label changed, the console and character did not
+        os.remove(os.path.join("data", "hosted-links.json"))
+        self.rows[0] = {"label": "some-old-folder", "file": token(), "fp": self.rows[0]["fp"], "revoked": True}
+        self.rows.append({"label": "127.0.0.1", "file": self.tokens["127.0.0.1"], "fp": self.rows[0]["fp"]})
+        self.finish(["127.0.0.1", "localhost"])
+        code, out, err = self.run_tool()
+        self.assertEqual([r["dataset"] for r in self.table()], [self.tokens["localhost"]])
+        self.assertIn("127.0.0.1: index.json marks this server folder revoked", err)
+
+    def test_a_revoked_row_does_not_stop_the_other_rows_and_is_never_a_dataset(self):
+        self.add("127.0.0.1", "Tester")
+        self.rows.append({"label": "gone", "file": token(), "fp": "f" * 32, "revoked": True})
+        self.finish(["127.0.0.1"])
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertNotIn("gone", make_links.read_index(self.hosted))
+        self.assertEqual(len(self.table()), 1)
+
+    def test_a_player_whose_steam_id_hashes_to_a_tombstone_is_never_linked(self):
+        import hashlib
+        pepper = "ab" * 32  # fake
+        tomb = hashlib.sha256((pepper + ":" + SID_A).encode()).hexdigest()
+        self.add("127.0.0.1", "Tester")
+        self.add("localhost", "Tester Two", "TEST_DUNE_KEY_TWO", host="localhost")
+        self.finish()
+        self.state_file(pepper=pepper, tombstones=[tomb, "0" * 64], unknown_key={"x": 1})  # extra keys are ignored
+        code, out, err = self.run_tool()
+        self.assertEqual(code, 0, err)
+        self.assertEqual([(r["steam_id"], r["dataset"]) for r in self.table()], [(SID_B, self.tokens["localhost"])])
+        self.assertIn("127.0.0.1: this player deleted their data (the host's revoked list holds a tombstone", err)
+        for shown in (out, err):
+            self.assertNotIn(SID_A, shown)
+            self.assertNotIn(tomb, shown)
+        self.assertNotIn(SID_A, json.dumps(self.table()))
+
+    def test_only_tombstones_with_the_right_pepper_count_and_an_older_state_file_still_works(self):
+        import hashlib
+        self.add("127.0.0.1", "Tester")
+        self.finish()
+        other = hashlib.sha256(("cd" * 32 + ":" + SID_A).encode()).hexdigest()  # made with another pepper
+        self.state_file(pepper="ab" * 32, tombstones=[other])
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(len(self.table()), 1)
+        os.remove(os.path.join("data", "hosted-links.json"))
+        self.state_file()  # the older format: only "revoked"
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(len(self.table()), 1)
+        os.remove(os.path.join("data", "hosted-links.json"))
+        self.state_file(pepper="ab" * 32, tombstones=[])  # a pepper alone
+        self.assertEqual(self.run_tool()[0], 0)
+
+    def test_tombstones_without_a_usable_pepper_stop_the_run(self):
+        self.add("127.0.0.1", "Tester")
+        self.finish()
+        for bad in ({"tombstones": ["0" * 64]}, {"pepper": "short", "tombstones": ["0" * 64]}, {"pepper": 5, "tombstones": ["0" * 64]},
+                    {"pepper": "ab" * 32, "tombstones": "x"}):
+            self.state_file(**bad)
+            code, _, _ = self.run_tool()
+            self.assertIn("tombstones but no usable pepper", str(code), bad)
+        self.assertEqual(self.fake.requests, [])
+        self.assertFalse(os.path.exists(os.path.join("data", "hosted-links.json")))
+
     def test_a_folder_that_is_not_a_console_is_skipped(self):
         folder = os.path.join(self.root, "somewhere")
         os.makedirs(folder)
@@ -302,6 +380,19 @@ class Files(Env):
         self.assertEqual(len(self.table()), 1)
         with open(os.path.join("data", "hosted-links.previous.json"), encoding="utf-8") as f:
             self.assertEqual(len(json.load(f)["links"]), 2)  # the old table is kept beside it
+
+    def test_a_replace_run_reminds_the_operator_to_delete_the_previous_table(self):
+        self.add("127.0.0.1", "Tester")
+        self.finish()
+        _, out, _ = self.run_tool()
+        self.assertNotIn("REMINDER", out)  # a first run makes no previous table
+        code, out, err = self.run_tool("--replace")
+        self.assertEqual(code, 0, err)
+        self.assertIn("REMINDER", out)
+        self.assertIn("hosted-links.previous.json", out)
+        self.assertIn("delete", out)
+        self.assertNotIn(SID_A, out + err)
+        self.assertTrue(os.path.exists(os.path.join("data", "hosted-links.previous.json")))  # never deleted for them
 
     def test_without_an_index_the_tool_stops_before_asking_the_console(self):
         self.add("127.0.0.1", "Tester")
