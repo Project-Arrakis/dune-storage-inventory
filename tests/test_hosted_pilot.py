@@ -966,7 +966,9 @@ class Surface(unittest.TestCase):
         self.assertIn(b"--spice", css)
         self.check_headers(headers, False)
         # ... and nothing else of the portal is: every other file still answers 404 without a session
-        for path in ("/portal/css/portal.css", "/portal/js/main.js", "/portal/index.html", "/assets/other.css", "/assets/imperium.css/x"):
+        for path in ("/portal/css/portal.css", "/portal/js/main.js", "/portal/index.html", "/assets/other.css", "/assets/imperium.css/x",
+                     "/assets/imperium.css/", "/assets/IMPERIUM.css", "/assets/%2e%2e/portal/index.html", "/assets/../portal/index.html",
+                     "/assets/imperium.css;x"):
             self.assertEqual(out.get(path)[0], 404, path)
         # signed in: the same shell, no inline style, no script, no handler, no outside address except the site's own links
         a = Browser(env)
@@ -976,8 +978,15 @@ class Surface(unittest.TestCase):
             for url in re.findall(r'(?:href|src|action)="(https?://[^"]+)"', page_text):
                 self.assertTrue(url.startswith("https://mentat-link.darkdante.org/"), url)
         signed_in = a.get("/")[2].decode()
-        self.assertIn("Unlink and delete my data", signed_in)
-        self.assertIn("Sign out everywhere", signed_in)
+        self.assertEqual(signed_in.count('name="csrf"'), 3)  # sign out, sign out everywhere, unlink
+        self.assertEqual(signed_in.count('name="confirm"'), 1)
+        self.assertIn('<button type="submit" class="danger">Unlink and delete my data</button>', signed_in)
+        self.assertIn('<button type="submit" class="quiet">Sign out everywhere</button>', signed_in)
+        self.assertEqual(a.get("/")[1]["content-security-policy"].count("form-action 'self'"), 1)  # forms only where signed in
+        self.assertIn("form-action 'none'", out.get("/")[1]["content-security-policy"])
+        # the notice does not promise more than unlink does: the operator's link record stays until the operator removes it
+        self.assertNotIn("Everything linked to you", signed_in)
+        self.assertIn("link record", signed_in)
 
     def run_surface(self, https):
         env = Env(self, https=https)

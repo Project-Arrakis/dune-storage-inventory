@@ -612,8 +612,10 @@ NOTICE = ("<dl class=\"facts\">"
           "<div><dt>Who can see it</dt><dd>You, after you sign in with Steam, and the operator. Steam tells this site that you are you, "
           "and nothing else.</dd></div>"
           "<div><dt>How long it is kept</dt><dd>Until you delete it or the operator removes it. Nothing is sold or shared.</dd></div>"
-          "<div><dt>Your choice</dt><dd>Sign in and press \"Unlink and delete my data\". Everything linked to you is removed at once.</dd></div>"
-          "<div><dt>Cookies</dt><dd>One cookie keeps you signed in. No tracking, no ads, nothing loaded from other sites.</dd></div>"
+          "<div><dt>Your choice</dt><dd>Sign in and press \"Unlink and delete my data\". Your character data is deleted from this site at once "
+          "and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it.</dd></div>"
+          "<div><dt>Cookies</dt><dd>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. "
+          "No tracking, no ads, nothing loaded from other sites.</dd></div>"
           "</dl>")
 SIGN_IN = "<a class=\"btn\" href=\"/login\">Sign in with Steam</a>"
 
@@ -796,7 +798,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             out.append("<form method=\"post\" action=\"%s\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
                        "<button type=\"submit\" class=\"quiet\">%s</button></form>" % (action, csrf, label))
         out.append("</div><form class=\"zone\" method=\"post\" action=\"/unlink\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
-                   "<h2>Delete my data</h2><p>This removes everything linked to you from this site. It cannot be undone.</p>"
+                   "<h2>Delete my data</h2><p>This deletes your character data from this site. It cannot be undone.</p>"
                    "<label><input type=\"checkbox\" name=\"confirm\" value=\"delete\"> I want my data deleted now</label>"
                    "<button type=\"submit\" class=\"danger\">Unlink and delete my data</button></form>" % csrf)
         return self.send(200, page("Imperium", "".join(out) + NOTICE), form=True)
