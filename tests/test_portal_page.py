@@ -57,6 +57,41 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
 
+    def test_the_theme_follows_the_system_and_the_button_switches_it_without_keeping_anything(self):
+        for scheme, first, second in (("dark", "dark", "light"), ("light", "light", "dark")):
+            page = self.browser.new_page(viewport={"width": 1280, "height": 900}, color_scheme=scheme)
+            self.addCleanup(page.close)
+            problems = []
+            page.on("console", lambda m: problems.append(m.text) if m.type in ("error", "warning") else None)
+            page.on("pageerror", lambda e: problems.append("page error: %s" % e))
+            page.goto(self.base + "#sample")
+            page.wait_for_selector("#viewer:not([hidden])")
+            root = "document.documentElement.getAttribute('data-theme')"
+            self.assertEqual(page.evaluate(root), first)
+            self.assertEqual(page.get_attribute("#theme", "aria-pressed"), str(first == "light").lower())
+            ground = page.evaluate("getComputedStyle(document.body).backgroundColor")
+            page.click("#theme")
+            self.assertEqual(page.evaluate(root), second)
+            self.assertEqual(page.get_attribute("#theme", "aria-pressed"), str(second == "light").lower())
+            self.assertNotEqual(page.evaluate("getComputedStyle(document.body).backgroundColor"), ground)
+            # once chosen, a change of the system does not override the choice; nothing is written to the browser
+            page.emulate_media(color_scheme="light" if scheme == "dark" else "dark")
+            self.assertEqual(page.evaluate(root), second)
+            self.assertEqual(page.evaluate("localStorage.length + sessionStorage.length + document.cookie.length"), 0)
+            self.assertEqual(problems, [])
+
+    def test_the_theme_follows_a_system_change_until_the_button_is_pressed(self):
+        page = self.browser.new_page(color_scheme="dark")
+        self.addCleanup(page.close)
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.emulate_media(color_scheme="light")
+        for _ in range(50):  # the page's policy forbids eval, so wait_for_function cannot be used; the change event arrives a moment later
+            if page.evaluate("document.documentElement.getAttribute('data-theme')") == "light":
+                break
+            page.wait_for_timeout(100)
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "light")
+
     def test_currency_and_guilds_show_what_the_sample_holds(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")

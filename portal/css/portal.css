@@ -1,11 +1,11 @@
 /* Page layout. Colours and sizes come from tokens.css and components.css. */
 body { margin: 0; background: var(--c-ground); color: var(--c-text); font: var(--t-base)/1.45 var(--t-body);
-  background-image: radial-gradient(ellipse 70% 30% at 50% 0, rgba(240, 145, 47, .09), transparent 70%); background-repeat: no-repeat; }
+  background-image: radial-gradient(ellipse 70% 30% at 50% 0, var(--w-glow), transparent 70%); background-repeat: no-repeat; }
 html { scroll-padding-top: 56px; }
 
 .site-header { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: 10px 28px; background: var(--c-panel); border-bottom: 1px solid var(--c-hair); }
 .wordmark { font: 700 var(--t-sm)/1 var(--t-display); letter-spacing: .32em; text-transform: uppercase; color: var(--c-gold); }
-.wordmark small { display: block; margin-top: 5px; font-weight: 500; letter-spacing: .18em; color: var(--c-dim); }
+.wordmark small { display: block; margin-top: 5px; font-size: var(--t-xs); font-weight: 500; letter-spacing: .18em; color: var(--c-dim); }
 .site-header .grow { flex: 1; }
 
 .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px; }
@@ -19,9 +19,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: 
 .tabs { max-width: 1240px; margin: 18px auto 0; padding: 0 28px; display: flex; gap: 2px; flex-wrap: wrap;
   position: sticky; top: 0; z-index: 6; background: var(--c-ground) linear-gradient(var(--c-hair), var(--c-hair)) no-repeat center bottom / calc(100% - 56px) 1px; /* the rule lines up with the panels */ box-shadow: 0 0 0 100vmax var(--c-ground); clip-path: inset(0 -100vmax); }
 .tab { background: none; border: 0; border-bottom: 3px solid transparent; padding: 0 16px; min-height: var(--hit); cursor: pointer; color: var(--c-dim); font: 600 var(--t-sm)/1 var(--t-display); letter-spacing: .14em; text-transform: uppercase; }
-.tab:hover { color: var(--c-text); background: rgba(240, 145, 47, .06); }
+.tab:hover { color: var(--c-text); background: var(--w-spice-soft); }
 .tab:focus-visible { outline: 3px solid var(--c-focus); outline-offset: -3px; }
-.tab[aria-selected="true"] { color: var(--c-gold); border-bottom-color: var(--c-spice); background: rgba(240, 145, 47, .12); }
+.tab[aria-selected="true"] { color: var(--c-gold); border-bottom-color: var(--c-spice); background: var(--w-spice); }
 
 #panels, #empty { max-width: 1240px; margin: 0 auto; padding: 22px 28px 60px; }
 .loading { padding-top: 22px; }
