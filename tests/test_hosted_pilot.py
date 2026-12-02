@@ -2318,5 +2318,108 @@ class Durability(unittest.TestCase):
         self.assertEqual(os.listdir(self.work), ["state.json"])
 
 
+@unittest.skipUnless(shutil.which("openssl"), "openssl is needed to make a throwaway certificate")
+class TlsHop(unittest.TestCase):
+    """The hop from the operator's own tunnel connector to this server can be https (a self-signed certificate the connector is
+    told to trust). The handshake happens in the connection's own thread with a short limit."""
+
+    def cert(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        cert, key = os.path.join(work, "c.pem"), os.path.join(work, "k.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", cert, "-days", "2",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1"],
+                       check=True, capture_output=True)
+        return cert, key
+
+    def fetch(self, env, cert, path="/"):
+        conn = http.client.HTTPSConnection("127.0.0.1", env.port, timeout=10, context=ssl.create_default_context(cafile=cert))
+        try:
+            conn.request("GET", path, headers={"Host": env.host})
+            r = conn.getresponse()
+            return r.status, r.read()
+        finally:
+            conn.close()
+
+    def wait(self, condition, seconds=10.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if condition():
+                return True
+            time.sleep(0.02)
+        return condition()
+
+    def test_the_server_answers_over_tls_and_the_certificate_has_to_be_trusted(self):
+        cert, key = self.cert()
+        env = Env(self, app_kw=dict(tls_cert=cert, tls_key=key))
+        status, body = self.fetch(env, cert)
+        self.assertEqual(status, 200)
+        self.assertIn(b"Sign in with Steam", body)
+        self.assertEqual(env.server.tls.minimum_version, ssl.TLSVersion.TLSv1_2)
+        other, _ = self.cert()  # another throwaway certificate: not the one the server holds
+        with self.assertRaises(ssl.SSLError):
+            self.fetch(env, other)
+
+    def test_plain_http_to_a_tls_port_gets_no_answer_and_the_server_carries_on(self):
+        cert, key = self.cert()
+        env = Env(self, app_kw=dict(tls_cert=cert, tls_key=key))
+        s = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+        self.addCleanup(s.close)
+        s.sendall(b"GET / HTTP/1.0" + bytes([13, 10, 13, 10]))
+        try:
+            got = s.recv(200)
+        except OSError:
+            got = b""
+        self.assertFalse(got.startswith(b"HTTP/"), got)
+        self.assertEqual(self.fetch(env, cert)[0], 200)
+        self.assertTrue(self.wait(lambda: "event=tls status=400" in env.logbuf.getvalue()), env.logbuf.getvalue())
+        for line in env.logbuf.getvalue().strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+        self.assertTrue(self.wait(lambda: env.server.active == 0))
+
+    def test_a_client_that_never_starts_the_handshake_is_dropped_and_frees_its_place(self):
+        cert, key = self.cert()
+        with mock_patch.object(hosted_pilot, "TLS_HANDSHAKE_TIMEOUT", 0.5):
+            env = Env(self, app_kw=dict(tls_cert=cert, tls_key=key))
+            s = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+            self.addCleanup(s.close)
+            self.assertTrue(self.wait(lambda: env.server.active == 1))
+            start = time.monotonic()
+            self.assertEqual(s.recv(10), b"")  # the server closed it
+            self.assertLess(time.monotonic() - start, 5.0)
+            self.assertTrue(self.wait(lambda: env.server.active == 0))
+            self.assertEqual(self.fetch(env, cert)[0], 200)
+
+    def test_a_stalled_handshake_does_not_hold_up_other_clients(self):
+        cert, key = self.cert()
+        env = Env(self, app_kw=dict(tls_cert=cert, tls_key=key))
+        stalled = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+        self.addCleanup(stalled.close)
+        self.assertTrue(self.wait(lambda: env.server.active == 1))
+        self.assertEqual(self.fetch(env, cert)[0], 200)  # the accept loop was not blocked by the stalled one
+
+    def test_a_certificate_without_its_key_or_an_unusable_pair_is_refused_with_a_plain_message(self):
+        cert, key = self.cert()
+        env = Env(self)
+        for kw in (dict(tls_cert=cert), dict(tls_key=key)):
+            with self.assertRaises(ValueError) as caught:
+                hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, port=0, **kw)
+            self.assertIn("go together", str(caught.exception))
+        missing = os.path.join(os.path.dirname(cert), "none.pem")
+        with self.assertRaises(ValueError) as caught:
+            hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, port=0, tls_cert=missing, tls_key=missing)
+        self.assertNotIn(missing, str(caught.exception))  # no path in the message
+        junk = os.path.join(os.path.dirname(cert), "junk.pem")
+        with open(junk, "w", encoding="utf-8") as f:
+            f.write("not a certificate")
+        with self.assertRaises(ValueError):
+            hosted_pilot.make_server(env.datasets, env.links_path, env.state_path, port=0, tls_cert=junk, tls_key=junk)
+
+    def test_without_the_flags_the_server_is_plain_http_as_before(self):
+        env = Env(self)
+        self.assertIsNone(env.server.tls)
+        self.assertEqual(Browser(env).get("/")[0], 200)
+
+
 if __name__ == "__main__":
     unittest.main()
