@@ -52,6 +52,11 @@ LIST_TTL = 300               # seconds a read of the console's player list is re
 PROFILE_TTL = 24 * 3600      # seconds a read of one player's profile is reused (a platform id does not change)
 MAX_LISTED = 5000            # players read from the list at most
 MAX_LIST_PAGES = 100
+PROFILE_FAIL_TTL = 900       # seconds a profile that gave no Steam id is trusted (a hiccup must not hide a player for a day)
+MAX_STATE_FILE = 1 << 20     # the portal's state file is never read past this
+MAX_LINK_FILE = 8 << 20
+SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
+STALE_TMP = 3600             # seconds before a leftover temporary file of a killed process is removed
 MAX_QUEUE = 200              # requests kept waiting
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
@@ -115,8 +120,11 @@ class Log:
 # ---------------------------------------------------------------------------------------------- the key
 
 def find_age():
-    """The age program as a command list, or raise StartError."""
-    path = shutil.which("age")
+    """The age program as a command list, or raise StartError. The search path never includes the current folder (Windows looks
+    there first, so a program of that name left in a downloads folder would be run with the key)."""
+    here = os.path.normcase(os.path.abspath(os.curdir))
+    folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p and os.path.normcase(os.path.abspath(p)) != here]
+    path = shutil.which("age", path=os.pathsep.join(folders))
     if not path:
         raise StartError("the age program was not found; install age and try again (the key cannot be read without it)")
     return [path]
@@ -195,6 +203,11 @@ class Reader(console_api.Console):
     def get(self, path, params=None):
         if not isinstance(path, str) or API_PATH.fullmatch(path) is None or ".." in path:
             raise console_api.ConsoleError("not a path this collector reads")
+        if path == "/api/sietches/dimensions":  # the console builds this answer by running a command: its argument is checked
+            ok = (isinstance(params, dict) and set(params) <= {"map", "ids"} and isinstance(params.get("map"), str)
+                  and SIETCH_MAP.fullmatch(params["map"]) is not None and params.get("ids", "1") == "1")
+            if not ok:
+                raise console_api.ConsoleError("not a path this collector reads")
         if self.used >= self.hard:
             raise Budget()
         if self.used:
@@ -210,6 +223,32 @@ class Reader(console_api.Console):
 
 def noop(text):
     pass
+
+
+def plain_file(path, limit):
+    """Raise OSError unless path is a plain file (not a link, pipe or folder) of at most `limit` bytes: the files the portal's
+    user may replace are never opened blind (a pipe would block the collector, a huge file would fill its memory)."""
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        raise OSError("not a plain file of a sane size")
+
+
+def sweep_leftovers(*folders, now=None):
+    """Remove `.tmp-*` files that a killed process left (they hold a complete or half written dataset or table)."""
+    now = time.time() if now is None else now
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+                if name.startswith(".tmp-") and stat.S_ISREG(info.st_mode) and now - info.st_mtime > STALE_TMP:
+                    os.remove(path)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------------------------- the collector
@@ -279,6 +318,7 @@ class Collector:
         """(revoked token names, pepper, tombstones) from the portal's own state file, read as strictly as the portal reads it.
         Raises Unsafe when it cannot be read: without it a deleted player could be built again."""
         try:
+            plain_file(self.state_path, MAX_STATE_FILE)
             return hosted_pilot.Pilot.read_state(self.state_path)
         except Exception:
             raise Unsafe("StateUnreadable")
@@ -291,6 +331,7 @@ class Collector:
         """The link table as read now: (the whole JSON object, its rows). A missing file is an empty table; a file that is there
         and is not exactly what the portal reads raises Unsafe (it is never overwritten: it may hold the operator's own rows)."""
         try:
+            plain_file(self.links, MAX_LINK_FILE)
             with open(self.links, encoding="utf-8-sig") as f:
                 value = json.load(f)
         except FileNotFoundError:
@@ -309,7 +350,7 @@ class Collector:
     @staticmethod
     def players_in(rows):
         """How many different Steam ids the table already names (a row that is not understood counts as one: it holds a place)."""
-        return len({r.get("steam_id") if isinstance(r, dict) else id(r) for r in rows})
+        return len({r.get("steam_id") if isinstance(r, dict) and isinstance(r.get("steam_id"), str) else id(r) for r in rows})
 
     # -- the spool ---------------------------------------------------------------------------------------------
     def ingest(self):
@@ -334,7 +375,10 @@ class Collector:
         try:
             os.remove(work)
         except OSError:
-            self.log.emit("spool", err="RemoveFailed")
+            try:
+                os.rmdir(work)  # a folder put in the file's place (by anything that can write the spool folder)
+            except OSError:
+                self.log.emit("spool", err="RemoveFailed")
         waiting, kept = {q["s"] for q in self.queue}, 0
         for sid in ids:
             if sid in waiting or self.negative.get(self.hash_of(sid), 0) > now:
@@ -362,7 +406,7 @@ class Collector:
                 raise Transient("PlayersUnavailable")
             added = 0
             for row in rows:
-                if not isinstance(row, dict) or not console_api.is_id(row.get("actor_id")):
+                if not isinstance(row, dict) or not console_api.is_id(row.get("actor_id")) or len(str(row["actor_id"])) > 20:
                     continue
                 actor = str(int(str(row["actor_id"])))
                 name = row.get("character_name")
@@ -381,7 +425,7 @@ class Collector:
         ok = failed = 0
         for actor in self.listing:
             have = self.profiles.get(actor)
-            if have is not None and now - have[1] < PROFILE_TTL:
+            if have is not None and now - have[1] < (PROFILE_TTL if have[0] is not None else PROFILE_FAIL_TTL):
                 continue
             if reader.used >= self.max_reads:
                 return False
@@ -413,6 +457,8 @@ class Collector:
             status = console_api.player_status(reader, name, progress=noop) if found else None
             feed = build_portal.with_console_parts(feed, tabs)
             data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status)
+        except Budget:
+            raise Unbuildable("TooLarge")  # one dataset may use MAX_BUILD_READS reads; more is dropped, not retried every pass
         except console_api.ConsoleError:
             if reader.failed:
                 raise Transient("ConsoleFailed")
@@ -430,7 +476,7 @@ class Collector:
         return text
 
     def new_token(self, revoked, rows):
-        named = {r.get("dataset") for r in rows if isinstance(r, dict)}
+        named = {r.get("dataset") for r in rows if isinstance(r, dict) and isinstance(r.get("dataset"), str)}
         for _ in range(100):
             token = secrets.token_hex(16) + ".json"
             if token not in revoked and token not in named and not os.path.lexists(os.path.join(self.datasets, token)):
@@ -548,6 +594,8 @@ class Collector:
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
         counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0}
+        now = self.clock()
+        self.negative = {h: t for h, t in self.negative.items() if t > now}  # a remembered failure is forgotten when it expires
         kept, refused = self.ingest()
         counts["kept"], counts["refused"] = kept, refused
         reader = None
@@ -557,7 +605,13 @@ class Collector:
             for request in list(self.queue):  # a request leaves the queue the moment it is answered or dropped
                 if builds >= self.max_builds or reader.used >= self.max_reads:
                     break
-                result = self.handle(request, reader)
+                try:
+                    result = self.handle(request, reader)
+                except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
+                    raise  # the pass ends (below); the request waits
+                except Exception:  # anything unforeseen in one request: that request is dropped and not tried again for a while
+                    result = self.drop(request["s"], "unbuildable")
+                    self.log.emit("unbuildable", err="Unexpected")
                 if result == "wait":
                     continue
                 self.queue.remove(request)
@@ -597,13 +651,22 @@ class Collector:
                 raise Fatal()
             self.log.emit("run-stopped", err="ConsoleFailed")
             self.fail_streak += 1
+        except OSError:  # a folder or file the collector cannot write: the pass ends, the queue is kept, the next wait is longer
+            self.log.emit("run-stopped", err="FilesFailed")
+            self.fail_streak += 1
+        except Exception:  # never a traceback (it would name paths and the console's address): one plain word, the next pass waits longer
+            self.log.emit("run-stopped", err="Unexpected")
+            self.fail_streak += 1
         finally:
             if reader is not None:
                 try:
                     reader.close()
                 except Exception:
                     pass
-            self.save_state()
+            try:
+                self.save_state()
+            except OSError:  # the queue is then only in memory; the pass still ends cleanly
+                self.log.emit("run-stopped", err="StateNotSaved")
         counts["waiting"] = len(self.queue)
         self.log.emit("run", **counts)
         return counts
@@ -669,6 +732,7 @@ def build_collector(a, log=None, find=find_age, **kw):
                           max_builds=a.max_builds, max_players=a.max_players, refresh=int(a.refresh_hours * 3600), **kw)
     if not collector.lock():
         raise StartError("another collector is using the work folder")
+    sweep_leftovers(collector.datasets, os.path.dirname(collector.links), collector.workdir, now=collector.clock())
     return collector
 
 

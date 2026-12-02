@@ -67,6 +67,7 @@ IPAddressAllow=192.0.2.10
 
 # size
 MemoryMax=512M
+MemorySwapMax=0
 TasksMax=32
 CPUQuota=50%
 LimitNOFILE=256

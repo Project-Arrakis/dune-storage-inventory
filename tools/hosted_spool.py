@@ -36,7 +36,8 @@ def append(folder, steam_id, now):
     folder plus a fixed file name; a link in its place is refused (O_NOFOLLOW) and only a plain file is written."""
     try:
         data = line_for(steam_id, now)
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+        flags = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+             | getattr(os, "O_NONBLOCK", 0))  # a pipe put in the file's place must fail the open, never block the portal
         fd = os.open(os.path.join(folder, FILE), flags, 0o660)
     except (OSError, ValueError):
         return "error"
@@ -44,6 +45,11 @@ def append(folder, steam_id, now):
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             return "error"
+        if hasattr(os, "fchmod"):
+            try:
+                os.fchmod(fd, 0o660)  # the collector's user reads it through the group, whatever the portal's umask is
+            except OSError:
+                pass
         if info.st_size + len(data) > MAX_BYTES:
             return "full"
         return "ok" if os.write(fd, data) == len(data) else "error"
@@ -74,7 +80,8 @@ def parse_line(raw, now):
 def read_requests(path, now):
     """(Steam ids in file order, how many lines were refused) from a spool file the collector owns. A link or anything that is
     not a plain file is refused whole. Reads at most MAX_READ bytes; the rest counts as refused."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+             | getattr(os, "O_NONBLOCK", 0))  # a pipe put in the file's place opens at once and is then refused, never waited on
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):

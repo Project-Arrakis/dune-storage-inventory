@@ -361,6 +361,57 @@ class Dropped(unittest.TestCase):
             self.assertEqual(f.read(), line(SID_A, rig.now))  # untouched
         self.assertEqual(rig.rows(), [])
 
+    def test_a_pipe_in_place_of_the_spool_file_is_refused_at_once_on_both_sides_and_never_waited_on(self):
+        rig = self.rig
+        path = os.path.join(rig.spool, hosted_spool.FILE)
+        try:
+            os.mkfifo(path)
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("no named pipes here")
+        started = time.time()
+        self.assertEqual(hosted_spool.append(rig.spool, SID_A, rig.now), "error")  # the portal's side: no reader, so no wait
+        counts = rig.run()  # the collector's side: it renames the pipe aside, opens it without waiting and refuses it
+        self.assertLess(time.time() - started, 20)
+        self.assertEqual((counts["kept"], counts["built"]), (0, 0))
+        self.assertEqual(rig.rows(), [])
+        self.assertFalse(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))
+
+    def test_a_folder_in_place_of_the_spool_file_does_not_wedge_the_spool(self):
+        rig = self.rig
+        os.mkdir(os.path.join(rig.spool, hosted_spool.FILE))
+        rig.run()
+        self.assertFalse(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1)
+
+    def test_a_failure_to_remember_is_forgotten_when_it_expires_so_the_memory_does_not_grow(self):
+        rig = self.rig
+        rig.ask(SID_C)
+        rig.run()
+        self.assertEqual(len(rig.collector.negative), 1)
+        rig.now += hosted_collector.NEGATIVE["missing"] + 5
+        rig.run()
+        self.assertEqual(rig.collector.negative, {})
+
+    def test_a_folder_the_collector_cannot_write_ends_the_pass_with_a_plain_word_and_keeps_the_request(self):
+        rig = self.rig
+        rig.ask(SID_A)
+        collector = rig.start()
+        real = hosted_pilot.atomic_write
+
+        def denied(path, data, mode=None):
+            if os.path.dirname(os.path.abspath(path)) == rig.datasets:
+                raise OSError("denied")
+            return real(path, data, mode)
+        with mock.patch.object(hosted_pilot, "atomic_write", side_effect=denied):
+            counts = rig.run()
+        self.assertEqual(counts["built"], 0)
+        self.assertIn("err=FilesFailed", rig.logbuf.getvalue())
+        self.assertEqual(collector.fail_streak, 1)
+        self.assertEqual([q["s"] for q in collector.queue], [SID_A])
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(rig.run()["built"], 1)  # and when the folder works again the request is answered
+
     def test_the_spool_cannot_name_a_path_the_collector_writes(self):
         rig = self.rig
         rig.ask(SID_A)
@@ -592,6 +643,130 @@ class ConsoleTrouble(unittest.TestCase):
         self.assertEqual({m for m, _ in rig.fake.requests}, {"GET"})
         for name in ("post", "put", "delete", "patch", "request", "send"):
             self.assertFalse(hasattr(reader, name) and callable(getattr(reader, name)) and name in ("post", "put", "delete", "patch"), name)
+
+    def test_the_one_route_that_makes_the_console_run_a_command_takes_only_a_plain_map_name(self):
+        rig = Rig(self)
+        reader = hosted_collector.Reader(rig.fake.url, KEY, sleep=lambda s: None, pause=0)
+        self.addCleanup(reader.close)
+        for bad in (None, {}, {"map": ""}, {"map": "a b"}, {"map": "x;y"}, {"map": "a" * 65}, {"map": "ok", "extra": "1"},
+                    {"map": "ok", "ids": "2"}, {"map": 5}, {"map": "ok\n"}, {"map": "$(x)"}, {"map": "a&b"}):
+            with self.assertRaises(console_api.ConsoleError, msg=repr(bad)):
+                reader.get("/api/sietches/dimensions", bad)
+        self.assertEqual(rig.fake.requests, [])
+
+    def test_a_state_file_or_link_table_that_is_a_pipe_a_folder_or_huge_is_never_opened_blind(self):
+        rig = Rig(self)
+        rig.ask(SID_A)
+        collector = rig.start()
+        for path, limit in ((rig.state, hosted_collector.MAX_STATE_FILE), (rig.links, hosted_collector.MAX_LINK_FILE)):
+            if os.path.lexists(path):
+                os.remove(path)
+            os.mkdir(path)  # a folder in the file's place
+            with self.assertRaises(OSError):
+                hosted_collector.plain_file(path, limit)
+            os.rmdir(path)
+        with open(rig.state, "wb") as f:
+            f.write(b" " * (hosted_collector.MAX_STATE_FILE + 1))
+        with self.assertRaises(hosted_collector.Unsafe):
+            collector.portal_state()
+        if hasattr(os, "mkfifo"):
+            os.remove(rig.state)
+            os.mkfifo(rig.state)
+            started = time.time()
+            with self.assertRaises(hosted_collector.Unsafe):
+                collector.portal_state()
+            self.assertLess(time.time() - started, 20)
+
+    def test_a_link_row_with_odd_types_does_not_crash_the_collector(self):
+        rig = Rig(self)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [{"steam_id": ["x"], "dataset": {"a": 1}}, 7, None, "text"]}, f)
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 1)
+        self.assertNotIn("Unexpected", rig.logbuf.getvalue())
+
+    def test_an_unforeseen_error_in_one_request_drops_that_request_and_the_run_goes_on_without_a_traceback(self):
+        rig = Rig(self)
+        rig.ask(SID_A, SID_B)
+        collector = rig.start()
+        real = collector.handle
+
+        def handle(request, reader):
+            if request["s"] == SID_A:
+                raise ZeroDivisionError("odd console data")
+            return real(request, reader)
+        collector.handle = handle
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (1, 1))
+        self.assertIn("event=unbuildable err=Unexpected", rig.logbuf.getvalue())
+        self.assertNotIn("Traceback", rig.logbuf.getvalue())
+        self.assertNotIn("odd console data", rig.logbuf.getvalue())
+        collector.handle = lambda request, reader: (_ for _ in ()).throw(ValueError("x"))
+        rig.ask(SID_C)
+        collector.queue.append({"s": SID_C, "t": int(rig.now)})
+        collector.negative.clear()
+        collector.run_once()  # the same, whatever the error: no exception leaves run_once
+
+    def test_a_profile_that_gave_no_steam_id_is_read_again_after_a_short_time_not_a_day(self):
+        rig = Rig(self)
+        rig.ask(SID_C)
+        rig.run()
+        collector = rig.collector
+        failed = {a for a, v in collector.profiles.items() if v[0] is None}
+        collector.profiles["999"] = (None, rig.now)
+        collector.listing["999"] = "Nobody"
+        reads = len(rig.fake.requests)
+        reader = hosted_collector.Reader(rig.fake.url, KEY, sleep=lambda s: None, pause=0)
+        self.addCleanup(reader.close)
+        rig.now += hosted_collector.PROFILE_FAIL_TTL - 5
+        collector.read_profiles(reader)
+        self.assertEqual(collector.profiles["999"][1], rig.now - (hosted_collector.PROFILE_FAIL_TTL - 5))  # still trusted
+        rig.now += 10
+        collector.read_profiles(reader)
+        self.assertEqual(collector.profiles["999"][1], rig.now)  # read again
+        self.assertGreater(len(rig.fake.requests), reads)
+        del failed
+
+    def test_the_search_path_for_age_never_includes_the_current_folder(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        name = "age.exe" if os.name == "nt" else "age"
+        path = os.path.join(folder, name)
+        with open(path, "wb") as f:
+            f.write(b"#!/bin/sh\n")
+        os.chmod(path, 0o755)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(folder)
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(["", ".", folder, os.curdir])}):
+            with self.assertRaises(hosted_collector.StartError):
+                hosted_collector.find_age()
+
+    def test_leftover_temporary_files_of_a_killed_process_are_swept_when_old_and_only_those(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        old, new, other = (os.path.join(folder, n) for n in (".tmp-old", ".tmp-new", "keep.json"))
+        for path in (old, new, other):
+            with open(path, "wb") as f:
+                f.write(b"x")
+        past = time.time() - hosted_collector.STALE_TMP - 60
+        os.utime(old, (past, past))
+        os.utime(other, (past, past))
+        hosted_collector.sweep_leftovers(folder)
+        self.assertEqual(sorted(os.listdir(folder)), [".tmp-new", "keep.json"])
+
+    @unittest.skipUnless(hasattr(os, "fchmod"), "needs file modes")
+    def test_a_file_is_made_group_readable_only_when_it_is_complete(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        seen = []
+        real = os.fchmod
+        with mock.patch("os.fchmod", side_effect=lambda fd, mode: (seen.append(os.fstat(fd).st_size), real(fd, mode))[1]):
+            hosted_pilot.atomic_write(os.path.join(folder, "x.json"), b"0123456789", 0o640)
+        self.assertEqual(seen, [10])  # the data was all written before the mode was widened
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(folder, "x.json")).st_mode), 0o640)
 
     def test_the_source_has_no_way_to_send_any_other_method(self):
         with open(os.path.join(ROOT, "tools", "hosted_collector.py"), encoding="utf-8") as f:
