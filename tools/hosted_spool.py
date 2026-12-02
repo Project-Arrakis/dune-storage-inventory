@@ -47,7 +47,7 @@ def append(folder, steam_id, now):
             return "error"
         if hasattr(os, "fchmod"):
             try:
-                os.fchmod(fd, 0o660)  # the collector's user reads it through the group, whatever the portal's umask is
+                os.fchmod(fd, 0o660)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions  (owner and group only, no access for others: the collector's user reads it through the group, whatever the portal's umask is)
             except OSError:
                 pass
         if info.st_size + len(data) > MAX_BYTES:
