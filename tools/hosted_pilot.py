@@ -60,6 +60,8 @@ TOKEN_FILE = build_hosted.TOKEN_FILE
 STATE = re.compile(r"[0-9a-f]{32}")
 SESSION = re.compile(r"[A-Za-z0-9_-]{43}")
 STATIC = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js)")
+ASSET = re.compile(r"/assets/imperium\.css")  # the one file a signed-out visitor may read: the look of the sign-in pages
+SITE = "https://mentat-link.darkdante.org"  # the site this one belongs to (home, privacy and terms pages)
 DATA = re.compile(r"/portal/data/(?:(profile)|d([1-9][0-9]?))\.json")  # d1 ... d99: a position in the session's own list
 OMIT = b'credentials: "omit"'
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -593,13 +595,27 @@ class Pilot:
 # ---------------------------------------------------------------------------------------------- HTTP
 
 def page(title, body):
-    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">"
-            "<title>%s</title></head><body><h1>%s</h1>%s</body></html>" % (html.escape(title), html.escape(title), body)).encode("utf-8")
+    """Every page around the portal: one shell, one same-origin stylesheet, no script, nothing loaded from another site."""
+    return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><link rel=\"stylesheet\" href=\"/assets/imperium.css\"></head>"
+            "<body class=\"im\"><header class=\"bar\"><a class=\"mark\" href=\"/\">Imperium</a>"
+            "<span class=\"sub\">Your Dune: Awakening data, read-only</span></header>"
+            "<main class=\"card\"><h1>%s</h1>%s</main>"
+            "<footer class=\"foot\"><a href=\"%s/\">Mentat Link</a><a href=\"%s/privacy\">Privacy</a><a href=\"%s/terms\">Terms</a></footer>"
+            "</body></html>" % (html.escape(title), html.escape(title), body, SITE, SITE, SITE)).encode("utf-8")
 
 
-NOTICE = ("<p>What this reads: your own character's finished portal data, prepared by the operator. What it shows: only you see it, "
-          "after you sign in with Steam. Who can see it: you and the operator. It is kept until you delete it or the operator "
-          "removes it. Nothing is sold or shared. To remove it yourself, sign in and choose \"Unlink and delete my data\".</p>")
+# What the site tells a visitor before and after sign-in. Plain words; every line here is true of the code below.
+NOTICE = ("<dl class=\"facts\">"
+          "<div><dt>What it reads</dt><dd>Your own character's data, copied by the operator from the game server's admin console. "
+          "It never touches your game or your Steam account.</dd></div>"
+          "<div><dt>Who can see it</dt><dd>You, after you sign in with Steam, and the operator. Steam tells this site that you are you, "
+          "and nothing else.</dd></div>"
+          "<div><dt>How long it is kept</dt><dd>Until you delete it or the operator removes it. Nothing is sold or shared.</dd></div>"
+          "<div><dt>Your choice</dt><dd>Sign in and press \"Unlink and delete my data\". Everything linked to you is removed at once.</dd></div>"
+          "<div><dt>Cookies</dt><dd>One cookie keeps you signed in. No tracking, no ads, nothing loaded from other sites.</dd></div>"
+          "</dl>")
+SIGN_IN = "<a class=\"btn\" href=\"/login\">Sign in with Steam</a>"
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -756,6 +772,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if DATA.fullmatch(path):
             self.event = "data"
             return self.data(path, session)
+        if ASSET.fullmatch(path):
+            self.event = "asset"
+            return self.asset()
         if STATIC.fullmatch(path):
             self.event = "static"
             return self.static(path) if session else self.plain(404, "Not found")
@@ -766,19 +785,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def home(self, session):
         app = self.app
         if session is None:
-            body = NOTICE + "<p><a href=\"/login\">Sign in with Steam</a></p>"
-            return self.send(200, page("Player Portal pilot", body))
+            body = "<p class=\"lead\">Your own characters, bases and storage, in one read-only place.</p>" + SIGN_IN + NOTICE
+            return self.send(200, page("Imperium", body))
         ready = any(body is not None for body in app.player_datasets(session["player"]))
         csrf = html.escape(session["csrf"])
-        out = ["<p><a href=\"/portal/\">Open my portal</a></p>" if ready
-               else "<p>Nothing to show yet. If you expect your data here, ask the operator.</p>"]
+        out = ["<p class=\"lead\">You are signed in.</p><p><a class=\"btn\" href=\"/portal/\">Open my portal</a></p>" if ready
+               else "<p class=\"lead\">Nothing to show yet.</p><p>If you expect your data here, ask the operator.</p>",
+               "<div class=\"row\">"]
         for action, label in (("/logout", "Sign out"), ("/logout-all", "Sign out everywhere")):
             out.append("<form method=\"post\" action=\"%s\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
-                       "<button type=\"submit\">%s</button></form>" % (action, csrf, label))
-        out.append("<form method=\"post\" action=\"/unlink\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
-                   "<label><input type=\"checkbox\" name=\"confirm\" value=\"delete\"> I want my data deleted now</label> "
-                   "<button type=\"submit\">Unlink and delete my data</button></form>" % csrf)
-        return self.send(200, page("Player Portal pilot", NOTICE + "".join(out)), form=True)
+                       "<button type=\"submit\" class=\"quiet\">%s</button></form>" % (action, csrf, label))
+        out.append("</div><form class=\"zone\" method=\"post\" action=\"/unlink\"><input type=\"hidden\" name=\"csrf\" value=\"%s\">"
+                   "<h2>Delete my data</h2><p>This removes everything linked to you from this site. It cannot be undone.</p>"
+                   "<label><input type=\"checkbox\" name=\"confirm\" value=\"delete\"> I want my data deleted now</label>"
+                   "<button type=\"submit\" class=\"danger\">Unlink and delete my data</button></form>" % csrf)
+        return self.send(200, page("Imperium", "".join(out) + NOTICE), form=True)
 
     def login(self):
         state, where = self.app.start_login()
@@ -796,7 +817,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         player, err = app.finish_login(pairs, self.cookies().get(app.cookie_state))
         if player is None:
             self.err = err
-            return self.send(400, page("Sign-in did not work. Please try again.", "<p><a href=\"/login\">Sign in with Steam</a></p>"),
+            return self.send(400, page("Sign-in did not work. Please try again.", "<p>" + SIGN_IN + "</p>"),
                              cookies=clear)
         if sid:
             app.end_session(sid)  # never keep a session that was presented before sign-in (fixation)
@@ -822,6 +843,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             body = mine[number - 1]
         self.send(200, body, "application/json")
+
+    def asset(self):
+        try:
+            with open(os.path.join(self.app.portal_dir, "hosted", "imperium.css"), "rb") as f:
+                body = f.read(MAX_DATASET)
+        except OSError:
+            return self.plain(404, "Not found")
+        self.send(200, body, KINDS[".css"])
 
     def static(self, path):
         match = STATIC.fullmatch(path)

@@ -949,12 +949,43 @@ class Surface(unittest.TestCase):
         self.assertFalse([h for h in headers if h.startswith("access-control-")])
         self.assertEqual("strict-transport-security" in headers, secure)
 
+    def test_the_pages_are_styled_named_imperium_and_stay_strict(self):
+        env = Env(self)
+        out = Browser(env)
+        status, headers, body = out.get("/")
+        text = body.decode()
+        self.assertEqual(status, 200)
+        self.assertIn("<h1>Imperium</h1>", text)
+        self.assertNotIn("Player Portal pilot", text)
+        self.assertIn("Sign in with Steam", text)
+        self.assertIn('href="/assets/imperium.css"', text)
+        # the stylesheet is the one file a signed-out visitor may read, and it is served as css with the strict headers
+        status, headers, css = out.get("/assets/imperium.css")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/css"))
+        self.assertIn(b"--spice", css)
+        self.check_headers(headers, False)
+        # ... and nothing else of the portal is: every other file still answers 404 without a session
+        for path in ("/portal/css/portal.css", "/portal/js/main.js", "/portal/index.html", "/assets/other.css", "/assets/imperium.css/x"):
+            self.assertEqual(out.get(path)[0], 404, path)
+        # signed in: the same shell, no inline style, no script, no handler, no outside address except the site's own links
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        for page_text in (text, a.get("/")[2].decode(), out.get("/auth/callback")[2].decode()):
+            self.assertNotRegex(page_text, r"(?i)<script|<style|\sstyle=|\son[a-z]+=|javascript:")
+            for url in re.findall(r'(?:href|src|action)="(https?://[^"]+)"', page_text):
+                self.assertTrue(url.startswith("https://mentat-link.darkdante.org/"), url)
+        signed_in = a.get("/")[2].decode()
+        self.assertIn("Unlink and delete my data", signed_in)
+        self.assertIn("Sign out everywhere", signed_in)
+
     def run_surface(self, https):
         env = Env(self, https=https)
         a = Browser(env)
         env.sign_in(a, STEAM_A)
         results = [("/", False), ("/login", False), ("/auth/callback", False), ("/portal/", False), ("/portal/js/main.js", False),
-                   ("/portal/data/d1.json", False), ("/portal/data/profile.json", False), ("/nothing", False), ("/portal/data/x", False)]
+                   ("/portal/data/d1.json", False), ("/portal/data/profile.json", False), ("/nothing", False), ("/portal/data/x", False),
+                   ("/assets/imperium.css", False)]
         for path, form in results:
             for who in (a, Browser(env)):
                 status, headers, _ = who.get(path)
