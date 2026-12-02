@@ -251,6 +251,47 @@ def in_game(base):
     return bool(base.get("partition_id")) and bool(base.get("partitionMap"))
 
 
+def base_water(console, base_id):
+    """The water tanks of one base as [{"stored", "capacity", "percent"}], or None when the console cannot say (a console
+    without the route, a key that may not read it, or an answer that is not a list of numbers). An empty list is None too:
+    a base with no tank is "not reported", never zero. GET only; only the three numbers are kept."""
+    status, data = console.get("/api/bases/%s/water" % base_id)
+    if status != 200 or not isinstance(data, dict) or data.get("supported") is not True or not isinstance(data.get("containers"), list):
+        return None
+    tanks = []
+    for entry in data["containers"]:
+        if not isinstance(entry, dict):
+            return None
+        stored, capacity = _num(entry.get("stored")), _num(entry.get("capacity"))
+        if stored is None or capacity is None or stored < 0 or capacity < 0:
+            return None
+        percent = _num(entry.get("percent"))
+        if percent is None and capacity > 0:
+            percent = round(stored / capacity * 100, 1)
+        tanks.append({"stored": stored, "capacity": capacity, "percent": percent})
+    return [{k: v for k, v in t.items() if v is not None} for t in tanks] or None
+
+
+def deleted_base_keys(console):
+    """{(base id, name)} of the bases the console says belong to deleted characters; empty when it cannot say (the route
+    needs Read on Players, so a key without it, or an older console, simply gets no answer). Only the id and the name of a
+    base are kept: nothing about the deleted characters themselves. GET only."""
+    try:
+        status, data = console.get("/api/players/deleted-characters")
+    except ConsoleError:
+        return set()
+    if status != 200 or not isinstance(data, dict) or data.get("supported") is not True:
+        return set()
+    groups = [c.get("bases") for c in data.get("characters") or [] if isinstance(c, dict)]
+    groups.append((data.get("unattributed") or {}).get("bases") if isinstance(data.get("unattributed"), dict) else None)
+    found = set()
+    for group in groups:
+        for asset in group if isinstance(group, list) else []:
+            if isinstance(asset, dict) and asset.get("kind") == "base" and is_id(asset.get("id")):
+                found.add((str(int(str(asset["id"]))), str(asset.get("name") or "")))
+    return found
+
+
 def parse_sietches(table, ids):
     """Pair the console's `sietches dimensions` table with its --ids output: {partition id: name}.
 
@@ -612,13 +653,26 @@ def portal_player(console, character, progress=lambda text: None):
             live = [b for b in mine if in_game(b) and is_id(b.get("base_id"))]
             unnamed = {str(b["base_id"]): n for n, b in enumerate(
                 sorted((b for b in live if (b.get("name") or "") in UNNAMED), key=lambda b: int(b["base_id"])), 1)}
+            water, blind = {}, 0
+            for b in live:  # one read per base; one that fails leaves only that base's water out
+                try:
+                    tanks = base_water(console, str(b["base_id"]))
+                except ConsoleError:
+                    tanks = None
+                if tanks:
+                    water[str(b["base_id"])] = tanks
+                else:
+                    blind += 1
+            if blind:
+                progress("  Character tabs: water could not be read for %d of %d bases" % (blind, len(live)))
             player["bases"] = [{"name": "Unnamed base %d" % unnamed[str(b["base_id"])] if str(b["base_id"]) in unnamed
                                 else _text(b.get("name"), 120),
                                 "type": _text(b.get("base_type")), "ownership": "Owned", "map": _text(b.get("map")),
                                 "x": _num(b.get("x")), "y": _num(b.get("y")),
                                 "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
                                 "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
-                                "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds"))} for b in live]
+                                "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds")),
+                                "waterContainers": water.get(str(b["base_id"]))} for b in live]
             player["bases"] = [{k: v for k, v in b.items() if v is not None} for b in player["bases"]]
         else:
             progress("  Character tabs: bases could not be read")
@@ -789,14 +843,23 @@ def _fetch(console, character, grades, sietch_override, progress, player_id):
     elif mine:
         refuse_shared_name(console, character, mine)
     live = [b for b in mine if in_game(b)]
-    skipped = [{"id": str(b["base_id"]), "name": b.get("name"), "reason": "no Sietch"}
-               for b in mine if not in_game(b)]
+    left = [b for b in mine if not in_game(b)]
+    # a leftover that the console itself lists under a deleted character is said so (id AND name must agree: a mismatch
+    # can only ever leave the plain "no Sietch" reason)
+    orphans = deleted_base_keys(console) if left else set()
+    skipped = [{"id": str(b["base_id"]), "name": b.get("name"),
+                "reason": "belongs to a deleted character" if (str(b["base_id"]), str(b.get("name") or "")) in orphans else "no Sietch"}
+               for b in left]
     if not live:
         raise ConsoleError("no base owned by %s is in a Sietch (%d owned without one); check the "
                            "character name" % (character, len(skipped)))
     if skipped:
         warnings.append("%d base%s in no Sietch %s left out, with everything stored there." % (
             len(skipped), "" if len(skipped) == 1 else "s", "was" if len(skipped) == 1 else "were"))
+        gone = sum(1 for b in skipped if b["reason"] != "no Sietch")
+        if gone:
+            warnings.append("%d of %s the console lists under a deleted character." % (
+                gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
     unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
     numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
     override = {str(k): str(v) for k, v in (sietch_override or {}).items()}

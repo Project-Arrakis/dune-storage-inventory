@@ -34,7 +34,7 @@ export function renderBases(feed) {
         list.map((b) => [[b.name], [b.runtime === null ? NOT_REPORTED : runtime(b.runtime), true],
           [b.water ? `${number(Math.round(b.water.stored))} of ${number(Math.round(b.water.capacity))} (${percent(b.water.percent)})` : NOT_REPORTED, true],
           [count(b.buildings), true], [count(b.generators), true], [b.type || NOT_REPORTED, false, "phone-hide"], [b.map || NOT_REPORTED, false, "phone-hide"]])),
-      noWater ? h("p", { class: "note" }, `Water is not in this copy for ${noWater === list.length ? "any base" : `${noWater} of ${list.length} bases`}: only the Player Portal reports it, and this server's console does not.`) : null));
+      noWater ? h("p", { class: "note" }, `Water is not in this copy for ${noWater === list.length ? "any base" : `${noWater} of ${list.length} bases`}: the source gave no water figure for it (a console reports it when the key may read bases and the base has water tanks).`) : null));
 }
 
 export function renderVehicles(feed) {
