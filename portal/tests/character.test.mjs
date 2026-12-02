@@ -54,6 +54,22 @@ test("tracks and unspent points, from either name the feeds use", () => {
   assert.equal(t.unspent, 4);
   assert.deepEqual(t.tracks[0], { name: "Combat", level: 12, xp: 5, keystones: 4, keystoneTotal: 41 });
   assert.deepEqual(t.tracks[1], { name: "Sabotage", level: null, xp: null, keystones: null, keystoneTotal: null });
+  // one track without its numbers means no total, never a total that leaves it out as zero
+  assert.deepEqual([t.top, t.atTop, t.keystones], [100, null, null]);
+});
+
+test("tracks at the top level and keystone totals are counted only when every track reports them", () => {
+  const t = tracks({ specializations: { tracks: [
+    { name: "A", level: 100, xp: 1, keystones: 41, keystoneTotal: 41 }, { name: "B", level: 99, xp: 1, keystones: 20, keystoneTotal: 41 }, { name: "C", level: 130, xp: 1, keystones: 1, keystoneTotal: 41 },
+  ] } });
+  assert.equal(t.atTop, 2); // a level above the top still counts as at the top
+  assert.deepEqual(t.keystones, { have: 62, total: 123 });
+  assert.equal(tracks({ specializations: { tracks: [] } }).atTop, 0);
+});
+
+test("a negative level, XP or keystone count is not reported, and so leaves no total", () => {
+  const t = tracks({ specializations: { tracks: [{ name: "A", level: -5, xp: -1, keystones: -2, keystoneTotal: 41 }, { name: "B", level: 3, xp: 1, keystones: 1, keystoneTotal: 41 }] } });
+  assert.deepEqual([t.tracks[0].level, t.tracks[0].xp, t.tracks[0].keystones, t.atTop, t.keystones], [null, null, null, null, null]);
 });
 
 test("a guild with member names only does not invent roles, levels or an offline status", () => {

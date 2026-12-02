@@ -55,3 +55,54 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: 
   .tab { flex: none; }
   .band h1 { font-size: 30px; }
 }
+
+/* Specializations: the path buttons and the dossier. Colours and sizes come from tokens.css; the bars are <progress> elements
+   so no inline style is needed and the page security policy stays as it is. */
+.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: var(--s-3) 0 0; padding: 0; list-style: none; }
+.lane { --cut: 8px; --edge: var(--c-hair); width: 100%; height: 100%; min-height: 150px; padding: 12px 10px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  background: var(--c-raised); border-top: 3px solid var(--c-rule); color: var(--c-text); font: inherit; text-align: center; cursor: pointer; transition: background var(--mo-fast), box-shadow var(--mo-fast); }
+.lane:hover { background: var(--c-hover); box-shadow: 0 0 12px var(--c-glow); }
+.lane:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 3px; }
+.lane[aria-current="true"] { --edge: var(--c-spice); border-width: 2px; border-top-width: 3px; background: var(--w-spice-strong); }
+.lane-name { font: 700 var(--t-md)/1.2 var(--t-display); letter-spacing: .14em; text-transform: uppercase; overflow-wrap: anywhere; }
+.lane-level { font-size: var(--t-md); font-weight: 600; }
+.lane-sub { margin-top: auto; font-size: var(--t-sm); color: var(--c-dim); }
+.lane .selmark { visibility: hidden; font: 700 var(--t-xs)/1 var(--t-display); letter-spacing: .1em; text-transform: uppercase; color: var(--c-spice); }
+.lane[aria-current="true"] .selmark { visibility: visible; }
+.glyph { width: 30px; height: 30px; flex: none; }
+.glyph .line { fill: none; stroke: var(--c-gold); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.glyph .solid { fill: var(--c-gold); stroke: none; }
+.meter-gap { height: 8px; display: block; }
+progress.meter { appearance: none; -webkit-appearance: none; width: 100%; height: 8px; border: 1px solid var(--c-rule); background: var(--c-sunken); overflow: hidden; display: block; }
+progress.meter::-webkit-progress-bar { background: var(--c-sunken); }
+progress.meter::-webkit-progress-value { background: linear-gradient(90deg, var(--bar-1), var(--bar-2), var(--bar-3)); }
+progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar-1), var(--bar-2), var(--bar-3)); }
+
+.dossier .heading { text-transform: uppercase; letter-spacing: .04em; margin-bottom: var(--s-3); }
+.dossier-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-4) var(--s-6); align-items: start; }
+.stat-block { display: grid; gap: var(--s-3); }
+.level-block { display: grid; gap: var(--s-2); }
+.big-level { margin: 0; font: 400 var(--t-3xl)/1 var(--t-serif); color: var(--c-gold); }
+.big-level b { font-weight: 400; font-size: 72px; }
+.big-level .unknown { font-size: var(--t-2xl); color: var(--c-dim); }
+.big-level span { font-size: var(--t-2xl); color: var(--c-dim); }
+.scale { display: flex; justify-content: space-between; margin: 0; font: 700 var(--t-xs)/1 var(--t-display); letter-spacing: .08em; text-transform: uppercase; color: var(--c-dim); }
+.top-chip { justify-self: start; margin: 0; padding: 3px 10px; border: 1px solid var(--c-spice); color: var(--c-gold); font: 700 var(--t-xs)/1.3 var(--t-display); letter-spacing: .12em; text-transform: uppercase; }
+.dossier .rows { display: grid; gap: 0; margin: 0; }
+.dossier .rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-3); padding: 8px 0; border-bottom: 1px solid var(--c-hair); }
+.dossier .rows dt { color: var(--c-dim); }
+.dossier .rows dd { margin: 0; font-weight: 600; text-align: right; }
+@media (max-width: 700px) {
+  .lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .dossier-grid { grid-template-columns: minmax(0, 1fr); }
+  .big-level b { font-size: 56px; }
+}
+@media (forced-colors: active) {
+  .lane { border-color: CanvasText; }
+  .lane[aria-current="true"] { border-color: Highlight; border-width: 3px; }
+  .glyph .line { stroke: CanvasText; }
+  .glyph .solid { fill: CanvasText; }
+  progress.meter { border-color: CanvasText; }
+  progress.meter::-webkit-progress-value { background: Highlight; }
+  progress.meter::-moz-progress-bar { background: Highlight; }
+}
