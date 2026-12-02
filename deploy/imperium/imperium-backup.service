@@ -1,0 +1,21 @@
+[Unit]
+Description=Imperium portal: copy the link table and the revoked list (30 days kept)
+# the folder is made at boot by imperium-tmpfiles.conf (ReadWritePaths needs it to exist before this unit starts)
+RequiresMountsFor=/var/backups
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/imperium-backup.sh
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadOnlyPaths=/var/lib/imperium /opt/imperium
+ReadWritePaths=/var/backups/imperium
