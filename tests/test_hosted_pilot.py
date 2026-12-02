@@ -2,6 +2,8 @@
 
 Steam's answer is a stub; nothing here reaches the internet. Every marker is built from parts so no public-safety scan reads it as real.
 """
+import ipaddress
+from unittest import mock
 import contextlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -96,7 +98,7 @@ class Browser:
 
 
 class Env:
-    def __init__(self, test, https=False, limits=None, links=None, players=(("Aaa", 1, STEAM_A), ("Bbb", 2, STEAM_B)), verifier=None):
+    def __init__(self, test, https=False, limits=None, links=None, players=(("Aaa", 1, STEAM_A), ("Bbb", 2, STEAM_B)), verifier=None, app_kw=None):
         self.test = test
         self.work = tempfile.mkdtemp()
         test.addCleanup(shutil.rmtree, self.work, True)
@@ -120,7 +122,7 @@ class Env:
         self.server = hosted_pilot.make_server(self.datasets, self.links_path, self.state_path, port=0,
                                                public_url="https://portal.example.test" if https else None,
                                                verifier=verifier or self.stub, clock=self.clock, limits=limits,
-                                               log=hosted_pilot.Log(self.logbuf, self.clock))
+                                               log=hosted_pilot.Log(self.logbuf, self.clock), **(app_kw or {}))
         self.app, self.port = self.server.app, self.server.server_port
         self.host = self.app.host
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -809,6 +811,101 @@ class RealPage(unittest.TestCase):
         page.goto(env.app.origin + "/portal/")
         self.assertEqual(page.url, env.app.origin + "/")
         self.assertIn("Sign in with Steam", page.inner_text("body"))
+
+
+class TrustedProxy(unittest.TestCase):
+    """--trusted-proxy: the front runs on another machine, so the client address is believed from the proxies the operator
+    names and from nobody else. Real sockets: the test client connects from 127.0.0.1 and plays the proxy or a stranger."""
+
+    def seen(self, env, headers):
+        lim = env.app.limiter
+        lim.buckets.clear()
+        status, _, _, _ = Browser(env).request("GET", "/", headers=headers)
+        self.assertEqual(status, 200)
+        return {who for (name, who) in lim.buckets if name == "read"}
+
+    def test_a_header_from_a_trusted_peer_is_used_and_its_last_line_and_value_win(self):
+        env = Env(self, app_kw=dict(forwarded_header="X-Real", trusted_proxies=["127.0.0.1"]))
+        lim = env.app.limiter
+        self.assertEqual(self.seen(env, [("X-Real", "203.0.113.5"), ("X-Real", "198.51.100.2, 198.51.100.3")]), {lim.who("198.51.100.3")})
+        self.assertEqual(self.seen(env, []), {lim.who("127.0.0.1")})  # no header: the proxy's own address
+
+    def test_a_header_from_any_other_peer_is_ignored_and_spoofing_does_nothing(self):
+        env = Env(self, app_kw=dict(forwarded_header="X-Real", trusted_proxies=["192.0.2.7"]))  # the real client here is 127.0.0.1
+        lim = env.app.limiter
+        for claim in ("198.51.100.3", "192.0.2.7", "127.0.0.1", "198.51.100.3, 192.0.2.7"):
+            self.assertEqual(self.seen(env, [("X-Real", claim)]), {lim.who("127.0.0.1")}, claim)  # always the real peer
+        # a client that fakes the proxy's own address in the header cannot become another client, nor borrow its limit
+        self.assertNotIn(("read", lim.who("192.0.2.7")), lim.buckets)
+
+    def test_with_the_option_this_computer_is_no_longer_believed_unless_it_is_listed(self):
+        env = Env(self, app_kw=dict(forwarded_header="X-Real", trusted_proxies=["192.0.2.7"]))
+        self.assertFalse(env.app.trusts("127.0.0.1"))
+        self.assertTrue(env.app.trusts("192.0.2.7"))
+        self.assertTrue(env.app.trusts("::ffff:192.0.2.7"))  # the same address in its IPv6-mapped form
+        self.assertFalse(env.app.trusts("192.0.2.8"))
+        self.assertFalse(env.app.trusts("not an address"))
+
+    def test_without_the_option_nothing_changes(self):
+        env = Env(self, app_kw=dict(forwarded_header="X-Real"))
+        self.assertEqual(env.app.trusted_proxies, frozenset())
+        self.assertTrue(env.app.trusts("127.0.0.1") and env.app.trusts("::1"))
+        self.assertFalse(env.app.trusts("192.0.2.7"))
+        self.assertEqual(self.seen(env, [("X-Real", "198.51.100.3")]), {env.app.limiter.who("198.51.100.3")})
+
+    def test_the_addresses_are_checked(self):
+        for bad in (".".join(("10", "0", "0", "0")) + "/8", "*", "proxy.example", "", "0.0.0.0", "::", "224.0.0.1", "192.0.2.7:80", "300.1.1.1"):
+            with self.assertRaises(ValueError, msg=bad):
+                hosted_pilot.parse_proxies([bad])
+        self.assertEqual(hosted_pilot.parse_proxies(["192.0.2.7", " 192.0.2.7 ", "::ffff:192.0.2.7", "2001:db8::1"]),
+                         frozenset({ipaddress.ip_address("192.0.2.7"), ipaddress.ip_address("2001:db8::1")}))
+        self.assertEqual(hosted_pilot.parse_proxies(None), frozenset())
+
+    def test_the_other_guards_stay_and_a_wildcard_bind_is_refused(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        paths = (os.path.join(work, "d"), os.path.join(work, "l.json"), os.path.join(work, "r.json"))
+        os.mkdir(paths[0])
+        make = lambda **kw: hosted_pilot.make_server(*paths, port=0, init_state=True, log=hosted_pilot.Log(io.StringIO()), **kw)
+        proxy = dict(forwarded_header="X-Real", trusted_proxies=["192.0.2.7"])
+        lan = "192.0.2.10"  # a documentation address: no computer has it, so a bind past the guards fails with OSError, not ValueError
+        with self.assertRaisesRegex(ValueError, "not this computer"):  # a LAN address still needs --allow-network
+            make(host=lan, **proxy)
+        with self.assertRaisesRegex(ValueError, "https"):  # and an https public address
+            make(host=lan, allow_network=True, public_url="http://portal.example.test", **proxy)
+        with self.assertRaisesRegex(ValueError, "https"):
+            make(host=lan, allow_network=True, **proxy)
+        for wildcard in ("0.0.0.0", "::", ""):
+            with self.assertRaisesRegex(ValueError, "wildcard"):
+                make(host=wildcard, allow_network=True, public_url="https://portal.example.test", **proxy)
+        # naming proxies without a header name is allowed (the header's name is given later): nothing is believed, every request
+        # is counted as coming from the peer
+        env = Env(self, app_kw=dict(trusted_proxies=["127.0.0.1"]))
+        self.assertEqual(self.seen(env, [("X-Real", "198.51.100.3")]), {env.app.limiter.who("127.0.0.1")})
+        with self.assertRaises(OSError):  # past every guard: only the missing address stops it
+            make(host=lan, allow_network=True, public_url="https://portal.example.test", **proxy)
+        # a loopback pilot with trusted proxies is fine too (a front on this computer, listed by address)
+        server = make(host="127.0.0.1", **proxy)
+        server.server_close()
+
+    def test_the_command_line_passes_every_trusted_proxy_through(self):
+        calls = []
+
+        def fake(*args, **kw):
+            calls.append((args, kw))
+            raise ValueError("stop here")
+
+        with mock.patch.object(hosted_pilot, "make_server", fake), self.assertRaises(SystemExit) as stop:
+            hosted_pilot.main(["--datasets", "x", "--forwarded-header", "X-Real", "--trusted-proxy", "192.0.2.7",
+                               "--trusted-proxy", "192.0.2.8", "--host", "192.0.2.10", "--allow-network", "--public-url", "https://portal.example.test"])
+        self.assertEqual(str(stop.exception), "stop here")
+        args, kw = calls[0]
+        self.assertEqual(kw["trusted_proxies"], ["192.0.2.7", "192.0.2.8"])
+        self.assertEqual((args[3], args[6]), ("192.0.2.10", True))
+        calls.clear()
+        with mock.patch.object(hosted_pilot, "make_server", fake), self.assertRaises(SystemExit):
+            hosted_pilot.main(["--datasets", "x"])
+        self.assertEqual(calls[0][1]["trusted_proxies"], [])  # not given: empty, so today's behaviour
 
 
 class Hardening(unittest.TestCase):

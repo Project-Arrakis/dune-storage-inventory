@@ -14,7 +14,9 @@ What it is not:
   * it makes NO outbound request except one: the server-to-server check that Steam itself answers "is_valid:true" for the
     sign-in (class SteamVerifier, the only code that opens a connection; a test replaces it with a stub).
   * it listens on 127.0.0.1 unless the operator adds --allow-network, and it never terminates TLS itself: a public address
-    needs the operator's own TLS front and an https --public-url.
+    needs the operator's own TLS front and an https --public-url. When that front runs on ANOTHER machine, --host is the one
+    address it connects to and --trusted-proxy names the front's own address(es): only a connection from one of those is
+    believed about the client's address (--forwarded-header). Without --trusted-proxy only this computer is believed.
 
 What it does (threat model sections 5 to 12):
   * Steam OpenID sign-in, verified server-side: a one-time `state` bound to the browser by a cookie, the exact return
@@ -89,6 +91,21 @@ def is_local(host):
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def parse_proxies(values):
+    """The set of trusted proxy addresses from --trusted-proxy values, or raise ValueError. Single addresses only: no network
+    range, no wildcard, no name. An IPv4-mapped IPv6 form is the same address as its IPv4 form."""
+    out = set()
+    for value in values or ():
+        try:
+            address = ipaddress.ip_address(str(value).strip())
+        except ValueError:
+            raise ValueError("--trusted-proxy must be one IP address (not a name, a range or a wildcard)")
+        if address.is_unspecified or address.is_multicast:
+            raise ValueError("--trusted-proxy must be the address the proxy connects from, not a wildcard or a multicast address")
+        out.add(getattr(address, "ipv4_mapped", None) or address)
+    return frozenset(out)
 
 
 def atomic_write(path, data):
@@ -243,7 +260,7 @@ class Pilot:
     """All state of the pilot. The handler asks it; it never sees an HTTP detail."""
 
     def __init__(self, datasets, links, state, public_url, portal_dir=PORTAL_DIR, verifier=None, clock=time.time, log=None,
-                 limits=None, forwarded_header=None):
+                 limits=None, forwarded_header=None, trusted_proxies=()):
         self.datasets = os.path.realpath(datasets)
         self.links_path, self.state_path, self.portal_dir = links, state, portal_dir
         parts = urlsplit(public_url)
@@ -258,6 +275,9 @@ class Pilot:
         self.verifier = verifier if verifier is not None else SteamVerifier()
         self.clock, self.log = clock, log if log is not None else Log(clock=clock)
         self.forwarded_header = forwarded_header
+        # who may tell us the client's address: this computer, unless the operator names the proxies (then exactly those).
+        # Without a forwarded header nothing is believed from anybody, so naming proxies alone is allowed and changes nothing.
+        self.trusted_proxies = parse_proxies(trusted_proxies)
         self.key = secrets.token_bytes(32)
         self.limiter = Limiter(limits or DEFAULT_LIMITS, self.key, clock)
         self.lock = threading.RLock()
@@ -328,6 +348,17 @@ class Pilot:
             for flag in self._links.flags:
                 self.log.emit("links-flag", 200, "00000000", err="Flagged")
             self.cache.clear()
+
+    def trusts(self, peer):
+        """Whether the forwarded-address header is believed from this TCP peer: only from a proxy the operator named with
+        --trusted-proxy, or, when none was named, only from this computer."""
+        if not self.trusted_proxies:
+            return is_local(peer)
+        try:
+            address = ipaddress.ip_address(peer)
+        except ValueError:
+            return False
+        return (getattr(address, "ipv4_mapped", None) or address) in self.trusted_proxies
 
     def player_for(self, steam_id):
         return hashlib.sha256(self.key + b"|player|" + steam_id.encode("ascii")).hexdigest()
@@ -548,7 +579,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def address(self):
         peer = self.client_address[0]
         header = self.app.forwarded_header
-        if header and is_local(peer):
+        if header and self.app.trusts(peer):
             lines = self.headers.get_all(header) or []  # a proxy appends: the last line and its last value are the proxy's own
             value = lines[-1].split(",")[-1].strip() if lines else ""
             if value:
@@ -817,6 +848,13 @@ def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=
         raise ValueError("%s is not this computer. Add --allow-network only behind your own TLS front, with an https --public-url" % host)
     if allow_network and not (public_url or "").startswith("https://") and not is_local(host):
         raise ValueError("--allow-network needs an https --public-url")
+    if kw.get("trusted_proxies"):
+        try:
+            wildcard = ipaddress.ip_address(host).is_unspecified
+        except ValueError:
+            wildcard = False
+        if wildcard or host in ("", "0"):  # a proxy is trusted by its address, so listen on ONE address, not on every interface
+            raise ValueError("with --trusted-proxy, --host must be the one address the proxy connects to, not a wildcard")
     server = Server((host, port), None)
     try:
         shown = "[%s]" % host if ":" in host else host
@@ -846,14 +884,18 @@ def main(argv=None):
     ap.add_argument("--port", type=int, default=8090)
     ap.add_argument("--public-url", help="the address players use, like https://portal.example.test (needed with --allow-network)")
     ap.add_argument("--allow-network", action="store_true", help="listen on a non-local address; only behind your own TLS front")
-    ap.add_argument("--forwarded-header", help="name of the header your own proxy sets to the client address (used only from this computer)")
+    ap.add_argument("--forwarded-header", help="name of the header your own proxy sets to the client address (used only from this computer, "
+                    "or from the --trusted-proxy addresses)")
+    ap.add_argument("--trusted-proxy", action="append", default=[], metavar="ADDRESS",
+                    help="an address your proxy connects from (repeatable); the forwarded header is then believed only from these, "
+                         "not from this computer. Only used with --forwarded-header; --host must be one address, not a wildcard")
     a = ap.parse_args(argv)
     if not 0 <= a.port < 65536:
         sys.exit("--port must be between 0 and 65535")
     datasets, links, state = default_paths(a.datasets, a.links, a.state)
     try:
         server = make_server(datasets, links, state, a.host, a.port, a.public_url, a.allow_network, a.init_state,
-                             forwarded_header=a.forwarded_header)
+                             forwarded_header=a.forwarded_header, trusted_proxies=a.trusted_proxy)
     except ValueError as e:
         sys.exit(str(e))
     except OSError as e:
