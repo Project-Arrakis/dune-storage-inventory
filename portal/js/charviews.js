@@ -17,6 +17,19 @@ const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
 const total = (list, key) => (list.every((x) => x[key] !== null) ? list.reduce((sum, x) => sum + x[key], 0) : null);
 const missing = (title, why) => h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, title), h("p", { class: "dim" }, why));
 
+// The bars repeat what the words beside them say, so a reader hears the words once and never a percentage of its own.
+// A bar is only drawn for a figure the feed reported, and a value past either end stops at the end.
+const meter = (value, max) => h("progress", { class: "meter", value: Math.max(0, Math.min(value, max)), max, "aria-hidden": "true" });
+// A label, the figure in words, and a bar when there is a figure.
+const gauge = (label, words, value, max) => h("div", { class: "gauge" }, h("div", { class: "gauge-head" }, h("span", { class: "tile-label" }, label), h("span", { class: "gauge-words" }, words)), value === null ? h("span", { class: "meter-gap" }) : meter(value, max));
+// Status flags as a list with a name, so a reader hears "Status, list of 2" and not a run of words after the title.
+const chips = (list) => list.length ? h("ul", { class: "chips", role: "list", "aria-label": "Status" }, list.map(([cls, word]) => h("li", { class: `chip cut ${cls}` }, word))) : null;
+// Flagged cards come first, in the order the feed gave them otherwise, and carry a heavier edge.
+const flagged = (list) => [...list.filter((x) => x.flag), ...list.filter((x) => !x.flag)];
+// A figure is shown cut down, not rounded up, so "15%" never sits beside a "Low fuel" flag that means below 15.
+const floored = (v) => (v === null ? NOT_REPORTED : `${Math.floor(v)}%`);
+const metaLine = (parts, none) => h("p", { class: "dim item-meta" }, parts.filter(Boolean).join(" · ") || none);
+
 export function renderBases(feed) {
   const list = bases(feed.player);
   if (!list) return missing("Bases", "This copy has no bases for this character.");
@@ -28,12 +41,19 @@ export function renderBases(feed) {
       h("div", { class: "tiles" },
         tile("Bases", number(list.length)),
         tile("Buildings", count(total(list, "buildings"))),
-        tile("Generators", count(total(list, "generators"))))),
+        tile("Generators", count(total(list, "generators"))),
+        tile("Need attention", number(list.filter((b) => b.lowPower || b.lowWater).length)))),
     h("section", { class: "panel cut" },
-      table("Your bases", [["Base"], ["Generator runtime", true], ["Water", true], ["Buildings", true], ["Generators", true], ["Type", false, "phone-hide"], ["Map", false, "phone-hide"]],
-        list.map((b) => [[b.name], [b.runtime === null ? NOT_REPORTED : runtime(b.runtime), true],
-          [b.water ? `${number(Math.round(b.water.stored))} of ${number(Math.round(b.water.capacity))} (${percent(b.water.percent)})` : NOT_REPORTED, true],
-          [count(b.buildings), true], [count(b.generators), true], [b.type || NOT_REPORTED, false, "phone-hide"], [b.map || NOT_REPORTED, false, "phone-hide"]])),
+      h("h2", { class: "eyebrow" }, "Your bases"),
+      h("ul", { class: "items", role: "list", "aria-label": "Your bases" }, flagged(list.map((b) => ({ ...b, flag: b.lowPower || b.lowWater }))).map((b) => h("li", { class: `item cut${b.flag ? " flag-warn" : ""}` },
+        h("h3", { class: "item-name" }, b.name),
+        chips([...(b.lowPower ? [["warn", "Low power"]] : []), ...(b.lowWater ? [["warn", "Low water"]] : [])]),
+        metaLine([b.type, b.map], "Type and map not reported"),
+        h("dl", { class: "rows" },
+          h("div", null, h("dt", null, "Generator runtime"), h("dd", null, b.generators === 0 ? "No generators" : b.runtime === null ? NOT_REPORTED : runtime(b.runtime))),
+          h("div", null, h("dt", null, "Buildings"), h("dd", null, count(b.buildings))),
+          h("div", null, h("dt", null, "Generators"), h("dd", null, count(b.generators)))),
+        gauge("Water", b.water ? `${number(Math.round(b.water.stored))} of ${number(Math.round(b.water.capacity))} (${percent(b.water.percent)})` : NOT_REPORTED, b.water ? b.water.percent : null, 100)))),
       noWater ? h("p", { class: "note" }, `Water is not in this copy for ${noWater === list.length ? "any base" : `${noWater} of ${list.length} bases`}: the source gave no water figure for it (a console reports it when the key may read bases and the base has water tanks).`) : null));
 }
 
@@ -42,10 +62,15 @@ export function renderVehicles(feed) {
   if (!list) return missing("Vehicles", "This copy has no vehicles for this character.");
   if (!list.length) return missing("Vehicles", "This character owns no vehicle.");
   return h("div", { class: "stack" },
-    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Vehicles"), h("div", { class: "tiles" }, tile("Vehicles", number(list.length)))),
+    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Vehicles"), h("div", { class: "tiles" }, tile("Vehicles", number(list.length)), tile("Need attention", number(list.filter((v) => v.poor || v.lowFuel).length)))),
     h("section", { class: "panel cut" },
-      table("Your vehicles", [["Vehicle"], ["Type", false, "phone-hide"], ["Condition", true], ["Fuel", true], ["Map", false, "phone-hide"]],
-        list.map((v) => [[v.name || "Unnamed"], [v.type, false, "phone-hide"], [v.condition === null ? NOT_REPORTED : `${percent(v.condition)}${v.estimated ? " est." : ""}`, true], [percent(v.fuel), true], [v.map || NOT_REPORTED, false, "phone-hide"]])),
+      h("h2", { class: "eyebrow" }, "Your vehicles"),
+      h("ul", { class: "items", role: "list", "aria-label": "Your vehicles" }, flagged(list.map((v) => ({ ...v, flag: v.poor || v.lowFuel }))).map((v) => h("li", { class: `item cut${v.poor ? " flag-bad" : v.lowFuel ? " flag-warn" : ""}` },
+        h("h3", { class: "item-name" }, v.name),
+        chips([...(v.poor ? [["bad", "Poor condition"]] : []), ...(v.lowFuel ? [["warn", "Low fuel"]] : [])]),
+        metaLine([v.type === v.name ? "" : v.type, v.map], "Type and map not reported"),
+        gauge("Condition", v.condition === null ? NOT_REPORTED : `${floored(v.condition)}${v.estimated ? " est." : ""}`, v.condition, 100),
+        gauge("Fuel", floored(v.fuel), v.fuel, 100)))),
       list.some((v) => v.estimated) ? h("p", { class: "note" }, "Condition marked est. is the console's own estimate.") : null,
       list.some((v) => v.fuel === null) ? h("p", { class: "note" }, "Fuel not reported means the source gave no fuel figure for that vehicle (some, such as a container, have no fuel tank).") : null));
 }
@@ -82,8 +107,6 @@ const LANE_GLYPHS = {
 // Own keys only: a path called "constructor" or "toString" must not reach a function of Object.
 const laneGlyph = (name) => { const key = String(name).toLowerCase(); return s("svg", { viewBox: "0 0 30 30", class: "glyph", "aria-hidden": "true", focusable: "false" },
   (Object.hasOwn(LANE_GLYPHS, key) ? LANE_GLYPHS[key] : () => [s("polygon", { points: "15,3 27,15 15,27 3,15", class: "line" })])()); };
-// The bars repeat what the words beside them say, so a reader hears the words once and never a percentage of its own.
-const meter = (value, max) => h("progress", { class: "meter", value, max, "aria-hidden": "true" });
 const keystoneText = (k) => (k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : k.keystoneTotal === 0 ? "None on this path" : `${number(k.keystones)} of ${number(k.keystoneTotal)}`);
 const levelText = (k) => (k.level === null ? NOT_REPORTED : `${number(k.level)} of ${TOP_LEVEL}`);
 const xpText = (k) => (k.xp === null ? NOT_REPORTED : `${number(k.xp)} XP`);

@@ -114,7 +114,7 @@ class PortalPage(unittest.TestCase):
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-bases")
         text = page.inner_text("#panel-bases")
-        for expected in ("Windtrap Ridge", "Sietch Annex", "0 d 5 h 40 m", "2,400 of 6,000 (40%)", "GENERATOR RUNTIME"):
+        for expected in ("Windtrap Ridge", "Sietch Annex", "0 d 5 h 40 m", "2,400 of 6,000 (40%)", "Generator runtime", "LOW POWER"):
             self.assertIn(expected, text)
         page.click("#tab-vehicles")
         self.assertIn("20%", page.inner_text("#panel-vehicles"))

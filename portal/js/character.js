@@ -1,6 +1,10 @@
 // What one character's tabs show: Bases, Vehicles, Skills and Specializations. Pure functions, no DOM. Each returns null
 // when the dataset has no such section (the tab then says so) and never turns a missing value into zero.
 
+import { lowPower, lowWater, poorCondition, lowFuel, kind, baseLabel, vehicleLabel } from "./rules.js";
+
+export { kind }; // other pages import it from here
+
 const num = (v) => (v == null || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
 const rows = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object" && !Array.isArray(x)) : null);
@@ -15,23 +19,22 @@ export function bases(player) {
     const known = tanks && tanks.length && stored.every((n) => n !== null) && capacity.every((n) => n !== null);
     const sum = (a) => a.reduce((x, y) => x + y, 0);
     return {
-      name: text(b.name) || "Unnamed base",
+      name: baseLabel(b),
       type: text(b.type), map: text(b.map), ownership: text(b.ownership),
       buildings: num(b.buildingCount), generators: num(b.generatorCount), runtime: num(b.generatorRuntimeSeconds),
       water: known && sum(capacity) > 0 ? { stored: sum(stored), capacity: sum(capacity), percent: (sum(stored) / sum(capacity)) * 100 } : null,
+      lowPower: lowPower(b), lowWater: lowWater(b), // the same rules as the alert lines
     };
   });
 }
-
-// The console names some vehicles by their blueprint ("BP_ContainerVehicle"); drop the prefix and split the words.
-export const kind = (t) => text(t).replace(/^BP_/, "").replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim();
 
 export function vehicles(player) {
   const list = rows(player.vehicles);
   if (!list) return null;
   return list.map((v) => ({
-    name: text(v.name), type: kind(v.type) || "Vehicle", map: text(v.map),
+    name: vehicleLabel(v), type: kind(v.type) || "Vehicle", map: text(v.map),
     condition: num(v.condition_percent), estimated: v.condition_estimated === true, fuel: num(v.fuel_percent),
+    poor: poorCondition(v), lowFuel: lowFuel(v),
   }));
 }
 
