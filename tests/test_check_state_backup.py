@@ -1,6 +1,6 @@
 """tools/check_state_backup.py and deploy/imperium/imperium-backup.sh: a copy of the state files is kept only when the
 server's own reader accepts it, and old copies expire."""
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -118,6 +118,40 @@ class BackupScript(unittest.TestCase):
         self.assertNotIn("20200101T000000Z", names)
         self.assertIn("20990101T000000Z", names)
         self.assertEqual(len(names), 2)
+
+    def age(self, name, days):
+        path = os.path.join(self.dst, name)
+        stamp = time.time() - days * 86400
+        os.utime(path, (stamp, stamp))
+
+    def test_a_copy_is_gone_before_the_stated_window_ends_and_a_younger_one_stays(self):
+        for name, days in (("20260101T000000Z", 29), ("20260102T000000Z", 27), ("20260103T000000Z", 5)):
+            os.makedirs(os.path.join(self.dst, name))
+            self.age(name, days)
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        names = self.copies()
+        self.assertNotIn("20260101T000000Z", names)  # 29 days old: gone (30 days is the promise)
+        self.assertIn("20260102T000000Z", names)
+        self.assertIn("20260103T000000Z", names)
+
+    def test_old_copies_are_pruned_even_when_the_new_copy_fails(self):
+        os.makedirs(os.path.join(self.dst, "20260101T000000Z"))
+        self.age("20260101T000000Z", 40)
+        write(self.src, state={"revoked": [], "extra": 1})  # the server would refuse this one
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("20260101T000000Z", self.copies())
+
+    def test_a_working_folder_left_by_a_killed_run_is_removed_after_a_day(self):
+        os.makedirs(os.path.join(self.dst, ".tmp.old"))
+        os.makedirs(os.path.join(self.dst, ".tmp.new"))
+        self.age(".tmp.old", 2)
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        left = os.listdir(self.dst)
+        self.assertNotIn(".tmp.old", left)
+        self.assertIn(".tmp.new", left)
 
 
 if __name__ == "__main__":
