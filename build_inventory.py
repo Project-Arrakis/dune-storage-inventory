@@ -95,13 +95,11 @@ def check_feed(feed):
     player = feed.get("player", feed)
     need(isinstance(player, dict), "player", "an object")
     storage = player.get("storage")
-    fields(storage, "storage", {}, {"truncated": _flag, "totalItemRows": _count, "totalContainers": _count,
-                                    "omittedItemRows": _count, "omittedContainers": _count})
+    fields(storage, "storage", {}, {"truncated": _flag, "omittedItemRows": _count, "omittedContainers": _count})
     rows(storage.get("items"), "storage.items", {"containerId": _ident, "templateId": _text, "quantity": _count},
-         {"qualityLevel": _count, "containerName": _text, "map": _text, "displayName": _text})
+         {"qualityLevel": _count, "containerName": _text, "map": _text})
     rows(storage.get("containers"), "storage.containers", {"id": _ident},
-         dict({"name": _text, "map": _text, "typeName": _text, "ownerName": _text, "ownerId": _ident,
-               "partitionId": _ident}, **{field: _ident for field in BASE_FIELDS}))
+         dict({"name": _text, "map": _text}, **{field: _ident for field in BASE_FIELDS}))
     if "bases" in player:
         rows(player["bases"], "bases", {}, {"id": _ident, "name": _text, "map": _text, "ownership": _text,
                                             "partitionId": _ident, "sietch": _text})
@@ -162,6 +160,10 @@ def build(feed, cat, extra=None):
             "Portal feed says storage is TRUNCATED (%d rows, %d containers%s). "
             "Inventory may be incomplete." % (len(rows), len(containers), "; left out: " + " and ".join(left) if left else ""))
 
+    elif omitted_rows or omitted_boxes:
+        warnings.append("Portal feed says storage is not truncated, yet it names %d item rows and %d containers "
+                        "left out. Inventory may be incomplete." % (omitted_rows or 0, omitted_boxes or 0))
+
     # catalog, case-insensitive on id
     cols = cat["columns"]
     ix = {c: cols.index(c) for c in cols}
@@ -215,6 +217,8 @@ def build(feed, cat, extra=None):
             record = record_by_id.get(str(c.get(fld)))
             if record:
                 return record
+        if any(c.get(fld) not in (None, "") for fld in ("baseId", "base_id")):
+            return None  # the feed named a base its own list lacks: never borrow another base's id or Sietch
         return only_named(base)
 
     def add_container(c):
@@ -234,15 +238,6 @@ def build(feed, cat, extra=None):
     for c in containers:
         add_container(c)
 
-    # A portal that links each box to its base (and leaves out bases in no Sietch) needs no warning.
-    # The warning stays for boxes that are not linked, and for boxes linked to a base in no Sietch.
-    stale_ids = {str(b.get("id")) for b in stale}
-    doubtful = [c for c in cont.values() if c["baseSource"] != "feed" or c["baseId"] in stale_ids]
-    stale_flag = len(stale) if stale and doubtful else 0
-    if stale_flag:
-        warnings.append("%d owned base(s) in the feed are in no Sietch and are probably gone; the feed "
-                        "does not say which boxes are theirs, so totals may be too high." % len(stale))
-
     # Rows can point at containers the feed does not list. Keep them in the rollups,
     # using what the row itself says about the container.
     unlisted = []
@@ -252,6 +247,21 @@ def build(feed, cat, extra=None):
             unlisted.append(cid)
             if add_container({"id": cid, "name": r.get("containerName"), "map": r.get("map")}) is None:
                 cont[str(cid)]["baseSource"] = "missing-container"
+    # A portal that links each box to its base (and leaves out bases in no Sietch) needs no warning.
+    # The warning stays for boxes that are not linked, and for boxes linked to a base in no Sietch.
+    stale_ids = {str(b.get("id")) for b in stale}
+    stale_names = {shown(b) for b in stale}
+    unlinked = [c for c in cont.values() if c["baseSource"] != "feed"
+                or (c["baseId"] is None and c["base"] in stale_names)]  # a name shared with a base in no Sietch
+    linked = [c for c in cont.values() if c["baseSource"] == "feed" and c["baseId"] in stale_ids]
+    stale_flag = len(stale) if stale and (unlinked or linked) else 0
+    if stale_flag:
+        warnings.append(
+            "%d owned base(s) in the feed are in no Sietch and are probably gone; the feed does not say which "
+            "boxes are theirs, so totals may be too high." % len(stale) if unlinked else
+            "%d owned base(s) in the feed are in no Sietch and are probably gone, yet boxes are linked to them, "
+            "so totals may be too high." % len(stale))
+
     if unlisted:
         warnings.append(
             "Containers that hold items but are not listed in the feed (included in the totals): "
