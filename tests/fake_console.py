@@ -167,7 +167,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, PLAYER_ROUTES[parts[3]])
             if len(parts) in (3, 4) and (parts[3] if len(parts) == 4 else "") in TAB_ROUTES and console.tabs:
                 console.tab_queries.append((parts[3] if len(parts) == 4 else "", query))
-                body = TAB_ROUTES[parts[3] if len(parts) == 4 else ""]
+                route = parts[3] if len(parts) == 4 else ""
+                body = console.actor_tabs.get(parts[2], {}).get(route, TAB_ROUTES[route])  # one character's own answer, when a test gives it
                 if len(parts) == 3 and parts[2] in console.platforms:  # this character's own platform fields (None leaves one out)
                     body = copy.deepcopy(body)
                     body["player"]["actor_id"] = parts[2]  # the profile says whose it is
@@ -218,6 +219,7 @@ class FakeConsole:
         self.players = None  # [(actor id, character name)] once the players routes are switched on
         self.exchange_items = 3
         self.platforms = {}  # actor id -> fields that replace the profile's platform_id / platform_name for that character
+        self.actor_tabs = {}  # actor id -> {route ("" is the profile) -> answer}: replaces the shared TAB_ROUTES answer for that character
         self.tabs, self.tab_queries = False, []  # tabs: also answer the profile, position, specs, vehicles, bases and guild routes
         self.characters = [("101", "Tester"), ("102", "Other"), ("103", "Tester Two")]
         # who may use each base: (player id, rank), rank 1 being the owner

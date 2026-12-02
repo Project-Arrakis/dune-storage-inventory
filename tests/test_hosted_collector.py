@@ -1,0 +1,961 @@
+"""The collector (tools/hosted_collector.py), the spool (tools/hosted_spool.py) and the key helper (tools/encrypt_console_key.py).
+
+Everything runs against the fake console on a loopback port and a stand-in for the `age` program (tests/fake_age.py). Nothing
+reaches a real console. Every Steam id and every secret-shaped text is built from parts so no public-safety scan reads it as real.
+"""
+import argparse, contextlib, io, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time, unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
+
+import build_hosted, console_api, encrypt_console_key, fake_age, fake_console, hosted_collector, hosted_pilot, hosted_spool  # noqa: E402
+from fake_console import KEY, FakeConsole  # noqa: E402
+
+SID_A = "7656119" + "0000000411"
+SID_B = "7656119" + "0000000422"
+SID_C = "7656119" + "0000000433"
+AGE = [sys.executable, "-I", os.path.join(HERE, "fake_age.py")]
+IDENTITY = "AGE-SECRET-KEY-" + "FAKE-FOR-TESTS-ONLY"
+OTHER_IDENTITY = "AGE-SECRET-KEY-" + "SOME-OTHER-IDENTITY"
+
+
+def line(sid, now=None):
+    return hosted_spool.line_for(sid, now or time.time())
+
+
+def tab(actor, name, character_bases, vehicles, guild=None):
+    """One character's own answers for the routes that carry its tabs: its own rows, and rows of the other character marked as
+    only a co-owner's, which a hosted dataset must never keep."""
+    profile = {"capabilities": {"inventory": True}, "player": {"actor_id": actor, "character_name": name, "map": "HaggaBasin",
+                                                               "platform_name": "Steam", "online_status": "Offline", "faction": "Atreides",
+                                                               "faction_assigned": True, **({"guild": guild} if guild else {})}}
+    return {"": profile,
+            "bases": {"capabilities": {"bases": True}, "rows": character_bases},
+            "vehicles": {"capabilities": {"vehicles": True}, "rows": vehicles}}
+
+
+def base_row(base_id, name, relationship="Owner"):
+    return {"base_id": str(base_id), "name": name, "base_type": "Fief", "relationship": relationship, "map": "HaggaBasin",
+            "partition_id": 1, "partitionMap": "Survival_1", "piece_count": 10, "x": 100, "y": 200}
+
+
+def vehicle_row(name, relationship="Owner"):
+    return {"id": "NOT-COPIED", "name": name, "type": "Buggy", "owner": "someone", "relationship": relationship, "condition_percent": 80,
+            "map": "HaggaBasin", "x": 1, "y": 2}
+
+
+class Rig:
+    """A collector with everything around it: folders, a fake console with two characters, an age identity and an encrypted key."""
+
+    def __init__(self, test, key=KEY, key_text=None, identity=IDENTITY, players=True, **override):
+        self.test = test
+        self.work = tempfile.mkdtemp()
+        test.addCleanup(shutil.rmtree, self.work, True)
+        for name in ("datasets", "links", "spool", "workdir", "keys", "ident"):
+            os.mkdir(os.path.join(self.work, name))
+        self.datasets, self.spool, self.workdir = (os.path.join(self.work, n) for n in ("datasets", "spool", "workdir"))
+        self.links = os.path.join(self.work, "links", "hosted-links.json")
+        self.state = os.path.join(self.work, "revoked.json")
+        self.write_state({"revoked": []})
+        self.fake = FakeConsole()
+        test.addCleanup(self.fake.close)
+        self.fake.tabs = True
+        self.fake.players = [("101", "Aaa"), ("102", "Bbb")] if players else []
+        self.fake.platforms = {"101": {"platform_id": SID_A, "platform_name": "Steam"}, "102": {"platform_id": SID_B, "platform_name": "Steam"}}
+        self.fake.bases = [
+            {"base_id": 5, "name": "BaseAaa", "map": "HaggaBasin", "owner_name": "Aaa", "partition_id": 1, "partitionMap": "Survival_1",
+             "shared_with": [{"name": "Bbb"}]},
+            {"base_id": 8, "name": "BaseBbb", "map": "HaggaBasin", "owner_name": "Bbb", "partition_id": 1, "partitionMap": "Survival_1"}]
+        self.fake.rosters = {5: [("101", 1), ("102", 2)], 8: [("102", 1)]}
+        patch = mock.patch.dict(fake_console.BOXES, {5: [{"placeableId": "987601", "name": "BoxAaa", "typeName": "Medium Storage",
+                                                         "items": [{"templateId": "OilAaa", "quantity": 12}]}],
+                                                    8: [{"placeableId": "987700", "name": "BoxBbb", "typeName": "Medium Storage",
+                                                         "items": [{"templateId": "SpiceBbb", "quantity": 9}]}]})
+        patch.start()
+        test.addCleanup(patch.stop)
+        patch = mock.patch.dict(fake_console.SLOTS, {"987601": [{"templateId": "OilAaa", "quantity": 12, "qualityLevel": 0}],
+                                                    "987700": [{"templateId": "SpiceBbb", "quantity": 9, "qualityLevel": 0}]})
+        patch.start()
+        test.addCleanup(patch.stop)
+        self.fake.actor_tabs = {
+            "101": tab("101", "Aaa", [base_row(5, "BaseAaa"), base_row(8, "BaseBbb", "Co-owner")],
+                       [vehicle_row("VehAaa"), vehicle_row("VehBbb", "Co-owner")], guild="Example Guild"),
+            "102": tab("102", "Bbb", [base_row(8, "BaseBbb"), base_row(5, "BaseAaa", "Co-owner")],
+                       [vehicle_row("VehBbb"), vehicle_row("VehAaa", "Co-owner")])}
+        self.identity_path = os.path.join(self.work, "ident", "collector.identity")
+        with open(self.identity_path, "w", encoding="utf-8") as f:
+            f.write("# made for the tests\n" + identity + "\n")
+        os.chmod(self.identity_path, 0o400)
+        self.key_path = os.path.join(self.work, "keys", "console-key.age")
+        plain = (key if key_text is None else key_text).encode("ascii")
+        recipient = fake_age.recipient_for("# made for the tests\n" + IDENTITY + "\n")
+        done = subprocess.run(AGE + ["-r", recipient], input=plain, capture_output=True)
+        with open(self.key_path, "wb") as f:
+            f.write(done.stdout)
+        self.config_path = os.path.join(self.work, "collector.json")
+        with open(self.config_path, "w", encoding="utf-8") as f:
+            json.dump({"url": self.fake.url}, f)
+        self.args = argparse.Namespace(config=self.config_path, key_file=self.key_path, identity=self.identity_path,
+                                       datasets=self.datasets, links=self.links, state=self.state, spool=self.spool, workdir=self.workdir,
+                                       pause=0.0, max_reads=400, max_builds=3, max_players=500, refresh_hours=0)
+        for name, value in override.items():
+            setattr(self.args, name, value)
+        self.logbuf, self.sleeps, self.now = io.StringIO(), [], time.time()
+        self.collector = None
+
+    def write_state(self, value):
+        with open(self.state, "w", encoding="utf-8") as f:
+            json.dump(value, f)
+
+    def start(self):
+        self.collector = hosted_collector.build_collector(self.args, log=hosted_collector.Log(self.logbuf), find=lambda: AGE,
+                                                          sleep=self.sleeps.append, clock=lambda: self.now)
+        self.test.addCleanup(lambda: self.collector.lock_fd is not None and os.close(self.collector.lock_fd))
+        return self.collector
+
+    def ask(self, *sids, raw=()):
+        with open(os.path.join(self.spool, hosted_spool.FILE), "ab") as f:
+            for sid in sids:
+                f.write(line(sid, self.now))
+            for chunk in raw:
+                f.write(chunk)
+
+    def run(self):
+        return (self.collector or self.start()).run_once()
+
+    def rows(self):
+        try:
+            with open(self.links, encoding="utf-8") as f:
+                return json.load(f)["links"]
+        except FileNotFoundError:
+            return []
+
+    def dataset_texts(self):
+        out = {}
+        for row in self.rows():
+            with open(os.path.join(self.datasets, row["dataset"]), encoding="utf-8") as f:
+                out[row["steam_id"]] = f.read()
+        return out
+
+    def every_file_text(self):
+        """Every byte the collector, the spool and the tests' folders hold, plus the log: where a secret could have been left."""
+        texts = [self.logbuf.getvalue().encode("utf-8")]
+        for folder, _, files in os.walk(self.work):
+            for name in files:
+                if folder == os.path.join(self.work, "keys"):
+                    continue  # the encrypted key file is meant to be there
+                with open(os.path.join(folder, name), "rb") as f:
+                    texts.append(f.read())
+        return b"\n".join(texts)
+
+
+class Through(unittest.TestCase):
+    """The two-player leak test, through the collector's own path from a request to a dataset the portal serves."""
+
+    def setUp(self):
+        self.rig = Rig(self)
+
+    def test_two_players_each_get_their_own_dataset_and_never_a_trace_of_the_other(self):
+        rig = self.rig
+        rig.ask(SID_A, SID_B)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (2, 0), rig.logbuf.getvalue())
+        texts = rig.dataset_texts()
+        self.assertEqual(sorted(texts), sorted([SID_A, SID_B]))
+        other = {SID_A: ["Bbb", "BaseBbb", "VehBbb", "BoxBbb", "SpiceBbb", "Friend One"], SID_B: ["Aaa", "BaseAaa", "VehAaa", "BoxAaa", "OilAaa", "Friend One"]}
+        mine = {SID_A: ["Aaa", "BaseAaa", "VehAaa"], SID_B: ["Bbb", "BaseBbb", "VehBbb"]}
+        for sid, text in texts.items():
+            for word in mine[sid]:
+                self.assertIn(word, text, word)
+            for word in other[sid]:
+                self.assertNotIn(word, text, word)
+            for sid_all in (SID_A, SID_B):
+                self.assertNotIn(sid_all, text)
+            for marker in ("NOT-COPIED", "platform", "actor_id"):
+                self.assertNotIn(marker, text)
+            self.assertEqual(build_hosted.forbidden_keys(json.loads(text)), [])
+            self.assertIsNone(json.loads(text)["person"])
+
+    def test_the_portal_serves_each_player_only_their_own_file_from_what_the_collector_wrote(self):
+        rig = self.rig
+        rig.ask(SID_A, SID_B)
+        rig.run()
+        app = hosted_pilot.Pilot(rig.datasets, rig.links, rig.state, "https://portal.example.test")
+        for sid, mine, other in ((SID_A, "BaseAaa", "BaseBbb"), (SID_B, "BaseBbb", "BaseAaa")):
+            bodies = app.player_datasets(app.player_for(sid))
+            self.assertEqual(len(bodies), 1)
+            self.assertIsNotNone(bodies[0])
+            self.assertIn(mine, bodies[0].decode())
+            self.assertNotIn(other, bodies[0].decode())
+        self.assertEqual(app.flags(), [])  # no frozen row, no ignored row, no file that no row names
+
+    def test_a_row_and_a_file_are_made_in_the_places_the_portal_reads_with_the_modes_it_needs(self):
+        rig = self.rig
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        self.assertEqual(set(row), {"steam_id", "dataset", "status", "note"})
+        self.assertRegex(row["dataset"], r"[0-9a-f]{32}\.json")
+        self.assertEqual(row["status"], "active")
+        self.assertEqual(os.listdir(rig.datasets), [row["dataset"]])
+        if os.name != "nt":
+            for path in (os.path.join(rig.datasets, row["dataset"]), rig.links):
+                self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o640)
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(rig.workdir, hosted_collector.STATE_FILE)).st_mode), 0o600)
+        self.assertEqual([n for n in os.listdir(rig.datasets) if n.startswith(".tmp")], [])
+
+    def test_every_request_the_console_saw_was_a_get(self):
+        rig = self.rig
+        rig.ask(SID_A, SID_B)
+        rig.run()
+        self.assertTrue(rig.fake.requests)
+        self.assertEqual({method for method, _ in rig.fake.requests}, {"GET"})
+
+    def test_a_player_with_several_characters_gets_several_datasets_under_one_steam_id(self):
+        rig = self.rig
+        rig.fake.players.append(("103", "Aaa Alt"))
+        rig.fake.platforms["103"] = {"platform_id": SID_A, "platform_name": "Steam"}
+        rig.fake.bases.append({"base_id": 9, "name": "BaseAlt", "map": "HaggaBasin", "owner_name": "Aaa Alt", "partition_id": 1, "partitionMap": "Survival_1"})
+        rig.fake.rosters[9] = [("103", 1)]
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual([r["steam_id"] for r in rig.rows()], [SID_A, SID_A])
+        self.assertEqual(len({r["dataset"] for r in rig.rows()}), 2)
+
+    def test_a_player_not_on_the_server_gets_nothing_and_is_not_asked_about_again_for_a_while(self):
+        rig = self.rig
+        rig.ask(SID_C)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"], counts["waiting"]), (0, 1, 0))
+        self.assertEqual(rig.rows(), [])
+        seen = len(rig.fake.requests)
+        rig.ask(SID_C)
+        counts = rig.run()
+        self.assertEqual(len(rig.fake.requests), seen)  # the negative cache: no console read at all
+        self.assertEqual(counts["kept"], 0)
+        rig.now += hosted_collector.NEGATIVE["missing"] + 5
+        rig.ask(SID_C)
+        self.assertEqual(rig.run()["kept"], 1)  # tried again after it expires
+
+    def test_a_character_with_no_base_in_a_sietch_is_dropped_not_looped_on(self):
+        rig = self.rig
+        rig.fake.bases = [b for b in rig.fake.bases if b["owner_name"] != "Aaa"]
+        rig.ask(SID_A)
+        for _ in range(3):
+            rig.run()
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(rig.collector.queue, [])
+
+    def test_a_name_that_now_belongs_to_another_character_is_refused(self):
+        rig = self.rig
+        rig.fake.players[0] = ("101", "Aaa")
+        rig.run()  # starts the collector
+        rig.collector.listing = {"101": "Bbb"}  # the listing is stale: character 101 was renamed to Bbb's name on the console
+        rig.collector.listing_at = rig.now
+        rig.collector.profiles = {"101": (rig.collector.hash_of(SID_A), rig.now)}
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(rig.rows(), [])
+
+
+class Dropped(unittest.TestCase):
+    def setUp(self):
+        self.rig = Rig(self)
+
+    def test_hostile_spool_lines_never_become_work(self):
+        rig = self.rig
+        good = line(SID_A, rig.now)
+        junk = [b"x" * 9000 + b"\n", b"not json\n", b"{}\n", b"[]\n", b"null\n", b'{"v":1,"t":%d,"s":"765611900000009999"}\n' % rig.now,
+                b'{"v":1,"t":%d,"s":"7656119000000011"}\n' % rig.now,
+                '{"v":1,"t":%d,"s":"%s"}\n'.encode("utf-8") % (rig.now, "７６５６１１９０００００００１１１".encode("utf-8")),
+                b'{"v":1,"t":%d,"s":"\xd9\xa7\xd9\xa6\xd9\xa5\xd9\xa6\xd9\xa1\xd9\xa1\xd9\xa9\xd9\xa0\xd9\xa0\xd9\xa0\xd9\xa0\xd9\xa0\xd9\xa0\xd9\xa0\xd9\xa1\xd9\xa1\xd9\xa1"}\n' % rig.now,
+                b'{"v":1,"t":%d,"s":"../../etc/passwd"}\n' % rig.now, b'{"v":1,"t":%d,"s":"..\\\\..\\\\x"}\n' % rig.now,
+                b'{"v":1,"t":%d,"s":"%s/../x"}\n' % (rig.now, SID_A.encode()),
+                b'{"v":1,"t":%d,"s":["%s"]}\n' % (rig.now, SID_A.encode()), b'{"v":2,"t":%d,"s":"%s"}\n' % (rig.now, SID_A.encode()),
+                b'{"v":true,"t":%d,"s":"%s"}\n' % (rig.now, SID_A.encode()), b'{"v":1,"t":1.5e9,"s":"%s"}\n' % SID_A.encode(),
+                b'{"v":1,"t":%d,"s":"%s","extra":1}\n' % (rig.now, SID_A.encode()), b'{"v":1,"t":%d}\n' % rig.now,
+                b'{"v":1,"t":%d,"s":"%s"}\n' % (rig.now + 10 ** 7, SID_A.encode()), b'{"v":1,"t":%d,"s":"%s"}\n' % (rig.now - 10 ** 7, SID_A.encode()),
+                b'{"v":1,"t":%d,"s":"%s\x00"}\n' % (rig.now, SID_A.encode()), b"\xff\xfe\x00\x01\n", b"[" * 5000 + b"\n",
+                b'{"v":1,"t":%d,"s":"%s"}' % (rig.now, SID_A.encode()) + b" " * 300 + b"\n"]
+        for item in junk:
+            self.assertEqual(item.count(b"\n"), 1, item[:40])
+            self.assertIsNone(hosted_spool.parse_line(item[:-1], int(rig.now)), item[:60])
+        with open(os.path.join(rig.spool, hosted_spool.FILE), "wb") as f:
+            f.write(b"".join(junk))
+            f.write(good * 40)  # the one real request, 40 times
+        collector = rig.start()
+        kept, refused = collector.ingest()
+        self.assertEqual(kept, 1)
+        self.assertEqual(refused, len(junk))  # every junk line counted, none kept; the 40 copies of the real one are one request
+        self.assertEqual([q["s"] for q in collector.queue], [SID_A])
+        self.assertEqual(os.listdir(rig.spool), [])  # the work file is gone
+
+    def test_a_flood_is_bounded_in_the_queue_in_the_console_reads_and_in_the_builds(self):
+        rig = self.rig
+        with open(os.path.join(rig.spool, hosted_spool.FILE), "wb") as f:
+            for n in range(5000):
+                f.write(line("7656119" + "%010d" % (5000 + n), rig.now))
+            f.write(line(SID_A, rig.now))
+        collector = rig.start()
+        kept, refused = collector.ingest()
+        self.assertLessEqual(len(collector.queue), hosted_collector.MAX_QUEUE)
+        self.assertGreater(refused, 0)
+        collector.queue = [{"s": SID_A, "t": int(rig.now)}] + collector.queue  # in case the flood pushed the real one out
+        counts = collector.run_once()
+        self.assertLessEqual(counts["built"], 3)
+        self.assertLessEqual(len(rig.fake.requests), 400)
+        self.assertLessEqual(len(rig.rows()), 3)
+
+    def test_builds_per_run_are_capped_and_the_rest_wait(self):
+        rig = Rig(self, max_builds=1)
+        rig.ask(SID_A, SID_B)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (1, 1))
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (1, 0))
+        self.assertEqual(len(rig.rows()), 2)
+
+    def test_console_reads_per_run_are_capped_and_the_request_waits_until_the_profiles_are_read(self):
+        rig = Rig(self, max_reads=2)
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 0)
+        self.assertEqual(counts["waiting"], 1)
+        self.assertLessEqual(len(rig.fake.requests), 3)
+        for _ in range(4):
+            rig.run()
+        self.assertEqual([r["steam_id"] for r in rig.rows()], [SID_A])
+
+    def test_a_player_who_already_has_a_row_is_not_built_again(self):
+        rig = self.rig
+        rig.ask(SID_A)
+        rig.run()
+        before = rig.dataset_texts()
+        rig.now += hosted_collector.NEGATIVE["missing"] + 5
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(rig.dataset_texts(), before)
+        self.assertEqual(len(rig.rows()), 1)
+
+    def test_an_old_request_is_stale(self):
+        rig = self.rig
+        collector = rig.start()
+        collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_spool.MAX_AGE - 10)}]
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (0, 1))
+
+    def test_a_symlink_in_place_of_the_spool_file_is_never_followed(self):
+        rig = self.rig
+        target = os.path.join(rig.work, "target.txt")
+        with open(target, "wb") as f:
+            f.write(line(SID_A, rig.now))
+        try:
+            os.symlink(target, os.path.join(rig.spool, hosted_spool.FILE))
+        except (OSError, NotImplementedError, AttributeError):
+            self.skipTest("no symbolic links here")
+        counts = rig.run()
+        self.assertEqual(counts["kept"], 0)
+        with open(target, "rb") as f:
+            self.assertEqual(f.read(), line(SID_A, rig.now))  # untouched
+        self.assertEqual(rig.rows(), [])
+
+    def test_the_spool_cannot_name_a_path_the_collector_writes(self):
+        rig = self.rig
+        rig.ask(SID_A)
+        before = set()
+        for folder, dirs, files in os.walk(rig.work):
+            before |= {os.path.join(folder, n) for n in files}
+        rig.run()
+        made = set()
+        for folder, dirs, files in os.walk(rig.work):
+            made |= {os.path.join(folder, n) for n in files}
+        new = made - before
+        allowed = (rig.datasets, os.path.dirname(rig.links), rig.workdir)
+        for path in new:
+            self.assertIn(os.path.dirname(path), allowed, path)
+        self.assertFalse(any("passwd" in p for p in made))
+
+
+class Never(unittest.TestCase):
+    """A player who deleted their data is never built again, whatever the spool says."""
+
+    def tombstone_for(self, rig, sid, pepper="a" * 64):
+        rig.write_state({"revoked": [], "pepper": pepper, "tombstones": [hosted_pilot.tombstone(pepper, sid)]})
+
+    def test_a_tombstoned_player_is_refused_before_the_console_is_asked_anything(self):
+        rig = Rig(self)
+        self.tombstone_for(rig, SID_A)
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (0, 1))
+        self.assertEqual(rig.fake.requests, [])
+        self.assertEqual((rig.rows(), os.listdir(rig.datasets)), ([], []))
+        self.assertIn("why=refused", rig.logbuf.getvalue())
+
+    def test_a_tombstone_that_appears_while_the_data_is_being_built_is_honoured_at_the_last_moment(self):
+        rig = Rig(self)
+        rig.ask(SID_A)
+        rig.start()
+        real = rig.collector.build_dataset
+
+        def build(reader, actor):
+            text = real(reader, actor)
+            self.tombstone_for(rig, SID_A)  # the player deletes their data (on another thread, in life) before the row is written
+            return text
+        rig.collector.build_dataset = build
+        counts = rig.run()
+        self.assertEqual(counts["built"], 0)
+        self.assertEqual((rig.rows(), os.listdir(rig.datasets)), ([], []))  # the file written first was removed again
+
+    def test_a_player_who_deleted_their_data_is_not_built_again_under_a_new_name_even_with_old_rows_frozen(self):
+        rig = Rig(self)
+        rig.ask(SID_A)
+        rig.run()
+        token = rig.rows()[0]["dataset"]
+        # what the portal's unlink leaves: the token revoked, a tombstone, the file gone; the row stays and is frozen
+        os.remove(os.path.join(rig.datasets, token))
+        pepper = "b" * 64
+        rig.write_state({"revoked": [token], "pepper": pepper, "tombstones": [hosted_pilot.tombstone(pepper, SID_A)]})
+        rig.now += hosted_collector.NEGATIVE["missing"] + 5
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(os.listdir(rig.datasets), [])
+        self.assertEqual(len(rig.rows()), 1)
+
+    def test_a_revoked_file_name_is_never_given_to_a_new_dataset(self):
+        rig = Rig(self)
+        stem = "c" * 32
+        rig.write_state({"revoked": [stem + ".json"]})
+        real = secrets.token_hex
+        calls = []
+
+        def token_hex(n=None):
+            calls.append(n)
+            return stem if len(calls) == 1 else real(n)
+        rig.ask(SID_A)
+        with mock.patch.object(hosted_collector.secrets, "token_hex", token_hex):
+            rig.run()
+        (row,) = rig.rows()
+        self.assertNotEqual(row["dataset"], stem + ".json")
+        self.assertGreaterEqual(len(calls), 2)
+
+    def test_a_state_file_that_cannot_be_read_stops_the_run_and_keeps_the_request(self):
+        rig = Rig(self)
+        rig.start()
+        rig.write_state({"revoked": "nope"})
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 1))
+        self.assertEqual((rig.rows(), os.listdir(rig.datasets)), ([], []))
+        self.assertIn("err=StateUnreadable", rig.logbuf.getvalue())
+
+    def test_a_link_table_that_cannot_be_read_is_never_overwritten(self):
+        rig = Rig(self)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            f.write("{this is the operator's own table, damaged")
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 1))
+        with open(rig.links, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{this is the operator's own table, damaged")
+        self.assertEqual(os.listdir(rig.datasets), [])
+
+    def test_the_operators_own_rows_and_other_keys_in_the_table_survive(self):
+        rig = Rig(self)
+        mine = {"steam_id": "7656119" + "0000000999", "dataset": "d" * 32 + ".json", "status": "active", "note": "by hand"}
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [mine], "comment": "kept"}, f)
+        rig.ask(SID_A)
+        rig.run()
+        with open(rig.links, encoding="utf-8") as f:
+            value = json.load(f)
+        self.assertEqual(value["links"][0], mine)
+        self.assertEqual(value["comment"], "kept")
+        self.assertEqual(len(value["links"]), 2)
+
+    def test_a_refresh_never_writes_a_revoked_or_tombstoned_file_again(self):
+        rig = Rig(self, refresh_hours=1)
+        rig.ask(SID_A, SID_B)
+        rig.run()
+        rows = {r["steam_id"]: r["dataset"] for r in rig.rows()}
+        before = {}
+        for t in rows.values():
+            with open(os.path.join(rig.datasets, t), "rb") as f:
+                before[t] = f.read()
+        rig.now += 2 * 3600
+        pepper = "d" * 64
+        rig.write_state({"revoked": [rows[SID_A]], "pepper": pepper, "tombstones": [hosted_pilot.tombstone(pepper, SID_B)]})
+        os.remove(os.path.join(rig.datasets, rows[SID_A]))  # the portal deleted it
+        rig.run()
+        self.assertFalse(os.path.exists(os.path.join(rig.datasets, rows[SID_A])))  # not written back
+        with open(os.path.join(rig.datasets, rows[SID_B]), "rb") as f:
+            self.assertEqual(f.read(), before[rows[SID_B]])  # not rewritten
+        self.assertEqual(rig.collector.built, {})  # both forgotten
+
+    def test_a_refresh_rewrites_the_same_file_name_for_a_linked_player(self):
+        rig = Rig(self, refresh_hours=1)
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        rig.now += 2 * 3600
+        counts = rig.run()
+        self.assertEqual(counts["refreshed"], 1)
+        self.assertEqual(os.listdir(rig.datasets), [row["dataset"]])
+        with open(path, encoding="utf-8") as f:
+            self.assertIn("BaseAaa", f.read())
+        self.assertEqual(len(rig.rows()), 1)
+
+
+class ConsoleTrouble(unittest.TestCase):
+    def test_a_failing_console_keeps_the_request_and_the_next_pass_waits_longer(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/search"] = (500, {})
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 1))
+        self.assertEqual(rig.collector.delay(60), 120)
+        rig.run()
+        self.assertEqual(rig.collector.delay(60), 240)
+        del rig.fake.override["/api/players/search"]
+        counts = rig.run()
+        self.assertEqual(counts["built"], 1)
+        self.assertEqual(rig.collector.delay(60), 60)
+
+    def test_a_console_that_cannot_be_reached_does_not_crash_the_collector(self):
+        rig = Rig(self)
+        rig.start()
+        rig.fake.close()
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 1))
+        self.assertEqual(rig.collector.fail_streak, 1)
+        rig.fake = FakeConsole()  # so the cleanup has something to close
+        self.addCleanup(rig.fake.close)
+
+    def test_a_429_makes_the_client_wait_as_asked_and_the_pass_goes_on(self):
+        rig = Rig(self)
+        rig.fake.limit_once = True
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 1)
+        self.assertIn(3, rig.sleeps)  # the console's retry-after
+
+    def test_a_console_that_keeps_saying_429_ends_the_pass_without_building(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/search"] = (429, {}, [("retry-after", "1")])
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 1))
+        self.assertEqual(rig.collector.fail_streak, 1)
+
+    def test_a_key_the_console_refuses_stops_the_collector_with_the_queue_kept(self):
+        rig = Rig(self, key="dak_" + "some-other-key")
+        rig.ask(SID_A)
+        with self.assertRaises(hosted_collector.Fatal):
+            rig.run()
+        self.assertEqual([q["s"] for q in rig.collector.queue], [SID_A])
+        with open(os.path.join(rig.workdir, hosted_collector.STATE_FILE), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["queue"][0]["s"], SID_A)  # saved for the restart
+        self.assertNotIn("dak_", rig.logbuf.getvalue().replace("key-scopes", ""))
+
+    def test_the_players_route_may_not_be_open_to_the_key(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/search"] = (403, {"error": "no"})
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 1))
+        self.assertIn("PlayersUnavailable", rig.logbuf.getvalue())
+
+    def test_a_key_that_may_not_read_any_profile_is_said_plainly_and_nobody_is_called_missing(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101"] = (403, {})
+        rig.fake.override["/api/players/102"] = (403, {})
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 0)
+        self.assertEqual(rig.rows(), [])
+
+    def test_the_reader_has_one_door_a_get_on_an_api_path(self):
+        rig = Rig(self)
+        reader = hosted_collector.Reader(rig.fake.url, KEY, sleep=lambda s: None, pause=0)
+        self.addCleanup(reader.close)
+        for bad in ("http://127.0.0.1/api/x", "//127.0.0.1/api/x", "/api/../x", "/other", "api/x", "/api/x?y=1", "/api/x#y", "/api/ x", "/api/x\r\nHost: y", ""):
+            with self.assertRaises(console_api.ConsoleError, msg=bad):
+                reader.get(bad)
+        self.assertEqual(rig.fake.requests, [])
+        self.assertEqual(reader.get("/api/players/search", {"q": "Aaa"})[0], 200)
+        self.assertEqual({m for m, _ in rig.fake.requests}, {"GET"})
+        for name in ("post", "put", "delete", "patch", "request", "send"):
+            self.assertFalse(hasattr(reader, name) and callable(getattr(reader, name)) and name in ("post", "put", "delete", "patch"), name)
+
+    def test_the_source_has_no_way_to_send_any_other_method(self):
+        with open(os.path.join(ROOT, "tools", "hosted_collector.py"), encoding="utf-8") as f:
+            src = f.read()
+        for banned in ('"POST"', "'POST'", '"PUT"', '"PATCH"', '"DELETE"', "urlopen", "urllib.request", ".post(", "requests.", "HTTPConnection(", "HTTPSConnection(",
+                       "os.system", "shell=True", "os.environ["):
+            self.assertNotIn(banned, src, banned)
+
+
+class Starting(unittest.TestCase):
+    def test_it_starts_with_the_key_in_memory_only_and_says_the_scopes_were_not_checked(self):
+        rig = Rig(self)
+        collector = rig.start()
+        self.assertEqual(collector.key, KEY)
+        self.assertIn("scopes were not checked for write access", rig.logbuf.getvalue())
+        self.assertNotIn(KEY, rig.logbuf.getvalue())
+
+    def test_a_key_with_trailing_white_space_is_cut_and_works(self):
+        rig = Rig(self, key_text=KEY + "\r\n \n\t")
+        self.assertEqual(rig.start().key, KEY)
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1)
+
+    def test_a_key_with_white_space_inside_is_refused_without_saying_what_it_was(self):
+        rig = Rig(self, key_text="dak_test made-up")
+        with self.assertRaises(hosted_collector.StartError) as caught:
+            rig.start()
+        self.assertNotIn("made-up", str(caught.exception))
+
+    def test_an_empty_or_enormous_key_is_refused(self):
+        for text in ("\n", "x" * 600):
+            rig = Rig(self, key_text=text)
+            with self.assertRaises(hosted_collector.StartError, msg=repr(text[:5])):
+                rig.start()
+
+    def test_a_missing_age_program_is_a_refusal_to_start(self):
+        with mock.patch.object(hosted_collector.shutil, "which", return_value=None):
+            with self.assertRaises(hosted_collector.StartError) as caught:
+                hosted_collector.find_age()
+        self.assertIn("age", str(caught.exception))
+        rig = Rig(self)
+        with mock.patch.object(hosted_collector.shutil, "which", return_value=None), \
+                contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as code:
+            hosted_collector.main(["--config", rig.config_path, "--key-file", rig.key_path, "--identity", rig.identity_path,
+                                   "--datasets", rig.datasets, "--links", rig.links, "--state", rig.state, "--spool", rig.spool,
+                                   "--workdir", rig.workdir, "--once"])
+        self.assertEqual(code.exception.code, 2)
+        self.assertIn("age program was not found", err.getvalue())
+        self.assertNotIn(KEY, err.getvalue())
+
+    def test_an_age_program_that_does_not_run_is_a_refusal(self):
+        rig = Rig(self)
+        with self.assertRaises(hosted_collector.StartError):
+            hosted_collector.check_age([os.path.join(rig.work, "no-such-program")])
+        with self.assertRaises(hosted_collector.StartError):
+            hosted_collector.check_age([sys.executable, "-I", "-c", "import sys; sys.exit(3)"])
+
+    def test_a_wrong_identity_is_a_refusal_that_says_nothing_about_the_key(self):
+        rig = Rig(self, identity=OTHER_IDENTITY)
+        os.chmod(rig.identity_path, 0o600)
+        with open(rig.identity_path, "w", encoding="utf-8") as f:
+            f.write("# a different identity\n" + OTHER_IDENTITY + "\n")
+        os.chmod(rig.identity_path, 0o400)
+        with self.assertRaises(hosted_collector.StartError) as caught:
+            rig.start()
+        self.assertIn("could not decrypt", str(caught.exception))
+        self.assertNotIn(KEY, str(caught.exception))
+        self.assertNotIn(KEY, rig.logbuf.getvalue())
+
+    def test_a_file_that_is_not_an_age_file_is_a_refusal(self):
+        rig = Rig(self)
+        with open(rig.key_path, "wb") as f:
+            f.write(KEY.encode() + b"\n")  # a plain key where the encrypted file belongs
+        with self.assertRaises(hosted_collector.StartError) as caught:
+            rig.start()
+        self.assertNotIn(KEY, str(caught.exception))
+
+    def test_a_missing_or_empty_key_file_or_identity_is_a_refusal(self):
+        rig = Rig(self)
+        os.remove(rig.key_path)
+        with self.assertRaises(hosted_collector.StartError):
+            rig.start()
+        open(rig.key_path, "wb").close()
+        with self.assertRaises(hosted_collector.StartError):
+            rig.start()
+        os.chmod(rig.identity_path, 0o600)
+        os.remove(rig.identity_path)
+        with self.assertRaises(hosted_collector.StartError):
+            rig.start()
+
+    def test_an_identity_others_can_read_is_a_refusal(self):
+        if os.name == "nt":
+            self.skipTest("file modes")
+        rig = Rig(self)
+        os.chmod(rig.identity_path, 0o644)
+        with self.assertRaises(hosted_collector.StartError) as caught:
+            rig.start()
+        self.assertIn("0400", str(caught.exception))
+
+    def test_the_identity_must_not_sit_beside_the_encrypted_key(self):
+        rig = Rig(self)
+        beside = os.path.join(os.path.dirname(rig.key_path), "collector.identity")
+        shutil.copy(rig.identity_path, beside)
+        os.chmod(beside, 0o400)
+        rig.args.identity = beside
+        with self.assertRaises(hosted_collector.StartError) as caught:
+            rig.start()
+        self.assertIn("different folders", str(caught.exception))
+
+    def test_a_configuration_that_would_allow_another_method_is_refused(self):
+        rig = Rig(self)
+        for methods in (["GET", "POST"], ["POST"], "GET", ["get"], []):
+            with open(rig.config_path, "w", encoding="utf-8") as f:
+                json.dump({"url": rig.fake.url, "methods": methods}, f)
+            with self.assertRaises(hosted_collector.StartError, msg=str(methods)) as caught:
+                rig.start()
+            self.assertIn("other than GET", str(caught.exception))
+        with open(rig.config_path, "w", encoding="utf-8") as f:
+            json.dump({"url": rig.fake.url, "methods": ["GET"]}, f)
+        rig.start()  # exactly GET is fine
+
+    def test_the_configuration_is_read_strictly(self):
+        rig = Rig(self)
+        for value in ({}, {"url": ""}, {"url": rig.fake.url, "key": "x"}, {"url": rig.fake.url, "pin": 3}, {"url": rig.fake.url, "allowHttp": "yes"},
+                      {"url": "http://example.test"}, {"url": "ftp://x"}, [], "text"):
+            with open(rig.config_path, "w", encoding="utf-8") as f:
+                json.dump(value, f)
+            with self.assertRaises(hosted_collector.StartError, msg=str(value)):
+                rig.start()
+        with open(rig.config_path, "w", encoding="utf-8") as f:
+            f.write("{bad")
+        with self.assertRaises(hosted_collector.StartError):
+            rig.start()
+
+    def test_it_will_not_start_without_the_portals_state_file_or_the_folders(self):
+        rig = Rig(self)
+        os.remove(rig.state)
+        with self.assertRaises(hosted_collector.StartError):
+            rig.start()
+        rig.write_state({"revoked": []})
+        shutil.rmtree(rig.spool)
+        with self.assertRaises(hosted_collector.StartError):
+            rig.start()
+
+    def test_only_one_collector_uses_the_work_folder(self):
+        if hosted_collector.fcntl is None:
+            self.skipTest("no file locks here")
+        rig = Rig(self)
+        rig.start()
+        with self.assertRaises(hosted_collector.StartError) as caught:
+            hosted_collector.build_collector(rig.args, log=hosted_collector.Log(io.StringIO()), find=lambda: AGE)
+        self.assertIn("another collector", str(caught.exception))
+
+    def test_the_command_line_has_the_limits_and_refuses_nonsense(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            hosted_collector.main(["--config", "x", "--key-file", "x", "--identity", "x", "--datasets", "x", "--links", "x", "--state", "x",
+                                   "--spool", "x", "--workdir", "x", "--max-builds", "0"])
+
+
+class NoSecretLeft(unittest.TestCase):
+    """The plain key appears nowhere: not in a log, a file, a state, a child process's arguments or its environment."""
+
+    def test_the_key_is_in_no_output_no_file_no_argument_and_no_environment_of_the_child(self):
+        rig = Rig(self)
+        calls = []
+        real = subprocess.run
+
+        def spy(args, **kw):
+            calls.append((list(args), dict(kw.get("env") or {})))
+            return real(args, **kw)
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(hosted_collector.subprocess, "run", spy), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            rig.ask(SID_A, SID_B)
+            rig.run()
+            rig.fake.override["/api/players/search"] = (500, {})
+            rig.ask(SID_C)
+            rig.run()
+        self.assertTrue(calls)
+        for args, env in calls:
+            self.assertNotIn(KEY, " ".join(args))
+            self.assertNotIn(KEY, " ".join(env.values()))
+        for text in (stdout.getvalue(), stderr.getvalue()):
+            self.assertNotIn(KEY, text)
+        blob = rig.every_file_text()
+        self.assertNotIn(KEY.encode(), blob)
+        self.assertNotIn(KEY.encode("utf-16-le"), blob)
+        self.assertNotIn(KEY.encode().hex().encode(), blob)
+        self.assertNotIn(SID_A.encode(), rig.logbuf.getvalue().encode())
+        self.assertNotIn(SID_B.encode(), rig.logbuf.getvalue().encode())
+
+    def test_every_log_line_has_the_fixed_shape_and_no_id_name_or_path(self):
+        rig = Rig(self)
+        rig.ask(SID_A, SID_B, SID_C)
+        rig.run()
+        rig.now += 10 ** 5
+        rig.run()
+        lines = rig.logbuf.getvalue().splitlines()
+        self.assertGreater(len(lines), 3)
+        for text in lines:
+            self.assertRegex(text, hosted_collector.Log.LINE.pattern)
+            for word in ("Aaa", "Bbb", "Tester", "BaseAaa", rig.work, "127.0.0.1", "7656119"):
+                self.assertNotIn(word, text)
+
+    def test_a_value_that_is_not_a_plain_word_cannot_reach_the_log(self):
+        buf = io.StringIO()
+        hosted_collector.Log(buf).emit("x-test", err="has spaces and /paths", n=3)
+        self.assertRegex(buf.getvalue(), r"err=x n=3\n$")
+
+    def test_the_helper_never_writes_prints_or_passes_on_the_command_line_the_plain_key(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        out = os.path.join(work, "console-key.age")
+        recipient = fake_age.recipient_for("# made for the tests\n" + IDENTITY + "\n")
+        calls = []
+        real = subprocess.run
+
+        def spy(args, **kw):
+            calls.append(list(args))
+            return real(args, **kw)
+        stdout = io.StringIO()
+        with mock.patch.dict(os.environ, {"TEST_COLLECTOR_KEY": KEY}), mock.patch.object(hosted_collector.subprocess, "run", spy), \
+                mock.patch.object(encrypt_console_key.subprocess, "run", spy), contextlib.redirect_stdout(stdout):
+            encrypt_console_key.main(["--key-env", "TEST_COLLECTOR_KEY", "--recipient", recipient, "--out", out], find=lambda: AGE)
+        self.assertNotIn(KEY, stdout.getvalue())
+        for args in calls:
+            self.assertNotIn(KEY, " ".join(args))
+        self.assertIn(recipient, calls[-1])  # the only thing on the command line is the public key
+        with open(out, "rb") as f:
+            data = f.read()
+        self.assertNotIn(KEY.encode(), data)
+        self.assertEqual(os.listdir(work), ["console-key.age"])
+
+
+class KeyHelper(unittest.TestCase):
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.out = os.path.join(self.work, "console-key.age")
+        self.recipient = fake_age.recipient_for("# made for the tests\n" + IDENTITY + "\n")
+        patch = mock.patch.dict(os.environ, {"TEST_COLLECTOR_KEY": KEY})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def run_helper(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                encrypt_console_key.main(list(argv), find=lambda: AGE)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_what_the_helper_makes_the_collector_can_read_with_its_identity_only(self):
+        code, out, _ = self.run_helper("--key-env", "TEST_COLLECTOR_KEY", "--recipient", self.recipient, "--out", self.out)
+        self.assertEqual(code, 0)
+        self.assertNotIn(KEY, out)
+        keys, ident = os.path.join(self.work, "keys"), os.path.join(self.work, "ident")
+        os.mkdir(keys), os.mkdir(ident)
+        shutil.move(self.out, os.path.join(keys, "k.age"))
+        right, wrong = os.path.join(ident, "right"), os.path.join(ident, "wrong")
+        for path, text in ((right, "# made for the tests\n" + IDENTITY + "\n"), (wrong, "# x\n" + OTHER_IDENTITY + "\n")):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.chmod(path, 0o400)
+        self.assertEqual(hosted_collector.decrypt_key(AGE, right, os.path.join(keys, "k.age")), KEY)
+        with self.assertRaises(hosted_collector.StartError):
+            hosted_collector.decrypt_key(AGE, wrong, os.path.join(keys, "k.age"))
+
+    def test_the_recipient_may_come_from_a_file(self):
+        path = os.path.join(self.work, "collector.pub")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.recipient + "\n")
+        self.assertEqual(self.run_helper("--key-env", "TEST_COLLECTOR_KEY", "--recipient-file", path, "--out", self.out)[0], 0)
+
+    def test_it_refuses_a_recipient_that_is_not_an_age_public_key_and_says_nothing_secret(self):
+        for bad in ("", "age1short", "AGE-SECRET-KEY-" + "FAKE", "age1" + "b" * 58, self.recipient + "x", "-o /tmp/x"):
+            code, out, err = self.run_helper("--key-env", "TEST_COLLECTOR_KEY", "--recipient", bad, "--out", self.out)
+            self.assertNotEqual(code, 0, bad)
+            self.assertNotIn(KEY, out + str(code) + err)
+        self.assertFalse(os.path.exists(self.out))
+
+    def test_it_does_not_overwrite_without_being_told(self):
+        open(self.out, "w").close()
+        code, _, _ = self.run_helper("--key-env", "TEST_COLLECTOR_KEY", "--recipient", self.recipient, "--out", self.out)
+        self.assertIn("exists already", str(code))
+        self.assertEqual(os.path.getsize(self.out), 0)
+        self.assertEqual(self.run_helper("--key-env", "TEST_COLLECTOR_KEY", "--recipient", self.recipient, "--out", self.out, "--replace")[0], 0)
+        self.assertGreater(os.path.getsize(self.out), 0)
+
+    def test_a_missing_key_or_age_is_a_plain_error(self):
+        code, _, _ = self.run_helper("--key-env", "NO_SUCH_VARIABLE_FOR_TESTS", "--recipient", self.recipient, "--out", self.out)
+        self.assertIn("encrypt_console_key", str(code))
+        self.assertFalse(os.path.exists(self.out))
+        with contextlib.redirect_stderr(io.StringIO()), mock.patch.object(hosted_collector.shutil, "which", return_value=None), \
+                self.assertRaises(SystemExit) as caught:
+            encrypt_console_key.main(["--key-env", "TEST_COLLECTOR_KEY", "--recipient", self.recipient, "--out", self.out])
+        self.assertIn("age program was not found", str(caught.exception.code))
+        self.assertNotIn(KEY, str(caught.exception.code))
+
+
+@unittest.skipUnless(shutil.which("age") and shutil.which("age-keygen"), "the real age program is not installed")
+class RealAge(unittest.TestCase):
+    """The same round trip with the real age program, when this machine has it (the CI machine may not)."""
+
+    def test_a_key_encrypted_by_the_helper_is_read_by_the_collector_through_real_age(self):
+        work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, work, True)
+        os.mkdir(os.path.join(work, "i"))
+        os.mkdir(os.path.join(work, "k"))
+        identity = os.path.join(work, "i", "id.txt")
+        made = subprocess.run(["age-keygen", "-o", identity], capture_output=True, text=True)
+        recipient = re.search(r"age1[a-z0-9]{58}", made.stdout + made.stderr).group(0)
+        os.chmod(identity, 0o400)
+        encrypted = os.path.join(work, "k", "key.age")
+        with mock.patch.dict(os.environ, {"TEST_COLLECTOR_KEY": KEY}), contextlib.redirect_stdout(io.StringIO()):
+            encrypt_console_key.main(["--key-env", "TEST_COLLECTOR_KEY", "--recipient", recipient, "--out", encrypted])
+        self.assertEqual(hosted_collector.decrypt_key(hosted_collector.find_age(), identity, encrypted), KEY)
+
+
+class Deployment(unittest.TestCase):
+    """The shipped unit file says what the deployment page says it does."""
+
+    def unit(self):
+        with open(os.path.join(ROOT, "deploy", "hosted-collector", "imperium-collector.service"), encoding="utf-8") as f:
+            text = f.read().replace("\\\n", " ")
+        settings = {}
+        for raw in text.splitlines():
+            if "=" in raw and not raw.lstrip().startswith("#"):
+                name, _, value = raw.partition("=")
+                settings.setdefault(name.strip(), []).append(value.strip())
+        return text, settings
+
+    def test_the_unit_is_locked_down(self):
+        _, s = self.unit()
+        for name, value in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("ProtectHome", "yes"), ("PrivateTmp", "yes"),
+                            ("PrivateDevices", "yes"), ("Restart", "on-failure"), ("CapabilityBoundingSet", ""), ("ProtectKernelTunables", "yes"),
+                            ("RestrictAddressFamilies", "AF_UNIX AF_INET AF_INET6"), ("IPAddressDeny", "any"), ("SystemCallArchitectures", "native")):
+            self.assertEqual(s.get(name), [value], name)
+        for name in ("MemoryMax", "TasksMax", "User", "Group", "ExecStart", "ReadWritePaths", "RestartSec"):
+            self.assertIn(name, s, name)
+        self.assertNotEqual(s["User"], ["root"])
+        self.assertNotIn("--once", " ".join(s["ExecStart"]))  # the process loops itself; systemd only restarts it on failure
+        self.assertEqual(s["IPAddressAllow"], ["localhost", "192.0.2.10"])  # this machine and the console, nothing else
+
+    def test_the_unit_may_write_only_the_folders_the_collector_needs_and_never_the_portals_state_file(self):
+        text, s = self.unit()
+        paths = " ".join(s["ReadWritePaths"]).split()
+        self.assertEqual(len(paths), 4)  # datasets, link table folder, spool, its own state
+        for path in paths:
+            self.assertTrue(path.startswith("/var/lib/imperium"), path)
+        self.assertNotIn("revoked", " ".join(paths))
+        self.assertIn("ReadOnlyPaths", s)
+        state = re.search(r"--state (\S+)", " ".join(s["ExecStart"])).group(1)
+        for path in paths:
+            self.assertFalse(state.startswith(path.rstrip("/") + "/"), path)  # the portal's state file is in none of the writable folders
+        self.assertTrue(any(state.startswith(p.rstrip("/") + "/") for p in " ".join(s["ReadOnlyPaths"]).split()))
+
+    def test_the_unit_holds_no_secret_and_no_address(self):
+        text, _ = self.unit()
+        for banned in ("dak_", "AGE-SECRET-KEY", "Environment=", "EnvironmentFile"):
+            self.assertNotIn(banned, text)
+        self.assertEqual(re.findall(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", text), ["192.0.2.10", "192.0.2.10"])  # the documentation address, twice
+
+
+if __name__ == "__main__":
+    unittest.main()

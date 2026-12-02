@@ -1,0 +1,5 @@
+{
+  "url": "https://console.example.test:8443",
+  "serverLabel": "My server",
+  "methods": ["GET"]
+}
