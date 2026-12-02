@@ -4,6 +4,7 @@ Steam's answer is a stub; nothing here reaches the internet. Every marker is bui
 """
 import ipaddress
 from unittest import mock
+from unittest.mock import patch as mock_patch
 import contextlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -572,17 +573,19 @@ class Frozen(unittest.TestCase):
         env.sign_in(a, STEAM_A)
         self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
 
-    def test_a_row_marked_disputed_and_a_steam_id_with_two_datasets_are_frozen(self):
+    def test_a_row_marked_disputed_is_frozen_and_a_second_dataset_for_the_same_steam_id_is_not(self):
         env = Env(self)
         rows = [dict(env.rows[0], status="disputed"), env.rows[1], {"steam_id": STEAM_B, "dataset": secrets.token_hex(16) + ".json"}]
         env.write_links(rows)
-        for sid in (STEAM_A, STEAM_B):
-            b = Browser(env)
-            env.sign_in(b, sid)
-            self.assertEqual(b.get("/portal/data/d1.json")[0], 404, sid)
+        a, b = Browser(env), Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.sign_in(b, STEAM_B)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 404)  # the disputed row freezes its player
+        self.assertEqual(b.get("/portal/data/d1.json")[0], 200)  # a second row for B (a file that is not there yet) is no freeze
+        self.assertEqual(json.loads(b.get("/portal/data/profile.json")[2])["datasets"], [{"id": "d1", "file": "d1.json"}])
         flags = " ".join(env.app.flags())
         self.assertIn("disputed", flags)
-        self.assertIn("more than one dataset", flags)
+        self.assertNotIn("more than one dataset", flags)
         self.assertNotIn(STEAM_A, flags + env.logbuf.getvalue())
 
     def test_the_link_table_rules(self):
@@ -592,7 +595,8 @@ class Frozen(unittest.TestCase):
                                     {"steam_id": STEAM_B, "dataset": t2, "status": "active"},
                                     {"steam_id": "123", "dataset": t3}, {"steam_id": STEAM_C, "dataset": "../x.json"},
                                     {"steam_id": STEAM_C, "dataset": t3, "status": "maybe"}, "junk", None], key)
-        self.assertEqual(sorted(links.active.values()), sorted([t1, t2]))  # a repeated row is one claim
+        self.assertEqual(sorted(t for v in links.active.values() for t in v), sorted([t1, t2]))  # a repeated row is one claim
+        self.assertEqual(sorted(len(v) for v in links.active.values()), [1, 1])
         self.assertEqual(len(links.flags), 1)
         self.assertIn("5 link rows ignored", links.flags[0])
         revoked = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": t1}], key, revoked={t1})
@@ -600,6 +604,187 @@ class Frozen(unittest.TestCase):
         self.assertEqual(hosted_pilot.Links("not a list", key).active, {})
         for value in (links, revoked):  # the table holds a keyed hash, never a Steam id
             self.assertNotIn(STEAM_A, repr(vars(value)))
+
+
+class SeveralDatasets(unittest.TestCase):
+    """A Steam id may link to several datasets. A has two (Aaa, Aab), B has one (Bbb); the page gets d1..dn by position."""
+
+    PLAYERS = (("Aaa", 1, STEAM_A), ("Aab", 3, STEAM_A), ("Bbb", 2, STEAM_B))
+
+    def setUp(self):
+        roomy = dict(hosted_pilot.DEFAULT_LIMITS, login=(10**6, 1e3), callback=(10**6, 1e3), post=(10**6, 1e3), read=(10**6, 1e3), all=(10**6, 1e3))
+        self.env = Env(self, players=self.PLAYERS, limits=roomy)  # the loops below ask hundreds of times
+        self.a, self.b = Browser(self.env), Browser(self.env)
+        self.env.sign_in(self.a, STEAM_A)
+        self.env.sign_in(self.b, STEAM_B)
+        self.token_b = self.env.tokens["Bbb"]
+        self.all_tokens = list(self.env.tokens.values())
+
+    def profile(self, browser):
+        status, _, body = browser.get("/portal/data/profile.json")
+        return status, (json.loads(body)["datasets"] if status == 200 else None), body
+
+    def test_each_player_gets_their_own_datasets_by_position_and_nothing_of_the_others(self):
+        status, listed, raw = self.profile(self.a)
+        self.assertEqual((status, listed), (200, [{"id": "d1", "file": "d1.json"}, {"id": "d2", "file": "d2.json"}]))
+        self.assertEqual(has(raw.decode(), self.all_tokens + markers("Bbb")), [])  # the profile names no file of the table
+        first, second = (self.a.get("/portal/data/d%d.json" % n) for n in (1, 2))
+        self.assertEqual((first[0], second[0]), (200, 200))
+        self.assertIn("CharAaa", first[2].decode())  # the table's order
+        self.assertIn("CharAab", second[2].decode())
+        for body in (first[2], second[2]):
+            self.assertEqual(has(body.decode(), markers("Bbb")), [])
+        self.assertEqual(has(first[2].decode(), markers("Aab")), [])  # d1 holds nothing of d2
+        status, listed, _ = self.profile(self.b)
+        self.assertEqual(listed, [{"id": "d1", "file": "d1.json"}])
+        body = self.b.get("/portal/data/d1.json")[2].decode()
+        self.assertIn("CharBbb", body)
+        self.assertEqual(has(body, markers("Aaa") + markers("Aab")), [])
+
+    def test_a_position_past_the_end_and_every_odd_spelling_is_the_same_404(self):
+        self.assertEqual(self.b.get("/portal/data/d2.json")[0], 404)  # B has one; A's second is not B's second
+        for path in ("/portal/data/d3.json", "/portal/data/d0.json", "/portal/data/d01.json", "/portal/data/d100.json",
+                     "/portal/data/d-1.json", "/portal/data/d1x.json", "/portal/data/D1.json", "/portal/data/d1.JSON",
+                     "/portal/data/d1.json.bak", "/portal/data/d%31.json", "/portal/data/dd1.json"):
+            status, _, body = self.a.get(path)
+            self.assertEqual(status, 404, path)
+            self.assertEqual(has(body.decode(), markers("Bbb") + markers("Aaa") + self.all_tokens), [], path)
+
+    def test_a_player_never_fetches_anothers_dataset_by_index_token_path_or_replayed_session(self):
+        for me, theirs in ((self.a, markers("Bbb")), (self.b, markers("Aaa") + markers("Aab"))):
+            # by position: whatever number is asked for, only the asker's own list answers
+            for n in range(1, 101):
+                status, _, body = me.get("/portal/data/d%d.json" % n)
+                self.assertEqual(has(body.decode(), theirs + self.all_tokens), [], n)
+            # by token, by traversal, by parameter, by header
+            for token in self.all_tokens:
+                for path in ("/portal/data/%s" % token, "/%s" % token, "/portal/data/../../hosted/%s" % token, "/portal/data/..%%2f%s" % token,
+                             "/portal/data/d1.json?file=%s" % token, "/portal/data/d2.json?dataset=%s&player=Bbb" % token,
+                             "/portal/data/d1.json/%s" % token, "/portal/%s" % token):
+                    status, _, body = me.get(path)
+                    if "?" in path:  # the query is ignored: the asker's own data, never the named file
+                        self.assertEqual(has(body.decode(), theirs), [], path)
+                    else:
+                        self.assertIn(status, (400, 404), path)
+                    self.assertEqual(has(body.decode(), theirs + self.all_tokens), [], path)
+            status, _, body = me.get("/portal/data/d1.json", headers={"X-Dataset": self.token_b, "X-Player": "Bbb", "X-Original-URL": "/d2.json"})
+            self.assertEqual(has(body.decode(), theirs + self.all_tokens), [])
+        # a replayed session (A signed out) gets nothing of A's or of anyone's
+        old = self.a.sid()
+        self.a.post("/logout")
+        thief = Browser(self.env)
+        thief.jar[self.env.app.cookie_session] = old
+        for n in (1, 2, 3):
+            self.assertEqual(thief.get("/portal/data/d%d.json" % n)[0], 404)
+        self.assertEqual(thief.get("/portal/data/profile.json")[0], 404)
+        # a session of B asking for A's count of datasets does not get a second one
+        self.assertEqual(self.b.get("/portal/data/d2.json")[0], 404)
+
+    def test_two_datasets_for_one_steam_id_are_not_a_flag_and_a_missing_file_is_skipped_in_order(self):
+        self.assertEqual(self.env.app.flags(), [])
+        os.remove(os.path.join(self.env.datasets, self.env.tokens["Aaa"]))  # the first one is gone: the second becomes d1
+        status, listed, _ = self.profile(self.a)
+        self.assertEqual(listed, [{"id": "d1", "file": "d1.json"}])
+        self.assertIn("CharAab", self.a.get("/portal/data/d1.json")[2].decode())
+        self.assertEqual(self.a.get("/portal/data/d2.json")[0], 404)
+
+    def test_the_tables_order_is_the_order_the_page_gets(self):
+        self.env.write_links(list(reversed(self.env.rows)))
+        body = self.a.get("/portal/data/d1.json")[2].decode()
+        self.assertIn("CharAab", body)
+        self.assertIn("CharAaa", self.a.get("/portal/data/d2.json")[2].decode())
+
+    def test_a_dataset_claimed_by_two_steam_ids_freezes_both_claimants_entirely(self):
+        # C claims A's second dataset
+        self.env.write_links(self.env.rows + [{"steam_id": STEAM_C, "dataset": self.env.tokens["Aab"], "note": "a second claim"}])
+        c = Browser(self.env)
+        self.env.sign_in(c, STEAM_C)
+        self.assertTrue(any("claimed by more than one Steam id" in f for f in self.env.app.flags()))
+        for who in (self.a, c):  # A's other, uncontested dataset is held back too: a second claim puts the whole link in doubt
+            for n in (1, 2):
+                self.assertEqual(who.get("/portal/data/d%d.json" % n)[0], 404, n)
+            self.assertEqual(who.get("/portal/data/profile.json")[0], 404)
+            status, _, body = who.post("/unlink", {"confirm": "delete"})  # and neither may delete anything
+            self.assertEqual(status, 200)
+            self.assertIn(b"Nothing was deleted", body)
+        for token in (self.env.tokens["Aaa"], self.env.tokens["Aab"]):
+            self.assertTrue(os.path.exists(os.path.join(self.env.datasets, token)))
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)  # B is not touched
+        self.env.write_links(self.env.rows)  # the operator removes the second claim
+        self.assertEqual(self.profile(self.a)[1], [{"id": "d1", "file": "d1.json"}, {"id": "d2", "file": "d2.json"}])
+
+    def test_a_disputed_row_freezes_the_player_but_not_anyone_else(self):
+        rows = [dict(r, status="disputed") if r["dataset"] == self.env.tokens["Aab"] else r for r in self.env.rows]
+        self.env.write_links(rows)
+        for n in (1, 2):
+            self.assertEqual(self.a.get("/portal/data/d%d.json" % n)[0], 404)
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)
+        self.assertIn("disputed", " ".join(self.env.app.flags()))
+
+    def test_unlink_and_delete_removes_every_dataset_of_that_player_and_only_theirs(self):
+        paths = {t: os.path.join(self.env.datasets, self.env.tokens[t]) for t in ("Aaa", "Aab", "Bbb")}
+        second = Browser(self.env)
+        self.env.sign_in(second, STEAM_A)
+        self.assertEqual(self.a.post("/unlink", {"confirm": "delete"})[0], 303)
+        self.assertFalse(os.path.exists(paths["Aaa"]) or os.path.exists(paths["Aab"]))
+        self.assertTrue(os.path.exists(paths["Bbb"]))
+        with open(self.env.state_path, encoding="utf-8") as f:
+            self.assertEqual(sorted(json.load(f)["revoked"]), sorted([self.env.tokens["Aaa"], self.env.tokens["Aab"]]))
+        for browser in (self.a, second):  # every session of A ends
+            self.assertEqual(browser.get("/portal/data/d1.json")[0], 404)
+            self.assertEqual(browser.get("/portal/data/d2.json")[0], 404)
+        # a later push of either file is deleted on the next request and never served
+        data = build_hosted.hosted_dataset(feed("Aab", 3), {}, 3, "S3")
+        with open(paths["Aab"], "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        again = Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)
+        self.assertFalse(os.path.exists(paths["Aab"]))
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)  # B is untouched
+        status, _, body = again.post("/unlink", {"confirm": "delete"})  # A has nothing left: said so, nothing is "deleted" again
+        self.assertIn(b"Nothing was deleted", body)
+        # B deleting leaves A's (already deleted) state and B's only
+        self.assertEqual(self.b.post("/unlink", {"confirm": "delete"})[0], 303)
+        self.assertFalse(os.path.exists(paths["Bbb"]))
+
+    def test_when_one_file_cannot_be_deleted_everything_is_still_revoked_and_the_sessions_end(self):
+        real = os.remove
+        stuck = os.path.join(self.env.datasets, self.env.tokens["Aaa"])
+
+        def remove(path, *a, **k):
+            if path == stuck:
+                raise PermissionError("held open")
+            return real(path, *a, **k)
+
+        with mock_patch("os.remove", remove):
+            self.assertEqual(self.a.post("/unlink", {"confirm": "delete"})[0], 303)
+        with open(self.env.state_path, encoding="utf-8") as f:
+            self.assertEqual(sorted(json.load(f)["revoked"]), sorted([self.env.tokens["Aaa"], self.env.tokens["Aab"]]))
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 404)  # signed out, and never served again
+        again = Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)  # still revoked while the file waits
+        self.assertFalse(os.path.exists(stuck))  # the next request's sweep removed it
+        self.assertNotIn(STEAM_A, self.env.logbuf.getvalue())
+
+    def test_a_steam_id_with_more_datasets_than_the_limit_keeps_the_first_ones_and_is_flagged(self):
+        extra = [{"steam_id": STEAM_A, "dataset": secrets.token_hex(16) + ".json"} for _ in range(hosted_pilot.MAX_PLAYER_DATASETS)]
+        self.env.write_links(self.env.rows + extra)
+        self.assertTrue(any("more than %d datasets" % hosted_pilot.MAX_PLAYER_DATASETS in f for f in self.env.app.flags()))
+        self.assertEqual(len(self.profile(self.a)[1]), 2)  # the two real ones are within the first 20; the others have no file
+        links = hosted_pilot.Links(self.env.rows + extra, b"k" * 32)
+        self.assertEqual(max(len(v) for v in links.active.values()), hosted_pilot.MAX_PLAYER_DATASETS)
+
+    def test_the_log_has_no_position_token_or_id_for_any_of_it(self):
+        for n in (1, 2, 3):
+            self.a.get("/portal/data/d%d.json" % n)
+        self.a.get("/portal/data/profile.json")
+        self.a.post("/unlink", {"confirm": "delete"})
+        text = self.env.logbuf.getvalue()
+        self.assertEqual(has(text, self.all_tokens + [STEAM_A, STEAM_B, "d2.json", "d3.json"] + markers("Aaa") + markers("Aab")), [])
+        for line in text.splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
 
 
 class Surface(unittest.TestCase):
@@ -803,6 +988,22 @@ class RealPage(unittest.TestCase):
         text = page.inner_text("body")
         self.assertIn("CharAaa", text)
         self.assertEqual(has(text, markers("Bbb")), [])
+        self.assertEqual([p for p in self.problems if "404" not in p], [])
+
+    def test_a_player_with_two_datasets_sees_both_in_the_unchanged_page(self):
+        env = Env(self, players=(("Aaa", 1, STEAM_A), ("Aab", 3, STEAM_A), ("Bbb", 2, STEAM_B)))
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        page = self.open(env, a.sid())
+        asked = []
+        page.on("request", lambda r: asked.append(urlsplit(r.url).path))
+        page.goto(env.app.origin + "/portal/")
+        page.wait_for_selector("#viewer:not([hidden])", timeout=20000)
+        text = page.inner_text("body")
+        self.assertEqual(has(text, markers("Bbb")), [])
+        self.assertTrue("CharAaa" in text or "CharAab" in text)
+        data = [p for p in asked if p.startswith("/portal/data/")]
+        self.assertEqual(sorted(data), ["/portal/data/d1.json", "/portal/data/d2.json", "/portal/data/profile.json"])  # positions only
         self.assertEqual([p for p in self.problems if "404" not in p], [])
 
     def test_a_signed_out_browser_is_sent_to_the_sign_in_page(self):

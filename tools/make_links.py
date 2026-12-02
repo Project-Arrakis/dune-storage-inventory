@@ -16,8 +16,10 @@ result is the table tools/hosted_pilot.py reads:
 
   {"links": [{"steam_id": "<17 digits>", "dataset": "<32 hex>.json", "status": "active", "note": "..."}]}
 
-If two folders resolve to the SAME Steam id, both rows are written with "status": "disputed" and a note saying so; the pilot
-shows neither player anything until the operator decides (nothing is merged silently).
+Several folders that resolve to the same Steam id (several characters or servers of one person) each make an ordinary active row:
+the pilot serves them all to that player, in the order of the players file. Only a DATASET that two different Steam ids resolve
+to is a dispute: every row for it is written with "status": "disputed" and a note saying so, and the pilot shows neither
+claimant anything until the operator decides (nothing is merged silently).
 
 Safety, in this order:
   * GET only. The key comes from the folder's api.key (Windows-encrypted) or its keyEnv variable, as for every console tool;
@@ -144,23 +146,29 @@ def make(root, hosted, wanted, problems, revoked=frozenset(), pause=1.0, sleep=t
             problems.append("%s: no link made: %s" % (name, why))
             continue
         resolved.append((server["name"], sid, row["file"]))
-    owners = {}
-    for folder, sid, _ in resolved:
-        owners.setdefault(sid, []).append(folder)
-    rows = []
+    # Several datasets for ONE Steam id are normal (several characters or servers of one person): one active row each. Only a
+    # dataset that two DIFFERENT Steam ids resolve to is a dispute.
+    claimants = {}
     for folder, sid, token in resolved:
-        shared = owners[sid]
+        claimants.setdefault(token, set()).add(sid)
+    rows, seen = [], set()
+    for folder, sid, token in resolved:
+        if (sid, token) in seen:  # two folders that point at the same dataset for the same Steam id are one row
+            continue
+        seen.add((sid, token))
+        disputed = len(claimants[token]) > 1
         # the note travels to the host with the table, so it names no server folder (a folder is named after a console's address)
-        if len(shared) > 1:
-            note = "DISPUTED: two server folders resolved to the same Steam id; frozen until the operator decides (the tool's warning names them)"
+        if disputed:
+            note = "DISPUTED: two Steam ids resolved to this dataset; frozen until the operator decides (the tool's warning names the folders)"
         else:
             note = "made by tools/make_links.py"
-        rows.append({"steam_id": sid, "dataset": token, "status": "disputed" if len(shared) > 1 else "active", "note": note})
+        rows.append({"steam_id": sid, "dataset": token, "status": "disputed" if disputed else "active", "note": note})
         if say:
-            say(folder, sid, len(shared) > 1)
-    for sid, folders in owners.items():
-        if len(folders) > 1:
-            problems.append("%s: resolve to the same Steam id; both rows are marked disputed (frozen), the operator decides" % " and ".join(sorted(folders)))
+            say(folder, sid, disputed)
+    for token, sids in claimants.items():
+        if len(sids) > 1:
+            problems.append("%s: resolve to different Steam ids for the same dataset; every row for it is marked disputed (frozen), the operator decides"
+                            % " and ".join(sorted(f for f, _, t in resolved if t == token)))
     return rows
 
 

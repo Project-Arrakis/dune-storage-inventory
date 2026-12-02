@@ -136,7 +136,7 @@ Consequences:
 
 **Rules for whichever is chosen:**
 
-- A link is one Steam id to **one** actor per server in the first release. A Steam id with several characters on a server needs the operator (option 3) until a rule for several is designed.
+- A dataset (one character on one server) belongs to **one** Steam id. A Steam id may link to **several** datasets (several characters or servers of one person; decided 2026-12-02): the pilot serves them to that player only, by position in the session's own list, and deletes all of them together on unlink. A dataset claimed by two Steam ids is frozen for both, and a frozen claimant is held back entirely.
 - An actor id can be linked to **one** Steam id. A second claim on the same actor is refused and flagged to the operator, never silently replaced (it may be an account takeover, a handover, or an attack).
 - A match by name alone is **never** a link.
 - The link records when and how it was made, so it can be reviewed and revoked.
@@ -238,7 +238,7 @@ Consequences:
 |---|---|---|---|
 | S1 | Spoofing: forged Steam sign-in | Web front end, Steam | Server-side verification with Steam; exact claimed-id format; one-time state; nonce store; fixed return address (section 6). |
 | S2 | Spoofing: session theft | Browser, session | `HttpOnly`, `Secure`, rotation, short lifetimes, sign-out everywhere; no tokens in URLs; CSP. Residual: a stolen live session reads that player's data until expiry (accepted R1). |
-| S3 | Spoofing: claiming another player's character | Link step | Challenge needs control of the character; one Steam id per actor and one actor per Steam id; second claim refused and flagged (section 7). |
+| S3 | Spoofing: claiming another player's character | Link step | Challenge needs control of the character; an actor belongs to one Steam id (a Steam id may have several actors); second claim refused and flagged (section 7). |
 | S4 | Spoofing: a namesake is read | Collector | Name alone never links; ambiguity skips and reports. |
 | T1 | Tampering: widened allow-list or altered page ships a leak | Repository, deploy | Reviews; the two-player leak test as a gate; hygiene test; deploys from CI only; signed or hashed artefacts. |
 | T2 | Tampering: writing to the game or console | Collector | GET-only client, key without write scopes, no write code path; checked before use. |

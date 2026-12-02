@@ -5,8 +5,9 @@
   python tools/hosted_pilot.py --datasets DIR --init-state                     the first run: creates the empty revoked list
   python tools/hosted_pilot.py ... --public-url https://portal.example.test --allow-network       behind the operator's own TLS front
 
-It serves the finished per-player datasets that tools/build_hosted.py wrote (one random-named file per player) to the player
-who signs in with Steam and to nobody else. Design: docs/HOSTED-PORTAL-THREAT-MODEL.md; decisions:
+It serves the finished per-player datasets that tools/build_hosted.py wrote (one random-named file per character) to the player
+who signs in with Steam and to nobody else. A Steam id may link to several datasets (several characters or servers of one
+person); the page gets its own, numbered by position in that session's own list. Design: docs/HOSTED-PORTAL-THREAT-MODEL.md; decisions:
 docs/HOSTED-PORTAL-DECISIONS.md; the operator's steps: docs/HOSTED-PORTAL-DEPLOYMENT.md.
 
 What it is not:
@@ -21,14 +22,16 @@ What it is not:
 What it does (threat model sections 5 to 12):
   * Steam OpenID sign-in, verified server-side: a one-time `state` bound to the browser by a cookie, the exact return
     address, the exact Steam claimed id, the signed fields, a fresh unseen nonce, and Steam's own positive answer.
-  * a session is opaque, random, kept on the server, rotated at login, idle and absolute expiry; the dataset a request may
-    read is a function of the session alone (no path, query or header ever names a player, an id or a file).
+  * a session is opaque, random, kept on the server, rotated at login, idle and absolute expiry; the datasets a request may
+    read are a function of the session alone. The page asks for d1.json, d2.json, ... : a position in the session's own list,
+    never a player, an id or a dataset file name (no path, query or header ever carries one).
   * the state-changing actions (sign out, sign out everywhere, unlink and delete) are POST only with a per-session token, an
     exact Origin and a same-origin fetch check.
-  * the link table (Steam id -> dataset file token) is a file the operator maintains by hand. A dataset claimed by two Steam
-    ids, a Steam id with two datasets, or a row marked "disputed" is frozen: shown to nobody, and nobody may unlink it.
-  * a player can sign out, sign out everywhere, and unlink and delete their data: the file is removed, the token is recorded
-    as revoked (so a later push of the same file is not served), and every session of that player ends.
+  * the link table (Steam id -> dataset file tokens) is a file the operator makes (tools/make_links.py) or maintains by
+    hand. A dataset claimed by two Steam ids, or a row marked "disputed", is frozen for every claimant (shown nothing, and
+    nobody may unlink it). Several datasets for ONE Steam id are normal, not a freeze.
+  * a player can sign out, sign out everywhere, and unlink and delete their data: EVERY dataset of that player is removed,
+    every token is recorded as revoked (so a later push of the same file is not served), and every session of that player ends.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
   * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
@@ -57,6 +60,7 @@ TOKEN_FILE = build_hosted.TOKEN_FILE
 STATE = re.compile(r"[0-9a-f]{32}")
 SESSION = re.compile(r"[A-Za-z0-9_-]{43}")
 STATIC = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js)")
+DATA = re.compile(r"/portal/data/(?:(profile)|d([1-9][0-9]?))\.json")  # d1 ... d99: a position in the session's own list
 OMIT = b'credentials: "omit"'
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".json": "application/json"}
@@ -70,6 +74,7 @@ MAX_QUERY = 4096
 MAX_DATASET = 8 << 20
 MAX_STATES = 2000
 MAX_SESSIONS = 5000
+MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more is cut here (and flagged)
 MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
 MAX_NONCES = 5000
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
@@ -126,15 +131,17 @@ def atomic_write(path, data):
 # ---------------------------------------------------------------------------------------------- the link table
 
 class Links:
-    """Who may read which dataset, from the operator's hand-made link table.
+    """Who may read which datasets, from the link table (made by tools/make_links.py or by hand).
 
     The table is {"links": [{"steam_id": "<17 digits>", "dataset": "<32 hex>.json", "status": "active" | "disputed",
     "note": "<free text for the operator, never read here>"}]}. A Steam id is held only as a keyed hash of this process.
-    Frozen (shown to nobody, unlink refused): a dataset claimed by two Steam ids (both claimants), a Steam id with two
-    datasets (needs the operator: one character per Steam id in the pilot), and any row marked "disputed"."""
+    A Steam id may have SEVERAL rows (several characters or servers of one person); they are served in the table's order.
+    Frozen (shown to nobody, unlink refused): a dataset claimed by two Steam ids (both claimants) and any row marked
+    "disputed". A frozen dataset freezes its claimants entirely, not just that one dataset: a second claim is a reason to
+    doubt the whole link, and a claimant must not be able to delete what the other one owns."""
 
     def __init__(self, rows, key, revoked=()):
-        self.flags, self.active = [], {}
+        self.flags, self.active, self.owned = [], {}, {}
         by_token, by_player, disputed = {}, {}, set()
         bad = 0
         for row in rows if isinstance(rows, list) else []:
@@ -147,31 +154,42 @@ class Links:
                 continue
             player = hashlib.sha256(key + b"|player|" + sid.encode("ascii")).hexdigest()
             by_token.setdefault(token, set()).add(player)
-            by_player.setdefault(player, set()).add(token)
+            tokens = by_player.setdefault(player, [])
+            if token not in tokens:  # the same row twice is one dataset
+                tokens.append(token)
             if status == "disputed":
                 disputed.add((player, token))
         self.frozen_datasets = {t for t, ps in by_token.items() if len(ps) > 1} | {t for _, t in disputed}
-        self.frozen_players = {p for p, ts in by_player.items() if len(ts) > 1} | {p for p, _ in disputed}
-        self.frozen_players |= {p for t in self.frozen_datasets for p in by_token.get(t, ())}
+        self.frozen_players = {p for p, _ in disputed} | {p for t in self.frozen_datasets for p in by_token.get(t, ())}
+        cut = 0
+        revoked = set(revoked)
         for player, tokens in by_player.items():
-            if player in self.frozen_players or len(tokens) != 1:
+            if player in self.frozen_players:
                 continue
-            token = next(iter(tokens))
-            if token not in self.frozen_datasets and token not in set(revoked):
-                self.active[player] = token
+            if len(tokens) > MAX_PLAYER_DATASETS:
+                cut += 1
+                tokens = tokens[:MAX_PLAYER_DATASETS]
+            self.owned[player] = list(tokens)  # every token this player owns, for unlink (even a revoked one)
+            live = [t for t in tokens if t not in revoked]
+            if live:
+                self.active[player] = live
         if bad:
             self.flags.append("%d link row%s ignored: not a Steam id, a dataset file token and a status" % (bad, "" if bad == 1 else "s"))
         n = sum(len(ps) > 1 for ps in by_token.values())
         if n:
             self.flags.append("%d dataset%s claimed by more than one Steam id: frozen for every claimant" % (n, "" if n == 1 else "s"))
-        n = sum(len(ts) > 1 for ts in by_player.values())
-        if n:
-            self.flags.append("%d Steam id%s linked to more than one dataset: frozen, the operator decides" % (n, "" if n == 1 else "s"))
         if disputed:
             self.flags.append("%d link%s marked disputed: frozen" % (len(disputed), "" if len(disputed) == 1 else "s"))
+        if cut:
+            self.flags.append("%d Steam id%s linked to more than %d datasets: the rest are ignored" % (cut, "" if cut == 1 else "s", MAX_PLAYER_DATASETS))
 
-    def dataset_for(self, player):
-        return self.active.get(player)
+    def datasets_for(self, player):
+        """The player's dataset tokens in table order (a new list), or [] when not linked, frozen, or all revoked."""
+        return list(self.active.get(player, ()))
+
+    def owned_by(self, player):
+        """Every token of an unfrozen player's rows (what unlink must revoke and delete), or []."""
+        return list(self.owned.get(player, ()))
 
     def is_frozen(self, player):
         return player in self.frozen_players
@@ -367,16 +385,14 @@ class Pilot:
         self.refresh()
         return list(self._links.flags)
 
-    def dataset_token(self, player):
+    def dataset_tokens(self, player):
         self.refresh()
-        return self._links.dataset_for(player)
+        return self._links.datasets_for(player)
 
     # -- a dataset ---------------------------------------------------------------------------------------------
-    def dataset_bytes(self, player):
-        """The player's own dataset as compact JSON, or None (not linked, frozen, revoked, missing, or not clean)."""
-        token = self.dataset_token(player)
-        if token is None:
-            return None
+    def dataset_bytes(self, token):
+        """One dataset file as compact JSON, or None (missing, too big, not JSON, or not clean). The token comes only from the
+        link table, never from a request."""
         path = os.path.realpath(os.path.join(self.datasets, token))
         if os.path.dirname(path) != self.datasets:
             return None
@@ -400,6 +416,16 @@ class Pilot:
         with self.lock:
             self.cache[token] = (signature, body)  # one entry per dataset: a new push replaces the old one
         return body
+
+    def player_datasets(self, player):
+        """The bodies of this player's own datasets that can be served right now, in table order. The list is a function of the
+        session's player alone; a dataset that is missing or not clean is left out, so position n is always a readable one."""
+        out = []
+        for token in self.dataset_tokens(player):
+            body = self.dataset_bytes(token)
+            if body is not None:
+                out.append(body)
+        return out
 
     # -- signing in --------------------------------------------------------------------------------------------
     def return_to(self, state):
@@ -516,20 +542,23 @@ class Pilot:
 
     # -- unlink and delete -------------------------------------------------------------------------------------
     def unlink(self, player):
-        """Delete the player's dataset, record its token as revoked, end every session. Refused (False) for a frozen link: a
-        second claimant must not be able to delete the first one's data. Returns whether anything was deleted."""
+        """Delete ALL of the player's datasets, record every token as revoked, end every session. Refused (False) for a frozen
+        link: a second claimant must not be able to delete the first one's data. Returns whether anything was deleted."""
         with self.lock:
             self.refresh()
-            token = self._links.dataset_for(player)
-            if token is None:
+            tokens = self._links.owned_by(player)
+            if not tokens or not self._links.datasets_for(player):  # nothing linked, frozen, or everything already revoked
                 return False
-            revoked = sorted(self._revoked | {token})
+            revoked = sorted(self._revoked | set(tokens))
             os.makedirs(os.path.dirname(os.path.abspath(self.state_path)), exist_ok=True)
             atomic_write(self.state_path, json.dumps({"revoked": revoked}, indent=1).encode("utf-8"))  # first: a failure here deletes nothing
-            try:
-                os.remove(os.path.join(self.datasets, token))
-            except FileNotFoundError:
-                pass
+            for token in tokens:
+                try:
+                    os.remove(os.path.join(self.datasets, token))
+                except FileNotFoundError:
+                    pass
+                except OSError:  # the token is revoked already, so it is never served; the sweep on every request tries again
+                    self.log.emit("unlink", 500, "00000000", err="DeleteFailed")
             self._signature = None
             self.refresh()
             self.end_player_sessions(player)
@@ -699,7 +728,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path in ("/portal", "/portal/"):
             self.event = "portal"
             return self.redirect("/") if session is None else self.static("/portal/index.html")
-        if path in ("/portal/data/profile.json", "/portal/data/d1.json"):
+        if DATA.fullmatch(path):
             self.event = "data"
             return self.data(path, session)
         if STATIC.fullmatch(path):
@@ -714,7 +743,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if session is None:
             body = NOTICE + "<p><a href=\"/login\">Sign in with Steam</a></p>"
             return self.send(200, page("Player Portal pilot", body))
-        ready = app.dataset_token(session["player"]) is not None
+        ready = bool(app.player_datasets(session["player"]))
         csrf = html.escape(session["csrf"])
         out = ["<p><a href=\"/portal/\">Open my portal</a></p>" if ready
                else "<p>Nothing to show yet. If you expect your data here, ask the operator.</p>"]
@@ -753,12 +782,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.redirect("/", 303, clear + [self.cookie_text(app.cookie_session, new, ABSOLUTE_EXPIRY)])
 
     def data(self, path, session):
-        body = self.app.dataset_bytes(session["player"]) if session else None
-        if body is None:  # not signed in, not linked, frozen, revoked or missing: one answer for all of them
+        """The profile of this session's own datasets, or one of them by its position (d1 is the first). Nothing in the request
+        names a player or a file: the list comes from the session alone, and a position past its end is the same 404 as
+        everything else that is not yours."""
+        found = DATA.fullmatch(path)
+        mine = self.app.player_datasets(session["player"]) if session else []
+        number = int(found.group(2)) if found and found.group(2) else 0
+        if not mine or (not found.group(1) and not 1 <= number <= len(mine)):  # not signed in, not linked, frozen, revoked, missing, or past the end
             return self.plain(404, "Nothing to show")
-        if path.endswith("profile.json"):
+        if found.group(1):
             body = json.dumps({"schema": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.app.clock())),
-                               "datasets": [{"id": "d1", "file": "d1.json"}]}).encode("utf-8")
+                               "datasets": [{"id": "d%d" % n, "file": "d%d.json" % n} for n in range(1, len(mine) + 1)]}).encode("utf-8")
+        else:
+            body = mine[number - 1]
         self.send(200, body, "application/json")
 
     def static(self, path):
