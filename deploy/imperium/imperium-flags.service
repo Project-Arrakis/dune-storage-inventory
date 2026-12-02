@@ -1,0 +1,31 @@
+[Unit]
+Description=Imperium portal: alert the operator on Discord (separate from the portal)
+After=network-online.target
+Wants=network-online.target
+# does nothing until the operator has put the webhook address in this file
+ConditionPathExists=/etc/imperium/discord-webhook
+
+[Service]
+User=imperium-flags
+Group=imperium-flags
+SupplementaryGroups=systemd-journal
+ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=100M

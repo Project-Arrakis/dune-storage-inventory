@@ -1,0 +1,124 @@
+"""tools/check_state_backup.py and deploy/imperium/imperium-backup.sh: a copy of the state files is kept only when the
+server's own reader accepts it, and old copies expire."""
+import json, os, shutil, subprocess, sys, tempfile, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
+
+import check_state_backup  # noqa: E402
+
+GOOD_STATE = {"revoked": ["0" * 32 + ".json"]}
+GOOD_LINKS = {"links": [{"steam_id": "7656" + "1198000000001", "dataset": "1" * 32 + ".json", "note": "Player A"}]}
+
+
+def write(folder, state=GOOD_STATE, links=GOOD_LINKS):
+    if state is not None:
+        with open(os.path.join(folder, "hosted-revoked.json"), "w", encoding="utf-8") as f:
+            f.write(state if isinstance(state, str) else json.dumps(state))
+    if links is not None:
+        with open(os.path.join(folder, "hosted-links.json"), "w", encoding="utf-8") as f:
+            f.write(links if isinstance(links, str) else json.dumps(links))
+
+
+class Checker(unittest.TestCase):
+    def folder(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        return d
+
+    def test_a_good_copy_passes(self):
+        d = self.folder()
+        write(d)
+        self.assertIsNone(check_state_backup.check(d))
+
+    def test_a_good_copy_with_a_pepper_and_tombstones_passes(self):
+        d = self.folder()
+        write(d, {"revoked": [], "pepper": "a" * 64, "tombstones": ["b" * 64]})
+        self.assertIsNone(check_state_backup.check(d))
+
+    def test_every_way_a_state_file_could_merely_look_empty_is_refused(self):
+        for bad in ({}, {"revoked": "none"}, {"revoked": [], "extra": 1}, {"revoked": ["not-a-token"]},
+                    {"revoked": [], "tombstones": ["b" * 64]}, {"revoked": [], "pepper": "short"}, "[]", "{ not json", ""):
+            d = self.folder()
+            write(d, bad)
+            self.assertIsNotNone(check_state_backup.check(d), bad)
+
+    def test_a_missing_file_or_a_bad_link_table_is_refused(self):
+        d = self.folder()
+        write(d, links=None)
+        self.assertEqual(check_state_backup.check(d), "link table missing")
+        d = self.folder()
+        write(d, state=None)
+        self.assertEqual(check_state_backup.check(d), "state file missing")
+        for bad in ({}, {"links": "x"}, {"links": [1]}, "[]", "{ no"):
+            d = self.folder()
+            write(d, links=bad)
+            self.assertIsNotNone(check_state_backup.check(d), bad)
+
+    def test_the_message_never_holds_a_value_or_a_path(self):
+        d = self.folder()
+        write(d, {"revoked": ["secret-looking-value"]})
+        out = subprocess.run([sys.executable, "-I", "-B", os.path.join(ROOT, "tools", "check_state_backup.py"), d],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 1)
+        self.assertNotIn("secret-looking-value", out.stdout + out.stderr)
+        self.assertNotIn(d, out.stdout + out.stderr)
+
+    def test_the_command_exits_zero_on_a_good_copy_and_two_on_wrong_use(self):
+        d = self.folder()
+        write(d)
+        tool = os.path.join(ROOT, "tools", "check_state_backup.py")
+        self.assertEqual(subprocess.run([sys.executable, "-I", "-B", tool, d], capture_output=True).returncode, 0)
+        self.assertEqual(subprocess.run([sys.executable, "-I", "-B", tool], capture_output=True).returncode, 2)
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("sha256sum") and shutil.which("mktemp"), "needs a POSIX shell with coreutils")
+class BackupScript(unittest.TestCase):
+    SCRIPT = os.path.join(ROOT, "deploy", "imperium", "imperium-backup.sh")
+
+    def setUp(self):
+        self.work = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.work, True)
+        self.src, self.dst = os.path.join(self.work, "var"), os.path.join(self.work, "backups")
+        os.mkdir(self.src)
+        write(self.src)
+
+    def run_script(self, **env):
+        e = dict(os.environ, IMPERIUM_STATE_DIR=self.src, IMPERIUM_BACKUP_DIR=self.dst, IMPERIUM_APP_DIR=ROOT,
+                 IMPERIUM_KEEP_DAYS="30", IMPERIUM_PYTHON=sys.executable, **env)
+        return subprocess.run(["sh", self.SCRIPT], env=e, capture_output=True, text=True)
+
+    def copies(self):
+        return sorted(n for n in os.listdir(self.dst) if n.startswith("20")) if os.path.isdir(self.dst) else []
+
+    def test_a_good_state_makes_one_checked_copy_with_hashes_and_no_leftovers(self):
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (name,) = self.copies()
+        self.assertEqual(sorted(os.listdir(os.path.join(self.dst, name))), ["SHA256SUMS", "hosted-links.json", "hosted-revoked.json"])
+        self.assertEqual([n for n in os.listdir(self.dst) if n.startswith(".tmp")], [])
+
+    def test_a_state_the_server_would_refuse_is_never_kept(self):
+        write(self.src, state={"revoked": [], "extra": 1})
+        r = self.run_script()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.copies(), [])
+        self.assertEqual([n for n in os.listdir(self.dst) if n.startswith(".tmp")], [])
+
+    def test_copies_older_than_the_window_are_removed_and_newer_ones_stay(self):
+        os.makedirs(os.path.join(self.dst, "20200101T000000Z"))
+        os.makedirs(os.path.join(self.dst, "20990101T000000Z"))
+        old = os.path.join(self.dst, "20200101T000000Z")
+        long_ago = 946684800  # year 2000
+        os.utime(old, (long_ago, long_ago))
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        names = self.copies()
+        self.assertNotIn("20200101T000000Z", names)
+        self.assertIn("20990101T000000Z", names)
+        self.assertEqual(len(names), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
