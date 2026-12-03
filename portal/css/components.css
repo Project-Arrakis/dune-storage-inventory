@@ -97,6 +97,24 @@ th.num, td.num { text-align: right; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
+/* Theme picker (js/themepicker.js): the Console's theme manager. Colours come from the theme in use; a card's four swatches show another
+   theme's colours and are set as custom properties in themes.css (the page may carry no inline style). */
+.theme-dialog { width: min(900px, calc(100vw - 24px)); }
+.theme-tools { display: grid; gap: var(--s-2); margin: var(--s-3) 0; }
+.theme-filter { width: 100%; min-height: 36px; padding: 0 var(--s-3); font: 400 var(--t-base)/1.2 var(--t-body); color: var(--c-text); background: var(--c-sunken); border: 1px solid var(--c-rule); }
+.theme-filter::placeholder { color: var(--c-dim); opacity: 1; }
+.theme-status { margin: 0; }
+.theme-group h3 { margin: var(--s-4) 0 var(--s-2); font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: var(--t-track-caps); text-transform: uppercase; color: var(--c-gold); }
+.theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: var(--s-2); }
+.theme-card { justify-content: flex-start; text-align: left; min-height: 40px; padding: 6px 12px; }
+.theme-card .theme-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.swatches { display: flex; flex: none; gap: 3px; }
+.swatches i { width: 16px; height: 16px; border: 1px solid var(--c-rule); }
+.swatches i:nth-child(1) { background: var(--sw-1); }
+.swatches i:nth-child(2) { background: var(--sw-2); }
+.swatches i:nth-child(3) { background: var(--sw-3); }
+.swatches i:nth-child(4) { background: var(--sw-4); }
+
 /* Windows high contrast: colours are replaced, so the selected tab and the pressed button need more than a colour. */
 @media (forced-colors: active) {
   .tab { border-bottom-color: Canvas; }

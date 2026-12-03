@@ -1,39 +1,68 @@
-// The theme: dark ("Arrakis night") or light ("Dayside"). It follows the system until the button is pressed once; from then
-// on the choice is kept in this browser (issue 86), as the single word "light" or "dark" under one key. That is the only thing
-// the page ever stores, and it never leaves the browser (the page only makes GET requests to its own address). If the browser
-// refuses storage (private mode, blocked) the button still works for the visit and the page falls back to the system.
-// This is a plain script in the head (not a module) so the theme is set before the first paint.
+// The theme. The page ships a closed list of themes (js/themetable.js, generated from the Dune Docker Console's themes): the built-in pair,
+// dark ("Arrakis night") and light ("Dayside"), and the Console's own. It follows the system, dark or light, until a theme is chosen; from
+// then on the choice is kept in this browser (issues 86 and 87) as the theme's id under one key. That is the only thing the page ever
+// stores, and it never leaves the browser (the page only makes GET requests to its own address). A stored value that is not an id in
+// the closed list is ignored, and "Follow the system" removes the key. If the browser refuses storage (private mode, blocked) a choice
+// still works for the visit and the page falls back to the system. The theme is applied by one attribute on the page (data-theme), whose
+// colours live in css/tokens.css and css/themes.css, so the strict content security policy needs no inline style.
+// This is a plain script in the head (not a module) so the theme is set before the first paint. The picker (js/themepicker.js) uses the
+// small API at the end: it never touches storage itself.
 (function () {
   var KEY = "imperium-theme";
   var root = document.documentElement;
   var query = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  var table = window.IMPERIUM_THEMES || [];
+  var names = {};
+  for (var i = 0; i < table.length; i++) names[table[i].id] = table[i];
+  function known(id) {
+    return typeof id === "string" && Object.prototype.hasOwnProperty.call(names, id);
+  }
   function saved() {
     try {
       var v = window.localStorage.getItem(KEY);
-      return v === "light" || v === "dark" ? v : null;
+      return known(v) ? v : null;
     } catch (e) { return null; }
   }
-  function keep(name) {
-    try { window.localStorage.setItem(KEY, name); } catch (e) { /* the choice lasts for this visit only */ }
+  function keep(id) {
+    try { window.localStorage.setItem(KEY, id); } catch (e) { /* the choice lasts for this visit only */ }
+  }
+  function forget() {
+    try { window.localStorage.removeItem(KEY); } catch (e) { /* nothing was kept */ }
   }
   var chosen = saved() !== null;
-  function apply(light) {
-    root.setAttribute("data-theme", light ? "light" : "dark");
+  function system() { return query && query.matches ? "light" : "dark"; }
+  function apply(id) {
+    root.setAttribute("data-theme", id);
     var button = document.getElementById("theme");
-    if (button) button.setAttribute("aria-pressed", String(light));
+    if (button) button.setAttribute("aria-pressed", String(id === "light"));
+    document.dispatchEvent(new Event("imperium-theme"));
   }
-  apply(chosen ? saved() === "light" : !!(query && query.matches));
-  if (query && query.addEventListener) query.addEventListener("change", function (e) { if (!chosen) apply(e.matches); });
+  apply(chosen ? saved() : system());
+  if (query && query.addEventListener) query.addEventListener("change", function () { if (!chosen) apply(system()); });
   document.addEventListener("DOMContentLoaded", function () {
     var button = document.getElementById("theme");
     if (!button) return;
     button.hidden = false;
     button.setAttribute("aria-pressed", String(root.getAttribute("data-theme") === "light"));
-    button.addEventListener("click", function () {
-      chosen = true;
-      var light = root.getAttribute("data-theme") !== "light";
-      apply(light);
-      keep(light ? "light" : "dark");
-    });
+    button.addEventListener("click", function () { choose(root.getAttribute("data-theme") === "light" ? "dark" : "light"); });
+  });
+  function choose(id) {
+    if (!known(id)) return false;
+    chosen = true;
+    apply(id);
+    keep(id);
+    return true;
+  }
+  function follow() {
+    chosen = false;
+    forget();
+    apply(system());
+  }
+  window.ImperiumTheme = Object.freeze({
+    list: function () { return table; },
+    current: function () { return root.getAttribute("data-theme"); },
+    following: function () { return !chosen; },
+    choose: choose,
+    follow: follow
   });
 })();

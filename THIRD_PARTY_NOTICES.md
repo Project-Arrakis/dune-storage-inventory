@@ -5,6 +5,13 @@
 The color themes in `tools/themes.json` were exported from its theme engine, and the look and
 spacing of `tools/page_template.html` follow its stylesheet. No images, icons or fonts are copied.
 
+The hosted portal's theme manager (`portal/js/themepicker.js`) uses the same themes: `tools/build_portal_themes.py`
+maps the colours in `tools/themes.json` onto the portal's own colour names and writes
+`portal/css/themes.css` and `portal/js/themetable.js`. The picker shows the credit line
+"Colour themes and styling from Dune Docker Console, (c) 2026 RedBlink, MIT licence." The colour values
+from the community wiki (next section) reach the portal only through these themes, and the same
+statement applies to them.
+
 ```
 MIT License
 
