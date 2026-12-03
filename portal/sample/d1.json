@@ -206,6 +206,25 @@
     "y": 12000
    }
   ],
+  "inventory": {
+    "maxSlots": 40,
+    "maxVolume": 300,
+    "truncated": false,
+    "rows": [
+      { "item": "Literjon", "name": "Literjon", "category": "Water", "stacks": 3, "slot": 0, "kind": "Backpack" },
+      { "item": "ProcessedIce", "name": "Processed Ice", "category": "Resources", "stacks": 4210, "slot": 1, "kind": "Backpack" },
+      { "item": "SandbikeEngine", "category": "Vehicle parts", "stacks": 1, "quality": 2, "slot": 2, "kind": "Backpack" },
+      { "item": "StillsuitBody", "name": "Stillsuit Body", "category": "Armor", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 410, "maxDurability": 500 },
+      { "item": "Maula", "name": "Maula Pistol", "category": "Weapons", "stacks": 1, "quality": 2, "slot": 1, "kind": "Gear", "durability": 90, "maxDurability": 90 },
+      { "item": "JourneyUniqueSchematic", "name": "Unique Schematic: Sample Blade", "category": "Schematics", "stacks": 1, "slot": 0, "kind": "Schematics" }
+    ]
+  },
+  "reputation": [
+    { "faction": "Atreides", "reputation": 8450, "rank": 4, "rankLimit": 10000 },
+    { "faction": "Harkonnen", "reputation": 120, "rank": 1, "rankLimit": 1000 },
+    { "faction": "Smugglers", "rank": 0 },
+    { "faction": "Fremen", "reputation": 0, "rank": 0, "rankLimit": 500 }
+  ],
   "bases": [
    {
     "name": "Windtrap Ridge",
