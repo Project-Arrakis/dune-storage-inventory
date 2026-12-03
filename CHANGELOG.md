@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Hosted portal: the sign-in and signed-in home pages follow the theme chosen in the portal (system light or dark until one is chosen) and have a Theme switch in the header, so they no longer stay on Dayside when the portal is dark. They load the portal's own theme files (six fixed files under `/assets/`, readable without a session); the pages write no colour of their own and the switch only calls `js/theme.js`. Contrast is held for every theme.
 - Hosted collector: a player whose vehicle holds cargo can be built again (issue 95). The vehicle cargo added for issue 61 carries an item key (`templateId`) that the hosted rule forbids, so every hosted build or refresh of such a player stopped with an unusable-data answer. The hosted allow-list now leaves vehicle cargo out (no hosted tab shows it); the private portal still keeps it.
 
 - Portal: the chosen theme (dark or light) is kept in the browser across reloads and restarts (issue 86). The page stores one word, `light` or `dark`, under one key, read and written only in `portal/js/theme.js`; nothing else is stored, no cookie is used, and nothing is sent anywhere. Until the button is pressed the page still follows the system. `hygiene.test.mjs` now allows storage in that one file for that one key, and `theme.test.mjs` checks the behaviour.

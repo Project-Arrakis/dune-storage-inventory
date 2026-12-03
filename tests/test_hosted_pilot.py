@@ -981,23 +981,34 @@ class Surface(unittest.TestCase):
         self.assertIn("<h1>Imperium</h1>", text)
         self.assertNotIn("Player Portal pilot", text)
         self.assertIn("Sign in with Steam", text)
-        self.assertIn('href="/assets/imperium.css"', text)
-        # the stylesheet is the one file a signed-out visitor may read, and it is served as css with the strict headers
-        status, headers, css = out.get("/assets/imperium.css")
-        self.assertEqual(status, 200)
-        self.assertTrue(headers["content-type"].startswith("text/css"))
-        self.assertIn(b"--spice", css)
-        self.check_headers(headers, False)
+        for asset in ("tokens.css", "themes.css", "imperium.css"):
+            self.assertIn('href="/assets/%s"' % asset, text)
+        for asset in ("themetable.js", "theme.js", "landing.js"):
+            self.assertIn('<script src="/assets/%s"></script>' % asset, text)
+        self.assertIn('id="themebox"', text)  # where the theme switch goes
+        # the look and the theme are the only files a signed-out visitor may read, served with the strict headers and their own type
+        for asset, kind, marker in (("imperium.css", "text/css", b"--spice"), ("tokens.css", "text/css", b"--c-ground"),
+                                    ("themes.css", "text/css", b"data-theme"), ("themetable.js", "text/javascript", b"IMPERIUM_THEMES"),
+                                    ("theme.js", "text/javascript", b"imperium-theme"), ("landing.js", "text/javascript", b"themebox")):
+            status, headers, body = out.get("/assets/" + asset)
+            self.assertEqual(status, 200, asset)
+            self.assertTrue(headers["content-type"].startswith(kind), asset)
+            self.assertIn(marker, body, asset)
+            self.check_headers(headers, False)
         # ... and nothing else of the portal is: every other file still answers 404 without a session
         for path in ("/portal/css/portal.css", "/portal/js/main.js", "/portal/index.html", "/assets/other.css", "/assets/imperium.css/x",
                      "/assets/imperium.css/", "/assets/IMPERIUM.css", "/assets/%2e%2e/portal/index.html", "/assets/../portal/index.html",
-                     "/assets/imperium.css;x"):
+                     "/assets/imperium.css;x", "/assets/components.css", "/assets/main.js", "/assets/load.js", "/assets/theme.js/x",
+                     "/assets/themes.css;x", "/assets/..%2fjs/main.js", "/assets/hosted/imperium.css", "/portal/js/theme.js"):
             self.assertEqual(out.get(path)[0], 404, path)
-        # signed in: the same shell, no inline style, no script, no handler, no outside address except the site's own links
+        # signed in: the same shell, no inline style, no inline script, no handler, no outside address except the site's own links
         a = Browser(env)
         env.sign_in(a, STEAM_A)
         for page_text in (text, a.get("/")[2].decode(), out.get("/auth/callback")[2].decode()):
-            self.assertNotRegex(page_text, r"(?i)<script|<style|\sstyle=|\son[a-z]+=|javascript:")
+            self.assertNotRegex(page_text, r"(?i)<style|\sstyle=|\son[a-z]+=|javascript:")
+            self.assertEqual(re.findall(r"(?i)<script[^>]*>", page_text),
+                             ['<script src="/assets/%s">' % n for n in ("themetable.js", "theme.js", "landing.js")])
+            self.assertNotRegex(page_text, r"(?i)<script[^>]*>\s*[^<\s]")  # no script text in the page
             for url in re.findall(r'(?:href|src|action)="(https?://[^"]+)"', page_text):
                 self.assertTrue(url.startswith("https://mentat-link.darkdante.org/"), url)
         signed_in = a.get("/")[2].decode()

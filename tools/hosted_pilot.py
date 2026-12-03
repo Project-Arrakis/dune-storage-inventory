@@ -71,7 +71,11 @@ STATE = re.compile(r"[0-9a-f]{32}")
 HEX64 = re.compile(r"[0-9a-f]{64}")  # the pepper and every tombstone
 SESSION = re.compile(r"[A-Za-z0-9_-]{43}")
 STATIC = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js|img/[a-z]+/[a-z0-9]+\.png)")  # img: the pictures under portal/img, by exact name
-ASSET = re.compile(r"/assets/imperium\.css")  # the one file a signed-out visitor may read: the look of the sign-in pages
+# The files a signed-out visitor may read: the look of the sign-in pages and the theme, each matched in full with no part of the request in
+# the file name (the name picks a fixed file from this table). Nothing else of the portal is readable without a session.
+ASSET_FILES = {"imperium.css": ("hosted", "imperium.css"), "tokens.css": ("css", "tokens.css"), "themes.css": ("css", "themes.css"),
+               "themetable.js": ("js", "themetable.js"), "theme.js": ("js", "theme.js"), "landing.js": ("hosted", "landing.js")}
+ASSET = re.compile(r"/assets/(" + "|".join(re.escape(n) for n in ASSET_FILES) + ")")
 SITE = "https://mentat-link.darkdante.org"  # the site this one belongs to (home, privacy and terms pages)
 DATA = re.compile(r"/portal/data/(?:(profile)|d([1-9][0-9]?))\.json")  # d1 ... d99: a position in the session's own list
 OMIT = b'credentials: "omit"'
@@ -1036,14 +1040,17 @@ class Pilot:
 # ---------------------------------------------------------------------------------------------- HTTP
 
 def page(title, body):
-    """Every page around the portal: one shell, one same-origin stylesheet, no script, nothing loaded from another site."""
+    """Every page around the portal: one shell, same-origin stylesheets and three same-origin scripts (the theme, and its switch), nothing
+    loaded from another site and no script written into the page."""
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><link rel=\"stylesheet\" href=\"/assets/imperium.css\"></head>"
+            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><link rel=\"stylesheet\" href=\"/assets/tokens.css\">"
+            "<link rel=\"stylesheet\" href=\"/assets/themes.css\"><link rel=\"stylesheet\" href=\"/assets/imperium.css\">"
+            "<script src=\"/assets/themetable.js\"></script><script src=\"/assets/theme.js\"></script></head>"
             "<body class=\"im\"><header class=\"bar\"><a class=\"mark\" href=\"/\">Imperium</a>"
-            "<span class=\"sub\">Your Dune: Awakening data, read-only</span></header>"
+            "<span class=\"sub\">Your Dune: Awakening data, read-only</span><span class=\"themebox\" id=\"themebox\"></span></header>"
             "<main class=\"card\"><h1>%s</h1>%s</main>"
             "<footer class=\"foot\"><a href=\"%s/\">Mentat Link</a><a href=\"%s/privacy\">Privacy</a><a href=\"%s/terms\">Terms</a></footer>"
-            "</body></html>" % (html.escape(title), html.escape(title), body, SITE, SITE, SITE)).encode("utf-8")
+            "<script src=\"/assets/landing.js\"></script></body></html>" % (html.escape(title), html.escape(title), body, SITE, SITE, SITE)).encode("utf-8")
 
 
 # What the site tells a visitor before and after sign-in. Plain words; every line here is true of the code below.
@@ -1257,7 +1264,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.data(path, session)
         if ASSET.fullmatch(path):
             self.event = "asset"
-            return self.asset()
+            return self.asset(path)
         if STATIC.fullmatch(path):
             self.event = "static"
             return self.static(path) if session else self.plain(404, "Not found")
@@ -1330,13 +1337,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = mine[number - 1]
         self.send(200, body, "application/json")
 
-    def asset(self):
+    def asset(self, path):
+        name = ASSET.fullmatch(path).group(1)
         try:
-            with open(os.path.join(self.app.portal_dir, "hosted", "imperium.css"), "rb") as f:
+            with open(os.path.join(self.app.portal_dir, *ASSET_FILES[name]), "rb") as f:
                 body = f.read(MAX_DATASET)
         except OSError:
             return self.plain(404, "Not found")
-        self.send(200, body, KINDS[".css"])
+        self.send(200, body, KINDS[os.path.splitext(name)[1]])
 
     def static(self, path):
         match = STATIC.fullmatch(path)
