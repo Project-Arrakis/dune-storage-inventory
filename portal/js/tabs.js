@@ -5,8 +5,14 @@ import { h } from "./dom.js";
 // One character's tabs (Tau's order, with the Guild after the map); the All view also lists every guild in Guilds.
 export const CHARACTER_TABS = [
   { id: "landsraad", label: "Landsraad", slice: 5 },
+  { id: "inventory", label: "Inventory", slice: 4 },
+  { id: "reputation", label: "Reputation", slice: 4 },
+  { id: "crafting", label: "Crafting", slice: 4 },
+  { id: "research", label: "Research", slice: 4 },
+  { id: "sets", label: "Building sets", slice: 4 },
   { id: "skills", label: "Skills", slice: 4 },
   { id: "specializations", label: "Specializations", slice: 4 },
+  { id: "journey", label: "Journey", slice: 4 },
   { id: "bases", label: "Bases", slice: 3 },
   { id: "vehicles", label: "Vehicles", slice: 3 },
   { id: "map", label: "Live Map", slice: 7 },
