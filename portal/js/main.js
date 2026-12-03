@@ -32,7 +32,7 @@ function show(id, tab, focus = true) {
     $("character-name").textContent = name;
     if (Number.isFinite(Date.parse(feed.observedAt))) snapshot(feed.observedAt, "Snapshot");
     else $("snapshot-text").textContent = "Snapshot time not reported";
-    const drawn = { landsraad: renderLandsraad, market: renderMarket, server: renderServer, activity: renderActivity, map: renderLiveMap, bases: renderBases, vehicles: renderVehicles, skills: renderSkills, specializations: renderSpecializations };
+    const drawn = { landsraad: renderLandsraad, market: renderMarket, server: renderServer, activity: renderActivity, map: renderLiveMap, guild: (f) => renderGuilds([{ feed: f }], true), bases: renderBases, vehicles: renderVehicles, skills: renderSkills, specializations: renderSpecializations };
     tabs = buildTabs($("tablist"), $("panels"), CHARACTER_TABS.map((t) => (drawn[t.id] ? { ...t, render: () => drawn[t.id](feed) } : t)));
     replace($("summary"), renderSummary(feed, (t) => tabs.select(t, true)));
     announce = `Showing ${name}, ${feed.server.name || "Server"}`;
