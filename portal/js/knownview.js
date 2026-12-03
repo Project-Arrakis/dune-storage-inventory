@@ -2,14 +2,14 @@
 // the character has, with "N of M" over the whole catalog. A figure the data lacks is Not reported, never 0.
 import { h } from "./dom.js";
 import { number, NOT_REPORTED } from "./format.js";
-import { crafting, buildingSets, filterKnown } from "./known.js";
+import { crafting, buildingSets, research, researchState, journey, filterKnown } from "./known.js";
 import { missing, table, tile } from "./views.js";
 
 const PAGE = 100; // rows shown at a time; "Show more" adds the next page
 const n = (v) => (v === null ? NOT_REPORTED : number(v));
 const rowName = (r) => (r.fromKey ? `${r.name} (name from the game's key)` : r.name);
 
-// cfg: { id, title, caption, groupName (the rail's label), of(row) -> group, columns: [[header, cell(row), numeric?]], tiles: [[label, value]], notes: [text], noun: [one, many], verb, truncated, dropped, empty }
+// cfg: { id, title, caption, nameHeader?, nameCell?(row), groupName (the rail's label), of(row) -> group, columns: [[header, cell(row), numeric?]], tiles: [[label, value]], notes: [text], noun: [one, many], verb, truncated, dropped, empty }
 function listView(cfg, rows, groups) {
   const labelOf = new Map([["all", "All"], ...groups.map((g) => [g.key, g.label])]);
   let group = "all", query = "", shown = PAGE, timer = null;
@@ -30,8 +30,8 @@ function listView(cfg, rows, groups) {
       more.hidden = true;
       return;
     }
-    out.replaceChildren(table(cfg.caption, [["Name"], ...cfg.columns.map((c) => [c[0], c[2]])],
-      list.map((r) => [[rowName(r)], ...cfg.columns.map((c) => [c[1](r), c[2]])])));
+    out.replaceChildren(table(cfg.caption, [[cfg.nameHeader || "Name"], ...cfg.columns.map((c) => [c[0], c[2]])],
+      list.map((r) => [[cfg.nameCell ? cfg.nameCell(r) : rowName(r)], ...cfg.columns.map((c) => [c[1](r), c[2]])])));
     more.hidden = found.length <= list.length;
     more.textContent = `Show more (${number(found.length - list.length)} left)`;
   };
@@ -48,7 +48,7 @@ function listView(cfg, rows, groups) {
   return h("div", { class: "stack" },
     h("section", { class: "panel cut", "aria-labelledby": `${cfg.id}-h` },
       h("h2", { class: "eyebrow rule", id: `${cfg.id}-h` }, cfg.title),
-      cfg.truncated ? h("p", { class: "note" }, `The list was cut at its limit, so more is ${cfg.verb} than is shown.`) : null,
+      cfg.truncated ? h("p", { class: "note" }, cfg.cutNote || `The list was cut at its limit, so more is ${cfg.verb} than is shown.`) : null,
       cfg.dropped ? h("p", { class: "note" }, `${number(cfg.dropped)} ${cfg.dropped === 1 ? "entry" : "entries"} in this copy had no name or key and ${cfg.dropped === 1 ? "is" : "are"} not listed.`) : null,
       h("div", { class: "tiles" }, cfg.tiles.map(([l, v]) => tile(l, v))),
       h("div", { class: "sk-filters", role: "search" }, h("label", { class: "find-wrap" }, h("span", { class: "tile-label" }, "Filter by name or " + cfg.groupName.toLowerCase()), search), seg, count),
@@ -81,4 +81,32 @@ export function renderBuildingSets(feed) {
     tiles: [["Sets learned", b.owned === null ? NOT_REPORTED : b.total === null ? number(b.owned) : `${number(b.owned)} of ${number(b.total)}`], ["Sets pending", n(b.pending)]],
     notes: ["Only the sets this character owns or has waiting are listed; the rest are counted, not named. Learned is a set the console reports as owned, Pending one it reports as waiting. Nothing here grants or removes a set."],
   }, b.rows, b.groups);
+}
+
+export function renderResearch(feed) {
+  const r = research(feed.player);
+  if (!r) return missing("Research", "This copy does not list this character's research.");
+  return listView({
+    id: "research", title: "Research", caption: "Research the character has an entry for", nameHeader: "Research", groupName: "Category", of: of("category"), noun: ["item", "items"], verb: "listed", cutNote: "The list was cut at its limit, so more research has an entry than is shown.", truncated: r.truncated, dropped: r.dropped,
+    empty: "No research entry is listed in this copy.",
+    columns: [["Type", (x) => x.type || NOT_REPORTED], ["Product group", (x) => x.group || NOT_REPORTED], ["State", (x) => `${researchState(x) || NOT_REPORTED}${x.isNew ? " (new)" : ""}`]],
+    tiles: [["Research purchased", r.purchased === null ? NOT_REPORTED : r.total === null ? number(r.purchased) : `${number(r.purchased)} of ${number(r.total)}`], ["Purchased, unlock missing", n(r.missingUnlock)]],
+    notes: ["Only the research this character has an entry for is listed; items it has nothing for are counted, not named. Unlocked means purchased and the unlock it pays for is in place; Purchased, unlock missing means the console reports the purchase without its unlock. A name the console did not give shows the game's key in words and says so. Nothing here buys or repairs research."],
+  }, r.rows, r.groups);
+}
+
+export function renderJourney(feed) {
+  const j = journey(feed.player);
+  if (!j) return missing("Journey", "This copy does not list this character's journey.");
+  // the indent is the node's depth; a screen reader hears the level too (a node with no depth is shown unindented)
+  const depth = (x) => h("span", { class: `depth-${Math.min(x.depth, 6)}` }, x.depth > 0 ? h("span", { class: "sr" }, `Level ${x.depth + 1}: `) : null, rowName(x));
+  const cut = j.groups.filter((g) => g.truncated).map((g) => g.label);
+  const listed = j.rows.length > 0;
+  return listView({
+    id: "journey", title: "Journey", caption: "Journey nodes the character has progressed", nameHeader: "Node", nameCell: depth, groupName: "Journey", of: of("group"), noun: ["node", "nodes"], verb: "progressed", cutNote: `${cut.join(" and ")} ${cut.length === 1 ? "was" : "were"} cut at its limit, so more nodes have progressed there than are shown.`, truncated: j.truncated, dropped: j.dropped,
+    empty: j.groups.some((g) => (g.complete ?? 0) > 0 || g.truncated) ? "Nodes are counted but not listed in this copy." : "No journey node has been progressed in this copy.",
+    columns: [["Status", (x) => `${x.status || NOT_REPORTED}${x.pendingReward ? ", reward pending" : ""}`]],
+    tiles: j.groups.map((g) => [`${g.label} complete`, !g.present || g.complete === null ? NOT_REPORTED : g.total === null ? number(g.complete) : `${number(g.complete)} of ${number(g.total)}`]),
+    notes: ["Only the nodes this character has progressed are listed, in the console's order and indented by depth; nodes not started are counted, not named. Names are the console's own wording (the one Tau shows); a node the console's data file does not know is worded from its key. Nothing here completes or claims anything."],
+  }, j.rows, j.rail);
 }

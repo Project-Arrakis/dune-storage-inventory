@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { crafting, buildingSets, filterKnown, groupKey } from "../js/known.js";
+import { crafting, buildingSets, filterKnown, groupKey, research, researchState, journey } from "../js/known.js";
 
 test("a dataset without the sections gives null: unknown is never shown as none", () => {
   for (const p of [{}, { crafting: null }, { crafting: {} }, { crafting: { rows: "x" } }, { crafting: [] }]) assert.equal(crafting(p), null, JSON.stringify(p));
@@ -75,4 +75,51 @@ test("the filter matches the name or the group shown, within a group", () => {
   assert.equal(filterKnown(rows, "combat", "all", of).length, 1);
   assert.equal(filterKnown(rows, "pistol", "g:Essentials", of).length, 0);
   assert.equal(filterKnown(rows, "  ", "g:Combat", of).length, 1);
+});
+
+test("research: rows keep their category, group, type and flags; the counts are the data's, never recounted", () => {
+  assert.equal(research({}), null);
+  assert.equal(research({ research: { rows: 1 } }), null);
+  const r = research({ research: { total: 150, purchased: 3, missingUnlock: 1, rows: [
+    { key: "Research_Stillsuit", name: "Stillsuit Mk1", category: "Essentials", group: "Stillsuits", type: "Item", state: "Purchased", isNew: true, unlocked: true },
+    { key: "Research_WaterSealing", category: "Water Discipline", state: "Unlocked" },
+    { name: "", key: "" },
+  ] } });
+  assert.deepEqual(r.rows.map((x) => [x.name, x.fromKey, x.isNew, x.unlocked]), [["Stillsuit Mk1", false, true, true], ["Water Sealing", true, false, null]]);
+  assert.deepEqual([r.total, r.purchased, r.missingUnlock, r.dropped], [150, 3, 1, 1]);
+  const bare = research({ research: { rows: [{ key: "A", name: "A" }] } });
+  assert.deepEqual([bare.total, bare.purchased, bare.missingUnlock], [null, null, null]);
+});
+
+test("a journey group with figures but no rows array keeps its figures; odd depths are tamed", () => {
+  const j = journey({ journey: { codex: { total: 30, complete: 4 }, story: { total: 1, complete: 1, rows: [
+    { key: "A", name: "A", depth: 7, status: "Complete" }, { key: "B", name: "B", depth: "3" }, { key: "C", name: "C", depth: 2.5 }, { key: "D", name: "D", depth: -1 }] } } });
+  assert.deepEqual(j.groups.filter((g) => g.present).map((g) => [g.label, g.total, g.complete]), [["Story", 1, 1], ["Codex", 30, 4]]);
+  assert.deepEqual(j.rows.map((r) => r.depth), [7, 0, 0, 0]); // a depth that is not a whole non-negative number is 0; the page caps the indent at 6
+});
+
+test("the research state is Tau's: Unlocked, Purchased with the unlock missing, or the console's own word", () => {
+  assert.equal(researchState({ unlocked: true, state: "Purchased" }), "Unlocked");
+  assert.equal(researchState({ unlocked: false, state: "Purchased" }), "Purchased, unlock missing");
+  assert.equal(researchState({ unlocked: false, state: "Available" }), "Available");
+  assert.equal(researchState({ unlocked: null, state: "Purchased" }), "Purchased");
+  assert.equal(researchState({ unlocked: null, state: "" }), null);
+  assert.equal(researchState({ unlocked: false, state: "Unlocked" }), "Unlocked"); // only a purchase can be missing its unlock; any other word is the console's own
+});
+
+test("journey: only the groups the data holds, rows in order with their group and depth, a pending reward only when true", () => {
+  assert.equal(journey({}), null);
+  assert.equal(journey({ journey: [] }), null);
+  assert.equal(journey({ journey: { story: "x" } }), null);
+  assert.equal(journey({ journey: { story: null, codex: [] } }), null); // no group at all
+  const j = journey({ journey: {
+    story: { total: 40, complete: 2, rows: [{ name: "A", key: "S_A", depth: 0, status: "Complete" }, { name: "B", key: "S_B", depth: 3, status: "Revealed", pendingReward: true }, { name: "", key: "" }] },
+    tutorial: { total: 8, complete: 1, rows: [{ key: "Tutorial_Move", depth: -2, status: "Complete", pendingReward: "yes" }] },
+    codex: { total: 5, complete: 0, truncated: true, rows: [] },
+  } });
+  assert.deepEqual(j.groups.map((g) => [g.label, g.present, g.total, g.complete, g.truncated]), [["Story", true, 40, 2, false], ["Contract", false, null, null, false], ["Codex", true, 5, 0, true], ["Tutorial", true, 8, 1, false]]); // an absent group is kept, as not present
+  assert.deepEqual(j.rows.map((r) => [r.group, r.name, r.depth, r.pendingReward]), [["Story", "A", 0, false], ["Story", "B", 3, true], ["Tutorial", "Tutorial Move", 0, false]]); // a bad depth is 0, a non-true reward is false
+  assert.equal(j.truncated, true);
+  assert.equal(j.dropped, 1);
+  assert.deepEqual(j.rail.map((g) => g.key), ["g:Story", "g:Tutorial"]); // Codex has no rows, so it is not on the rail
 });

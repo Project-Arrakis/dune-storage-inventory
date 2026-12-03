@@ -39,6 +39,48 @@ export function buildingSets(player) {
   return { total: count(b.total), owned: count(b.owned), pending: count(b.pending), truncated: b.truncated === true, dropped: dropped + (all.length - rows.length), rows, groups: groupsOf(rows, (r) => r.group) };
 }
 
+// { total, purchased, missingUnlock, truncated, dropped, rows: [{ key, name, fromKey, category, group, type, state, isNew, unlocked }], groups } or null.
+// The rows are the items the character has an entry for; "Missing" ones are only counted in `total`. `unlocked` is the console's own flag (purchased AND
+// the unlock it pays for is in place); the state word the page shows is worked out in `researchState`.
+export function research(player) {
+  const r0 = player && player.research;
+  if (!r0 || typeof r0 !== "object" || !Array.isArray(r0.rows)) return null;
+  const { rows, dropped } = shape(r0.rows, "key", (r) => ({
+    category: text(r.category) || null, group: text(r.group), type: text(r.type), state: text(r.state),
+    isNew: r.isNew === true, unlocked: typeof r.unlocked === "boolean" ? r.unlocked : null,
+  }), /^Research_/i);
+  return { total: count(r0.total), purchased: count(r0.purchased), missingUnlock: count(r0.missingUnlock), truncated: r0.truncated === true, dropped, rows, groups: groupsOf(rows, (r) => r.category) };
+}
+
+// The state as Tau words it: Unlocked, Purchased with the unlock missing, or the console's own word; null when the row has neither a flag nor a word.
+export function researchState(r) {
+  if (r.unlocked === true) return "Unlocked";
+  if (r.unlocked === false && r.state === "Purchased") return "Purchased, unlock missing";
+  return r.state || null;
+}
+
+export const JOURNEY_GROUPS = [["story", "Story"], ["contract", "Contract"], ["codex", "Codex"], ["tutorial", "Tutorial"]];
+
+// { groups: [{ key, label, present, total, complete, truncated }], truncated, dropped, rows: [{ key, name, fromKey, group (the label), depth, status, pendingReward }], rail } or null.
+// Only the nodes the character has progressed are rows, in the console's order within each group. Every group is in `groups`: one the data lacks has present: false
+// (its figures are Not reported), and a group with figures but no rows array still keeps its figures. Null only when no group is there at all.
+export function journey(player) {
+  const j = player && player.journey;
+  if (!j || typeof j !== "object" || Array.isArray(j)) return null;
+  const groups = [], rows = [];
+  let dropped = 0;
+  for (const [id, label] of JOURNEY_GROUPS) {
+    const g = j[id];
+    if (!g || typeof g !== "object" || Array.isArray(g)) { groups.push({ key: groupKey(label), label, present: false, total: null, complete: null, truncated: false }); continue; }
+    const shaped = shape(Array.isArray(g.rows) ? g.rows : [], "key", (r) => ({ group: label, depth: count(r.depth) ?? 0, status: text(r.status), pendingReward: r.pendingReward === true }), /^$/);
+    dropped += shaped.dropped;
+    rows.push(...shaped.rows);
+    groups.push({ key: groupKey(label), label, present: true, total: count(g.total), complete: count(g.complete), truncated: g.truncated === true });
+  }
+  if (!groups.some((g) => g.present)) return null;
+  return { groups, truncated: groups.some((g) => g.truncated), dropped, rows, rail: groupsOf(rows, (r) => r.group) };
+}
+
 // The rail's key of a group: a real group is "g:<label>", a row with no group is "none", and "all" is the All button, so a group that is
 // literally called "all" or "Other" never collides with either.
 export const groupKey = (label) => (label ? `g:${label}` : "none");
