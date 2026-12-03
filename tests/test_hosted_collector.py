@@ -260,6 +260,62 @@ class Through(unittest.TestCase):
         self.assertEqual(rig.rows(), [])
 
 
+class Listing(unittest.TestCase):
+    """The console answers at most 50 rows per search and ignores paging: the list must still hold every player."""
+
+    def crowd(self, rig, count):
+        rig.fake.players = [("%d" % (1000 + i), "Fremen %s %d" % (chr(97 + i % 26), i)) for i in range(count)]
+        rig.fake.platforms = {}
+
+    def test_every_player_is_listed_though_the_console_answers_only_fifty_rows(self):
+        rig = Rig(self)
+        self.crowd(rig, 65)
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(len(rig.collector.listing), 65)
+        self.assertIn("event=listing listed=65 total=65", rig.logbuf.getvalue())
+        self.assertNotIn("listing-incomplete", rig.logbuf.getvalue())
+
+    def test_a_small_server_costs_one_search(self):
+        rig = Rig(self)
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(rig.fake.searches[0], "")
+        self.assertFalse([q for q in rig.fake.searches if len(q) == 1])  # nothing was split: the first answer held everyone
+        self.assertEqual(len(rig.collector.listing), 2)
+
+    def test_a_query_that_fills_the_cap_is_split_by_one_more_character(self):
+        rig = Rig(self)
+        rig.fake.players = [("%d" % (2000 + i), "n%02d" % i) for i in range(40)]
+        rig.fake.platforms = {}
+        rig.fake.search_cap = 6
+        with mock.patch.object(hosted_collector, "SEARCH_CAP", 6):
+            rig.ask(SID_A)
+            rig.run()
+        self.assertEqual(len(rig.collector.listing), 40)
+        self.assertTrue(any(len(q) == 2 for q in rig.fake.searches if q.startswith("n")))  # "n" filled the cap, so "n0", "n1"... were asked
+
+    def test_a_list_short_of_the_consoles_total_is_said_so_and_bounded(self):
+        rig = Rig(self)
+        self.crowd(rig, 65)
+        rig.fake.players.append(("9999", "魔法"))  # a name with none of the characters tried
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(len(rig.collector.listing), 65)
+        self.assertIn("event=listing-incomplete listed=65 total=66", rig.logbuf.getvalue())
+        self.assertLessEqual(len(rig.fake.searches), hosted_collector.MAX_LIST_QUERIES)
+
+    def test_a_console_without_totals_is_still_listed_by_the_cap(self):
+        rig = Rig(self)
+        self.crowd(rig, 65)
+        rig.fake.search_cap = 50
+        rig.fake.omit_totals = True
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(len(rig.collector.listing), 65)
+        self.assertIn("total=unknown", rig.logbuf.getvalue())
+
+
 class Dropped(unittest.TestCase):
     def setUp(self):
         self.rig = Rig(self)
@@ -1078,7 +1134,11 @@ class RealAge(unittest.TestCase):
         os.mkdir(os.path.join(work, "i"))
         os.mkdir(os.path.join(work, "k"))
         identity = os.path.join(work, "i", "id.txt")
-        made = subprocess.run(["age-keygen", "-o", identity], capture_output=True, text=True)
+        # age 1.4 and later make post-quantum keys (age1pq1...) unless told otherwise; the helper takes the classic shape,
+        # and older age programs do not know the flag, so try it first and fall back to the plain call.
+        made = subprocess.run(["age-keygen", "-pq=false", "-o", identity], capture_output=True, text=True)
+        if made.returncode != 0:
+            made = subprocess.run(["age-keygen", "-o", identity], capture_output=True, text=True)
         recipient = re.search(r"age1[a-z0-9]{58}", made.stdout + made.stderr).group(0)
         os.chmod(identity, 0o400)
         encrypted = os.path.join(work, "k", "key.age")

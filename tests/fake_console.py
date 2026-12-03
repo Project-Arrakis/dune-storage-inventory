@@ -133,6 +133,13 @@ class Handler(BaseHTTPRequestHandler):
         if console.limit_once:
             console.limit_once = False
             return self.reply(429, {}, [("retry-after", "3")])
+        found = url.path.strip("/").split("/")
+        if found == ["api", "players", "deleted-characters"]:  # never a character's tab: a console without the route answers 404
+            if console.deleted is None:
+                return self.reply(404, {})
+            return self.reply(*console.deleted) if isinstance(console.deleted, tuple) else self.reply(200, console.deleted)
+        if len(found) == 4 and found[:2] == ["api", "bases"] and found[3] == "water" and found[2] in console.water:
+            return self.reply(*console.water[found[2]]) if isinstance(console.water[found[2]], tuple) else self.reply(200, console.water[found[2]])
         if url.path == "/api/bases":  # two to a page, and no total count
             page = int(query["page"])
             return self.reply(200, {"capabilities": {"bases": True}, "rows": console.bases[page * 2:page * 2 + 2]})
@@ -159,10 +166,13 @@ class Handler(BaseHTTPRequestHandler):
         if parts[:2] == ["api", "players"] and console.players is not None:  # the character's own numbers
             if parts[2:] == ["search"]:
                 wanted = query.get("q", "").lower()
-                return self.reply(200, {"capabilities": {"players": True}, "rows": [
+                console.searches.append(wanted)
+                found = [(actor, name) for actor, name in console.players if wanted in name.lower()]
+                # like the real console: at most search_cap rows whatever page or pageSize says, and the counts it holds
+                return self.reply(200, dict({"capabilities": {"players": True}} if console.omit_totals else {"capabilities": {"players": True}, "totalCount": len(found), "totalPlayers": len(console.players)}, rows=[
                     {"actor_id": actor, "character_name": name, "fls_id": "NOT-COPIED", "last_seen": "2026-11-29 12:34:56.789+00",
                      "online_status": "Offline", "total_playtime_seconds": "7200"}
-                    for actor, name in console.players if wanted in name.lower()]})
+                    for actor, name in found[:console.search_cap]]))
             if len(parts) == 4 and parts[3] in PLAYER_ROUTES:
                 return self.reply(200, PLAYER_ROUTES[parts[3]])
             if len(parts) in (3, 4) and (parts[3] if len(parts) == 4 else "") in TAB_ROUTES and console.tabs:
@@ -217,7 +227,12 @@ class FakeConsole:
         self.requests, self.override, self.limit_once, self.bases = [], {}, False, list(BASES)
         self.connections, self.hang_up, self.title = 0, False, None  # title: what the status answer says
         self.players = None  # [(actor id, character name)] once the players routes are switched on
+        self.search_cap = 50  # rows one player search answers at most (the real console ignores paging)
+        self.omit_totals = False  # a console that gives no counts
+        self.searches = []  # the search texts asked, in order
         self.exchange_items = 3
+        self.water = {}  # base id (text) -> the answer of that base's water route (or a (status, body) pair)
+        self.deleted = None  # the answer of the deleted-characters route (or a (status, body) pair); None: the route does not exist
         self.platforms = {}  # actor id -> fields that replace the profile's platform_id / platform_name for that character
         self.actor_tabs = {}  # actor id -> {route ("" is the profile) -> answer}: replaces the shared TAB_ROUTES answer for that character
         self.tabs, self.tab_queries = False, []  # tabs: also answer the profile, position, specs, vehicles, bases and guild routes

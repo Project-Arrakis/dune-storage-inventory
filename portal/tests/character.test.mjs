@@ -28,8 +28,10 @@ test("bases add the water of every tank, and say nothing when a tank or the capa
 
 test("vehicles keep fuel and condition as not reported when the feed does not say", () => {
   const [v, w] = vehicles({ vehicles: [{ type: "Buggy", name: "Hopper", condition_percent: 90, condition_estimated: true, fuel_percent: null }, { fuel_percent: 0, condition_percent: "" }, 5, null] });
-  assert.deepEqual(v, { name: "Hopper", type: "Buggy", map: "", condition: 90, estimated: true, fuel: null });
+  assert.deepEqual(v, { name: "Hopper", type: "Buggy", map: "", condition: 90, estimated: true, fuel: null, poor: false, lowFuel: false });
   assert.equal(w.fuel, 0);
+  assert.equal(w.poor, false); // an empty condition is not reported, so it is not poor
+  assert.equal(w.lowFuel, true); // a fuel of zero is reported, and low
   assert.equal(w.condition, null);
   assert.equal(w.type, "Vehicle");
 });
@@ -54,6 +56,22 @@ test("tracks and unspent points, from either name the feeds use", () => {
   assert.equal(t.unspent, 4);
   assert.deepEqual(t.tracks[0], { name: "Combat", level: 12, xp: 5, keystones: 4, keystoneTotal: 41 });
   assert.deepEqual(t.tracks[1], { name: "Sabotage", level: null, xp: null, keystones: null, keystoneTotal: null });
+  // one track without its numbers means no total, never a total that leaves it out as zero
+  assert.deepEqual([t.top, t.atTop, t.keystones], [100, null, null]);
+});
+
+test("tracks at the top level and keystone totals are counted only when every track reports them", () => {
+  const t = tracks({ specializations: { tracks: [
+    { name: "A", level: 100, xp: 1, keystones: 41, keystoneTotal: 41 }, { name: "B", level: 99, xp: 1, keystones: 20, keystoneTotal: 41 }, { name: "C", level: 130, xp: 1, keystones: 1, keystoneTotal: 41 },
+  ] } });
+  assert.equal(t.atTop, 2); // a level above the top still counts as at the top
+  assert.deepEqual(t.keystones, { have: 62, total: 123 });
+  assert.equal(tracks({ specializations: { tracks: [] } }).atTop, 0);
+});
+
+test("a negative level, XP or keystone count is not reported, and so leaves no total", () => {
+  const t = tracks({ specializations: { tracks: [{ name: "A", level: -5, xp: -1, keystones: -2, keystoneTotal: 41 }, { name: "B", level: 3, xp: 1, keystones: 1, keystoneTotal: 41 }] } });
+  assert.deepEqual([t.tracks[0].level, t.tracks[0].xp, t.tracks[0].keystones, t.atTop, t.keystones], [null, null, null, null, null]);
 });
 
 test("a guild with member names only does not invent roles, levels or an offline status", () => {
@@ -81,4 +99,50 @@ test("landsraad: tiers and state come from your contribution; without it nothing
   assert.deepEqual([unknown.houses[0].mine, unknown.houses[0].state, unknown.houses[0].reached, unknown.top, unknown.contributed], [null, null, null, null, null]);
   assert.equal(landsraad({}), null);
   assert.equal(landsraad({ landsraad: { houses: [] } }), null);
+});
+
+test("the card flags follow the same rules as the alert lines, and never read a missing figure as zero", () => {
+  const [a, b, c] = bases({ bases: [
+    { name: "A", generatorCount: 2, generatorRuntimeSeconds: 3600, waterContainers: [{ stored: 1, capacity: 10, percent: 10 }, { stored: 2, capacity: 10, percent: 20 }] },
+    { name: "B", generatorCount: 2, generatorRuntimeSeconds: "", waterContainers: [{ stored: 9, capacity: 10, percent: 90 }, { stored: 1, capacity: 10, percent: 10 }] },
+    { name: "C", generatorCount: 0, generatorRuntimeSeconds: 0 },
+  ] });
+  assert.deepEqual([a.lowPower, a.lowWater], [true, true]);
+  assert.deepEqual([b.lowPower, b.lowWater], [false, false]); // no runtime reported; one full tank
+  assert.deepEqual([c.lowPower, c.lowWater], [false, false]); // no generators, no tanks
+  const [v] = vehicles({ vehicles: [{ name: "V", condition_percent: 10, fuel_percent: 14 }] });
+  assert.deepEqual([v.poor, v.lowFuel], [true, true]);
+});
+
+test("a card and its alert line call a base or a vehicle by the same name", async () => {
+  const { attention } = await import("../js/attention.js");
+  const player = { bases: [{ name: "", generatorCount: 1, generatorRuntimeSeconds: 60 }], vehicles: [{ custom_name: "Hopper", type: "BP_Buggy", condition_percent: 5 }, { type: "BP_Sand_Bike2", fuel_percent: 1 }] };
+  const text = attention(player).map((a) => a.text).join(" | ");
+  assert.match(text, /Unnamed base has less than six hours/);
+  assert.match(text, /Hopper is in poor condition/);
+  assert.match(text, /Sand Bike2 is low on fuel/);
+  assert.deepEqual([bases(player)[0].name, vehicles(player)[0].name, vehicles(player)[1].name], ["Unnamed base", "Hopper", "Sand Bike2"]);
+});
+
+test("a tank with no reported percent is not a low tank", () => {
+  const [a] = bases({ bases: [{ name: "A", waterContainers: [{ stored: 1, capacity: 10, percent: null }, { stored: 1, capacity: 10, percent: "" }] }] });
+  assert.equal(a.lowWater, false);
+});
+
+test("a school counts the skills with a rank, and adds rank points only when every skill gives both numbers", () => {
+  const s = skills({ specializations: { skills: [
+    { name: "A", type: "Ability", rank: 2, maxRank: 3 }, { name: "B", type: "Ability", rank: 0, maxRank: 3 },
+    { name: "C", type: "Passive", rank: 1, maxRank: 5 }, { name: "D", type: "Passive" },
+  ] } });
+  const [ability, passive] = s.groups;
+  assert.deepEqual([ability.known, ability.learned, ability.points], [2, 1, { have: 2, max: 6 }]);
+  assert.deepEqual([passive.known, passive.learned, passive.points], [1, 1, null]); // one skill with no numbers: no total, not a total of the rest
+});
+
+test("a school with no ranks known has no counts, and one with ranks but none learned counts zero", () => {
+  const s = skills({ specializations: { skills: [{ name: "A", type: "X" }, { name: "B", type: "Y", rank: 0, maxRank: 3 }] } });
+  const [x, y] = s.groups;
+  assert.deepEqual([x.known, x.learned, x.points], [0, 0, null]);
+  assert.deepEqual([y.known, y.learned, y.points], [1, 0, { have: 0, max: 3 }]);
+  assert.deepEqual(skills({ specializations: { skills: [] } }).groups, []);
 });

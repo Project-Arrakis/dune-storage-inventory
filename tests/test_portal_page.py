@@ -57,6 +57,41 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
 
+    def test_the_theme_follows_the_system_and_the_button_switches_it_without_keeping_anything(self):
+        for scheme, first, second in (("dark", "dark", "light"), ("light", "light", "dark")):
+            page = self.browser.new_page(viewport={"width": 1280, "height": 900}, color_scheme=scheme)
+            self.addCleanup(page.close)
+            problems = []
+            page.on("console", lambda m: problems.append(m.text) if m.type in ("error", "warning") else None)
+            page.on("pageerror", lambda e: problems.append("page error: %s" % e))
+            page.goto(self.base + "#sample")
+            page.wait_for_selector("#viewer:not([hidden])")
+            root = "document.documentElement.getAttribute('data-theme')"
+            self.assertEqual(page.evaluate(root), first)
+            self.assertEqual(page.get_attribute("#theme", "aria-pressed"), str(first == "light").lower())
+            ground = page.evaluate("getComputedStyle(document.body).backgroundColor")
+            page.click("#theme")
+            self.assertEqual(page.evaluate(root), second)
+            self.assertEqual(page.get_attribute("#theme", "aria-pressed"), str(second == "light").lower())
+            self.assertNotEqual(page.evaluate("getComputedStyle(document.body).backgroundColor"), ground)
+            # once chosen, a change of the system does not override the choice; nothing is written to the browser
+            page.emulate_media(color_scheme="light" if scheme == "dark" else "dark")
+            self.assertEqual(page.evaluate(root), second)
+            self.assertEqual(page.evaluate("localStorage.length + sessionStorage.length + document.cookie.length"), 0)
+            self.assertEqual(problems, [])
+
+    def test_the_theme_follows_a_system_change_until_the_button_is_pressed(self):
+        page = self.browser.new_page(color_scheme="dark")
+        self.addCleanup(page.close)
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.emulate_media(color_scheme="light")
+        for _ in range(50):  # the page's policy forbids eval, so wait_for_function cannot be used; the change event arrives a moment later
+            if page.evaluate("document.documentElement.getAttribute('data-theme')") == "light":
+                break
+            page.wait_for_timeout(100)
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "light")
+
     def test_currency_and_guilds_show_what_the_sample_holds(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")
@@ -79,7 +114,7 @@ class PortalPage(unittest.TestCase):
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-bases")
         text = page.inner_text("#panel-bases")
-        for expected in ("Windtrap Ridge", "Sietch Annex", "0 d 5 h 40 m", "2,400 of 6,000 (40%)", "GENERATOR RUNTIME"):
+        for expected in ("Windtrap Ridge", "Sietch Annex", "0 d 5 h 40 m", "2,400 of 6,000 (40%)", "Generator runtime", "LOW POWER"):
             self.assertIn(expected, text)
         page.click("#tab-vehicles")
         self.assertIn("20%", page.inner_text("#panel-vehicles"))
@@ -87,10 +122,33 @@ class PortalPage(unittest.TestCase):
         text = page.inner_text("#panel-skills")
         for expected in ("SKILLS WITH A RANK", "3 of 5", "Assault Seeker", "3 of 3", "ABILITY SKILLS", "PASSIVE SKILLS"):
             self.assertIn(expected, text)
+        for expected in ("SKILL SCHOOLS", "Rank points", "4 of 7", "Showing all schools, 5 skills"):
+            self.assertIn(expected, text)
+        page.click("#panel-skills .seg button >> nth=2")  # the Passive school only
+        self.assertEqual(page.inner_text("#panel-skills [role=status]"), "Showing Passive, 2 of 5 skills, list below")
+        self.assertEqual(page.locator("#panel-skills .seg button[aria-pressed=true]").count(), 1)
+        self.assertEqual(page.locator("#panel-skills section.panel:not([hidden]) table caption").all_inner_texts(), ["PASSIVE SKILLS"])
+        self.assertEqual(page.locator("#panel-skills section.panel .cut[aria-current=true], #panel-skills li[aria-current=true]").count(), 1)  # the chosen school's card is marked
+        page.click("#panel-skills .seg button >> nth=0")
+        self.assertEqual(page.inner_text("#panel-skills [role=status]"), "Showing all schools, 5 skills")
         page.click("#tab-specializations")
         text = page.inner_text("#panel-specializations")
-        for expected in ("Combat", "4 of 41", "5,400", "UNSPENT SKILL POINTS"):
+        for expected in ("COMBAT", "4 of 41", "5,400", "UNSPENT SKILL POINTS", "TRACKS AT TOP LEVEL", "0 of 5", "KEYSTONES BOUGHT", "7 of 205"):
             self.assertIn(expected, text)
+        self.assertEqual(page.locator("#panel-specializations .lane").count(), 5)
+        self.assertTrue(page.eval_on_selector("#panel-specializations .lane[aria-current]", "b => b.textContent.includes('Combat')"))
+        self.assertIn("12", page.inner_text("#spec-dossier"))  # the first path is open, with its level
+        page.click("#panel-specializations .lane >> nth=3")  # the Gathering path
+        dossier = page.inner_text("#spec-dossier")
+        for expected in ("GATHERING", "3,300", "2 of 41", "/ 100"):
+            self.assertIn(expected, dossier)
+        self.assertEqual(page.locator("#panel-specializations .lane[aria-current]").count(), 1)  # one path is current at a time
+        self.assertEqual(page.eval_on_selector("#spec-dossier progress", "p => [p.value, p.max]"), [9, 100])
+        # a reader gets one sentence when a path is chosen, the button's name says the same and which path is current, and
+        # the bars (which only repeat the words) are hidden from it
+        self.assertEqual(page.inner_text("#panel-specializations [role=status]"), "Gathering, level 9 of 100, 3,300 XP, keystones 2 of 41 selected")
+        self.assertEqual(page.get_attribute("#panel-specializations .lane >> nth=3", "aria-label"), "Gathering, level 9 of 100, 3,300 XP, keystones 2 of 41, selected")
+        self.assertEqual(page.locator("#panel-specializations progress:not([aria-hidden=true])").count(), 0)
         self.assertFalse(any("Coming soon" in t for t in page.locator(".tab-panel").all_inner_texts()))  # every tab is built now
         self.assertEqual(self.problems, [])
 

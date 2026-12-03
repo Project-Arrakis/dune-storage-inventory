@@ -76,9 +76,7 @@ test("the tab ids match the plan: Tau's order for one character, Currency and Gu
 test("the stylesheets hold no hard-coded colour outside tokens.css", () => {
   for (const f of ["css/components.css", "css/portal.css"]) {
     const src = code(f);
-    const hex = src.match(/#[0-9a-fA-F]{3,8}\b/g) || [];
-    // Gradients on panels and hovers are the only places the Tau look uses a shade of its own; they are listed here on purpose.
-    const permitted = new Set(["#1b1712", "#2b241b", "#c58a2c", "#e3b24d", "#ffe9a8"]);
-    for (const c of hex) assert.ok(permitted.has(c), `${f} hard-codes ${c}`);
+    // Every shade, washes and gradient stops included, is a token (a light theme needs its own value for each).
+    for (const c of src.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || []) assert.fail(`${f} hard-codes ${c}`);
   }
 });

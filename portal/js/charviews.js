@@ -1,9 +1,9 @@
 // One character's tabs: Bases, Vehicles, Skills and Specializations. Everything is text; nothing here changes anything.
 // What a dataset does not carry is said so, never shown as zero.
-import { h } from "./dom.js";
+import { h, replace } from "./dom.js";
 import { number, runtime, stamp, ago, dated, coordinates, NOT_REPORTED } from "./format.js";
 import { table, tile } from "./views.js";
-import { bases, vehicles, skills, tracks, kind } from "./character.js";
+import { bases, vehicles, skills, tracks, kind, TOP_LEVEL } from "./character.js";
 import { landsraad } from "./landsraad.js";
 import { market } from "./market.js";
 import { server } from "./server.js";
@@ -17,6 +17,19 @@ const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
 const total = (list, key) => (list.every((x) => x[key] !== null) ? list.reduce((sum, x) => sum + x[key], 0) : null);
 const missing = (title, why) => h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, title), h("p", { class: "dim" }, why));
 
+// The bars repeat what the words beside them say, so a reader hears the words once and never a percentage of its own.
+// A bar is only drawn for a figure the feed reported, and a value past either end stops at the end.
+const meter = (value, max) => h("progress", { class: "meter", value: Math.max(0, Math.min(value, max)), max, "aria-hidden": "true" });
+// A label, the figure in words, and a bar when there is a figure.
+const gauge = (label, words, value, max) => h("div", { class: "gauge" }, h("div", { class: "gauge-head" }, h("span", { class: "tile-label" }, label), h("span", { class: "gauge-words" }, words)), value === null ? h("span", { class: "meter-gap" }) : meter(value, max));
+// Status flags as a list with a name, so a reader hears "Status, list of 2" and not a run of words after the title.
+const chips = (list) => list.length ? h("ul", { class: "chips", role: "list", "aria-label": "Status" }, list.map(([cls, word]) => h("li", { class: `chip cut ${cls}` }, word))) : null;
+// Flagged cards come first, in the order the feed gave them otherwise, and carry a heavier edge.
+const flagged = (list) => [...list.filter((x) => x.flag), ...list.filter((x) => !x.flag)];
+// A figure is shown cut down, not rounded up, so "15%" never sits beside a "Low fuel" flag that means below 15.
+const floored = (v) => (v === null ? NOT_REPORTED : `${Math.floor(v)}%`);
+const metaLine = (parts, none) => h("p", { class: "dim item-meta" }, parts.filter(Boolean).join(" · ") || none);
+
 export function renderBases(feed) {
   const list = bases(feed.player);
   if (!list) return missing("Bases", "This copy has no bases for this character.");
@@ -28,13 +41,20 @@ export function renderBases(feed) {
       h("div", { class: "tiles" },
         tile("Bases", number(list.length)),
         tile("Buildings", count(total(list, "buildings"))),
-        tile("Generators", count(total(list, "generators"))))),
+        tile("Generators", count(total(list, "generators"))),
+        tile("Need attention", number(list.filter((b) => b.lowPower || b.lowWater).length)))),
     h("section", { class: "panel cut" },
-      table("Your bases", [["Base"], ["Generator runtime", true], ["Water", true], ["Buildings", true], ["Generators", true], ["Type", false, "phone-hide"], ["Map", false, "phone-hide"]],
-        list.map((b) => [[b.name], [b.runtime === null ? NOT_REPORTED : runtime(b.runtime), true],
-          [b.water ? `${number(Math.round(b.water.stored))} of ${number(Math.round(b.water.capacity))} (${percent(b.water.percent)})` : NOT_REPORTED, true],
-          [count(b.buildings), true], [count(b.generators), true], [b.type || NOT_REPORTED, false, "phone-hide"], [b.map || NOT_REPORTED, false, "phone-hide"]])),
-      noWater ? h("p", { class: "note" }, `Water is not in this copy for ${noWater === list.length ? "any base" : `${noWater} of ${list.length} bases`}: only the Player Portal reports it, and this server's console does not.`) : null));
+      h("h2", { class: "eyebrow" }, "Your bases"),
+      h("ul", { class: "items", role: "list", "aria-label": "Your bases" }, flagged(list.map((b) => ({ ...b, flag: b.lowPower || b.lowWater }))).map((b) => h("li", { class: `item cut${b.flag ? " flag-warn" : ""}` },
+        h("h3", { class: "item-name" }, b.name),
+        chips([...(b.lowPower ? [["warn", "Low power"]] : []), ...(b.lowWater ? [["warn", "Low water"]] : [])]),
+        metaLine([b.type, b.map], "Type and map not reported"),
+        h("dl", { class: "rows" },
+          h("div", null, h("dt", null, "Generator runtime"), h("dd", null, b.generators === 0 ? "No generators" : b.runtime === null ? NOT_REPORTED : runtime(b.runtime))),
+          h("div", null, h("dt", null, "Buildings"), h("dd", null, count(b.buildings))),
+          h("div", null, h("dt", null, "Generators"), h("dd", null, count(b.generators)))),
+        gauge("Water", b.water ? `${number(Math.round(b.water.stored))} of ${number(Math.round(b.water.capacity))} (${percent(b.water.percent)})` : NOT_REPORTED, b.water ? b.water.percent : null, 100)))),
+      noWater ? h("p", { class: "note" }, `Water is not in this copy for ${noWater === list.length ? "any base" : `${noWater} of ${list.length} bases`}: the source gave no water figure for it (a console reports it when the key may read bases and the base has water tanks).`) : null));
 }
 
 export function renderVehicles(feed) {
@@ -42,10 +62,15 @@ export function renderVehicles(feed) {
   if (!list) return missing("Vehicles", "This copy has no vehicles for this character.");
   if (!list.length) return missing("Vehicles", "This character owns no vehicle.");
   return h("div", { class: "stack" },
-    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Vehicles"), h("div", { class: "tiles" }, tile("Vehicles", number(list.length)))),
+    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Vehicles"), h("div", { class: "tiles" }, tile("Vehicles", number(list.length)), tile("Need attention", number(list.filter((v) => v.poor || v.lowFuel).length)))),
     h("section", { class: "panel cut" },
-      table("Your vehicles", [["Vehicle"], ["Type", false, "phone-hide"], ["Condition", true], ["Fuel", true], ["Map", false, "phone-hide"]],
-        list.map((v) => [[v.name || "Unnamed"], [v.type, false, "phone-hide"], [v.condition === null ? NOT_REPORTED : `${percent(v.condition)}${v.estimated ? " est." : ""}`, true], [percent(v.fuel), true], [v.map || NOT_REPORTED, false, "phone-hide"]])),
+      h("h2", { class: "eyebrow" }, "Your vehicles"),
+      h("ul", { class: "items", role: "list", "aria-label": "Your vehicles" }, flagged(list.map((v) => ({ ...v, flag: v.poor || v.lowFuel }))).map((v) => h("li", { class: `item cut${v.poor ? " flag-bad" : v.lowFuel ? " flag-warn" : ""}` },
+        h("h3", { class: "item-name" }, v.name),
+        chips([...(v.poor ? [["bad", "Poor condition"]] : []), ...(v.lowFuel ? [["warn", "Low fuel"]] : [])]),
+        metaLine([v.type === v.name ? "" : v.type, v.map], "Type and map not reported"),
+        gauge("Condition", v.condition === null ? NOT_REPORTED : `${floored(v.condition)}${v.estimated ? " est." : ""}`, v.condition, 100),
+        gauge("Fuel", floored(v.fuel), v.fuel, 100)))),
       list.some((v) => v.estimated) ? h("p", { class: "note" }, "Condition marked est. is the console's own estimate.") : null,
       list.some((v) => v.fuel === null) ? h("p", { class: "note" }, "Fuel not reported means the source gave no fuel figure for that vehicle (some, such as a container, have no fuel tank).") : null));
 }
@@ -55,32 +80,142 @@ const LONG_GROUP = 12; // a skill group longer than this starts closed
 export function renderSkills(feed) {
   const s = skills(feed.player);
   if (!s) return missing("Skills", "This copy has no skill list for this character.");
+  if (!s.groups.length) return missing("Skills", "This copy lists no skills for this character.");
+  const sizeOf = (g) => g.skills.length;
+  const totalSkills = s.groups.reduce((n, g) => n + sizeOf(g), 0);
+  const groupEls = new Map();
+  for (const g of s.groups) {
+    const grid = table(`${g.type} skills`, [["Skill"], ["Rank", true]],
+      g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]]));
+    // a long list is shut until asked for, with a count, so the tab does not run to many screens
+    groupEls.set(g, g.skills.length <= LONG_GROUP ? h("section", { class: "panel cut" }, grid)
+      : h("details", { class: "panel cut disclosure" }, h("summary", null, `${g.type}: ${number(g.skills.length)} skills, ${number(g.learned)} with a rank`), grid));
+  }
+  // The school cards say how far each school has come; the buttons choose which schools' lists are shown.
+  const cards = new Map();
+  const schools = h("ul", { class: "items schools", role: "list", "aria-label": "Skill schools" }, s.groups.map((g) => cards.set(g, h("li", { class: "item cut" },
+    h("h3", { class: "item-name" }, g.type),
+    h("dl", { class: "rows" },
+      h("div", null, h("dt", null, "Skills"), h("dd", null, number(sizeOf(g)))),
+      h("div", null, h("dt", null, "Rank points"), h("dd", null, g.points ? `${number(g.points.have)} of ${number(g.points.max)}` : NOT_REPORTED))),
+    gauge("With a rank", g.known ? `${number(g.learned)} of ${number(g.known)}` : NOT_REPORTED, g.known ? g.learned : null, g.known),
+    g.known < sizeOf(g) ? h("p", { class: "note" }, `${number(sizeOf(g) - g.known)} ${sizeOf(g) - g.known === 1 ? "skill has" : "skills have"} no rank in this copy and ${sizeOf(g) - g.known === 1 ? "is" : "are"} left out of these figures.`) : null)).get(g)));
+  const status = h("p", { class: "note", role: "status" });
+  const filter = h("div", { class: "seg", role: "group", "aria-label": "Show schools" });
+  const buttons = new Map();
+  function choose(only, byUser) {
+    for (const [key, b] of buttons) b.setAttribute("aria-pressed", String(key === only));
+    cards.forEach((card, g) => { if (g === only) card.setAttribute("aria-current", "true"); else card.removeAttribute("aria-current"); });
+    for (const [g, el] of groupEls) {
+      const shown = only === null || g === only;
+      el.hidden = !shown;
+      // a chosen school's list is open and cannot be closed (its summary is hidden), so the line below never lies about it;
+      // the other lists keep whatever the reader had done with them
+      if (el.tagName === "DETAILS") { el.classList.toggle("pinned", only !== null && g === only); if (only !== null && g === only) el.open = true; }
+    }
+    status.textContent = only === null ? `Showing all schools, ${number(totalSkills)} skills` : `Showing ${only.type}, ${number(sizeOf(only))} of ${number(totalSkills)} skills, list below`;
+    const el = only === null ? null : groupEls.get(only);
+    if (byUser && el && el.getBoundingClientRect().top > innerHeight * 0.6) el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+  if (s.groups.length > 1) {
+    for (const [key, label] of [[null, `All (${number(totalSkills)})`], ...s.groups.map((g) => [g, `${g.type} (${number(sizeOf(g))})`])]) {
+      const b = h("button", { class: "btn cut", type: "button", "aria-pressed": "false" }, label);
+      b.addEventListener("click", () => { if (b.getAttribute("aria-pressed") !== "true") choose(key, true); });
+      buttons.set(key, b);
+      filter.append(b);
+    }
+    choose(null);
+  }
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Skills"),
-      h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent)))),
-    s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null,
-    s.groups.map((g) => {
-      const grid = table(`${g.type} skills`, [["Skill"], ["Rank", true]],
-        g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]]));
-      // a long list is shut until asked for, with a count, so the tab does not run to many screens
-      if (g.skills.length <= LONG_GROUP) return h("section", { class: "panel cut" }, grid);
-      const learned = g.skills.filter((k) => k.rank !== null && k.rank > 0).length;
-      return h("details", { class: "panel cut disclosure" },
-        h("summary", null, `${g.type}: ${number(g.skills.length)} skills, ${number(learned)} with a rank`), grid);
-    }));
+      h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent))),
+      s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null),
+    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Skill schools"), schools,
+      s.groups.length > 1 ? [h("div", { class: "board-head" }, filter), status] : null),
+    h("h2", { class: "sr" }, "Skill lists"),
+    s.groups.map((g) => groupEls.get(g)));
 }
+
+// Our own plain shapes for the five known paths (the game's pictures are not ours to ship); any other path gets a diamond.
+const LANE_GLYPHS = {
+  crafting: () => [s("polygon", { points: "15,4 27,25 3,25", class: "line" }), s("polygon", { points: "15,12 21,22 9,22", class: "solid" })],
+  gathering: () => [s("polygon", { points: "3,6 27,6 15,26", class: "line" }), s("circle", { cx: 15, cy: 12, r: 3, class: "solid" })],
+  exploration: () => [s("line", { x1: 15, y1: 3, x2: 15, y2: 27, class: "line" }), s("line", { x1: 3, y1: 15, x2: 27, y2: 15, class: "line" }), s("circle", { cx: 15, cy: 15, r: 5, class: "solid" })],
+  combat: () => [s("polyline", { points: "3,22 15,6 27,22", class: "line" }), s("circle", { cx: 15, cy: 12, r: 3, class: "solid" })],
+  sabotage: () => [s("line", { x1: 5, y1: 5, x2: 25, y2: 25, class: "line" }), s("line", { x1: 25, y1: 5, x2: 5, y2: 25, class: "line" })],
+};
+// Own keys only: a path called "constructor" or "toString" must not reach a function of Object.
+const laneGlyph = (name) => { const key = String(name).toLowerCase(); return s("svg", { viewBox: "0 0 30 30", class: "glyph", "aria-hidden": "true", focusable: "false" },
+  (Object.hasOwn(LANE_GLYPHS, key) ? LANE_GLYPHS[key] : () => [s("polygon", { points: "15,3 27,15 15,27 3,15", class: "line" })])()); };
+const keystoneText = (k) => (k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : k.keystoneTotal === 0 ? "None on this path" : `${number(k.keystones)} of ${number(k.keystoneTotal)}`);
+const levelText = (k) => (k.level === null ? NOT_REPORTED : `${number(k.level)} of ${TOP_LEVEL}`);
+const xpText = (k) => (k.xp === null ? NOT_REPORTED : `${number(k.xp)} XP`);
+// One sentence a reader gets when a path is chosen, and the button's name: the same facts in the same order.
+const laneSentence = (k) => `${k.name}, level ${levelText(k)}, ${k.xp === null ? "XP not reported" : xpText(k)}, keystones ${keystoneText(k).toLowerCase()}`;
 
 export function renderSpecializations(feed) {
   const t = tracks(feed.player);
   if (!t) return missing("Specializations", "This copy has no specialization tracks for this character.");
+  if (!t.tracks.length) return missing("Specializations", "This copy lists no specialization tracks for this character.");
+  const dossier = h("section", { class: "panel cut dossier", id: "spec-dossier", "aria-label": "Selected path" });
+  const status = h("p", { class: "sr", role: "status" });
+  const lanes = h("ul", { class: "lanes", "aria-label": "Specialization paths" });
+  const buttons = new Map();
+  function show(k, byUser) {
+    for (const [track, b] of buttons) {
+      const here = track === k;
+      if (here) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+      b.setAttribute("aria-label", laneSentence(track) + (here ? ", selected" : ""));
+    }
+    const known = k.level !== null, top = known && k.level >= TOP_LEVEL;
+    replace(dossier,
+      h("p", { class: "eyebrow" }, "Selected path"),
+      h("h3", { class: "heading" }, k.name),
+      h("div", { class: "dossier-grid" },
+        h("div", { class: "level-block" },
+          h("span", { class: "tile-label" }, "Specialization level"),
+          h("p", { class: "big-level" },
+            known ? [h("span", { class: "sr" }, `Level ${levelText(k)}`), h("b", { "aria-hidden": "true" }, number(k.level)), h("span", { "aria-hidden": "true" }, ` / ${TOP_LEVEL}`)] : h("b", { class: "unknown" }, NOT_REPORTED)),
+          known ? meter(Math.min(k.level, TOP_LEVEL), TOP_LEVEL) : null,
+          known ? h("p", { class: "scale", "aria-hidden": "true" }, [0, 25, 50, 75, 100].map((n) => h("span", null, `Lv ${n}`))) : null,
+          top ? h("p", { class: "top-chip" }, k.level > TOP_LEVEL ? `Above the reference top level, ${TOP_LEVEL}` : "Top level") : null),
+        h("div", { class: "stat-block" },
+          h("dl", { class: "rows" },
+            h("div", null, h("dt", null, "XP acquired"), h("dd", null, count(k.xp))),
+            h("div", null, h("dt", null, "Keystones bought"), h("dd", null, keystoneText(k)))),
+          k.keystones !== null && k.keystoneTotal ? meter(Math.min(k.keystones, k.keystoneTotal), k.keystoneTotal) : null)),
+      h("p", { class: "note" }, `The level scale uses the game's top level, ${TOP_LEVEL}, as a reference; your server does not send it. Keystone names are not in your server's data, so only the count is shown.`));
+    if (byUser) {
+      status.textContent = `${laneSentence(k)} selected`;
+      // on a phone the dossier is below the path list: bring it into view, and keep still when motion is switched off
+      if (dossier.getBoundingClientRect().bottom > innerHeight) dossier.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    }
+  }
+  for (const k of t.tracks) {
+    const b = h("button", { class: "lane cut", type: "button" },
+      laneGlyph(k.name),
+      h("span", { class: "lane-name" }, k.name),
+      h("span", { class: "lane-level" }, k.level === null ? `Level: ${NOT_REPORTED}` : `Level ${levelText(k)}`),
+      k.level === null ? h("span", { class: "meter-gap" }) : meter(Math.min(k.level, TOP_LEVEL), TOP_LEVEL),
+      h("span", { class: "lane-sub" }, `${k.xp === null ? `XP: ${NOT_REPORTED}` : xpText(k)} · ${k.keystones === null ? `Keystones: ${NOT_REPORTED}` : `${keystoneText(k)}${k.keystoneTotal === 0 ? "" : " keystones"}`}`),
+      h("span", { class: "selmark", "aria-hidden": "true" }, "✓ Selected"));
+    b.addEventListener("click", () => show(k, true));
+    buttons.set(k, b);
+    lanes.append(h("li", null, b));
+  }
+  show(t.tracks[0], false);
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Specializations"),
-      h("div", { class: "tiles" }, tile("Tracks", number(t.tracks.length)), tile("Unspent skill points", count(t.unspent)))),
-    h("section", { class: "panel cut" },
-      table("Specialization tracks", [["Track"], ["Level", true], ["Keystones", true], ["XP", true]],
-        t.tracks.map((k) => [[k.name], [count(k.level), true], [k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : `${number(k.keystones)} of ${number(k.keystoneTotal)}`, true], [count(k.xp), true]]))));
+      h("p", { class: "dim" }, "One progression record per path. This page only shows what your server reports."),
+      h("div", { class: "tiles" },
+        tile("Tracks at top level", t.atTop === null ? NOT_REPORTED : `${number(t.atTop)} of ${number(t.tracks.length)}`, "big"),
+        tile("Keystones bought", t.keystones === null ? NOT_REPORTED : `${number(t.keystones.have)} of ${number(t.keystones.total)}`, "big"),
+        tile("Unspent skill points", count(t.unspent), "big")),
+      t.atTop === null || t.keystones === null ? h("p", { class: "note" }, "A total is not shown when any path has no number for it, because it would leave that path out as zero.") : null),
+    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Choose a path to view"), lanes, status),
+    dossier);
 }
 
 export function renderLandsraad(feed) {

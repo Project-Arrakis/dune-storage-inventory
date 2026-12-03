@@ -1,6 +1,10 @@
 // What one character's tabs show: Bases, Vehicles, Skills and Specializations. Pure functions, no DOM. Each returns null
 // when the dataset has no such section (the tab then says so) and never turns a missing value into zero.
 
+import { lowPower, lowWater, poorCondition, lowFuel, kind, baseLabel, vehicleLabel } from "./rules.js";
+
+export { kind }; // other pages import it from here
+
 const num = (v) => (v == null || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
 const rows = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === "object" && !Array.isArray(x)) : null);
@@ -15,23 +19,22 @@ export function bases(player) {
     const known = tanks && tanks.length && stored.every((n) => n !== null) && capacity.every((n) => n !== null);
     const sum = (a) => a.reduce((x, y) => x + y, 0);
     return {
-      name: text(b.name) || "Unnamed base",
+      name: baseLabel(b),
       type: text(b.type), map: text(b.map), ownership: text(b.ownership),
       buildings: num(b.buildingCount), generators: num(b.generatorCount), runtime: num(b.generatorRuntimeSeconds),
       water: known && sum(capacity) > 0 ? { stored: sum(stored), capacity: sum(capacity), percent: (sum(stored) / sum(capacity)) * 100 } : null,
+      lowPower: lowPower(b), lowWater: lowWater(b), // the same rules as the alert lines
     };
   });
 }
-
-// The console names some vehicles by their blueprint ("BP_ContainerVehicle"); drop the prefix and split the words.
-export const kind = (t) => text(t).replace(/^BP_/, "").replace(/_/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim();
 
 export function vehicles(player) {
   const list = rows(player.vehicles);
   if (!list) return null;
   return list.map((v) => ({
-    name: text(v.name), type: kind(v.type) || "Vehicle", map: text(v.map),
+    name: vehicleLabel(v), type: kind(v.type) || "Vehicle", map: text(v.map),
     condition: num(v.condition_percent), estimated: v.condition_estimated === true, fuel: num(v.fuel_percent),
+    poor: poorCondition(v), lowFuel: lowFuel(v),
   }));
 }
 
@@ -46,19 +49,37 @@ export function skills(player) {
     if (!groups.has(type)) groups.set(type, []);
     groups.get(type).push({ name: text(k.name) || "Unnamed skill", rank: num(k.rank), maxRank: num(k.maxRank) });
   }
-  const sorted = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([type, items]) => ({ type, skills: items.sort((a, b) => a.name.localeCompare(b.name)) }));
+  // each school (type) with its own counts; rank points are only added up when every skill in it gives both numbers
+  const school = (type, items) => {
+    const known = items.filter((k) => k.rank !== null);
+    const full = items.every((k) => k.rank !== null && k.maxRank !== null);
+    return { type, skills: items.sort((a, b) => a.name.localeCompare(b.name)), known: known.length, learned: known.filter((k) => k.rank > 0).length,
+      points: full && items.length ? { have: items.reduce((n, k) => n + k.rank, 0), max: items.reduce((n, k) => n + k.maxRank, 0) } : null };
+  };
+  const sorted = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([type, items]) => school(type, items));
   const all = sorted.flatMap((g) => g.skills);
   const known = all.filter((k) => k.rank !== null);
   return { groups: sorted, total: known.length, unknown: all.length - known.length, learned: known.filter((k) => k.rank > 0).length, unspent: num(s.unspentSkillPoints ?? s.unspentPoints) };
 }
 
+// The game's top specialization level. It is a fact about the game, not a field the server sends, so the page says it is a
+// reference when it shows "of 100".
+export const TOP_LEVEL = 100;
+
 export function tracks(player) {
   const s = player.specializations;
   const list = s && typeof s === "object" ? rows(s.tracks) : null;
   if (!list) return null;
+  const count = (v) => { const n = num(v); return n !== null && n >= 0 ? n : null; }; // a negative count is a bad number, not a value
+  const all = list.map((t) => ({ name: text(t.name) || "Track", level: count(t.level), xp: count(t.xp), keystones: count(t.keystones), keystoneTotal: count(t.keystoneTotal) }));
+  // A total is only given when every track has its number: a missing one is not 0.
+  const levels = all.every((t) => t.level !== null);
+  const stones = all.every((t) => t.keystones !== null && t.keystoneTotal !== null);
   return {
     unspent: num(s.unspentSkillPoints ?? s.unspentPoints),
-    tracks: list.map((t) => ({ name: text(t.name) || "Track", level: num(t.level), xp: num(t.xp), keystones: num(t.keystones), keystoneTotal: num(t.keystoneTotal) })),
+    tracks: all,
+    top: TOP_LEVEL,
+    atTop: levels ? all.filter((t) => t.level >= TOP_LEVEL).length : null,
+    keystones: stones ? { have: all.reduce((n, t) => n + t.keystones, 0), total: all.reduce((n, t) => n + t.keystoneTotal, 0) } : null,
   };
 }

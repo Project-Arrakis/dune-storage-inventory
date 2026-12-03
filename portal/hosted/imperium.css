@@ -1,10 +1,11 @@
 /* Imperium: the pages around the portal (sign in, signed-in home, errors). A same-origin file: the page security policy
-   allows no inline style and no outside font or image, so this is plain CSS with system fonts. Colours follow
-   portal/css/tokens.css (etched bronze on near-black) so these pages and the portal itself read as one site. */
+   allows no inline style and no outside font or image, so this is plain CSS with system fonts. Colours are the values of
+   portal/css/tokens.css (etched bronze on near-black, parchment and ink in a light system) so these pages and the portal itself
+   read as one site. These pages have no script, so they follow the system theme and have no switch. */
 :root {
   color-scheme: dark;
   --ground: #0e0c0a; --panel: #16130f; --raised: #211c16; --hair: #4a3b28; --rule: #94794a; --bronze: #a88a52;
-  --text: #ece2cf; --dim: #ada08a; --gold: #ffd08a; --spice: #e8a84c; --danger: #e5897a;
+  --text: #ece2cf; --dim: #ada08a; --gold: #d9b873; --spice: #f0912f; --danger: #ec7058;
   --head: Georgia, "Times New Roman", serif; --body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 * { box-sizing: border-box; }
@@ -49,3 +50,7 @@ a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid 
   .row form { width: 100%; }
 }
 @media (forced-colors: active) { .card { border: 2px solid CanvasText; } .btn, button { border: 2px solid ButtonText; } }
+@media (prefers-color-scheme: light) {
+  :root { color-scheme: light; --ground: #f4eee2; --panel: #fbf8f1; --raised: #eee4d2; --hair: #cdbd9f; --rule: #7a5f2e; --bronze: #8c6b2e;
+    --text: #231c12; --dim: #574a36; --gold: #74500e; --spice: #964700; --danger: #a52e1a; }
+}

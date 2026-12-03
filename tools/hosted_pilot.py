@@ -84,7 +84,9 @@ BRAND = ((b"<title>Player Portal</title>", b"<title>Imperium</title>"),
          (b'<h1 class="heading">Player Portal</h1>', b'<h1 class="heading">Imperium</h1>'),
          (b"This page shows a copy of your own data, made by the Smuggler's Ledger tools.", b"This page shows a copy of your own data, prepared by the operator."),
          (b'<p class="dim">To look at invented data first, open <a href="./#sample">the sample</a>.</p>', b""),
-         (b'aria-label="Player Portal sections"', b'aria-label="Imperium sections"'))
+         (b'aria-label="Player Portal sections"', b'aria-label="Imperium sections"'),
+         # a way back to the signed-in home, where Sign out is (a POST with a token, so it stays there)
+         (b'<span class="pill ro cut">Read-only view</span>', b'<a class="btn cut quiet" href="/">Imperium home</a><span class="pill ro cut">Read-only view</span>'))
 LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</li>")  # the one line that tells a visitor to run a local script
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".json": "application/json"}

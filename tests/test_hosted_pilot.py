@@ -1015,6 +1015,8 @@ class Surface(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("<title>Imperium</title>", text)
         self.assertIn("Imperium<small>", text)
+        self.assertIn('<a class="btn cut quiet" href="/">Imperium home</a>', text)  # the way back to the signed-in home (sign out is there)
+        self.assertIn('<script src="js/theme.js"></script>', text)
         for gone in ("Smuggler", "Player Portal", "fetch_servers", "this computer", "#sample"):
             self.assertNotIn(gone, text)
         # a changed page is never guessed at: if an expected line is missing, the page is not served

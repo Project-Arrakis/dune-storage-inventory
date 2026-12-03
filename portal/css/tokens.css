@@ -1,6 +1,7 @@
-/* Design tokens: the Tau "Awakening" look (dark, "Arrakis night"), written for this viewer.
+/* Design tokens: the Tau "Awakening" look (dark, "Arrakis night"; a light "Dayside" theme beside it), written for this viewer.
    Colour, type, spacing and motion are defined here and nowhere else; the other stylesheets add layout, never a value.
-   No artwork, logo or font file of the game is used. Text colours are 4.5:1 or better on ground, panel and raised; --c-rule and --c-grid are 3:1 or better (portal/tests/contrast.test.mjs checks it). */
+   No artwork, logo or font file of the game is used. Text colours are 4.5:1 or better on ground, panel and raised; --c-rule and --c-grid are 3:1 or better
+   (portal/tests/contrast.test.mjs checks both themes). The light theme is the same names under :root[data-theme="light"], which js/theme.js sets. */
 :root {
   color-scheme: dark;
 
@@ -8,6 +9,8 @@
   --c-panel:  #16130f;   /* a panel, the header */
   --c-raised: #211c16;   /* a tile, a card, a hovered control */
   --c-sunken: #0a0908;   /* an input, a bar track */
+  --c-lift:   #1b1712;   /* the top of a panel's gradient */
+  --c-hover:  #2b241b;   /* a hovered button */
 
   --c-rule:   #94794a;   /* the edge of a control: etched bronze */
   --c-hair:   #4a3b28;   /* a divider, a panel edge */
@@ -26,6 +29,16 @@
   --c-warn: #e8b64a;
   --c-bad:  #ec7058;
 
+  /* washes: a colour laid thinly over a ground (selected tab, alert rows, the page's top glow) */
+  --w-spice-soft: rgba(240, 145, 47, .06);
+  --w-spice:      rgba(240, 145, 47, .12);
+  --w-spice-strong: rgba(240, 145, 47, .22);
+  --w-warn: rgba(232, 182, 74, .07);
+  --w-bad:  rgba(236, 112, 88, .08);
+  --w-gold: rgba(217, 184, 115, .08);
+  --w-glow: rgba(240, 145, 47, .09);
+  --bar-1: #c58a2c; --bar-2: #e3b24d; --bar-3: #ffe9a8;   /* a meter's fill, low to high */
+
   --t-display: "Bahnschrift", "Segoe UI Semibold", "Arial Narrow", system-ui, sans-serif;
   --t-body:    "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --t-serif:   Georgia, "Times New Roman", serif;
@@ -36,4 +49,42 @@
   --hit: 44px;           /* the smallest touch target on a phone */
 
   --mo-fast: 120ms;
+}
+
+/* Dayside: parchment grounds, ink text, the same bronze and spice made darker so text keeps its contrast. */
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --c-ground: #f4eee2;
+  --c-panel:  #fbf8f1;
+  --c-raised: #eee4d2;
+  --c-sunken: #e6dac4;
+  --c-lift:   #fffdf8;
+  --c-hover:  #e4d6bb;
+
+  --c-rule:   #7a5f2e;
+  --c-hair:   #cdbd9f;
+  --c-grid:   #78653f;
+  --c-bronze: #8c6b2e;
+
+  --c-text: #231c12;
+  --c-dim:  #574a36;
+
+  --c-spice: #964700;
+  --c-gold:  #74500e;
+  --c-glow:  rgba(150, 71, 0, .28);
+  --c-focus: #8a4400;
+
+  --c-ok:   #2a6a3c;
+  --c-warn: #855600;
+  --c-bad:  #a52e1a;
+
+  --w-spice-soft: rgba(150, 71, 0, .06);
+  --w-spice:      rgba(150, 71, 0, .10);
+  --w-spice-strong: rgba(150, 71, 0, .16);
+  --w-warn: rgba(133, 86, 0, .09);
+  --w-bad:  rgba(165, 46, 26, .08);
+  --w-gold: rgba(116, 80, 14, .08);
+  --w-glow: rgba(150, 71, 0, .07);
+  --bar-1: #9a5d0a; --bar-2: #c58a2c; --bar-3: #e3b24d;
 }

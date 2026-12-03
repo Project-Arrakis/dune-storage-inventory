@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Hosted portal UI redesign (issue 63): the Skills tab adds one card per school (skill count, rank points when every skill reports both numbers, a bar of skills with a rank) and buttons that choose which schools' lists are shown.
+- Hosted portal UI redesign (issue 63): the Bases and Vehicles tabs show one card per base and per vehicle, with water, condition and fuel bars and flag chips (Low power, Low water, Poor condition, Low fuel) that follow the same rules as the summary's alert lines; the rules are now defined once in `rules.js`, as are the names the alert lines and cards give a base or vehicle, and an empty string no longer counts as zero there.
+- Hosted portal UI redesign, slice 2 (issue 63): the Specializations tab shows a summary, one button per path (own plain glyph, level, bar, XP, keystones) and a dossier for the chosen path, built only from the fields the feed already carries; a missing number says "Not reported", never zero. `dom.js` allows `value` and `max` for the bars.
+- Hosted portal UI redesign, slice 1 (issue 63): a light theme ("Dayside") for the portal and for the Imperium pages, following the system, with a "Light theme" button in the portal header (nothing is stored); every colour the stylesheets use is now a token with a dark and a light value, and the contrast test checks both; the hosted portal header gets an "Imperium home" button; the wordmark's second line is 12 px; the Imperium pages use the portal's gold and spice. See `docs/PORTAL.md`.
 - The inventory reads the fields a newer Player Portal sends for storage (Red-Blink's console v1.4.71): a box's `baseId` and `baseName` place it in its base (the base name stands in when the feed's base list lacks the id), `omittedItemRows` and `omittedContainers` are named in the truncated warning and kept in the result's flags, and the "bases in no Sietch" warning appears only for boxes that are not linked to a base or are linked to one. The new optional fields are type-checked. Nothing changes for a feed in the older shape. An independent review found and this fixed: the "bases in no Sietch" check now also counts boxes that only the item rows name, a base id the feed's own list lacks no longer borrows another base's id or Sietch, a box linked by name to a shared name still warns, the warning says when boxes are linked to such a base, omitted counts without the truncated flag warn, and fields the tool never reads are no longer type-checked. Not yet seen on a live server: the one checked on 2026-12-01 still sent the older shape.
 
 - Hosted portal Phase B fails closed on vehicles: a vehicle is kept only when its own row says the viewer owns it (the real portal feed carries no ownership field on a vehicle, so its vehicles are dropped and counted in the problems list); care package rows that carry an owner field follow the same rule (still unconfirmed, the real feed has none). Console vehicle rows now carry `ownership` Owned.
@@ -16,6 +20,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   opened. The portal's local server now queues 128 connections (it refused some of the page's thirty file requests at once, which could blank
   the page and made the page tests fail about one run in three). Hide names is fast on a large character. The height (`z`) of a position is no
   longer read or kept. See `docs/PORTAL.md`.
+
+### Fixed
+
+- Hosted collector: the player list now holds every player. The live console answers at most 50 rows per search and ignores paging (65 players, 50 seen), so the collector asks an empty query, reads the console's own total, and adds one query per letter and digit (splitting any query that fills 50 rows by one more character, bounded) until the list reaches the total. The log says `listed=N total=M` and `listing-incomplete` when it ends short.
 
 ### Added
 

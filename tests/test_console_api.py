@@ -68,6 +68,42 @@ class Fetch(unittest.TestCase):
         self.assertNotIn("server", feed)
         self.assertEqual(len(feed["player"]["bases"]), 2)
 
+    def test_water_tanks_keep_only_their_three_numbers(self):
+        self.fake.water["5"] = {"supported": True, "baseId": 5, "containers": [
+            {"type": "Windtrap", "name": "Water Tank", "count": 2, "stored": 300, "capacity": 600, "percent": 50.0, "bloodStored": 9},
+            {"type": "Cistern", "name": "Cistern", "count": 1, "stored": 10, "capacity": 40}]}
+        self.assertEqual(console_api.base_water(self.console(), "5"),
+                         [{"stored": 300, "capacity": 600, "percent": 50.0}, {"stored": 10, "capacity": 40, "percent": 25.0}])
+
+    def test_water_that_cannot_be_read_is_not_reported_never_zero(self):
+        self.fake.water["5"] = {"supported": True, "containers": []}
+        self.fake.water["6"] = {"supported": False, "reason": "no table", "containers": []}
+        self.fake.water["7"] = {"supported": True, "containers": [{"stored": None, "capacity": 5}]}
+        self.fake.water["8"] = {"supported": True, "containers": [{"stored": -1, "capacity": 5}]}
+        self.fake.water["9"] = (500, {"error": "x"})
+        for base in ("5", "6", "7", "8", "9", "404"):  # an empty list, an unsupported schema, bad numbers, a failure, no route
+            self.assertIsNone(console_api.base_water(self.console(), base), base)
+
+    def test_a_leftover_base_of_a_deleted_character_is_said_so(self):
+        self.fake.deleted = {"supported": True, "characters": [{"characterName": "Gone", "bases": [
+            {"kind": "base", "id": "7", "name": "Leftover Base"}, {"kind": "vehicle", "id": "9", "name": "Buggy"}]}],
+            "unattributed": {"bases": [], "vehicles": []}}
+        feed = console_api.fetch(self.console(), "Tester")
+        self.assertEqual([(b["id"], b["reason"]) for b in feed["player"]["skippedBases"]], [("7", "belongs to a deleted character")])
+        self.assertEqual(feed["warnings"][0], "1 base in no Sietch was left out, with everything stored there.")
+        self.assertIn("lists under a deleted character", feed["warnings"][1])
+        self.assertNotIn("Gone", repr(feed))  # nothing about the deleted character is kept
+
+    def test_a_deleted_character_list_that_does_not_match_changes_nothing(self):
+        for answer in (None, {"supported": False, "characters": []}, (403, {"error": "no"}),
+                       {"supported": True, "characters": [{"bases": [{"kind": "base", "id": "7", "name": "Another Name"},
+                                                                      {"kind": "base", "id": "70", "name": "Leftover Base"}]}]},
+                       {"supported": True, "characters": "junk", "unattributed": 5}):
+            self.fake.deleted = answer
+            feed = console_api.fetch(self.console(), "Tester")
+            self.assertEqual([b["reason"] for b in feed["player"]["skippedBases"]], ["no Sietch"], answer)
+            self.assertEqual(len(feed["warnings"]), 1, answer)
+
     def test_unnamed_bases_are_numbered_in_id_order_without_the_console_id(self):
         row = {"map": "HaggaBasin", "owner_name": "Tester", "partition_id": 1, "partitionMap": "Survival_1"}
         self.fake.bases = [dict(row, base_id=412, name=""), dict(row, base_id=31, name="Totem_Patent"),
@@ -268,6 +304,34 @@ class CharacterTabs(unittest.TestCase):
         self.assertEqual([r["n"] for r in console_api._own(rows)], [1, 4])
         self.assertEqual(console_api._own([]), [])
         self.assertIsNone(console_api._own([{"n": 1}, {"n": 2}]))  # a console that does not say whose: nothing is assumed mine
+
+
+class PortalWater(unittest.TestCase):
+    """The character tabs fill a base's water from the console's own water route, and say nothing where it cannot."""
+    def setUp(self):
+        self.fake = FakeConsole()
+        self.addCleanup(self.fake.close)
+        self.fake.players = [("501", "Tester")]
+        self.fake.tabs = True
+        self.console = Console(self.fake.url, KEY, sleep=lambda s: None)
+        self.addCleanup(self.console.close)
+        self.notes = []
+
+    def bases(self):
+        return {b["name"]: b for b in console_api.portal_player(self.console, "Tester", self.notes.append)["player"]["bases"]}
+
+    def test_each_base_gets_its_own_tanks_and_a_base_without_an_answer_gets_none(self):
+        self.fake.water["5"] = {"supported": True, "baseId": 5, "containers": [{"type": "Windtrap", "count": 3, "stored": 90, "capacity": 120, "percent": 75.0}]}
+        self.fake.water["9"] = (500, {"error": "boom"})
+        bases = self.bases()
+        self.assertEqual(bases["Example Base A"]["waterContainers"], [{"stored": 90, "capacity": 120, "percent": 75.0}])
+        self.assertNotIn("waterContainers", bases["Unnamed base 1"])  # not zero, not an empty list: left out
+        self.assertIn("  Character tabs: water could not be read for 1 of 2 bases", self.notes)
+
+    def test_only_my_bases_are_asked_for_water(self):
+        self.bases()
+        asked = [path for _, path in self.fake.requests if path.endswith("/water")]
+        self.assertEqual(sorted(asked), ["/api/bases/5/water", "/api/bases/9/water"])  # not the leftover (7) or the neighbour's (8)
 
 
 class SharedName(unittest.TestCase):
