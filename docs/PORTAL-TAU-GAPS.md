@@ -1,8 +1,8 @@
 # Every Tau page against the hosted portal
 
-Gap matrix for issue 63, written 2026-12-03. The per-tab element matrices (Landsraad, Skills, Specializations, Storage) are in [`PORTAL-TAU-PARITY.md`](PORTAL-TAU-PARITY.md); this page covers all of Tau.
+Gap matrix for issue 63, written 2026-12-03 and updated the same day to what is on main and live (f10f7c5). The per-tab element matrices (Landsraad, Skills, Specializations, Storage) are in [`PORTAL-TAU-PARITY.md`](PORTAL-TAU-PARITY.md); this page covers all of Tau.
 
-This is the whole of Tau, page by page, read from Tau's own navigation (`internal/web/static/app.js` on main, 2026-12-03): the top tabs Player, Saved map, Landsraad, Config, Database, Help, and under Player the pages Character (Overview, Inventory, Reputation, Care package), Crafting, Research, Building sets, Customizations, Skills, Specialization, Journey, Bases, Vehicles, Admin. The Player summary card sits above them all. The portal's tabs are Landsraad, Skills, Specializations, Bases, Vehicles, Storage, Live Map, Guild, Market, Server, Activity (and Currency and Guilds in the All characters view), under one Player Summary.
+This is the whole of Tau, page by page, read from Tau's own navigation (`internal/web/static/app.js` on main, 2026-12-03): the top tabs Player, Saved map, Landsraad, Config, Database, Help, and under Player the pages Character (Overview, Inventory, Reputation, Care package), Crafting, Research, Building sets, Customizations, Skills, Specialization, Journey, Bases, Vehicles, Admin. The Player summary card sits above them all. The portal's tabs are Landsraad, Inventory, Reputation, Crafting, Research, Building sets, Skills, Specializations, Journey, Bases, Vehicles, Storage, Live Map, Guild, Market, Server, Activity (and Currency and Guilds in the All characters view), under one Player Summary.
 
 How to read it: **Done** is the same thing, **Adapted** the same job in a different form, **Gap** is something Tau shows that the portal does not. A write control is not a gap (the portal is read-only on purpose) and is not listed. Scope is the signed-in player: a column says where a page would expose anyone else.
 
@@ -14,9 +14,9 @@ How to read it: **Done** is the same thing, **Adapted** the same job in a differ
 | --- | --- | --- | --- | --- |
 | Character, Status, Map, Faction, Level, XP, Skill points (unspent and earned), Intel, Health, Hydration | Same tiles, same figures; health says "max N or more" where the maximum is only worked out | Done | none | none |
 | Currency tiles: Solari in backpack, Solari in wallet, House credit in wallet | Same three | Done | none | none |
-| **Ice in backpack** (Processed Ice is an item in the backpack, not a currency; the operator's wording, matching "Solari in backpack"; field `iceBackpack`, placed right after "Solari in backpack") | Not shown | Gap | Collector: PR 108 puts `iceBackpack` under `player.console` (counted from the backpack like Solari in backpack); then page tile | S |
-| **Cold** (raw number, frostbite stacks; Tau adds a stage word flagged as a guess: Cold from 33, Deep Cold from 70, Frostbite from 100) | Not shown | Gap | Collector: PR 108 puts `coldLevel`, `maxColdLevel`, `maxColdLevelEstimated`, `frostbiteStage`, `frostbiteStageName`, `frostbiteStacks`, `frostbiteThresholds` under `player.console`; then page tile copying Tau's wording; the stage word stays labelled an estimate, no maximum is invented | S |
-| **Sunstroke** (heat bar out of 100 and a flag; a flag the save does not hold is not "not active") | Not shown | Gap | Collector: PR 108 puts `heatExhaustion`, `maxHeatExhaustion`, `sunstroke` under `player.console`; then page tile | S |
+| **Ice in backpack** (Processed Ice is an item in the backpack, not a currency; the operator's wording, matching "Solari in backpack"; field `iceBackpack`, placed right after "Solari in backpack") | Tile right after "Solari in backpack", a whole number (Processed Ice counted from the backpack) | Done | Collector PR 108 and page PR 115, both merged | none |
+| **Cold** (raw number, frostbite stacks; Tau adds a stage word flagged as a guess: Cold from 33, Deep Cold from 70, Frostbite from 100) | Tile with Tau's wording: the level out of its maximum (a maximum that is only worked out says so, in the tile and in a visible note), the frostbite stacks, and a stage word only when the console gives one | Done | Collector PR 108 and page PR 115, both merged | none |
+| **Sunstroke** (heat bar out of 100 and a flag; a flag the save does not hold is not "not active") | Tile with the heat bar out of 100 and the flag; a flag the copy does not carry shows the bar alone, never "not active" | Done | Collector PR 108 and page PR 115, both merged | none |
 | Spice addiction | Shown | Done | none | none |
 | Account and database ids (platform, Funcom, FLS, player, account, controller, state), hidden until Show | Never shown | Not possible by design | A hosted copy keeps no id (the build refuses keys ending in `id`) | none |
 | Journey line in Character > Overview | "Journeys: N done, M left" tile | Adapted | none | none |
@@ -26,21 +26,21 @@ How to read it: **Done** is the same thing, **Adapted** the same job in a differ
 | Tau page | Tau shows | Portal shows | Status | Supplier | Size |
 | --- | --- | --- | --- | --- | --- |
 | Overview | Name, solari, position, journey, then Money, Quick rewards, Fill, Level reset (all writes) | The Player Summary tiles; position as coordinates | Done (reads); writes omitted | none | none |
-| Inventory | What the character carries in four groups (Backpack, Character, Loadout, Unique schematics), a filter, slots used of capacity, item, stack, grade, liquid fill, durability (of max), augments; Repair, Give item, Add augments (writes) | Not shown. (Storage shows boxes in bases and vehicle holds, never what is carried.) | **Gap** | Collector (`inventory` route exists; answer unchecked: needs item, stack, grade, durability, augments per line without ids) then page. Item names need the item-name catalog (separate PR). Player only: the character's own items | M |
-| Reputation | Faction reputation table (faction, value) | Faction name only | **Gap** | Collector (`factions` route exists) then page | S |
+| Inventory | What the character carries in four groups (Backpack, Character, Loadout, Unique schematics), a filter, slots used of capacity, item, stack, grade, liquid fill, durability (of max), augments; Repair, Give item, Add augments (writes) | Inventory tab after Landsraad: the console's groups (Backpack, Character and loadout, Unique schematics), a filter, "N of M slots", item, quantity, grade, durability, augments, paging (page PR 116). Item names are the template id as words until the name catalog (PR 120) lands | Done | Collector PR 110 and page PR 116, both merged. Slot capacity is shown where the console gives it | none |
+| Reputation | Faction reputation table (faction, value) | Reputation tab: faction, standing, rank, your faction marked, an estimated value marked as such (page PR 116) | Done | Collector PR 110 and page PR 116, both merged | none |
 | Care package | The editor's kits (name, items, XP, skill points); New, Import, Apply (writes) | Activity tab lists a package delivered to the player: kit name, time, status | Adapted | Kits live in Tau's own settings file, not in a save or the Console: the kit list is **not possible** from the hosted data; history is already there | none |
 
 ### Progress pages
 
 | Tau page | Tau shows | Portal shows | Status | Supplier | Size |
 | --- | --- | --- | --- | --- | --- |
-| Crafting | Known recipes: name, recipe id, category, source, known or not; a category rail with counts; filter; "N of M known"; limited-use tag | Not shown | **Gap** | Collector (`crafting-recipes` route exists; answer unchecked) then page. Names from the game's recipe tables (catalog PR) | M |
-| Research | Cards per category (All, Combat, Construction, and so on, plus the game's Water Discipline tab) with purchased and missing-unlock counts, and a table: research, key, type, product group, state (Unlocked, Purchased with the unlock missing, Locked) | Not shown | **Gap** | Collector (`research-items` route exists; answer unchecked) then page: category rail, cards and table | L |
-| Building sets | Every set with Learned or In inventory or Not owned, group, experimental tag, "N of M learned", new buildable pieces | Not shown | **Gap** | Collector (`building-unlocks` route exists) then page | M |
-| Customizations | The cosmetics catalog (379 rows) by set with "N of M unlocked", filter all, unlocked, not owned; entitlement or DLC requirement | Not shown | **Gap** | Collector: the Console route has no owned state (only Pending and Available), so it cannot say what the player owns. Out of the build order until the operator decides on a new route in the fork; nothing is built meanwhile | M |
+| Crafting | Known recipes: name, recipe id, category, source, known or not; a category rail with counts; filter; "N of M known"; limited-use tag | Crafting tab: recipes the character has unlocked, a category rail with counts, filter, paging, "N of M" over the whole catalog (page PR 118). Tau's own category order; Augmentations and Uniques are Research only | Done | Collector PR 111 and page PR 118, both merged | none |
+| Research | Cards per category (All, Combat, Construction, and so on, plus the game's Water Discipline tab) with purchased and missing-unlock counts, and a table: research, key, type, product group, state (Unlocked, Purchased with the unlock missing, Locked) | Research tab: the entries the character has, a category rail in Tau's order (including Augmentations and Uniques), states Purchased, Locked by hand, Not purchased, counts as the console reports them (page PR 119). Tau's product-group filter is not built | Done (product-group filter is a Gap) | Collector PR 117 and page PR 119, both merged | S for the filter |
+| Building sets | Every set with Learned or In inventory or Not owned, group, experimental tag, "N of M learned", new buildable pieces | Building sets tab: sets owned or pending with group rail, filter, paging, "N of M" (page PR 118) | Done | Collector PR 111 and page PR 118, both merged | none |
+| Customizations | The cosmetics catalog (379 rows) by set with "N of M unlocked", filter all, unlocked, not owned; entitlement or DLC requirement | Not shown yet | **Gap** | The collector side is merged (PR 117 also carries the unlocked cosmetics) but its answer is "unlocked in this character", not an account entitlement. The page waits for fork PR 1496 and the Console deploy; nothing is built meanwhile | M |
 | Skills | School rail, points, filters, rank pips | Same, parity pass 2 (this document, Skills) | Done / Adapted | none | none |
 | Specialization | Paths, levels, keystones | Same (this document, Specializations) | Done / Adapted | none | none |
-| Journey | The journey browser: Story, Contract, Codex, Tutorial lists with readable names, depth, status (Complete, Revealed, Started), tags, "reward pending", filter; plus Player tags | Summary tile "N done, M left" only | **Gap** | Collector (`journey` route exists; whether it gives per-node status the way Tau's browser does is **unchecked**) then page. The node name table comes from the game's data (catalog PR) | L |
+| Journey | The journey browser: Story, Contract, Codex, Tutorial lists with readable names, depth, status (Complete, Revealed, Started), tags, "reward pending", filter; plus Player tags | Journey tab after Specializations: Story, Contract, Codex and Tutorial groups, nodes indented by depth, status (Complete, Revealed, Started), "reward pending", filter, paging (page PR 119). The summary tile stays | Done | Collector PR 117 and page PR 119, both merged | none |
 
 ### Bases and vehicles
 
@@ -66,20 +66,14 @@ How to read it: **Done** is the same thing, **Adapted** the same job in a differ
 
 Guild, Market, Server, Activity, Currency and Guilds in the All characters view, Hide names, Themes and the pictures: they come from the Console, not from a save, and stay.
 
-### Build order (approved by the operator, 2026-12-03)
+### Build order (approved by the operator, 2026-12-03) and where it stands
 
-1. Cold, Sunstroke and Ice in backpack tiles (collector: PR 108).
-2. Carried Inventory and Reputation (item-name catalog first, PR 109).
-3. Crafting and Building sets, one shared list view. Customizations is out of this step (see its row).
-4. Research and Journey (the Journey node names must be compared with Tau's wording before they are shown).
-5. Base structure health and vehicle components, after the Console's answers are read.
+1. Cold, Sunstroke and Ice in backpack tiles: **done** (collector PR 108, page PR 115).
+2. Carried Inventory and Reputation: **done** (collector PR 110, page PR 116). Item names from the game's own table are in draft PR 120 (the first catalog, PR 109, tripped the secret scanner and was dropped).
+3. Crafting and Building sets, one shared list view: **done** (collector PR 111, page PR 118).
+4. Research and Journey: **done** (collector PR 117, page PR 119). Customizations: the collector side is in the same PR 117; the page waits for fork PR 1496 and the Console deploy.
+5. Base structure health and vehicle components, after the Console's answers are read: **not started**.
 
-Saved map picture and markers wait for a separate decision. Each step is one draft PR; the page waits for the exact field names of the collector session before it is built.
+Also on main and live: the Storage tab (bases to containers to items, and vehicle cargo holds; collector PR 100, page PR 101), the update banner when a newer snapshot is being made (issue 104, PRs 106 and 114), and vehicle containers shown by the game's own name instead of `BP_ContainerVehicle` (PR 105; the game's full names stay).
 
-### Where to start (a suggestion, not a decision)
-
-1. Cold, Sunstroke and Ice in backpack: three tiles, one collector change, the operator's own report. S each.
-2. Inventory (carried), Reputation: the same collector change, the item-name catalog first.
-3. Crafting, Building sets, Customizations: three lists with one shape (name, group, state, count), so one view fits all; M.
-4. Research and Journey: the largest; both want the game's names and possibly structure the Console does not give.
-5. Base structure health and vehicle components: read the Console's answer first (unchecked above).
+Saved map picture and markers wait for a separate decision. Each step was one draft PR.
