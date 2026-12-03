@@ -228,6 +228,44 @@
     "map": "Hagga Basin",
     "x": -130200,
     "y": 12000
+   },
+   {
+    "name": "BP_ContainerVehicle",
+    "type": "BP_ContainerVehicle",
+    "condition_percent": 100,
+    "map": "Hagga Basin",
+    "x": -109800,
+    "y": 35200,
+    "cargo": {
+     "maxSlots": 40,
+     "usedSlots": 12,
+     "items": [
+      {
+       "item": "IronIngot",
+       "quality": 0,
+       "quantity": 1200,
+       "stacks": 4
+      },
+      {
+       "item": "SpiceMelange",
+       "quality": 0,
+       "quantity": 300,
+       "stacks": 2
+      }
+     ]
+    }
+   },
+   {
+    "type": "BP_WaterContainerVehicle",
+    "condition_percent": 100,
+    "map": "Hagga Basin",
+    "x": -109600,
+    "y": 35400,
+    "cargo": {
+     "maxSlots": 0,
+     "usedSlots": 0,
+     "items": []
+    }
    }
   ],
   "bases": [

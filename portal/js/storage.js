@@ -1,7 +1,7 @@
 // The Storage tab's rules, no DOM. Tau's Bases > Inventory (boxes and what is in them) and the cargo hold of a vehicle, from the
 // dataset's `player.storage` and `player.vehicles[].cargo`. Nothing is guessed: a section the dataset does not carry gives null (the
 // page says "Not reported"), a figure it does not carry is null, and a count of nothing is never shown as 0 unless the dataset says so.
-import { kind, baseLabel, vehicleLabel } from "./rules.js";
+import { kind, baseLabel, vehicleLabel, vehicleKind } from "./rules.js";
 
 const num = (v) => (v == null || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
 const count = (v) => { const n = num(v); return n !== null && n >= 0 ? n : null; }; // a negative count is a bad number, not a value
@@ -53,7 +53,8 @@ export function storage(player) {
     const containers = rows(b.containers);
     const boxes = containers ? containers.map((c, i) => {
       const type = text(c.type), list2 = items(c.items);
-      return { index: i, name: text(c.name) || type, type, group: groupOf(type), items: list2, ...holds(list2) };
+      const shown = (s) => (/^BP_/i.test(s) ? kind(s) : s); // a blueprint key is never shown (see vehicleKind in rules.js)
+      return { index: i, name: shown(text(c.name)) || shown(type), type: shown(type), group: groupOf(type), items: list2, ...holds(list2) };
     }) : null;
     const known = boxes && boxes.every((c) => c.items !== null);
     const lines = known ? boxes.reduce((n, c) => n + c.lines, 0) : null;
@@ -71,7 +72,7 @@ export function cargo(player) {
     const c = v.cargo && typeof v.cargo === "object" && !Array.isArray(v.cargo) ? v.cargo : null;
     if (!c) continue;
     const its = items(c.items);
-    withCargo.push({ index, name: vehicleLabel(v), type: kind(v.type) || "Vehicle", map: text(v.map), maxSlots: count(c.maxSlots), usedSlots: count(c.usedSlots), items: its, ...holds(its) });
+    withCargo.push({ index, name: vehicleLabel(v), type: vehicleKind(v.type) || "Vehicle", map: text(v.map), maxSlots: count(c.maxSlots), usedSlots: count(c.usedSlots), items: its, ...holds(its) });
   }
   // `known` is false when no vehicle carries a cargo section at all: the copy then does not say, which is not the same as no hold
   return { vehicles: withCargo, without: list.length - withCargo.length, known: withCargo.length > 0 };

@@ -1,7 +1,7 @@
 // The Live Map tab for one character. Pure functions, no DOM. There is no map picture: the tab plots the positions the
 // data holds (the character, its bases and its vehicles) as points on a plain grid, one plot per map, plus the same
 // points as a table. A thing without a position is counted, never put at 0, 0.
-import { kind } from "./character.js";
+import { kind, vehicleLabel } from "./character.js";
 
 const num = (v) => ((typeof v === "number" || (typeof v === "string" && v.trim() !== "")) && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= LIMIT ? Number(v) : null);
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
@@ -53,7 +53,7 @@ export function livemap(player) {
   const things = [
     ...(o.characterName || num(o.x) !== null ? [{ kind: "You", name: text(o.characterName) || "Your character", map: text(o.map), x: num(o.x), y: num(o.y) }] : []),
     ...bases.map((b) => ({ kind: "Base", name: text(b.name) || "Unnamed base", map: text(b.map), x: num(b.x), y: num(b.y) })),
-    ...vehicles.map((v) => ({ kind: "Vehicle", name: text(v.name) || kind(v.type) || "Vehicle", map: text(v.map), x: num(v.x), y: num(v.y) })),
+    ...vehicles.map((v) => ({ kind: "Vehicle", name: vehicleLabel(v), map: text(v.map), x: num(v.x), y: num(v.y) })),
   ];
   if (!things.length || (!Array.isArray(player.bases) && !Array.isArray(player.vehicles) && num(o.x) === null)) return null;
   const placed = things.filter((t) => t.x !== null && t.y !== null);

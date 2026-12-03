@@ -84,3 +84,10 @@ test("the hold line: of, nearly full from 80 percent, full at the limit, none wi
   assert.deepEqual(room(v({ usedSlots: null })), { state: "plain", words: "2 item lines" });
   assert.deepEqual(room(v({ maxSlots: null, usedSlots: null, lines: null })), { state: "plain", words: "Slots: Not reported" });
 });
+
+test("a vehicle container and a container named by a blueprint key are never shown as the key", () => {
+  const c = cargo({ vehicles: [{ name: "BP_ContainerVehicle", type: "BP_ContainerVehicle", cargo: { maxSlots: 40, usedSlots: 1, items: [] } }, { type: "BP_WaterContainerVehicle", cargo: { maxSlots: 4, usedSlots: 0, items: [] } }] });
+  assert.deepEqual(c.vehicles.map((v) => [v.name, v.type]), [["Carrier Ornithopter Cargo Container", "Carrier Ornithopter Cargo Container"], ["Carrier Ornithopter Water Container", "Carrier Ornithopter Water Container"]]);
+  const s = storage({ storage: { bases: [{ name: "B", containers: [{ name: "BP_StorageBox_T2", type: "BP_StorageBox_T2", items: [] }] }] } });
+  assert.ok(!/BP_/.test(JSON.stringify(s.bases[0].containers.map((x) => [x.name, x.type]))));
+});

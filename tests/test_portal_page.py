@@ -315,6 +315,26 @@ class PortalPage(unittest.TestCase):
             page.wait_for_timeout(50)
         self.fail("pictures did not finish loading in " + panel)
 
+    def test_no_tab_shows_a_blueprint_name_in_text_a_title_an_alt_or_an_aria_label(self):
+        """The console names a vehicle container by its blueprint (BP_ContainerVehicle); the page shows the game's name for it."""
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        for scheme in ("d1", "d2", "d3"):
+            page.click("#switch button[data-pick=%s]" % scheme)
+            for tab in page.eval_on_selector_all("#viewer [role=tab]", "l => l.map(b => b.id)"):
+                page.click("#" + tab)
+                attrs = page.eval_on_selector_all("#viewer *", "l => l.flatMap(e => ['title', 'aria-label', 'alt'].map(a => e.getAttribute(a)).filter(Boolean))")
+                bad = [s for s in attrs + [page.inner_text("#viewer")] if "BP_" in s.upper()]
+                self.assertEqual(bad, [], (scheme, tab))
+        # the sample's two containers read as the game names, on the card and on the map list
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-vehicles")
+        text = page.inner_text("#panel-vehicles")
+        self.assertIn("Carrier Ornithopter Cargo Container", text)
+        self.assertIn("Carrier Ornithopter Water Container", text)
+        page.click("#tab-map")
+        self.assertIn("Carrier Ornithopter Cargo Container", page.inner_text("#panel-map"))
+
     def test_the_character_tabs_show_bases_vehicles_skills_and_specializations(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")
@@ -328,7 +348,8 @@ class PortalPage(unittest.TestCase):
         # a picture where the table has one (Buggy, Sandbike), a letter in a box where it has not (the sample's plain "Ornithopter")
         self.pictures_loaded(page, "#panel-vehicles")
         self.assertEqual(page.eval_on_selector_all("#panel-vehicles img.art", "l => l.map(i => [i.getAttribute('src'), i.naturalWidth > 0, i.getAttribute('alt')])"),
-                         [["img/vehicle/buggy.png", True, ""], ["img/vehicle/sandbike.png", True, ""]])
+                         [["img/vehicle/buggy.png", True, ""], ["img/vehicle/sandbike.png", True, ""],
+                          ["img/vehicle/bpcontainervehicle.png", True, ""], ["img/vehicle/bpwatercontainervehicle.png", True, ""]])
         self.assertEqual(page.eval_on_selector_all("#panel-vehicles .art.none", "l => l.map(b => [b.textContent, b.getAttribute('aria-hidden')])"), [["O", "true"]])
         self.assertNotIn("img/", page.inner_text("#panel-vehicles"))
         page.click("#tab-skills")
@@ -400,7 +421,7 @@ class PortalPage(unittest.TestCase):
         page.click("#tab-vehicles")
         page.wait_for_selector("#panel-vehicles .art.none >> nth=1")  # the Ornithopter's letter and the failed Buggy picture
         self.assertEqual(sorted(page.eval_on_selector_all("#panel-vehicles .art.none", "l => l.map(b => b.textContent)")), ["B", "O"])
-        self.assertEqual(page.locator("#panel-vehicles img.art").count(), 1)  # the Sandbike's still shows
+        self.assertEqual(page.locator("#panel-vehicles img.art").count(), 3)  # the Sandbike and the two containers still show
         self.assertIn("Buggy", page.inner_text("#panel-vehicles"))
 
     def landsraad_tab(self, pick="d1", width=1280):
@@ -601,7 +622,7 @@ class PortalPage(unittest.TestCase):
     def test_the_vehicle_cargo_holds_open_with_their_room(self):
         page = self.storage_tab()
         text = page.inner_text("#panel-storage")
-        for expected in ("VEHICLES (2)", "17 of 20 slots used", "6 of 6 slots (full)", "1 other vehicle has no cargo figures"):
+        for expected in ("VEHICLES (4)", "17 of 20 slots used", "6 of 6 slots (full)", "12 of 40 slots used", "Carrier Ornithopter Cargo Container", "1 other vehicle has no cargo figures"):
             self.assertIn(expected.upper(), text.upper())
         self.assertEqual(page.locator("#panel-storage .tight.full").count(), 1)
         self.assertEqual(page.locator("#panel-storage .tight:not(.full)").count(), 1)  # 17 of 20 is nearly full
@@ -624,7 +645,7 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.get_attribute("#tab-storage", "aria-selected"), "true")
         self.assertIn("CARGO HOLD: SANDBIKE", page.inner_text("#stor-hold-h").upper())
         page.click("#tab-vehicles")
-        self.assertEqual(page.locator("#panel-vehicles .item:has-text('Ornithopter') button:has-text('Open storage')").count(), 0)  # no cargo figures, no link
+        self.assertEqual(page.locator("#panel-vehicles .item:has(h3:text-is('Ornithopter')) button:has-text('Open storage')").count(), 0)  # no cargo figures, no link
         self.assertEqual(self.problems, [])
 
     def test_hiding_names_hides_the_names_in_the_storage_tab(self):
@@ -681,9 +702,9 @@ class PortalPage(unittest.TestCase):
         for expected in ("LIVE MAP, LAST KNOWN POSITIONS", "not a picture of the map", "1 base has no position", "HAGGA BASIN", "Windtrap Ridge", "-98,000 / 45,000", "Grid lines every"):
             self.assertIn(expected, text)
         self.assertEqual(page.locator("#panel-map svg.plot").count(), 1)
-        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)  # you, one base, three vehicles
-        self.assertEqual(page.locator("#panel-map svg.plot .plot-num").count(), 5)  # each marker carries its row number
-        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 7)  # you, one base, five vehicles
+        self.assertEqual(page.locator("#panel-map svg.plot .plot-num").count(), 7)  # each marker carries its row number
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 7)
         # the tools: kinds can be turned off (plot and table both), zoom in centres on the selected marker, Fit brings every point back
         self.assertEqual(page.locator("#panel-map button[aria-pressed=true]").count(), 3)  # You, Base, Vehicle shown
         page.click("#panel-map button:has-text('Vehicle (')")
@@ -692,7 +713,7 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Hidden: Vehicle", page.inner_text("#panel-map [role=status]"))
         self.assertIn("(VEHICLE HIDDEN)", page.inner_text("#panel-map table caption"))
         page.click("#panel-map button:has-text('Vehicle (')")
-        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 7)
         page.locator("#panel-map svg.plot .pt.base").focus()
         self.assertIn("Selected: 2. Base", page.inner_text("#panel-map .plot-selected"))
         for _ in range(4):
@@ -700,10 +721,10 @@ class PortalPage(unittest.TestCase):
         status = page.inner_text("#panel-map [role=status]")
         self.assertIn("Zoom 4×", status)
         self.assertEqual(page.locator("#panel-map svg.plot .pt.base").count(), 1)  # centred on the selected base, so it stays
-        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)  # the table keeps every position
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 7)  # the table keeps every position
         self.assertIn("outside this view", page.inner_text("#panel-map"))
         page.click("#panel-map button:has-text('Fit')")
-        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 7)
         self.assertNotIn("outside this view", page.inner_text("#panel-map"))
         self.assertEqual(page.locator("#panel-map button:has-text('Same scale')").count(), 0)  # one map: nothing to compare
         page.click("#panel-map button:has-text('Zoom out')")
@@ -714,7 +735,7 @@ class PortalPage(unittest.TestCase):
         page.click("#panel-map button:has-text('Fit')")
         page.click("#panel-map button:has-text('Fit')")
         self.assertIn("Already at Fit", page.inner_text("#panel-map [role=status]"))
-        self.assertEqual(page.locator("#panel-map svg.plot .hit").count(), 5)  # a finger-sized area under each marker
+        self.assertEqual(page.locator("#panel-map svg.plot .hit").count(), 7)  # a finger-sized area under each marker
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-server")
         text = page.inner_text("#panel-server")
