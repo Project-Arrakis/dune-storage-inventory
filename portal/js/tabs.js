@@ -2,7 +2,7 @@
 import { h } from "./dom.js";
 
 // `slice` says when the tab's contents arrive (docs/PORTAL.md); until then its panel says so. A tab with `render()` shows what it returns.
-// One character's tabs (Tau's order); the guild lives in Guilds, in the All view.
+// One character's tabs (Tau's order, with the Guild after the map); the All view also lists every guild in Guilds.
 export const CHARACTER_TABS = [
   { id: "landsraad", label: "Landsraad", slice: 5 },
   { id: "skills", label: "Skills", slice: 4 },
@@ -10,6 +10,7 @@ export const CHARACTER_TABS = [
   { id: "bases", label: "Bases", slice: 3 },
   { id: "vehicles", label: "Vehicles", slice: 3 },
   { id: "map", label: "Live Map", slice: 7 },
+  { id: "guild", label: "Guild", slice: 2 },
   { id: "market", label: "Market", slice: 6 },
   { id: "server", label: "Server", slice: 7 },
   { id: "activity", label: "Activity", slice: 7 },
