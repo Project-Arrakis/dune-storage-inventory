@@ -114,6 +114,10 @@ class CharacterNumbers(Base):
         self.assertEqual((data["health"], data["maxHealth"], data["maxHealthEstimated"]), (260, 260, True))
         self.assertEqual((data["solarisWallet"], data["houseCredit"], data["solarisBackpack"], data["intel"]),
                          (100097031961, 100063230, 0, 2125))
+        self.assertEqual((data["coldLevel"], data["maxColdLevel"], data["maxColdLevelEstimated"], data["frostbiteStage"],
+                          data["frostbiteStageName"], data["frostbiteStacks"], data["frostbiteThresholds"]),
+                         (41.5, 100, True, 1, "Chilled", 2, [0.33, 0.7]))
+        self.assertEqual((data["heatExhaustion"], data["maxHeatExhaustion"], data["sunstroke"], data["iceBackpack"]), (12.5, 100, False, 12345))
         self.assertNotIn("NOT-COPIED", json.dumps(data))  # nothing else from the player list
         self.assertNotIn("never-copied", json.dumps(data))
         for name in os.listdir(os.path.join(self.work, "portal")):
