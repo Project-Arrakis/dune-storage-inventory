@@ -766,5 +766,34 @@ class Keys(unittest.TestCase):
         self.assertEqual(console_api.load_key(self.key_file("﻿" + out + "\n")), KEY)
 
 
+class CarriedAndStanding(unittest.TestCase):
+    """player_inventory and player_reputation read answers the console may shape in other ways; neither raises on a bad one."""
+
+    class Stub:
+        def __init__(self, status, data):
+            self.status, self.data = status, data
+
+        def get(self, path, params=None):
+            return self.status, self.data
+
+    def test_a_long_inventory_is_cut_at_the_cap_and_says_so(self):
+        rows = [{"template_id": "Item%d" % n, "stack_size": 1, "inventory_type": 0} for n in range(console_api.MAX_INVENTORY_ROWS + 5)]
+        got = console_api.player_inventory(self.Stub(200, {"capabilities": {"inventory": True}, "rows": rows}), "/api/players/1")
+        self.assertEqual((len(got["rows"]), got["truncated"]), (console_api.MAX_INVENTORY_ROWS, True))
+        exact = console_api.player_inventory(self.Stub(200, {"capabilities": {"inventory": True}, "rows": rows[:console_api.MAX_INVENTORY_ROWS]}), "/api/players/1")
+        self.assertFalse(exact["truncated"])
+
+    def test_a_console_that_cannot_answer_leaves_them_out(self):
+        for status, data in ((404, {}), (200, {"capabilities": {"inventory": False, "factions": False}}),
+                             (200, {"capabilities": {"inventory": True, "factions": True}, "rows": "x"}), (200, [])):
+            self.assertIsNone(console_api.player_inventory(self.Stub(status, data), "/api/players/1"))
+            self.assertIsNone(console_api.player_reputation(self.Stub(status, data), "/api/players/1"))
+
+    def test_a_faction_without_a_name_is_dropped_and_no_id_is_kept(self):
+        data = {"capabilities": {"factions": True}, "player": {"controllerId": "7"}, "rows": [
+            {"faction_id": 3, "faction_name": "", "reputation_amount": 5}, {"faction_id": 1, "faction_name": "Atreides", "reputation_amount": 9}]}
+        self.assertEqual(console_api.player_reputation(self.Stub(200, data), "/api/players/1"), [{"faction": "Atreides", "reputation": 9}])
+
+
 if __name__ == "__main__":
     unittest.main()

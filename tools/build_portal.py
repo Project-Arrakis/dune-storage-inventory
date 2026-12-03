@@ -32,6 +32,11 @@ ALLOW = {
                         "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],
                         "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
+    # What the character carries and its faction standing (console_api.player_inventory and player_reputation); no id of any kind.
+    "inventory": {"maxSlots": True, "maxVolume": True, "truncated": True,
+                  "rows": [{"item": True, "name": True, "category": True, "stacks": True, "quality": True, "slot": True,
+                            "kind": True, "durability": True, "maxDurability": True}]},
+    "reputation": [{"faction": True, "reputation": True, "rank": True, "rankLimit": True}],
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
                   "fuel_percent": True, "map": True, "x": True, "y": True,
                   "cargo": {"maxSlots": True, "usedSlots": True,

@@ -184,6 +184,12 @@ class CharacterTabs(Base):
                          [("Assault Seeker", "Ability", 3, 3), ("Iron Grip", "Passive", 0, 5)])
         self.assertEqual(len(player["specializations"]["tracks"]), 2)
         self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
+        self.assertEqual(player["inventory"], {"maxSlots": 40, "maxVolume": 225, "truncated": False, "rows": [
+            {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack"},
+            {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
+            {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
+        self.assertEqual(player["reputation"], [{"faction": "Atreides", "reputation": 4200, "rank": 3, "rankLimit": 2},
+                                                {"faction": "Harkonnen", "reputation": 0, "rank": 0}])
         self.assertEqual(player["guild"], {"name": "Example Guild", "membershipCount": 3,
                                            "members": [{"name": "Tester"}, {"name": "Friend One"}]})
         # only GET, only this character, vehicles and bases asked for the owner's own

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Hosted collector: what the character carries (item, name, category, stacks, quality, slot, kind, durability) and its standing with each faction (reputation, rank, rank limit) are read from the console's inventory and factions routes into the hosted dataset. Carried items are capped at 600 rows with a `truncated` flag; no item, inventory, augment, faction or player id is kept. The collector's read list gains the two routes (GET only).
+
 ### Fixed
 
 - Hosted portal: the sign-in and signed-in home pages follow the theme chosen in the portal (system light or dark until one is chosen) and have a Theme switch in the header, so they no longer stay on Dayside when the portal is dark. They load the portal's own theme files (six fixed files under `/assets/`, readable without a session); the pages write no colour of their own and the switch only calls `js/theme.js`. Contrast is held for every theme.
