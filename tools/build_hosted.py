@@ -166,7 +166,7 @@ def count_members(feed):
 
 
 ITEM_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,80}")  # an item's template name as the page maps it to a picture and a name
-MAX_STORAGE_BASES, MAX_BOXES, MAX_BOX_ROWS = 60, 400, 400
+MAX_STORAGE_BASES, MAX_BOXES, MAX_BOX_ROWS, MAX_STORAGE_ROWS = 60, 400, 400, 20000  # the last is for all boxes together
 
 
 def rename_cargo_items(player):
@@ -202,7 +202,7 @@ def storage_view(feed):
     storage = player.get("storage") if player else None
     if not isinstance(storage, dict) or not isinstance(storage.get("containers"), list) or not isinstance(storage.get("items"), list):
         return None
-    by_box = {}
+    by_box, cut = {}, False
     for row in storage["items"]:
         if not (isinstance(row, dict) and isinstance(row.get("containerId"), str) and isinstance(row.get("templateId"), str)
                 and ITEM_KEY.fullmatch(row["templateId"])):
@@ -215,25 +215,36 @@ def storage_view(feed):
             if _count(row.get(key)) is not None:
                 item[key] = row[key]
         by_box.setdefault(row["containerId"], []).append(item)
-    boxes = {}
+    boxes, seen = {}, set()
     for box in storage["containers"][:MAX_BOXES * 10]:
-        if isinstance(box, dict) and isinstance(box.get("baseId"), str) and isinstance(box.get("id"), str):
+        if isinstance(box, dict) and isinstance(box.get("baseId"), str) and isinstance(box.get("id"), str) and box["id"] not in seen:
+            seen.add(box["id"])  # one box id twice would merge two boxes' items under one name
             boxes.setdefault(box["baseId"], []).append(box)
-    bases = []
-    for base in player.get("bases") or []:
-        if not (isinstance(base, dict) and isinstance(base.get("id"), str) and str(base.get("ownership", "")).casefold() == "owned"):
-            continue
-        containers = []
-        for box in boxes.get(base["id"], [])[:MAX_BOXES]:
-            items = by_box.get(box["id"], [])[:MAX_BOX_ROWS]
-            containers.append({"name": str(box.get("name") or "Storage")[:build_portal.MAX_TEXT], "items": items})
-        bases.append({"name": str(base.get("name") or "")[:build_portal.MAX_TEXT],
-                      "map": base.get("map") if isinstance(base.get("map"), str) else None,
-                      "sietch": base.get("sietch") if isinstance(base.get("sietch"), str) else None,
-                      "containers": containers})
+    candidates = [b for b in player.get("bases") or []
+                  if isinstance(b, dict) and isinstance(b.get("id"), str) and str(b.get("ownership", "")).casefold() == "owned"]
+    if not candidates:
+        return None  # no base with an id in the feed (the console's tab list replaced them): storage is not reported, not empty
+    text = lambda v: v[:build_portal.MAX_TEXT] if isinstance(v, str) else None
+    bases, rows = [], 0
+    for base in candidates:
         if len(bases) >= MAX_STORAGE_BASES:
+            cut = True
             break
-    return {"bases": bases, "truncated": bool(storage.get("truncated"))}
+        containers = []
+        for box in boxes.get(base["id"], []):
+            if len(containers) >= MAX_BOXES:
+                cut = True
+                break
+            items = by_box.get(box["id"], [])
+            if len(items) > MAX_BOX_ROWS:
+                items, cut = items[:MAX_BOX_ROWS], True
+            if rows + len(items) > MAX_STORAGE_ROWS:
+                items, cut = items[:max(0, MAX_STORAGE_ROWS - rows)], True
+            rows += len(items)
+            containers.append({"name": str(box.get("name") or "Storage")[:build_portal.MAX_TEXT], "items": items})
+        bases.append({"name": str(base.get("name") or "")[:build_portal.MAX_TEXT], "map": text(base.get("map")),
+                      "sietch": text(base.get("sietch")), "containers": containers})
+    return {"bases": bases, "truncated": bool(storage.get("truncated")) or cut}
 
 
 _AUTO = object()

@@ -3,6 +3,7 @@
 Every marker below is built from parts so that no public-safety scan reads it as real.
 """
 import contextlib, copy, io, json, os, secrets, shutil, sys, tempfile, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -191,6 +192,19 @@ class Hosted(unittest.TestCase):
         f = feed("A", 1)
         self.assertNotIn("storage", build_hosted.hosted_dataset(f, {}, 1, "Server 1")["player"])
         self.assertNotIn("storage", build_hosted.hosted_dataset(f, {}, 1, "Server 1", storage=None)["player"])
+
+    def test_a_feed_with_no_base_ids_leaves_storage_out_and_caps_set_truncated(self):
+        f = self.storage_feed()
+        for b in f["player"]["bases"]:
+            del b["id"]
+        self.assertNotIn("storage", build_hosted.hosted_dataset(f, {}, 1, "Server 1")["player"])  # not reported, not empty
+        f = self.storage_feed()
+        f["player"]["storage"]["containers"].append({"id": "900", "name": "Twin", "baseId": "5"})  # the same box id twice: ignored
+        with mock.patch.object(build_hosted, "MAX_STORAGE_ROWS", 1):
+            storage = build_hosted.hosted_dataset(f, {}, 1, "Server 1")["player"]["storage"]
+        self.assertTrue(storage["truncated"])
+        self.assertEqual(sum(len(c["items"]) for c in storage["bases"][0]["containers"]), 1)
+        self.assertEqual([c["name"] for c in storage["bases"][0]["containers"]], ["Box One", "Box Two"])
 
     def test_strange_storage_rows_are_dropped_not_copied(self):
         f = self.storage_feed()
