@@ -161,7 +161,12 @@ def bad_rows():
                                             {"name": "Huge rank", "type": "Ability", "rank": 5, "maxRank": 1000000000, "school": "Trooper"}]
     player["specializations"]["tracks"].append({"name": "Mystery", "level": 3, "xp": 10, "keystones": 1, "keystoneTotal": 2})
     tiers = [{"threshold": 100, "amount": 1, "item": "SpiceMelange"}]
-    player["landsraad"]["houses"] = [{"name": "A", "goal": 100, "progress": 10, "mine": 5, "tiers": tiers},
+    # other players: a feed that carried them (top contributors, a name on a house, a row of someone else) must never show them
+    player["landsraad"]["term"]["topContributors"] = [{"name": "Rival Pilot", "amount": 9}]
+    player["landsraad"]["topContributors"] = [{"name": "Rival Pilot", "amount": 99}]
+    player["specializations"]["players"] = [{"name": "Rival Pilot", "level": 100}]
+    player["specializations"]["skills"][0]["owners"] = ["Rival Pilot"]
+    player["landsraad"]["houses"] = [{"name": "A", "goal": 100, "progress": 10, "mine": 5, "tiers": tiers, "contributors": [{"name": "Rival Pilot", "amount": 5}]},
                                      {"name": "B", "board": 0, "goal": 100, "progress": 10, "mine": 5, "tiers": tiers},
                                      {"name": "DA_HouseKenola", "board": 1.5, "goal": 100, "progress": 100, "completed": True, "winner": "constructor", "mine": 150, "tiers": tiers}]
     return data
@@ -188,24 +193,39 @@ class BadRows(Base):
         page.click("#switch button[data-pick=d1]")
         return page
 
+    def test_other_players_never_reach_landsraad_skills_or_specializations(self):
+        page = self.one()
+        for tab in ("landsraad", "skills", "specializations"):
+            page.click("#tab-" + tab)
+            self.assertNotIn("Rival Pilot", page.inner_text("#panel-" + tab))
+            self.assertNotIn("Rival Pilot", page.eval_on_selector("#panel-" + tab, "e => e.innerHTML"))
+        self.assertEqual(self.problems, [])
+
     def test_a_negative_or_huge_rank_does_not_stop_the_page(self):
         page = self.one()  # the Skills tab is built when the page opens: a throw there would leave no tab at all
         page.click("#tab-skills")
-        page.click("#panel-skills .rail button >> nth=0")  # Trooper
+        page.click("#panel-skills .sk-tab >> nth=0")  # Trooper
         text = page.inner_text("#panel-skills")
         self.assertIn("Negative rank", text)
-        row = page.locator("#panel-skills tr:has-text('Negative rank')").inner_text()
-        self.assertIn("Not reported", row)  # a negative rank is a bad number, not a value
-        dots = page.locator("#panel-skills tr:has-text('Huge rank') .rankbar").inner_text()
+        row = page.locator("#panel-skills .sk-row:has-text('Negative rank')").inner_text()
+        self.assertIn("Rank not reported", row)  # a negative rank is a bad number, not a value
+        dots = page.locator("#panel-skills .sk-row:has-text('Huge rank') .rankbar").inner_text()
         self.assertLessEqual(len(dots), 50)
         self.assertEqual(self.problems, [])
 
     def test_the_skills_status_line_does_not_say_zero_learned_for_unknown_ranks(self):
         page = self.one()
         page.click("#tab-skills")
-        page.click("#panel-skills .rail button >> nth=0")
-        self.assertNotIn("0 learned", page.inner_text("#panel-skills [role=status]"))
-        self.assertIn("with a rank", page.inner_text("#panel-skills [role=status]"))  # 5 of the 7 skills in the group have a rank
+        page.click("#panel-skills .sk-tab >> nth=0")
+        self.assertNotIn("0 learned", page.inner_text("#panel-skills p.sr[role=status]"))
+        self.assertIn("with a rank", page.inner_text("#panel-skills p.sr[role=status]"))  # 5 of the 7 skills in the group have a rank
+        # the heading and the card count only the skills that have a rank, so an unranked one is not read as not learned
+        import re
+        known = re.search(r"learned of (\d+) with a rank", page.inner_text("#panel-skills p.sr[role=status]"))
+        total = page.locator("#panel-skills .sk-row").count()
+        self.assertTrue(known and int(known.group(1)) < total, (known, total))
+        self.assertIn("/ %s" % known.group(1), page.inner_text("#panel-skills .sk-shead"))
+        self.assertIn("with a rank", page.inner_text("#panel-skills .sk-sub"))
 
     def test_houses_whose_numbers_collide_are_all_on_the_board(self):
         page = self.one()
@@ -274,9 +294,9 @@ class Large(Base):
             took = time.time() - began
             self.assertLess(took, 3, "%s took %.1f s" % (tab, took))
         page.click("#tab-skills")
-        self.assertEqual(page.locator("#panel-skills .rail button").count(), 6)  # one button per group; only the chosen group's skills are drawn
-        self.assertEqual(page.locator("#panel-skills table").count(), 1)
-        self.assertLess(page.locator("#panel-skills table tbody tr").count(), self.COUNT * 2)
+        self.assertEqual(page.locator("#panel-skills .sk-tab").count(), 6)  # one button per group; only the chosen group's skills are drawn
+        self.assertEqual(page.locator("#panel-skills .sk-list").count(), 1)
+        self.assertLess(page.locator("#panel-skills .sk-row").count(), self.COUNT * 2)
         page.click("#tab-map")
         self.assertEqual(page.locator("#panel-map .pt").count(), 1 + self.COUNT + self.COUNT * 4)
         self.assertEqual(page.locator("#panel-map .plot-num").count(), 1)  # a crowded plot has one number, for the selected marker
