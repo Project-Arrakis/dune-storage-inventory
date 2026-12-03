@@ -584,7 +584,7 @@ class Collector:
         if found is not None and found[0] != actor:
             raise Unbuildable("NameMoved")
         try:
-            feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor)
+            feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True)
             tabs = console_api.portal_player(reader, name, progress=noop) if found else None
             status = console_api.player_status(reader, name, progress=noop) if found else None
             feed = build_portal.with_console_parts(feed, tabs)

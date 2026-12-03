@@ -468,12 +468,16 @@ def vehicle_cargo(console, vehicle_id):
     return out
 
 
-def fetch(console, character, grades=True, sietch_override=None, progress=lambda text: None, player_id=None):
+def fetch(console, character, grades=True, sietch_override=None, progress=lambda text: None, player_id=None,
+          bases_optional=False):
     """Everything the character owns on this server, as a feed. All or nothing.
 
-    player_id tells apart players who share the character name. It is not put in the feed."""
+    player_id tells apart players who share the character name. It is not put in the feed.
+    bases_optional (the hosted collector only, with a player id it has matched to the viewer's Steam id): a character that owns
+    no base gets a feed with no bases and no storage, and a warning, instead of an error (issue 92). Bases are still only those
+    whose permission list names this exact player id."""
     try:
-        return _fetch(console, character, grades, sietch_override, progress, player_id)
+        return _fetch(console, character, grades, sietch_override, progress, player_id, bases_optional)
     finally:
         console.close()
 
@@ -900,7 +904,7 @@ def _guild(console, name, progress):
     return guild
 
 
-def _fetch(console, character, grades, sietch_override, progress, player_id):
+def _fetch(console, character, grades, sietch_override, progress, player_id, bases_optional=False):
     warnings = []
     character = character.strip()  # the console trims its search, so compare the same way
     mine = owned_bases(console, character)
@@ -908,7 +912,9 @@ def _fetch(console, character, grades, sietch_override, progress, player_id):
     if player_id is not None:
         player_id = str(int(player_id))
         mine = [b for b in mine if player_id in base_owners(console, str(b["base_id"]))]
-        if not mine:
+        if not mine and bases_optional:
+            warnings.append("No base owned by this character was found, so no storage is shown.")
+        elif not mine:
             raise ConsoleError('no base listed for %s is owned by player ID %s; check "playerId" and '
                                '"character" in server.json' % (character, player_id))
     elif mine:
@@ -921,7 +927,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id):
     skipped = [{"id": str(b["base_id"]), "name": b.get("name"),
                 "reason": "belongs to a deleted character" if (str(b["base_id"]), str(b.get("name") or "")) in orphans else "no Sietch"}
                for b in left]
-    if not live:
+    if not live and not (bases_optional and player_id is not None):
         raise ConsoleError("no base owned by %s is in a Sietch (%d owned without one); check the "
                            "character name" % (character, len(skipped)))
     if skipped:

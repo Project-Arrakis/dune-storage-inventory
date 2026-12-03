@@ -239,14 +239,18 @@ class Through(unittest.TestCase):
         rig.ask(SID_C)
         self.assertEqual(rig.run()["kept"], 1)  # tried again after it expires
 
-    def test_a_character_with_no_base_in_a_sietch_is_dropped_not_looped_on(self):
+    def test_a_character_with_no_base_in_a_sietch_is_built_without_storage_not_looped_on(self):
+        """Issue 92: a character without a base still has skills, currency and the rest; the dataset holds no storage."""
         rig = self.rig
         rig.fake.bases = [b for b in rig.fake.bases if b["owner_name"] != "Aaa"]
         rig.ask(SID_A)
         for _ in range(3):
             rig.run()
-        self.assertEqual(rig.rows(), [])
+        self.assertEqual(len(rig.rows()), 1)
         self.assertEqual(rig.collector.queue, [])
+        text = open(os.path.join(rig.datasets, rig.rows()[0]["dataset"]), encoding="utf-8").read()
+        self.assertNotIn("OilAaa", text)
+        self.assertNotIn("BoxAaa", text)
 
     def test_a_name_that_now_belongs_to_another_character_is_refused(self):
         rig = self.rig
@@ -903,6 +907,33 @@ class RefreshWhenOpened(unittest.TestCase):
         rig.ask(SID_A)
         self.assertEqual(rig.run()["refreshed"], 0)
         self.assertEqual(self.content(path), "{}")
+
+    def test_a_character_that_owns_no_base_is_still_refreshed_with_its_own_data(self):
+        """Issue 92: the operator's bases belong to another player id; his character must still get fresh data, with no storage."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}  # the viewer's base is owned by an id that is not in the player list
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["refreshed"], 1, rig.logbuf.getvalue())
+        text = self.content(path)
+        self.assertNotIn("OilAaa", text)  # no storage: the viewer owns no base the console can show
+        self.assertNotIn("BoxAaa", text)
+        self.assertNotIn("event=refresh-skipped", rig.logbuf.getvalue())
+        self.assertEqual(json.loads(text)["player"]["overview"]["characterName"], "Aaa")  # the rest of the character is fresh
+
+    def test_a_first_time_player_who_owns_no_base_gets_a_dataset_too(self):
+        rig = Rig(self)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 1, rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        text = self.content(os.path.join(rig.datasets, row["dataset"]))
+        self.assertNotIn("OilAaa", text)
+        self.assertNotIn("SpiceBbb", text)  # another player's storage never appears
+        self.assertNotIn("BaseBbb", text)
 
     def test_an_old_ask_is_not_worth_a_console_read(self):
         rig = Rig(self, refresh_hours=24)
