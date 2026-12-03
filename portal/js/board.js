@@ -8,6 +8,7 @@ import { number, stamp, until, NOT_REPORTED } from "./format.js";
 import { picture } from "./art.js";
 import { landsraad, isKnown, hasGoal, hasProgress, inFilter, tierRows, scores, FILTERS, FACTION_OF, sysselraad, standing, nextTerm } from "./landsraad.js";
 import { onGoto, goto } from "./nav.js";
+import { houseKey } from "./reference.js";
 import { missing } from "./views.js";
 
 const TONE = { Atreides: "f-ok", Harkonnen: "f-bad" }; // the edge colour of a card pledged to a faction
@@ -20,7 +21,7 @@ const meter = (value, max, valueText, labelledby) => h("progress", { class: "met
 // Tau's one wording for where a house stands: pledged to the faction that took it, or undecided. "Wavering" (progress by both factions)
 // needs the split by faction, which the data does not carry, so an open house is only ever Undecided here.
 function pledge(x) {
-  if (x.winner) return { word: x.winner, line: `Pledged to ${x.winner}`, tone: TONE[x.winner] || "f-warn" };
+  if (x.winner) return { word: x.winner, line: `Pledged to ${x.winner}`, tone: Object.hasOwn(TONE, x.winner) ? TONE[x.winner] : "f-warn" };
   if (x.completed) return { word: "Unreadable", line: "Favor unreadable", tone: "f-warn" };
   return { word: "Undecided", line: "Undecided", tone: "" };
 }
@@ -35,10 +36,10 @@ const cardLabel = (x, selected, win) => {
 export function renderLandsraad(feed) {
   const l = landsraad(feed.player);
   if (!l) return missing("Landsraad", "This copy has no Landsraad board for this server.");
-  const houses = l.houses, byNo = new Map(houses.map((x) => [x.no, x]));
+  const houses = l.houses, byNo = new Map(houses.map((x) => [x.id, x])); // keyed by the house's own index: two houses can show the same number
   const t = l.term, sc = scores(houses), sys = sysselraad(houses);
   const winning = new Set(); // the board numbers of the houses that make up a win (a line of five, or all 13 or more of the winner's houses)
-  if (sys.state === "secured") for (const x of houses) if (sys.seats[x.board] === sys.winner) winning.add(x.no);
+  if (sys.state === "secured") for (const x of houses) if (sys.seats[x.board] === sys.winner) winning.add(x.id);
   const live = document.getElementById("live");
   const say = (text) => { if (!live) return; live.textContent = ""; setTimeout(() => { live.textContent = text; }, 40); };
   const wide = matchMedia("(min-width: 1001px)");
@@ -108,8 +109,8 @@ export function renderLandsraad(feed) {
   };
 
   const card = (x) => {
-    const st = pledge(x), win = winning.has(x.no);
-    const b = h("button", { type: "button", class: `house cut ${st.tone}${win ? " win" : ""}`, "data-house": x.no, "aria-label": cardLabel(x, false, win) },
+    const st = pledge(x), win = winning.has(x.id);
+    const b = h("button", { type: "button", class: `house cut ${st.tone}${win ? " win" : ""}`, "data-house": x.id, "aria-label": cardLabel(x, false, win) },
       h("span", { class: "house-no" }, h("span", null, pad(x.no)), h("span", { class: "marks" }, h("span", { class: "selmark" }, "✓ Selected"))),
       x.line ? h("span", { class: "lane-mark" }, picture("specialization", x.line, x.line, { optional: true })) : null,
       picture("house", x.name, x.name, { text: pad(x.no) }),
@@ -118,20 +119,20 @@ export function renderLandsraad(feed) {
       h("span", { class: "house-state" }, st.line),
       x.tiers.length ? h("ul", { class: "tier-boxes", "aria-hidden": "true" }, tierBoxes(x)) : null,
       h("span", { class: "house-earned" }, earnedLine(x)));
-    b.addEventListener("click", () => select(x.no));
+    b.addEventListener("click", () => select(x.id));
     const li = h("li", null, b);
-    cards.set(x.no, { li, b });
+    cards.set(x.id, { li, b });
     return li;
   };
 
   // The same houses as a table, for the List view: the house is a button that does what its card does.
   const listRow = (x) => {
     const st = pledge(x);
-    const b = h("button", { type: "button", class: "linkish", "data-house": x.no }, `${pad(x.no)} House ${x.name}`);
-    b.addEventListener("click", () => select(x.no));
-    const tr = h("tr", { "data-house": x.no }, h("th", { scope: "row" }, b), h("td", null, x.line || NOT_REPORTED), h("td", null, st.line), h("td", { class: "num" }, earnedLine(x)),
+    const b = h("button", { type: "button", class: "linkish", "data-house": x.id }, `${pad(x.no)} House ${x.name}`);
+    b.addEventListener("click", () => select(x.id));
+    const tr = h("tr", { "data-house": x.id }, h("th", { scope: "row" }, b), h("td", null, x.line || NOT_REPORTED), h("td", null, st.line), h("td", { class: "num" }, earnedLine(x)),
       h("td", { class: "num phone-hide" }, hasProgress(x) ? `${number(x.progress)} of ${number(x.goal)}` : NOT_REPORTED));
-    rowsByNo.set(x.no, tr);
+    rowsByNo.set(x.id, tr);
     return tr;
   };
 
@@ -214,7 +215,7 @@ export function renderLandsraad(feed) {
     let n = 0;
     for (const x of houses) {
       const ok = inFilter(x, filter) && (!q || x.name.toLowerCase().includes(q));
-      cards.get(x.no).li.hidden = !ok; rowsByNo.get(x.no).hidden = !ok;
+      cards.get(x.id).li.hidden = !ok; rowsByNo.get(x.id).hidden = !ok;
       if (ok) n++;
     }
     for (const [f, b] of filterButtons) b.setAttribute("aria-pressed", String(f === filter));
@@ -271,11 +272,11 @@ export function renderLandsraad(feed) {
   const view = h("div", { class: "stack" }, banner, termPanel, h("div", { class: "board-layout" }, board, slot), dialog);
   // a link from the Specializations tab: the houses of one line are the ones shown, the first of them chosen
   onGoto("landsraad", (name) => {
-    const x = houses.find((y) => y.name.toLowerCase() === String(name || "").toLowerCase());
+    const x = houses.find((y) => houseKey(y.name) === houseKey(name));
     if (!x) return;
     filter = "all"; query = ""; search.value = ""; show(true);
-    select(x.no, true);
-    if (!dialog.open) { const b = cards.get(x.no).b; b.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); b.focus({ preventScroll: true }); }
+    select(x.id, true);
+    if (!dialog.open) { const b = cards.get(x.id).b; b.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); b.focus({ preventScroll: true }); }
   });
   select(null, true);
   show(true);

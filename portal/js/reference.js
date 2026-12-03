@@ -15,7 +15,7 @@ const HOUSE_LINE = {
   mutelli: "Sabotage", richese: "Sabotage", spinette: "Sabotage", vernius: "Sabotage", wydras: "Sabotage",
 };
 const key = (v) => String(v ?? "").trim().toLowerCase();
-const houseKey = (name) => key(name).replace(/^house\s+/, "").replace(/^da_house/, "");
+export const houseKey = (name) => key(name).replace(/^house\s+/, "").replace(/^da_house/, "");
 
 // The line of a house by the name the board gives it, or "" for a house the table does not hold.
 export const lineOfHouse = (name) => (Object.hasOwn(HOUSE_LINE, houseKey(name)) ? HOUSE_LINE[houseKey(name)] : "");

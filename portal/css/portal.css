@@ -107,12 +107,12 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 .mastery { margin: 0; font: 700 var(--t-xs)/1.4 var(--t-display); letter-spacing: .16em; text-transform: uppercase; color: var(--c-dim); }
 .mastery.on { color: var(--c-gold); }
 .scale-block { display: grid; gap: var(--s-2); margin-top: var(--s-4); }
-.marks { display: flex; justify-content: space-between; margin: 0; padding: 0; list-style: none; }
-.mark { display: flex; flex-direction: column; align-items: center; gap: 4px; font: 700 var(--t-xs)/1 var(--t-display); letter-spacing: .08em; text-transform: uppercase; color: var(--c-dim); }
-.mark .dot { width: 12px; height: 12px; transform: rotate(45deg); border: 2px solid var(--c-hair); background: var(--c-sunken); }
-.mark.past .dot { border-color: var(--c-gold); }
-.mark.here .dot { background: var(--c-gold); }
-.mark.here b { color: var(--c-gold); }
+.scale-block .marks { display: flex; justify-content: space-between; margin: 0; padding: 0; list-style: none; }
+.scale-block .mark { display: flex; flex-direction: column; align-items: center; gap: 4px; font: 700 var(--t-xs)/1 var(--t-display); letter-spacing: .08em; text-transform: uppercase; color: var(--c-dim); }
+.scale-block .mark .dot { width: 12px; height: 12px; transform: rotate(45deg); border: 2px solid var(--c-hair); background: var(--c-sunken); }
+.scale-block .mark.past .dot { border-color: var(--c-gold); }
+.scale-block .mark.here .dot { background: var(--c-gold); }
+.scale-block .mark.here b { color: var(--c-gold); }
 .dossier .stat-block .rows { margin-bottom: var(--s-2); }
 .house-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: var(--s-3) 0 0; padding: 0; list-style: none; }
 .house-link { --cut: 6px; width: 100%; min-height: var(--hit); display: flex; align-items: center; gap: var(--s-2); padding: 6px 10px; background: var(--c-raised); border-top: 2px solid var(--c-hair); color: var(--c-text); font: inherit; cursor: pointer; text-align: left; }

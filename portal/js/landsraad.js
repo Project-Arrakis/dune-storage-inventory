@@ -17,7 +17,7 @@ export function landsraad(player) {
     const next = mine === null ? null : tiers.find((t) => mine < t.threshold) || null;
     const state = mine === null ? null : tiers.length && reached === tiers.length ? "Top tier" : mine > 0 ? "In progress" : "Not started";
     const board = num(h.board);
-    return { name: text(h.name) || "Unnamed house", board, no: (board !== null && board >= 0 ? Math.floor(board) : index) + 1, goal: num(h.goal), progress: num(h.progress), mine, tiers, reached, next, state, winner: text(h.winner), completed: h.completed === true, special: h.special === true, line: lineOfHouse(h.name) };
+    return { name: text(h.name) || "Unnamed house", board, id: index, no: (board !== null && board >= 0 ? Math.floor(board) : index) + 1, goal: num(h.goal), progress: num(h.progress), mine, tiers, reached, next, state, winner: text(h.winner), completed: h.completed === true, special: h.special === true, line: lineOfHouse(h.name) };
   });
   const count = (s) => houses.filter((h) => h.state === s).length;
   const taken = new Map();
@@ -115,9 +115,9 @@ export function standing(c) {
 }
 
 // What the "Next term's decree" row says: a decree that was elected, or in words why there is none yet. The feed has the elected decree
-// (a decree id) and the reigning faction; neither means the Landsraad is still divided; a faction with none elected has swayed it.
+// (a decree id) and the reigning faction; neither is simply not reported; a faction with none elected has swayed it.
 export function nextTerm(term) {
   if (term.elected) return { kind: "decree", id: term.electedId, info: term.electedInfo, label: term.elected };
-  if (!term.reigning) return { kind: "divided", text: "The Landsraad is still divided" };
+  if (!term.reigning) return { kind: "unknown", text: "Not reported" }; // the feed gives no word for "still divided", so nothing is said that it did not say
   return { kind: "swayed", text: `${term.reigning} have swayed the Landsraad; their decree is yet to be chosen` };
 }

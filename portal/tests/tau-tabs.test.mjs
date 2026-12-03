@@ -52,7 +52,7 @@ test("the count line says even, a lead, and one house or many", () => {
 test("next term's decree is the elected one, or says why there is none", () => {
   const t = (term) => landsraad({ landsraad: { houses: [{ name: "A" }], term } }).term;
   assert.equal(nextTerm(t({ electedDecree: "RangedDamageIncreased", reigningFaction: "Atreides" })).info.name, "In Honor of the Fallen (Ranged)");
-  assert.equal(nextTerm(t({})).text, "The Landsraad is still divided");
+  assert.equal(nextTerm(t({})).text, "Not reported"); // the feed gives no word for "still divided"
   assert.equal(nextTerm(t({ reigningFaction: "Harkonnen" })).text, "Harkonnen have swayed the Landsraad; their decree is yet to be chosen");
 });
 
@@ -89,4 +89,16 @@ test("a track order and the lane words do not depend on the order the dataset gi
   const t = tracks({ specializations: { tracks: [{ name: "Combat", level: 100, xp: 44182, keystones: 41, keystoneTotal: 41 }, { name: "Crafting", level: 3, xp: 5, keystones: 0, keystoneTotal: 41 }] } });
   assert.equal(t.atTop, 1);
   assert.deepEqual(t.keystones, { have: 41, total: 82 });
+});
+
+test("a negative rank or max rank is not a value, and houses with colliding numbers keep their own index", () => {
+  const s = skills({ specializations: { skills: [{ name: "A", type: "Ability", rank: -1, maxRank: 3 }, { name: "B", type: "Ability", rank: 2, maxRank: -5 }, { name: "C", type: "Ability", rank: 1, maxRank: 3 }] } });
+  const byName = Object.fromEntries(s.groups[0].skills.map((k) => [k.name, k]));
+  assert.equal(byName.A.rank, null);
+  assert.equal(byName.B.maxRank, null);
+  assert.equal(s.groups[0].known, 2);
+  assert.equal(s.unknown, 1);
+  const l = landsraad({ landsraad: { contributionsKnown: true, term: {}, houses: [{ name: "A" }, { name: "B", board: 0 }, { name: "C", board: 1.5 }] } });
+  assert.equal(new Set(l.houses.map((x) => x.no)).size < 3, true); // the shown numbers do collide
+  assert.deepEqual(l.houses.map((x) => x.id), [0, 1, 2]); // the key does not
 });

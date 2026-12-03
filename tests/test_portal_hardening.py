@@ -151,6 +151,98 @@ def inflate(count):
     return data
 
 
+def bad_rows():
+    """The invented sample with rows a hostile or broken feed could send: a negative and a huge rank, a path the page has no line for,
+    houses whose numbers collide, a winner named like an object property, and a house spelled the way the save spells it."""
+    with open(os.path.join(SAMPLE, "d1.json"), encoding="utf8") as f:
+        data = json.load(f)
+    player = data["player"]
+    player["specializations"]["skills"] += [{"name": "Negative rank", "type": "Ability", "rank": -1, "maxRank": 3, "school": "Trooper"},
+                                            {"name": "Huge rank", "type": "Ability", "rank": 5, "maxRank": 1000000000, "school": "Trooper"}]
+    player["specializations"]["tracks"].append({"name": "Mystery", "level": 3, "xp": 10, "keystones": 1, "keystoneTotal": 2})
+    tiers = [{"threshold": 100, "amount": 1, "item": "SpiceMelange"}]
+    player["landsraad"]["houses"] = [{"name": "A", "goal": 100, "progress": 10, "mine": 5, "tiers": tiers},
+                                     {"name": "B", "board": 0, "goal": 100, "progress": 10, "mine": 5, "tiers": tiers},
+                                     {"name": "DA_HouseKenola", "board": 1.5, "goal": 100, "progress": 100, "completed": True, "winner": "constructor", "mine": 150, "tiers": tiers}]
+    return data
+
+
+class BadRows(Base):
+    @classmethod
+    def setUpClass(cls):
+        cls.launch()
+        cls.folder = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.folder, True)
+        with open(os.path.join(cls.folder, "d1.json"), "w", encoding="utf8") as f:
+            json.dump(bad_rows(), f)
+        with open(os.path.join(SAMPLE, "profile.json"), encoding="utf8") as f:
+            profile = json.load(f)
+        profile["datasets"] = profile["datasets"][:1]
+        with open(os.path.join(cls.folder, "profile.json"), "w", encoding="utf8") as f:
+            json.dump(profile, f)
+        cls.serve(cls.folder)
+
+    def one(self):
+        page = self.open("")
+        page.wait_for_selector("#viewer:not([hidden])", timeout=20000)
+        page.click("#switch button[data-pick=d1]")
+        return page
+
+    def test_a_negative_or_huge_rank_does_not_stop_the_page(self):
+        page = self.one()  # the Skills tab is built when the page opens: a throw there would leave no tab at all
+        page.click("#tab-skills")
+        page.click("#panel-skills .rail button >> nth=0")  # Trooper
+        text = page.inner_text("#panel-skills")
+        self.assertIn("Negative rank", text)
+        row = page.locator("#panel-skills tr:has-text('Negative rank')").inner_text()
+        self.assertIn("Not reported", row)  # a negative rank is a bad number, not a value
+        dots = page.locator("#panel-skills tr:has-text('Huge rank') .rankbar").inner_text()
+        self.assertLessEqual(len(dots), 50)
+        self.assertEqual(self.problems, [])
+
+    def test_the_skills_status_line_does_not_say_zero_learned_for_unknown_ranks(self):
+        page = self.one()
+        page.click("#tab-skills")
+        page.click("#panel-skills .rail button >> nth=0")
+        self.assertNotIn("0 learned", page.inner_text("#panel-skills [role=status]"))
+        self.assertIn("with a rank", page.inner_text("#panel-skills [role=status]"))  # 5 of the 7 skills in the group have a rank
+
+    def test_houses_whose_numbers_collide_are_all_on_the_board(self):
+        page = self.one()
+        page.click("#tab-landsraad")
+        self.assertEqual(page.locator("#panel-landsraad .house").count(), 3)
+        self.assertEqual(page.locator("#panel-landsraad .houses > li:not([hidden])").count(), 3)
+        self.assertEqual(page.locator("#panel-landsraad table tbody tr:not([hidden])").count(), 3)
+        self.assertIn("3 / 3 shown", page.inner_text("#panel-landsraad"))
+        page.click("#panel-landsraad .house >> nth=0")
+        self.assertEqual(page.locator("#panel-landsraad .house[aria-current=true]").count(), 1)
+        self.assertIn("HOUSE A", page.inner_text("#board-detail").upper())
+
+    def test_a_winner_named_like_an_object_property_gets_no_class_from_it(self):
+        page = self.one()
+        page.click("#tab-landsraad")
+        cls = page.get_attribute("#panel-landsraad .house >> nth=2", "class")
+        self.assertNotIn("constructor", cls)
+        self.assertIn("f-warn", cls)
+        self.assertEqual(self.problems, [])
+
+    def test_a_path_with_no_line_has_no_associated_houses(self):
+        page = self.one()
+        page.click("#tab-specializations")
+        page.click("#panel-specializations .lane >> nth=5")  # Mystery follows the five lines
+        self.assertIn("MYSTERY", page.inner_text("#spec-dossier").upper())
+        self.assertEqual(page.locator("#panel-specializations .house-link").count(), 0)
+        self.assertIn("No house of this term is listed", page.inner_text("#panel-specializations"))
+
+    def test_a_house_spelled_the_way_the_save_spells_it_opens_from_its_line(self):
+        page = self.one()
+        page.click("#tab-specializations")
+        page.click("#panel-specializations .lane >> nth=1")  # Gathering
+        page.click("#panel-specializations .house-link")
+        self.assertEqual(page.get_attribute("#tab-landsraad", "aria-selected"), "true")
+        self.assertEqual(page.get_attribute("#panel-landsraad .house >> nth=2", "aria-current"), "true")
+
+
 class Large(Base):
     COUNT = 400  # 400 bases, 1,600 vehicles, 800 skills, and the same number of items and care packages
 

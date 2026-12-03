@@ -18,7 +18,7 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Verdict "Sysselraad secured / contested / undecidable" and "Atreides lead 12 to 4 · 9 houses open" | Same rule (line of five on the 5x5 board, or 13 houses), same wording; shown only when all 25 houses are readable | Done |
 | "House count unavailable · board not complete" | Same, with "Board incomplete: N of 25 houses readable" | Done |
 | Term and decrees: ends in, reigning faction, active decree | Tiles | Done |
-| Next term's decree (elected, "still divided", "swayed") | Same three states | Done |
+| Next term's decree (elected, "still divided", "swayed") | The elected decree, or "swayed" when a faction reigns with none elected; "Not reported" when the feed names neither. "Still divided" is not said: the feed gives no word for it | Adapted |
 | Set-decree form | none | Omitted (write) |
 | Decree pool | Row says "Not in this copy" | Gap |
 | Earlier terms | Row says "Not in this copy" | Gap |
@@ -28,7 +28,7 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Find house | Search box | Adapted |
 | "N / 25 shown", legend | Same | Done |
 | Grid and List views | Same | Done |
-| House card: number, lane mark, picture, name, pledge, five tier boxes, earned count | Same; tier boxes are earned or not earned | Done |
+| House card: number, lane mark, picture, name, pledge, five tier boxes, earned count | Same; a tier box is earned, next, not earned or not known (a ? when your figure is missing) | Done |
 | Tier box states collected / waiting | Not shown | Gap |
 | "Wavering" pledge | Not shown; "Undecided" instead | Gap |
 | Card write buttons | none | Omitted (write) |
@@ -41,11 +41,11 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Tau element | Portal element | Status |
 | --- | --- | --- |
 | Skill points: earned, unspent | Earned in total, Unspent | Done |
-| Skill points: spent | "Not reported" | Gap |
+| Skill points: spent | "Not reported"; `spentSkillPoints` is read when present but is not in the build's allow-list either | Gap |
 | Set points, pay for changes, restore, max, reset, set rank | none | Omitted (write) |
-| School rail with icons | Rail with the five school icons, "<School> (N learned)" | Done when the data names the school; otherwise grouped by type |
+| School rail with icons | Rail with the five school icons, "<School> (N learned)" | Gap on real hosted data today: `school` is not in the build's allow-list (`tools/build_portal.py` ALLOW) and the collector does not join it, so the rail is the skill types. The sample shows the intended page |
 | Selected school label and "N skills, M learned." | Same | Done |
-| Table: Skill, Type, Rank pips | Same, plus "x of y" | Done |
+| Table: Skill, Type, Rank pips | Skill and Rank pips with "x of y"; the Type column only inside a named school | Adapted (Type is conditional) |
 | Table: Points column | Not shown | Gap |
 | Skill names from the game's catalog | Names made from the skill id | Gap |
 
@@ -72,8 +72,8 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Collected / waiting tiers | The save's reward delivery rows |
 | Wavering | Per-faction progress per house |
 | House map location | A map layer for the board |
-| Skill points spent | `skill_points_spent` per module from the console `/specs` call; the feed drops it |
-| School of a skill | `GET /api/admin/skill-modules` category, joined by module id in `tools/console_api.py portal_player`; a collector change, not made here. The page already uses a `school` field when the data has one |
+| Skill points spent | `skill_points_spent` per module from the console `/specs` call, kept by the collector and added to ALLOW as `spentSkillPoints`; the feed drops it today |
+| School of a skill | `GET /api/admin/skill-modules` category, joined by module id in `tools/console_api.py portal_player`, and `school` added to ALLOW in `tools/build_portal.py`; a collector and build change, not made here. The page already uses a `school` field when the data has one, but real hosted data does not carry it yet |
 | Points column, game skill names | The game's skill catalog |
 | XP to next level | The game's level table |
 | Keystone names | A keystone catalog; the console gives counts only |
@@ -81,4 +81,4 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 
 ## Reference tables in the portal
 
-`portal/js/reference.js` holds three closed tables, each labelled where it is used: the five line names in Tau's order, the line each house raises (the public community tracker's table, as Tau uses it), and the decree names and effect lines (from the game's decree table through Tau). The school icons are the console's own pictures. See `THIRD_PARTY_NOTICES.md`.
+These are new reference constants, not fields of the feed: the XP cap (44,182) and the top level (100), and three closed tables in `portal/js/reference.js`, each labelled where it is used: the five line names in Tau's order, the line each house raises (the public community tracker's table, as Tau uses it), and the decree names and effect lines (from the game's decree table through Tau). The school icons are the console's own pictures. See `THIRD_PARTY_NOTICES.md`.

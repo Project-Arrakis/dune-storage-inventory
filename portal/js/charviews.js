@@ -81,7 +81,13 @@ export function renderVehicles(feed) {
 // Read-only: Tau's pay-for-changes switch, Restore starter skills, the Max and Reset buttons and the Set rank boxes are not here.
 // The dataset carries no skill points per skill and, unless the console's skill catalog was joined in, no school (docs/PORTAL.md item 19),
 // so those columns and icons appear only when it does. Without a school the rail is the skill types.
-const pips = (k) => (k.rank === null ? "" : k.maxRank === null ? "●".repeat(Math.max(0, Math.min(k.rank, 12))) : `${"●".repeat(Math.min(k.rank, k.maxRank))}${"○".repeat(Math.max(0, k.maxRank - k.rank))}`);
+// the dots only repeat the words beside them, so a huge or bad number is cut short (never negative: repeat() would throw)
+const PIP_MAX = 50;
+const pips = (k) => {
+  if (k.rank === null || !(k.rank >= 0)) return "";
+  const have = Math.min(k.rank, PIP_MAX), max = k.maxRank === null || !(k.maxRank >= 0) ? have : Math.min(k.maxRank, PIP_MAX);
+  return `${"●".repeat(Math.min(have, max))}${"○".repeat(Math.max(0, max - have))}`;
+};
 
 // "Trooper (5 learned)"; a figure that needs ranks is never a zero when the ranks are missing
 const groupName = (g) => `${g.type} (${g.known === 0 ? "learned: not reported" : g.known < g.skills.length ? `${number(g.learned)} learned of ${number(g.known)} with a rank` : `${number(g.learned)} learned`})`;
@@ -105,7 +111,7 @@ export function renderSkills(feed) {
     out.replaceChildren(table(`${g.type} skills`, head,
       g.skills.map((k) => [[k.name], ...(showsType ? [[k.type || NOT_REPORTED, false, "phone-hide"]] : []),
         [k.rank === null ? NOT_REPORTED : h("span", { class: "rankcell" }, h("span", { class: "rankbar", "aria-hidden": "true" }, pips(k)), ` ${k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`}`), true, k.rank === 0 ? "dim" : ""]])));
-    if (byUser) status.textContent = `${g.type}, ${number(g.skills.length)} skills, ${number(g.learned)} learned`;
+    if (byUser) status.textContent = `${g.type}, ${number(g.skills.length)} skills, ${g.known === 0 ? "learned not reported" : g.known < g.skills.length ? `${number(g.learned)} learned of ${number(g.known)} with a rank` : `${number(g.learned)} learned`}`;
   }
   for (const g of s.groups) {
     const pic = g.school ? picture("school", g.school, g.type, { optional: true }) : null;
@@ -186,7 +192,8 @@ export function renderSpecializations(feed) {
         h("ol", { class: "marks", "aria-label": "Reference marks along the 100 levels" }, [0, 25, 50, 75, 100].map((n, i, all) =>
           h("li", { class: `mark${k.level >= n ? " past" : ""}${k.level >= n && (i === all.length - 1 || k.level < all[i + 1]) ? " here" : ""}` }, h("span", { class: "dot", "aria-hidden": "true" }), h("b", null, `Lv ${n}`), k.level >= n ? h("span", { class: "sr" }, k.level >= n && (i === all.length - 1 || k.level < all[i + 1]) ? " reached, you are here" : " reached") : null)))) : null,
       h("p", { class: "note" }, `The top level (${TOP_LEVEL}) and the XP cap (${number(XP_CAP)}) are reference values from the game's level table; your server does not send them. Keystone names are not in your server's data, so only the count is shown.`));
-    const mine = board ? board.houses.filter((x) => x.line === lineName(k.name)) : null;
+    const line = lineName(k.name); // a path this page has no line for has no houses (an empty line would match every unmapped house)
+    const mine = board ? (line ? board.houses.filter((x) => x.line === line) : []) : null;
     replace(houses, h("p", { class: "eyebrow" }, "Landsraad intelligence"), h("h2", { class: "heading", id: "spec-houses-h" }, `Associated houses · ${k.name}`),
       mine === null ? h("p", { class: "dim" }, "The Landsraad of this copy could not be read, so the houses of this specialization are not shown.")
         : !mine.length ? h("p", { class: "dim" }, "No house of this term is listed under this specialization.")
@@ -216,7 +223,7 @@ export function renderSpecializations(feed) {
     buttons.set(k, b);
     lanes.append(h("li", null, b));
   }
-  const goLine = (name) => { const k = ordered.find((x) => lineName(x.name) === lineName(name)); if (!k) return; show(k, false); const b = buttons.get(k); b.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); b.focus({ preventScroll: true }); };
+  const goLine = (name) => { const line = lineName(name); const k = line ? ordered.find((x) => lineName(x.name) === line) : null; if (!k) return; show(k, false); const b = buttons.get(k); b.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); b.focus({ preventScroll: true }); };
   onGoto("specializations", goLine); // a link from a house on the Landsraad board opens that line here
   show(ordered[0], false);
   const done = t.atTop, stones = t.keystones;

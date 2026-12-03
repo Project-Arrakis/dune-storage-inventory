@@ -42,6 +42,8 @@ export function vehicles(player) {
 // skill with no school (or a school this list does not hold) goes to Other. Without any school in the dataset the skills are grouped
 // by their type (Ability, Passive, ...) as before, so the tab never invents a school.
 export const SCHOOLS = [["Trooper", "Trooper"], ["Mentat", "Mentat"], ["Planetologist", "Planetologist"], ["BeneGesserit", "Bene Gesserit"], ["Swordmaster", "Swordmaster"]];
+// a rank is a count: a negative one is a bad number, not a value, so it is not reported (as tracks() does)
+const count = (v) => { const n = num(v); return n !== null && n >= 0 ? n : null; };
 const schoolKey = (v) => SCHOOLS.find(([k]) => k.toLowerCase() === String(v ?? "").replace(/[^A-Za-z]/g, "").toLowerCase()) || null;
 
 // Skills grouped by school (or by type), each group sorted by name, so a skill stays where you look for it.
@@ -55,7 +57,7 @@ export function skills(player) {
     const type = text(k.type);
     const own = bySchool ? (schoolKey(k.school) || ["Other", "Other"]) : [text(k.type) || text(k.specialization) || "Other", text(k.type) || text(k.specialization) || "Other"];
     if (!groups.has(own[0])) groups.set(own[0], { label: own[1], items: [] });
-    groups.get(own[0]).items.push({ name: text(k.name) || "Unnamed skill", type, rank: num(k.rank), maxRank: num(k.maxRank) });
+    groups.get(own[0]).items.push({ name: text(k.name) || "Unnamed skill", type, rank: count(k.rank), maxRank: count(k.maxRank) });
   }
   // each group with its own counts; rank points are only added up when every skill in it gives both numbers
   const group = (key, { label, items }) => {

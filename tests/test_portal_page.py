@@ -203,7 +203,7 @@ class PortalPage(unittest.TestCase):
             self.assertIn(expected, houses)
         page.click("#panel-specializations .house-link:has-text('Kenola')")
         self.assertEqual(page.get_attribute("#tab-landsraad", "aria-selected"), "true")
-        self.assertEqual(page.get_attribute("#panel-landsraad .house[data-house='3']", "aria-current"), "true")
+        self.assertEqual(page.get_attribute("#panel-landsraad .house[data-house='2']", "aria-current"), "true")
         self.assertIn("HOUSE KENOLA", page.inner_text("#board-detail"))
         self.assertFalse(any("Coming soon" in t for t in page.locator(".tab-panel").all_inner_texts()))  # every tab is built now
         self.assertEqual(self.problems, [])
