@@ -182,8 +182,9 @@ class Large(Base):
             took = time.time() - began
             self.assertLess(took, 3, "%s took %.1f s" % (tab, took))
         page.click("#tab-skills")
-        self.assertEqual(page.locator("#panel-skills details.disclosure").count(), 6)  # every group is long, so every group starts shut
-        self.assertEqual(page.locator("#panel-skills details[open]").count(), 0)
+        self.assertEqual(page.locator("#panel-skills .rail button").count(), 6)  # one button per group; only the chosen group's skills are drawn
+        self.assertEqual(page.locator("#panel-skills table").count(), 1)
+        self.assertLess(page.locator("#panel-skills table tbody tr").count(), self.COUNT * 2)
         page.click("#tab-map")
         self.assertEqual(page.locator("#panel-map .pt").count(), 1 + self.COUNT + self.COUNT * 4)
         self.assertEqual(page.locator("#panel-map .plot-num").count(), 1)  # a crowded plot has one number, for the selected marker

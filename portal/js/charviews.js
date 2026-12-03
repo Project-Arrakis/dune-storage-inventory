@@ -10,6 +10,9 @@ import { activity } from "./activity.js";
 import { livemap, frame, ZOOMS, FIT } from "./livemap.js";
 import { s } from "./svg.js";
 import { picture } from "./art.js";
+import { landsraad } from "./landsraad.js";
+import { onGoto, goto } from "./nav.js";
+import { LINES, lineName, XP_CAP } from "./reference.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
 const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
@@ -74,136 +77,159 @@ export function renderVehicles(feed) {
       list.some((v) => v.fuel === null) ? h("p", { class: "note" }, "Fuel not reported means the source gave no fuel figure for that vehicle (some, such as a container, have no fuel tank).") : null));
 }
 
-const LONG_GROUP = 12; // a skill group longer than this starts closed
+// Tau's Skills tab: the skill point figures, then the skill browser (a rail of schools, the chosen school's skills with their ranks).
+// Read-only: Tau's pay-for-changes switch, Restore starter skills, the Max and Reset buttons and the Set rank boxes are not here.
+// The dataset carries no skill points per skill and, unless the console's skill catalog was joined in, no school (docs/PORTAL.md item 19),
+// so those columns and icons appear only when it does. Without a school the rail is the skill types.
+const pips = (k) => (k.rank === null ? "" : k.maxRank === null ? "●".repeat(Math.max(0, Math.min(k.rank, 12))) : `${"●".repeat(Math.min(k.rank, k.maxRank))}${"○".repeat(Math.max(0, k.maxRank - k.rank))}`);
+
+// "Trooper (5 learned)"; a figure that needs ranks is never a zero when the ranks are missing
+const groupName = (g) => `${g.type} (${g.known === 0 ? "learned: not reported" : g.known < g.skills.length ? `${number(g.learned)} learned of ${number(g.known)} with a rank` : `${number(g.learned)} learned`})`;
 
 export function renderSkills(feed) {
   const s = skills(feed.player);
   if (!s) return missing("Skills", "This copy has no skill list for this character.");
   if (!s.groups.length) return missing("Skills", "This copy lists no skills for this character.");
-  const sizeOf = (g) => g.skills.length;
-  const totalSkills = s.groups.reduce((n, g) => n + sizeOf(g), 0);
-  const groupEls = new Map();
-  for (const g of s.groups) {
-    const grid = table(`${g.type} skills`, [["Skill"], ["Rank", true]],
-      g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]]));
-    // a long list is shut until asked for, with a count, so the tab does not run to many screens
-    groupEls.set(g, g.skills.length <= LONG_GROUP ? h("section", { class: "panel cut" }, grid)
-      : h("details", { class: "panel cut disclosure" }, h("summary", null, `${g.type}: ${number(g.skills.length)} skills, ${number(g.learned)} with a rank`), grid));
-  }
-  // The school cards say how far each school has come; the buttons choose which schools' lists are shown.
-  const cards = new Map();
-  const schools = h("ul", { class: "items schools", role: "list", "aria-label": "Skill schools" }, s.groups.map((g) => cards.set(g, h("li", { class: "item cut" },
-    h("h3", { class: "item-name" }, g.type),
-    h("dl", { class: "rows" },
-      h("div", null, h("dt", null, "Skills"), h("dd", null, number(sizeOf(g)))),
-      h("div", null, h("dt", null, "Rank points"), h("dd", null, g.points ? `${number(g.points.have)} of ${number(g.points.max)}` : NOT_REPORTED))),
-    gauge("With a rank", g.known ? `${number(g.learned)} of ${number(g.known)}` : NOT_REPORTED, g.known ? g.learned : null, g.known),
-    g.known < sizeOf(g) ? h("p", { class: "note" }, `${number(sizeOf(g) - g.known)} ${sizeOf(g) - g.known === 1 ? "skill has" : "skills have"} no rank in this copy and ${sizeOf(g) - g.known === 1 ? "is" : "are"} left out of these figures.`) : null)).get(g)));
   const status = h("p", { class: "note", role: "status" });
-  const filter = h("div", { class: "seg", role: "group", "aria-label": "Show schools" });
+  const rail = h("div", { class: "rail", role: "group", "aria-label": "Skill schools" });
+  const label = h("p", { class: "rail-label" });
+  const summary = h("p", { class: "note" });
+  const out = h("div", { class: "skill-out" });
   const buttons = new Map();
-  function choose(only, byUser) {
-    for (const [key, b] of buttons) b.setAttribute("aria-pressed", String(key === only));
-    cards.forEach((card, g) => { if (g === only) card.setAttribute("aria-current", "true"); else card.removeAttribute("aria-current"); });
-    for (const [g, el] of groupEls) {
-      const shown = only === null || g === only;
-      el.hidden = !shown;
-      // a chosen school's list is open and cannot be closed (its summary is hidden), so the line below never lies about it;
-      // the other lists keep whatever the reader had done with them
-      if (el.tagName === "DETAILS") { el.classList.toggle("pinned", only !== null && g === only); if (only !== null && g === only) el.open = true; }
-    }
-    status.textContent = only === null ? `Showing all schools, ${number(totalSkills)} skills` : `Showing ${only.type}, ${number(sizeOf(only))} of ${number(totalSkills)} skills, list below`;
-    const el = only === null ? null : groupEls.get(only);
-    if (byUser && el && el.getBoundingClientRect().top > innerHeight * 0.6) el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  const showsType = s.bySchool; // inside a school the type (Ability, Passive, ...) tells skills apart; grouped by type it would repeat the group
+  function choose(g, byUser) {
+    for (const [key, b] of buttons) b.setAttribute("aria-pressed", String(key === g));
+    label.textContent = groupName(g);
+    summary.textContent = `${number(g.skills.length)} ${g.skills.length === 1 ? "skill" : "skills"}, ${g.known === 0 ? "learned not reported" : `${number(g.learned)} learned`}.${g.known < g.skills.length ? ` ${number(g.skills.length - g.known)} ${g.skills.length - g.known === 1 ? "has" : "have"} no rank in this copy.` : ""}`;
+    const head = [["Skill"], ...(showsType ? [["Type", false, "phone-hide"]] : []), ["Rank", true]];
+    out.replaceChildren(table(`${g.type} skills`, head,
+      g.skills.map((k) => [[k.name], ...(showsType ? [[k.type || NOT_REPORTED, false, "phone-hide"]] : []),
+        [k.rank === null ? NOT_REPORTED : h("span", { class: "rankcell" }, h("span", { class: "rankbar", "aria-hidden": "true" }, pips(k)), ` ${k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`}`), true, k.rank === 0 ? "dim" : ""]])));
+    if (byUser) status.textContent = `${g.type}, ${number(g.skills.length)} skills, ${number(g.learned)} learned`;
   }
-  if (s.groups.length > 1) {
-    for (const [key, label] of [[null, `All (${number(totalSkills)})`], ...s.groups.map((g) => [g, `${g.type} (${number(sizeOf(g))})`])]) {
-      const b = h("button", { class: "btn cut", type: "button", "aria-pressed": "false" }, label);
-      b.addEventListener("click", () => { if (b.getAttribute("aria-pressed") !== "true") choose(key, true); });
-      buttons.set(key, b);
-      filter.append(b);
-    }
-    choose(null);
+  for (const g of s.groups) {
+    const pic = g.school ? picture("school", g.school, g.type, { optional: true }) : null;
+    const b = h("button", { class: `btn cut rail-btn${pic ? " has-pic" : ""}`, type: "button", "aria-pressed": "false", "aria-label": groupName(g), title: g.type }, pic, pic ? null : g.type);
+    b.addEventListener("click", () => choose(g, true));
+    buttons.set(g, b);
+    rail.append(b);
   }
+  choose(s.groups[0], false);
+  const stat = (k, v) => h("span", null, `${k} `, h("b", { class: v === null ? "dim" : "" }, v === null ? NOT_REPORTED : number(v)));
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow" }, "Skills"),
-      h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent))),
-      s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null),
-    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Skill schools"), schools,
-      s.groups.length > 1 ? [h("div", { class: "board-head" }, filter), status] : null),
-    h("h2", { class: "sr" }, "Skill lists"),
-    s.groups.map((g) => groupEls.get(g)));
+      h("h2", { class: "eyebrow rule" }, "Skill points"),
+      h("p", { class: "point-row" }, stat("Earned in total", s.earned), stat("Spent in skills", s.spent), stat("Unspent", s.unspent)),
+      s.earned !== null && s.spent !== null && s.unspent !== null ? h("p", { class: "note" }, "The game does not keep spent plus unspent equal to the total (some skills are granted free), so the three numbers are shown as stored and not worked out from each other.")
+        : h("p", { class: "note" }, "A figure marked Not reported is not in this copy. The ones shown are as stored, and none is worked out from the others.")),
+    h("section", { class: "panel cut" },
+      h("h2", { class: "eyebrow rule" }, "Skill browser"),
+      rail, label, summary, status, out,
+      s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted.`) : null,
+      s.bySchool ? null : h("p", { class: "note" }, "This copy does not say which school a skill belongs to, so the skills are grouped by their type.")));
 }
 
 const keystoneText = (k) => (k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : k.keystoneTotal === 0 ? "None on this path" : `${number(k.keystones)} of ${number(k.keystoneTotal)}`);
 const levelText = (k) => (k.level === null ? NOT_REPORTED : `${number(k.level)} of ${TOP_LEVEL}`);
 const xpText = (k) => (k.xp === null ? NOT_REPORTED : `${number(k.xp)} XP`);
 // One sentence a reader gets when a path is chosen, and the button's name: the same facts in the same order.
+const pad = (n) => String(n).padStart(2, "0");
 const laneSentence = (k) => `${k.name}, level ${levelText(k)}, ${k.xp === null ? "XP not reported" : xpText(k)}, keystones ${keystoneText(k).toLowerCase()}`;
+
+// Tau's order of the five lines; a line this page does not know follows them in the order given.
+const byLine = (a, b) => { const x = LINES.indexOf(lineName(a.name)), y = LINES.indexOf(lineName(b.name)); return (x < 0 ? 99 : x) - (y < 0 ? 99 : y); };
+const capped = (k) => k.level !== null && k.level >= TOP_LEVEL;
+const keysDone = (k) => k.keystones !== null && k.keystoneTotal !== null && k.keystoneTotal > 0 && k.keystones >= k.keystoneTotal;
+// Tau's words for where a path stands: complete (cap and every keystone), XP cap reached, keystones complete, or in progress.
+const kindOf = (k) => (capped(k) && keysDone(k) ? "full" : capped(k) ? "cap" : keysDone(k) ? "keys" : "progress");
+const BADGE = { full: "✦ Complete", cap: "✦ XP cap reached", keys: "Keystones complete", progress: "In progress" };
+const MASTERY = { full: "Complete", cap: "XP cap reached", keys: "Keystones complete", progress: "XP cap not reached" };
 
 export function renderSpecializations(feed) {
   const t = tracks(feed.player);
   if (!t) return missing("Specializations", "This copy has no specialization tracks for this character.");
   if (!t.tracks.length) return missing("Specializations", "This copy lists no specialization tracks for this character.");
-  const dossier = h("section", { class: "panel cut dossier", id: "spec-dossier", "aria-label": "Selected path" });
+  const board = landsraad(feed.player);
+  const ordered = [...t.tracks].sort(byLine);
+  const dossier = h("section", { class: "panel cut dossier", id: "spec-dossier", "aria-label": "Selected specialization" });
+  const houses = h("section", { class: "panel cut", "aria-labelledby": "spec-houses-h" });
   const status = h("p", { class: "sr", role: "status" });
-  const lanes = h("ul", { class: "lanes", "aria-label": "Specialization paths" });
+  const lanes = h("ul", { class: "lanes", "aria-label": "Specialization lanes" });
   const buttons = new Map();
+  const pic = (k) => picture("specialization", k.name, k.name);
   function show(k, byUser) {
     for (const [track, b] of buttons) {
       const here = track === k;
       if (here) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
-      b.setAttribute("aria-label", laneSentence(track) + (here ? ", selected" : ""));
+      b.setAttribute("aria-label", `${laneSentence(track)}, ${track.level === null ? "not reported" : BADGE[kindOf(track)].replace("✦ ", "").toLowerCase()}${here ? ", selected" : ""}`);
     }
-    const known = k.level !== null, top = known && k.level >= TOP_LEVEL;
+    const known = k.level !== null, kind = kindOf(k), toCap = k.xp === null ? null : Math.max(0, XP_CAP - k.xp);
     replace(dossier,
-      h("p", { class: "eyebrow" }, "Selected path"),
-      h("h3", { class: "heading" }, k.name),
+      h("div", { class: "dossier-title" }, pic(k),
+        h("div", null, h("p", { class: "eyebrow" }, "Progression dossier · selected specialization"), h("h3", { class: "heading" }, k.name)),
+        h("span", { class: `flag${capped(k) ? " is-cap" : ""}` }, capped(k) ? `Level ${TOP_LEVEL} · XP cap reached` : `Level ${known ? number(k.level) : "—"}`)),
       h("div", { class: "dossier-grid" },
         h("div", { class: "level-block" },
           h("span", { class: "tile-label" }, "Specialization level"),
           h("p", { class: "big-level" },
             known ? [h("span", { class: "sr" }, `Level ${levelText(k)}`), h("b", { "aria-hidden": "true" }, number(k.level)), h("span", { "aria-hidden": "true" }, ` / ${TOP_LEVEL}`)] : h("b", { class: "unknown" }, NOT_REPORTED)),
-          known ? meter(Math.min(k.level, TOP_LEVEL), TOP_LEVEL) : null,
-          known ? h("p", { class: "scale", "aria-hidden": "true" }, [0, 25, 50, 75, 100].map((n) => h("span", null, `Lv ${n}`))) : null,
-          top ? h("p", { class: "top-chip" }, k.level > TOP_LEVEL ? `Above the reference top level, ${TOP_LEVEL}` : "Top level") : null),
+          known ? h("p", { class: `mastery${kind === "full" || kind === "cap" ? " on" : ""}` }, MASTERY[kind]) : null),
         h("div", { class: "stat-block" },
-          h("dl", { class: "rows" },
-            h("div", null, h("dt", null, "XP acquired"), h("dd", null, count(k.xp))),
-            h("div", null, h("dt", null, "Keystones bought"), h("dd", null, keystoneText(k)))),
-          k.keystones !== null && k.keystoneTotal ? meter(Math.min(k.keystones, k.keystoneTotal), k.keystoneTotal) : null)),
-      h("p", { class: "note" }, `The level scale uses the game's top level, ${TOP_LEVEL}, as a reference; your server does not send it. Keystone names are not in your server's data, so only the count is shown.`));
+          h("div", null,
+            h("dl", { class: "rows" }, h("div", null, h("dt", null, "XP"), h("dd", null, k.xp === null ? NOT_REPORTED : `${number(k.xp)} / ${number(XP_CAP)} (game reference)`))),
+            k.xp === null ? null : meter(Math.min(k.xp, XP_CAP), XP_CAP),
+            k.xp === null ? null : h("p", { class: "note" }, capped(k) || k.xp >= XP_CAP ? "XP cap reached — no further XP levels" : `${number(toCap)} XP to cap`)),
+          h("div", null,
+            h("dl", { class: "rows" }, h("div", null, h("dt", null, "Keystones"), h("dd", null, keystoneText(k)))),
+            k.keystones !== null && k.keystoneTotal ? meter(Math.min(k.keystones, k.keystoneTotal), k.keystoneTotal) : null))),
+      known ? h("div", { class: "scale-block" }, h("span", { class: "tile-label" }, "Level scale"),
+        h("ol", { class: "marks", "aria-label": "Reference marks along the 100 levels" }, [0, 25, 50, 75, 100].map((n, i, all) =>
+          h("li", { class: `mark${k.level >= n ? " past" : ""}${k.level >= n && (i === all.length - 1 || k.level < all[i + 1]) ? " here" : ""}` }, h("span", { class: "dot", "aria-hidden": "true" }), h("b", null, `Lv ${n}`), k.level >= n ? h("span", { class: "sr" }, k.level >= n && (i === all.length - 1 || k.level < all[i + 1]) ? " reached, you are here" : " reached") : null)))) : null,
+      h("p", { class: "note" }, `The top level (${TOP_LEVEL}) and the XP cap (${number(XP_CAP)}) are reference values from the game's level table; your server does not send them. Keystone names are not in your server's data, so only the count is shown.`));
+    const mine = board ? board.houses.filter((x) => x.line === lineName(k.name)) : null;
+    replace(houses, h("p", { class: "eyebrow" }, "Landsraad intelligence"), h("h2", { class: "heading", id: "spec-houses-h" }, `Associated houses · ${k.name}`),
+      mine === null ? h("p", { class: "dim" }, "The Landsraad of this copy could not be read, so the houses of this specialization are not shown.")
+        : !mine.length ? h("p", { class: "dim" }, "No house of this term is listed under this specialization.")
+          : h("ul", { class: "house-links", role: "list" }, mine.map((x) => {
+            const b = h("button", { type: "button", class: "house-link cut", "aria-label": `Open House ${x.name} on the Landsraad board` },
+              picture("house", x.name, x.name, { text: pad(x.no) }), h("span", { class: "hn" }, h("span", null, "House"), h("strong", null, x.name)), h("span", { "aria-hidden": "true" }, "↗"));
+            b.addEventListener("click", () => goto("landsraad", x.name));
+            return h("li", null, b);
+          })),
+      h("p", { class: "note" }, "The line of a house is a reference mapping from a public community tracker, not from the game or the data. Choosing a house opens it on the Landsraad board; nothing is changed."));
     if (byUser) {
       status.textContent = `${laneSentence(k)} selected`;
-      // on a phone the dossier is below the path list: bring it into view, and keep still when motion is switched off
+      // on a phone the dossier is below the lane list: bring it into view, and keep still when motion is switched off
       if (dossier.getBoundingClientRect().bottom > innerHeight) dossier.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     }
   }
-  for (const k of t.tracks) {
+  for (const k of ordered) {
     const b = h("button", { class: "lane cut", type: "button" },
-      picture("specialization", k.name, k.name),
+      pic(k),
       h("span", { class: "lane-name" }, k.name),
-      h("span", { class: "lane-level" }, k.level === null ? `Level: ${NOT_REPORTED}` : `Level ${levelText(k)}`),
+      h("span", { class: "lane-level" }, k.level === null ? `Lv: ${NOT_REPORTED}` : `Lv ${number(k.level)} / ${TOP_LEVEL}`),
       k.level === null ? h("span", { class: "meter-gap" }) : meter(Math.min(k.level, TOP_LEVEL), TOP_LEVEL),
       h("span", { class: "lane-sub" }, `${k.xp === null ? `XP: ${NOT_REPORTED}` : xpText(k)} · ${k.keystones === null ? `Keystones: ${NOT_REPORTED}` : `${keystoneText(k)}${k.keystoneTotal === 0 ? "" : " keystones"}`}`),
+      h("span", { class: "lane-badge" }, k.level === null ? "Not reported" : BADGE[kindOf(k)]),
       h("span", { class: "selmark", "aria-hidden": "true" }, "✓ Selected"));
     b.addEventListener("click", () => show(k, true));
     buttons.set(k, b);
     lanes.append(h("li", null, b));
   }
-  show(t.tracks[0], false);
+  const goLine = (name) => { const k = ordered.find((x) => lineName(x.name) === lineName(name)); if (!k) return; show(k, false); const b = buttons.get(k); b.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); b.focus({ preventScroll: true }); };
+  onGoto("specializations", goLine); // a link from a house on the Landsraad board opens that line here
+  show(ordered[0], false);
+  const done = t.atTop, stones = t.keystones;
   return h("div", { class: "stack" },
-    h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow" }, "Specializations"),
-      h("p", { class: "dim" }, "One progression record per path. This page only shows what your server reports."),
-      h("div", { class: "tiles" },
-        tile("Tracks at top level", t.atTop === null ? NOT_REPORTED : `${number(t.atTop)} of ${number(t.tracks.length)}`, "big"),
-        tile("Keystones bought", t.keystones === null ? NOT_REPORTED : `${number(t.keystones.have)} of ${number(t.keystones.total)}`, "big"),
-        tile("Unspent skill points", count(t.unspent), "big")),
-      t.atTop === null || t.keystones === null ? h("p", { class: "note" }, "A total is not shown when any path has no number for it, because it would leave that path out as zero.") : null),
-    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Choose a path to view"), lanes, status),
-    dossier);
+    h("section", { class: "panel cut spec-hero", "aria-labelledby": "spec-h" },
+      h("div", null, h("p", { class: "eyebrow" }, "The five specializations of Arrakis · Imperial archive"), h("h2", { class: "heading", id: "spec-h" }, "Specialization command")),
+      h("div", { class: "hero-stats" },
+        h("div", null, h("b", null, done === null ? NOT_REPORTED : `${number(done)} / ${number(t.tracks.length)}`), h("span", null, "Specializations completed")),
+        h("div", null, h("b", null, stones === null ? NOT_REPORTED : `${number(stones.have)} / ${number(stones.total)}`), h("span", null, "Keystones"))),
+      done === null || stones === null ? h("p", { class: "note" }, "A total is not shown when any path has no number for it, because it would leave that path out as zero.") : null,
+      h("p", { class: "note" }, `Unspent skill points: ${count(t.unspent)}.`)),
+    h("section", { class: "panel cut" }, h("p", { class: "eyebrow" }, "Choose a specialization"), h("h2", { class: "heading" }, "Specialization lanes"), lanes, status),
+    dossier, houses);
 }
 
 const quality = (q) => (q === null ? "" : ` (quality ${number(q)})`);

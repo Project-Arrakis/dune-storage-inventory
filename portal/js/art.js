@@ -23,6 +23,8 @@ const SETS = {
     specialvendoractive_armor: "specialvendoractivearmor.png", specialvendoractive_utilities: "specialvendoractiveutilities.png",
     specialvendoractive_vehicles: "specialvendoractivevehicles.png", specialvendoractive_weapons: "specialvendoractiveweapons.png",
     stolengoodsrecovery: "stolengoodsrecovery.png", waterrationseased: "waterrationseased.png" } },
+  // A skill school is keyed by the name the game gives it ("Trooper", "BeneGesserit"); the Skills tab shows these only when the dataset names the school.
+  school: { size: 40, files: { trooper: "trooper.png", mentat: "mentat.png", planetologist: "planetologist.png", benegesserit: "benegesserit.png", swordmaster: "swordmaster.png" } },
   vehicle: { size: 56, files: {
     "scout ornithopter": "scoutornithopter.png", "assault ornithopter": "assaultornithopter.png", "carrier ornithopter": "carrierornithopter.png",
     sandcrawler: "sandcrawler.png", sandbike: "sandbike.png", buggy: "buggy.png", "battle tank": "battletank.png", bp_treadwheel: "bptreadwheel.png",

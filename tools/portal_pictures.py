@@ -108,7 +108,7 @@ def build(set_name, keys_path, src_dir, compare_dir=None, out=IMG, strip=""):
         dest = os.path.join(folder, name + ".png")
         shutil.copyfile(source, dest)
         mine["%s/%s.png" % (set_name, name)] = {
-            "key": key, "gameTexture": entry.get("texture", ""), "mapSource": entry.get("source", ""), "from": "console/web/public/images/" + entry["file"],
+            "key": key, "gameTexture": entry.get("texture", ""), "mapSource": entry.get("source", ""), "from": "console/web/public/" + ("" if entry["file"].startswith("assets/") else "images/") + entry["file"],
             "width": image.width, "height": image.height, "sourceSha256": sha256(raw), "sourcePixelSha256": pixel_hash(image), "sha256": sha256(read_bytes(dest)),
             **compare(image, entry.get("texture", ""), compare_dir)}
     pictures = {k: v for k, v in manifest["pictures"].items() if not k.startswith(set_name + "/")}

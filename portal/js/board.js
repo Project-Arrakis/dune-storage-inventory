@@ -1,64 +1,151 @@
-// The Landsraad tab: the term, the two factions' scores and the board of houses with a detail for the chosen house.
+// The Landsraad tab, laid out like Tau's: the Houses banner (decree, who holds the Sysselraad, the seat track), Term and decrees,
+// and the board of houses (Show, Find house, Grid or List, a legend) with House intelligence beside it.
+// Read-only: nothing here sets a decree, fills a house or changes a contribution. A figure the data does not carry is "Not reported",
+// never 0, and where Tau shows something this data cannot give, the row says so instead of making it up (docs/PORTAL.md, item 19).
 // Cards are built once; a filter hides them and a pick moves aria-current, so focus and hover are never destroyed.
-// Everything shown comes from the fields the dataset already carries (see landsraad.js); a figure the source does not report
-// is "Not reported", never 0. A house picture is a fixed file chosen by the house's name from a closed table (art.js).
 import { h } from "./dom.js";
 import { number, stamp, until, NOT_REPORTED } from "./format.js";
 import { picture } from "./art.js";
-import { landsraad, houseStatus, isKnown, gave, hasGoal, hasProgress, inFilter, countIn, tierRows, scores } from "./landsraad.js";
+import { landsraad, isKnown, hasGoal, hasProgress, inFilter, tierRows, scores, FILTERS, FACTION_OF, sysselraad, standing, nextTerm } from "./landsraad.js";
+import { onGoto, goto } from "./nav.js";
 import { missing } from "./views.js";
 
-const TONE = { Atreides: "f-ok", Harkonnen: "f-bad" }; // the edge colour of a card taken by a faction (any other faction is f-warn)
-const CHIP = { Atreides: "ok", Harkonnen: "bad" };
+const TONE = { Atreides: "f-ok", Harkonnen: "f-bad" }; // the edge colour of a card pledged to a faction
 const pad = (n) => String(n).padStart(2, "0");
 const itemText = (t) => `${t.amount !== null ? `${number(t.amount)} × ` : ""}${t.item || "reward"}`;
+const plural = (n, one, many) => `${number(n)} ${n === 1 ? one : many}`;
 
 const meter = (value, max, valueText, labelledby) => h("progress", { class: "meter", value: Math.max(0, Math.min(value, max)), max, "aria-valuetext": valueText, "aria-labelledby": labelledby });
 
+// Tau's one wording for where a house stands: pledged to the faction that took it, or undecided. "Wavering" (progress by both factions)
+// needs the split by faction, which the data does not carry, so an open house is only ever Undecided here.
+function pledge(x) {
+  if (x.winner) return { word: x.winner, line: `Pledged to ${x.winner}`, tone: TONE[x.winner] || "f-warn" };
+  if (x.completed) return { word: "Unreadable", line: "Favor unreadable", tone: "f-warn" };
+  return { word: "Undecided", line: "Undecided", tone: "" };
+}
+const earnedLine = (x) => (x.tiers.length === 0 ? "No tiers" : x.mine === null ? "Not reported" : `${x.reached}/${x.tiers.length} earned`);
+
 // One sentence per card for a screen reader: the card's own text is split over several small spans.
-const cardLabel = (x, selected) => {
-  const st = houseStatus(x);
-  const mine = isKnown(x) ? `you gave ${number(x.mine)}` : "your contribution is not reported";
-  return `House ${pad(x.no)}, ${x.name}, ${selected ? "selected, " : ""}${st.long.toLowerCase()}${x.special ? ", Sysselraad" : ""}, ${hasProgress(x) ? `${number(x.progress)} of ${number(x.goal)}, ` : ""}${mine}`;
+const cardLabel = (x, selected, win) => {
+  const st = pledge(x);
+  return `House ${x.name}, number ${pad(x.no)}, ${selected ? "selected, " : ""}${x.line ? `${x.line}, ` : ""}${st.line.toLowerCase()}${win ? ", part of the Sysselraad win" : ""}, ${x.mine === null ? "your tiers are not reported" : x.tiers.length ? `${x.reached} of ${x.tiers.length} tiers earned` : "no tiers"}`;
 };
 
 export function renderLandsraad(feed) {
   const l = landsraad(feed.player);
   if (!l) return missing("Landsraad", "This copy has no Landsraad board for this server.");
   const houses = l.houses, byNo = new Map(houses.map((x) => [x.no, x]));
-  const t = l.term;
+  const t = l.term, sc = scores(houses), sys = sysselraad(houses);
+  const winning = new Set(); // the board numbers of the houses that make up a win (a line of five, or all 13 or more of the winner's houses)
+  if (sys.state === "secured") for (const x of houses) if (sys.seats[x.board] === sys.winner) winning.add(x.no);
   const live = document.getElementById("live");
   const say = (text) => { if (!live) return; live.textContent = ""; setTimeout(() => { live.textContent = text; }, 40); };
   const wide = matchMedia("(min-width: 1001px)");
-  let filter = "all", chosen = null;
-  const cards = new Map();
+  let filter = "all", layout = "grid", query = "", chosen = null;
+  const cards = new Map(), rowsByNo = new Map();
+
+  // ---- the Houses banner -------------------------------------------------------------------------------------------------------------
+  const decreeBlock = (id, label, info) => h("span", { class: "decree" }, picture("decree", id, label, { optional: true }),
+    h("span", { class: "decree-text" }, h("span", { class: "decree-name" }, info ? info.name : label), info && info.effect ? h("span", { class: "decree-effect" }, info.effect) : null));
+  const seatsLine = () => {
+    // Tau's track: the first faction's seats from the left, the second's from the right, open ones between; the 13th seat is the gold one
+    const order = [...Array(sys.counts.a).fill("a"), ...Array(sys.counts.unknown).fill("unknown"), ...Array(sys.counts.open).fill("open"), ...Array(sys.counts.h).fill("h")];
+    return h("ol", { class: "seats", role: "img", "aria-label": `The 25 seats of the Landsraad: ${sys.counts.a} Atreides, ${sys.counts.open} open, ${sys.counts.h} Harkonnen${sys.counts.unknown ? `, ${sys.counts.unknown} not readable` : ""}; the 13th seat is gold` }, order.map((o, i) =>
+      h("li", { class: `seat ${o}${i === 12 ? " mid" : ""}`, "aria-hidden": "true" })));
+  };
+  const verdict = () => {
+    if (sys.state === "unavailable") return { head: "House count unavailable", tally: "Board not complete", said: `${sys.why}, so no count is shown.` };
+    if (sys.state === "secured") return { head: `Sysselraad secured · ${FACTION_OF[sys.winner]}`, tally: `${FACTION_OF[sys.winner]} · by ${sys.how} · ${sys.counts[sys.winner]} to ${sys.counts[sys.winner === "a" ? "h" : "a"]} · ${plural(sys.counts.open, "house", "houses")} open${sys.maybe ? " · may not be final" : ""}`,
+      said: `Sysselraad secured by ${FACTION_OF[sys.winner]}, by ${sys.how}.` };
+    if (sys.state === "contested") return { head: "Sysselraad contested", tally: standing(sys.counts), said: "Sysselraad contested: no faction holds a line of five or 13 houses." };
+    return { head: "Sysselraad undecidable", tally: sys.why, said: `Sysselraad undecidable: ${sys.why.toLowerCase()}.` };
+  };
+  const v = verdict();
+  const faction = (f, name) => h("div", { class: `fac ${TONE[name]}`, role: "group", "aria-label": `House ${name}: ${plural(sc[f], "house", "houses")}${sys.state === "unavailable" ? " readable; the board is not complete" : ""}` },
+    h("span", { class: "eyebrow", "aria-hidden": "true" }, `House ${name}`), h("b", { "aria-hidden": "true" }, number(sc[f])), h("span", { "aria-hidden": "true" }, sys.state === "unavailable" ? "Houses readable" : sc[f] === 1 ? "House" : "Houses"));
+  const extra = [sc.others.length ? `${number(sc.others.reduce((s, [, n]) => s + n, 0))} taken by another faction (${sc.others.map(([f, n]) => `${f} ${number(n)}`).join(", ")})` : "",
+    sc.doneOnly ? `${number(sc.doneOnly)} completed, winner not reported` : ""].filter(Boolean);
+  const banner = h("section", { class: "panel cut houses-panel", "aria-labelledby": "houses-h" },
+    h("h2", { class: "eyebrow rule", id: "houses-h" }, "Houses ", h("span", { class: "cnt" }, plural(houses.length, "house", "houses"))),
+    h("div", { class: "imperial cut" },
+      faction("atreides", "Atreides"),
+      h("div", { class: "imperial-mid" },
+        h("p", { class: "eyebrow" }, "Active decree"),
+        t.active ? decreeBlock(t.activeId, t.active, t.activeInfo) : h("p", { class: "dim" }, NOT_REPORTED),
+        h("p", { class: "held" }, h("span", { class: "eyebrow" }, "Held by"), " ", t.reigning ? `House ${t.reigning}` : NOT_REPORTED),
+        sys.state === "unavailable" ? null : seatsLine(),
+        h("p", { class: "verdict", role: "status" }, v.head),
+        h("p", { class: "tally" }, v.tally)),
+      faction("harkonnen", "Harkonnen")),
+    extra.length ? h("p", { class: "note" }, `Also: ${extra.join("; ")}.`) : null,
+    h("p", { class: "note" }, sys.state === "unavailable"
+      ? `${sys.why}. A win is only worked out from a complete board. Top contributors per faction are not in this data.`
+      : "This data does not record the vote; the game works the winner out from the houses (a line of five, or 13 or more of the 25). Top contributors per faction are not in this data."));
+
+  // ---- Term and decrees ----------------------------------------------------------------------------------------------------------------
+  const when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
+  const ends = t.endsAt && Number.isFinite(Date.parse(t.endsAt)) ? until(t.endsAt).replace(/^in /, "").replace(/^ended$/, "Ended") : NOT_REPORTED;
+  const nt = nextTerm(t);
+  const termTile = (label, ...body) => h("div", { class: "tile cut" }, h("span", { class: "tile-label" }, label), h("div", { class: "tile-value" }, ...body));
+  const termPanel = h("section", { class: "panel cut", "aria-labelledby": "term-h" },
+    h("p", { class: "eyebrow" }, "The reigning court"),
+    h("h2", { class: "heading", id: "term-h" }, "Term and decrees"),
+    h("p", { class: "note" }, `Term ${t.number || NOT_REPORTED} · started ${when(t.startsAt)} · ends ${when(t.endsAt)} (your time)`),
+    h("div", { class: "tiles term-tiles" },
+      termTile("Ends in", h("span", { class: "big-num" }, ends)),
+      termTile("Reigning faction", t.reigning || NOT_REPORTED),
+      termTile("Active decree", t.active ? decreeBlock(t.activeId, t.active, t.activeInfo) : NOT_REPORTED),
+      termTile("Next term's decree", nt.kind === "decree" ? decreeBlock(nt.id, nt.label, nt.info) : nt.text)),
+    h("p", { class: "row-quiet" }, h("b", null, "Decree pool"), " ", h("span", { class: "dim" }, "Not in this copy: the data carries only the active and the elected decree.")),
+    h("p", { class: "row-quiet" }, h("b", null, "Earlier terms"), " ", h("span", { class: "dim" }, "Not in this copy: the data holds the current term only.")));
+
+  // ---- the board ----------------------------------------------------------------------------------------------------------------------
+  const tierBoxes = (x) => {
+    const { rows } = tierRows(x);
+    return rows.map(({ tier, state }, i) => h("li", { class: `tb ${state}`, "aria-label": `Tier ${i + 1}, needs ${number(tier.threshold)}: ${state === "done" ? "earned" : state === "next" ? "next, not earned" : state === "locked" ? "not earned" : "not known"}` },
+      h("span", { "aria-hidden": "true" }, state === "done" ? "✓" : state === "unknown" ? "?" : String(i + 1))));
+  };
 
   const card = (x) => {
-    const st = houseStatus(x);
-    const b = h("button", { type: "button", class: `house cut ${x.winner ? (TONE[x.winner] || "f-warn") : ""} ${x.special ? "sys" : ""}`.trim(), "data-house": x.no, "aria-label": cardLabel(x, false) },
-      h("span", { class: "house-no" }, h("span", null, pad(x.no)),
-        x.special ? h("span", { class: "sysmark" }, "Sysselraad") : null, h("span", { class: "selmark" }, "✓ Selected")),
+    const st = pledge(x), win = winning.has(x.no);
+    const b = h("button", { type: "button", class: `house cut ${st.tone}${win ? " win" : ""}`, "data-house": x.no, "aria-label": cardLabel(x, false, win) },
+      h("span", { class: "house-no" }, h("span", null, pad(x.no)), h("span", { class: "marks" }, h("span", { class: "selmark" }, "✓ Selected"))),
+      x.line ? h("span", { class: "lane-mark" }, picture("specialization", x.line, x.line, { optional: true })) : null,
       picture("house", x.name, x.name, { text: pad(x.no) }),
-      h("span", { class: "house-name" }, x.name),
-      h("span", { class: "house-state" }, st.word),
-      x.winner || x.completed || !hasProgress(x) ? h("span", { class: "meter-gap" }) : meter(x.progress, x.goal, `${number(x.progress)} of ${number(x.goal)}`, null),
-      h("span", { class: `house-mine${gave(x) ? " gave" : ""}` }, gave(x) ? `You gave ${number(x.mine)}` : ""));
+      h("span", { class: "house-name" }, "House ", x.name),
+      x.line ? h("span", { class: "house-line" }, x.line) : null,
+      h("span", { class: "house-state" }, st.line),
+      x.tiers.length ? h("ul", { class: "tier-boxes", "aria-hidden": "true" }, tierBoxes(x)) : null,
+      h("span", { class: "house-earned" }, earnedLine(x)));
     b.addEventListener("click", () => select(x.no));
     const li = h("li", null, b);
     cards.set(x.no, { li, b });
     return li;
   };
 
-  // The detail of one house; `p` makes the ids unique when it is drawn in the panel and in the phone dialog.
+  // The same houses as a table, for the List view: the house is a button that does what its card does.
+  const listRow = (x) => {
+    const st = pledge(x);
+    const b = h("button", { type: "button", class: "linkish", "data-house": x.no }, `${pad(x.no)} House ${x.name}`);
+    b.addEventListener("click", () => select(x.no));
+    const tr = h("tr", { "data-house": x.no }, h("th", { scope: "row" }, b), h("td", null, x.line || NOT_REPORTED), h("td", null, st.line), h("td", { class: "num" }, earnedLine(x)),
+      h("td", { class: "num phone-hide" }, hasProgress(x) ? `${number(x.progress)} of ${number(x.goal)}` : NOT_REPORTED));
+    rowsByNo.set(x.no, tr);
+    return tr;
+  };
+
+  // The detail of one house (House intelligence); `p` makes the ids unique when it is drawn in the panel and in the phone dialog.
   const detail = (x, p) => {
-    const st = houseStatus(x), { next, rows } = tierRows(x);
-    const tone = x.winner ? (CHIP[x.winner] || "warn") : x.completed ? "warn" : "";
-    const words = { done: "Threshold met", next: "Next threshold", locked: "Not met", unknown: "Not known" };
+    const st = pledge(x), { next, rows } = tierRows(x);
     const met = isKnown(x) ? rows.filter((r) => r.state === "done").length : null;
+    const words = { done: "Earned", next: "Next tier", locked: "Not earned", unknown: "Not known" };
     return h("div", { class: "detail-body" },
       h("div", { class: "detail-head" }, picture("house", x.name, x.name, { text: pad(x.no) }),
-        h("div", null, h("p", { class: "eyebrow" }, `House ${pad(x.no)}${x.special ? " · Sysselraad" : ""}`), h("h2", { class: "heading", id: `${p}-h`, tabindex: "-1" }, x.name))),
-      h("p", { class: "state-line" }, h("strong", { class: `chip cut ${tone}`.trim() }, st.long)),
+        h("div", null, h("p", { class: "eyebrow" }, `House ${pad(x.no)}`), h("h2", { class: "heading", id: `${p}-h`, tabindex: "-1" }, "House ", x.name))),
+      h("p", { class: "state-line" }, h("strong", { class: `chip cut ${x.winner ? (x.winner === "Atreides" ? "ok" : x.winner === "Harkonnen" ? "bad" : "warn") : x.completed ? "warn" : ""}`.trim() }, st.line),
+        x.line ? h("span", { class: "dim" }, "Raises ", h("button", { type: "button", class: "linkish", "data-go": "specializations" }, x.line)) : null),
+      x.line ? h("p", { class: "note" }, "The line is a reference mapping from a public community tracker; the data holds no link between a house and a line.") : null,
       hasGoal(x) ? h("div", null,
         h("div", { class: "bar-label" }, h("span", { id: `${p}-pl` }, "Server progress"), h("span", null, x.progress === null ? NOT_REPORTED : `${number(x.progress)} of ${number(x.goal)}`)),
         x.progress === null ? null : meter(x.progress, x.goal, `${number(x.progress)} of ${number(x.goal)}`, `${p}-pl`),
@@ -66,109 +153,130 @@ export function renderLandsraad(feed) {
         : h("p", { class: "dim" }, "Goal not reported for this house."),
       h("dl", { class: "rows" },
         h("div", null, h("dt", null, "Your contribution"), h("dd", null, isKnown(x) ? number(x.mine) : NOT_REPORTED)),
-        h("div", null, h("dt", null, "Thresholds met"), h("dd", null, met === null ? NOT_REPORTED : `${met} of ${x.tiers.length}`)),
+        h("div", null, h("dt", null, "Tiers earned"), h("dd", null, met === null ? NOT_REPORTED : `${met} of ${x.tiers.length}`)),
         next ? h("div", null, h("dt", null, "Next"), h("dd", null, `${itemText(next)} at ${number(next.threshold)} (${number(next.threshold - x.mine)} more needed)`)) : null),
       h("h3", { class: "eyebrow", id: `${p}-t` }, "Reward tiers"),
       rows.length ? h("ol", { class: "tiers", "aria-labelledby": `${p}-t` }, rows.map(({ tier, state }) =>
         h("li", { "data-s": state }, h("span", { class: "mark", "aria-hidden": "true" }, state === "done" ? "✓" : state === "next" ? "›" : "·"),
           h("span", null, `At ${number(tier.threshold)}: ${itemText(tier)}`), h("span", { class: "when" }, words[state]))))
         : h("p", { class: "dim" }, "No reward tiers reported for this house."),
-      h("p", { class: "note" }, "Worked out by this page from your number and each threshold. Rewards are paid in the game; this page cannot see whether one was collected."));
+      h("p", { class: "note" }, "Earned is worked out by this page from your number and each threshold. Pledged is a faction, earned is your tier; this page cannot see whether a reward was collected."));
   };
 
-  const slot = h("section", { class: "panel cut detail", "aria-label": "House detail", id: "board-detail" });
+  const slot = h("section", { class: "panel cut detail", "aria-label": "House intelligence", id: "board-detail" });
   const dialogBody = h("div", { class: "dialog-body" });
   const closeBtn = h("button", { type: "button", class: "btn cut" }, "Close");
   const dialog = h("dialog", { "aria-labelledby": "board-dialog-title" },
-    h("div", { class: "dialog-bar" }, h("h2", { class: "eyebrow", id: "board-dialog-title" }, "House detail"), closeBtn), dialogBody);
+    h("div", { class: "dialog-bar" }, h("h2", { class: "eyebrow", id: "board-dialog-title" }, "House intelligence"), closeBtn), dialogBody);
   let opener = null; // the card that opened the dialog: focus goes back to it whatever the browser does by itself
   closeBtn.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => { if (opener && opener.isConnected) opener.focus(); opener = null; });
   const widen = () => { if (!dialog.isConnected) wide.removeEventListener("change", widen); else if (wide.matches && dialog.open) dialog.close(); };
   wide.addEventListener("change", widen);
 
+  // a line link inside a detail opens that line on the Specializations tab (a move between tabs, nothing is written)
+  const wire = (root) => { for (const b of root.querySelectorAll("[data-go]")) b.addEventListener("click", () => { if (dialog.open) dialog.close(); goto("specializations", byNo.get(chosen)?.line); }); };
+
   function select(no, quiet = false) {
     chosen = no;
     for (const [n, c] of cards) {
       const on = n === no;
       if (on) c.b.setAttribute("aria-current", "true"); else c.b.removeAttribute("aria-current");
-      c.b.setAttribute("aria-label", cardLabel(byNo.get(n), on)); // the visible "Selected" is part of the name (WCAG 2.5.3)
+      c.b.setAttribute("aria-label", cardLabel(byNo.get(n), on, winning.has(n))); // the visible "Selected" is part of the name (WCAG 2.5.3)
     }
+    for (const [n, tr] of rowsByNo) { if (n === no) tr.setAttribute("aria-current", "true"); else tr.removeAttribute("aria-current"); }
     goDetail.hidden = no === null || !wide.matches;
     const x = no === null ? null : byNo.get(no);
-    slot.replaceChildren(x ? detail(x, "d") : h("div", { class: "detail-body" }, h("p", { class: "eyebrow" }, "House detail"),
-      h("p", { class: "empty-pick" }, "Choose a house to see its progress, your contribution and its reward tiers.")));
+    slot.replaceChildren(h("p", { class: "eyebrow" }, "House intelligence"), x ? detail(x, "d") : h("p", { class: "empty-pick" }, "Choose a House on the board to see its tiers and progress."));
+    wire(slot);
     if (!x) { if (!quiet) say("Selection cleared"); return; }
     if (wide.matches) { say(`Details for ${x.name} are shown beside the board`); return; }
     dialogBody.replaceChildren(detail(x, "m"));
-    dialog.setAttribute("aria-labelledby", "board-dialog-title m-h"); // "House detail" and the house's name
-    opener = cards.get(no).b;
+    wire(dialogBody);
+    dialog.setAttribute("aria-labelledby", "board-dialog-title m-h"); // "House intelligence" and the house's name
+    opener = (layout === "grid" ? cards.get(no).b : rowsByNo.get(no).querySelector("button"));
     dialog.showModal();
   }
 
-  const goDetail = h("button", { type: "button", class: "btn cut quiet", hidden: true }, "Go to house detail");
+  const goDetail = h("button", { type: "button", class: "btn cut quiet", hidden: true }, "Go to house intelligence");
   goDetail.addEventListener("click", () => { const heading = slot.querySelector("[tabindex='-1']"); if (heading) heading.focus(); });
-  const count = h("span", null), unknownNote = h("span", null), empty = h("div", { class: "empty-filter", hidden: true });
+  const count = h("span", { class: "shown", role: "status" }), unknownNote = h("p", { class: "note" }), empty = h("div", { class: "empty-filter", hidden: true });
   const filterButtons = new Map();
   const unknownCount = houses.filter((x) => !isKnown(x)).length;
+  const list = h("ul", { class: "houses", "aria-label": "Houses" }, houses.map(card));
+  const listBody = h("tbody", null, houses.map(listRow));
+  const listWrap = h("div", { class: "scroll-x", role: "region", tabindex: "0", "aria-label": "Houses as a list, scroll area", hidden: true },
+    h("table", null, h("caption", { class: "cap" }, "Houses"), h("thead", null, h("tr", null,
+      h("th", { scope: "col" }, "House"), h("th", { scope: "col" }, "Line"), h("th", { scope: "col" }, "Pledge"), h("th", { scope: "col", class: "num" }, "Tiers earned"), h("th", { scope: "col", class: "num phone-hide" }, "Server progress"))), listBody));
 
   function show(quiet = false) {
+    const q = query.trim().toLowerCase();
     let n = 0;
-    for (const x of houses) { const ok = inFilter(x, filter); cards.get(x.no).li.hidden = !ok; if (ok) n++; }
+    for (const x of houses) {
+      const ok = inFilter(x, filter) && (!q || x.name.toLowerCase().includes(q));
+      cards.get(x.no).li.hidden = !ok; rowsByNo.get(x.no).hidden = !ok;
+      if (ok) n++;
+    }
     for (const [f, b] of filterButtons) b.setAttribute("aria-pressed", String(f === filter));
-    count.textContent = `Showing ${n} of ${houses.length} houses`;
-    unknownNote.textContent = unknownCount ? `${unknownCount} ${unknownCount === 1 ? "house has" : "houses have"} no contribution figure in this copy.` : "";
+    list.hidden = layout !== "grid"; listWrap.hidden = layout !== "list";
+    for (const [k, b] of layoutButtons) b.setAttribute("aria-pressed", String(k === layout));
+    count.textContent = `${n} / ${houses.length} shown`;
+    unknownNote.textContent = unknownCount ? `${unknownCount} ${unknownCount === 1 ? "house has" : "houses have"} no contribution figure in this copy, so ${unknownCount === 1 ? "it is" : "they are"} only in All.` : "";
     empty.hidden = n > 0;
     empty.replaceChildren();
     if (!n) {
       const all = h("button", { type: "button", class: "btn cut" }, "Show all houses");
-      all.addEventListener("click", () => { filter = "all"; show(); filterButtons.get("all").focus(); });
-      empty.append(h("p", { class: "dim" }, filter === "gave" ? (unknownCount === houses.length ? "Your contributions are not reported in this copy." : "You have not given to any house this term.") : "Every house is taken."), all);
+      all.addEventListener("click", () => { filter = "all"; query = ""; search.value = ""; show(); filterButtons.get("all").focus(); });
+      empty.append(h("p", { class: "dim" }, q ? "No house matches that name." : "No house is in this group."), all);
     }
-    if (chosen !== null && cards.get(chosen).li.hidden) { select(null); say(`The chosen house is hidden by this filter. Showing ${n} of ${houses.length} houses`); return; }
-    if (!quiet) say(`Showing ${n} of ${houses.length} houses`);
+    if (chosen !== null && cards.get(chosen).li.hidden) { select(null); say(`The chosen house is hidden by this filter. ${n} of ${houses.length} houses shown`); return; }
+    if (!quiet) say(`${n} of ${houses.length} houses shown`);
   }
 
-  const filterButton = (f, text) => {
-    const b = h("button", { type: "button", class: "btn cut", "aria-pressed": "false" }, text);
+  const filterButton = ([f, text]) => {
+    const off = f !== "all" && !l.known;
+    const b = h("button", { type: "button", class: "btn cut", "aria-pressed": "false", disabled: off, title: off ? "Needs your contribution figure, which this copy does not carry." : null }, text);
     b.addEventListener("click", () => { filter = f; show(); });
     filterButtons.set(f, b);
     return b;
   };
+  const layoutButtons = new Map();
+  const layoutButton = (k, text) => {
+    const b = h("button", { type: "button", class: "btn cut", "aria-pressed": "false" }, text);
+    b.addEventListener("click", () => { layout = k; show(true); say(`${text} view`); });
+    layoutButtons.set(k, b);
+    return b;
+  };
+  const search = h("input", { type: "search", class: "find", "aria-label": "Find house", name: "find-house" });
+  search.addEventListener("input", () => { query = search.value; show(true); });
 
-  const sc = scores(houses);
-  const score = (faction, n) => h("div", { class: `score cut ${TONE[faction]}`, role: "group", "aria-label": `House ${faction}: ${n} ${n === 1 ? "house" : "houses"} taken` },
-    h("span", { class: "eyebrow", "aria-hidden": "true" }, `House ${faction}`), h("b", { "aria-hidden": "true" }, number(n)), h("span", { "aria-hidden": "true" }, n === 1 ? "House taken" : "Houses taken"));
-  const extra = [sc.others.length ? `${number(sc.others.reduce((s, [, n]) => s + n, 0))} taken by another faction (${sc.others.map(([f, n]) => `${f} ${number(n)}`).join(", ")})` : "",
-    sc.doneOnly ? `${number(sc.doneOnly)} completed, winner not reported` : "", l.open ? `${number(l.open)} still open` : ""].filter(Boolean);
+  const standingLine = l.known ? h("p", { class: "board-counts" }, `${number(l.top)} top tier · ${number(l.inProgress)} in progress · ${number(l.notStarted)} not started`) : null;
+  const legend = h("p", { class: "key-row" },
+    h("span", null, h("span", { class: "sw f-ok" }), "Pledged to Atreides"), h("span", null, h("span", { class: "sw f-bad" }), "Pledged to Harkonnen"), h("span", null, h("span", { class: "sw none" }), "Undecided"),
+    winning.size ? h("span", null, h("span", { class: "sw win" }), "Winning houses · Sysselraad secured") : null);
 
-  const when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
-  const decree = (id, label) => h("span", { class: "decree" }, picture("decree", id, label, { optional: true }), h("span", null, label));
-  const facts = [["Term", t.number || NOT_REPORTED], ["Reigning", t.reigning || NOT_REPORTED], ["Active decree", t.active ? decree(t.activeId, t.active) : NOT_REPORTED],
-    ...(t.elected ? [["Elected decree", decree(t.electedId, t.elected)]] : []),
-    ["Started", when(t.startsAt)], ["Ends", t.endsAt && Number.isFinite(Date.parse(t.endsAt)) ? `${stamp(t.endsAt)} (your time), ${until(t.endsAt)}` : NOT_REPORTED]];
+  const board = h("section", { class: "panel cut", "aria-labelledby": "board-h" },
+    h("div", { class: "board-head" },
+      h("div", null, h("p", { class: "eyebrow" }, "The great houses"), h("h2", { class: "heading", id: "board-h" }, "The Landsraad"), h("p", { class: "note term-line" }, `Term ${t.number || NOT_REPORTED}`), standingLine),
+      h("div", { class: "seg", role: "group", "aria-label": "Layout" }, layoutButton("grid", "Grid"), layoutButton("list", "List"))),
+    h("div", { class: "controls" },
+      h("div", { class: "seg", role: "group", "aria-label": "Show houses" }, h("span", { class: "seg-label" }, "Show"), FILTERS.map(filterButton)),
+      h("label", { class: "find-wrap" }, h("span", { class: "tile-label" }, "Find house"), search),
+      count),
+    unknownNote, goDetail,
+    l.known ? null : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your tiers are not shown."),
+    legend, list, listWrap, empty,
+    h("p", { class: "note" }, "Pledged is the faction that took the house. Earned tiers are your own, worked out from your contribution. A house without a picture shows its board number. Wavering and per-faction progress are not in this data."));
 
-  const view = h("div", { class: "stack" },
-    h("section", { class: "panel cut", "aria-labelledby": "term-h" },
-      h("div", { class: "term-head" },
-        h("div", null, h("p", { class: "eyebrow" }, "Current term"), h("h2", { class: "heading", id: "term-h" }, "The Landsraad")),
-        h("dl", { class: "term-facts" }, facts.map(([k, v]) => h("div", null, h("dt", null, k), h("dd", null, v)))))),
-    h("div", null, h("div", { class: "scores" }, score("Atreides", sc.atreides), score("Harkonnen", sc.harkonnen)), extra.length ? h("p", { class: "note" }, `Also: ${extra.join("; ")}.`) : null),
-    h("div", { class: "board-layout" },
-      h("section", { class: "panel cut", "aria-labelledby": "board-h" },
-        h("div", { class: "board-head" },
-          h("h2", { class: "heading", id: "board-h" }, "The Landsraad board"),
-          h("div", { class: "seg", role: "group", "aria-label": "Show houses" },
-            filterButton("all", `All (${countIn(houses, "all")})`), filterButton("gave", `Where I gave (${countIn(houses, "gave")})`), filterButton("open", `Still open (${countIn(houses, "open")})`))),
-        h("p", { class: "note status-row" }, count, " ", unknownNote),
-        goDetail,
-        l.known ? null : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your part is not shown."),
-        h("p", { class: "key-row" }, h("span", { class: "sw sys" }), "Sysselraad: a house in the special line. A house shows the faction that took it, or Open."),
-        h("ul", { class: "houses", "aria-label": "Houses" }, houses.map(card)),
-        empty,
-        h("p", { class: "note" }, "The bar on a card is the whole server's progress on that house, not your own. A house without a picture shows its board number. Taken means a faction has won that house.")),
-      slot),
-    dialog);
+  const view = h("div", { class: "stack" }, banner, termPanel, h("div", { class: "board-layout" }, board, slot), dialog);
+  // a link from the Specializations tab: the houses of one line are the ones shown, the first of them chosen
+  onGoto("landsraad", (name) => {
+    const x = houses.find((y) => y.name.toLowerCase() === String(name || "").toLowerCase());
+    if (!x) return;
+    filter = "all"; query = ""; search.value = ""; show(true);
+    select(x.no, true);
+    if (!dialog.open) { const b = cards.get(x.no).b; b.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); b.focus({ preventScroll: true }); }
+  });
   select(null, true);
   show(true);
   return view;

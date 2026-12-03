@@ -32,7 +32,7 @@ test("every address the table can give is a letters-and-digits png the servers s
     assert.match(name, /^[a-z0-9]+\.png$/);
     assert.ok(existsSync(new URL(`${set}/${name}`, img)), `${set}/${name} is missing`);
   }
-  assert.equal(knownFiles().length, 5 + 10 + 25 + 15);
+  assert.equal(knownFiles().length, 5 + 10 + 25 + 15 + 5);
 });
 
 test("no file sits in portal/img that the table does not list", () => {

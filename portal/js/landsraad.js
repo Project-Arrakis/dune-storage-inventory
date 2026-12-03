@@ -1,6 +1,7 @@
 // The Landsraad board for one character. Pure functions, no DOM. A feed gives the board and your contribution to each house;
 // a console gives the board only, so `mine` is null there and nothing about your contribution is guessed or shown as 0.
 import { kind } from "./character.js";
+import { lineOfHouse, decreeInfo } from "./reference.js";
 
 const num = (v) => (v == null || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
@@ -16,7 +17,7 @@ export function landsraad(player) {
     const next = mine === null ? null : tiers.find((t) => mine < t.threshold) || null;
     const state = mine === null ? null : tiers.length && reached === tiers.length ? "Top tier" : mine > 0 ? "In progress" : "Not started";
     const board = num(h.board);
-    return { name: text(h.name) || "Unnamed house", board, no: (board !== null && board >= 0 ? Math.floor(board) : index) + 1, goal: num(h.goal), progress: num(h.progress), mine, tiers, reached, next, state, winner: text(h.winner), completed: h.completed === true, special: h.special === true };
+    return { name: text(h.name) || "Unnamed house", board, no: (board !== null && board >= 0 ? Math.floor(board) : index) + 1, goal: num(h.goal), progress: num(h.progress), mine, tiers, reached, next, state, winner: text(h.winner), completed: h.completed === true, special: h.special === true, line: lineOfHouse(h.name) };
   });
   const count = (s) => houses.filter((h) => h.state === s).length;
   const taken = new Map();
@@ -25,7 +26,7 @@ export function landsraad(player) {
   return {
     known, houses,
     term: { number: text(String(t.number ?? "")), startsAt: text(t.startsAt), endsAt: text(t.endsAt), reigning: text(t.reigningFaction), active: kind(t.activeDecree), elected: kind(t.electedDecree),
-      activeId: text(t.activeDecree), electedId: text(t.electedDecree) },
+      activeId: text(t.activeDecree), electedId: text(t.electedDecree), activeInfo: decreeInfo(t.activeDecree), electedInfo: decreeInfo(t.electedDecree) },
     top: known ? count("Top tier") : null, inProgress: known ? count("In progress") : null, notStarted: known ? count("Not started") : null,
     taken: [...taken.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), open: houses.filter((h) => !h.winner).length,
     tiersReached: known ? houses.reduce((s, h) => s + (h.reached || 0), 0) : null, tiersTotal: houses.reduce((s, h) => s + h.tiers.length, 0),
@@ -43,8 +44,11 @@ export const gave = (x) => x.mine !== null && x.mine > 0;
 export const hasGoal = (x) => Number.isFinite(x.goal) && x.goal > 0;
 export const hasProgress = (x) => hasGoal(x) && x.progress !== null;
 
-export const FILTERS = ["all", "gave", "open"];
-export const inFilter = (x, filter) => filter === "all" || (filter === "gave" ? gave(x) : isOpen(x));
+// Tau's Show keys: All, What is left (every house not at its top tier), Not started, In progress, Top tier. They need your contribution
+// figure, so a house with none is in All only.
+export const FILTERS = [["all", "All"], ["left", "What is left"], ["new", "Not started"], ["part", "In progress"], ["done", "Top tier"]];
+const STATE_KEY = { "Not started": "new", "In progress": "part", "Top tier": "done" };
+export const inFilter = (x, filter) => filter === "all" || (x.state !== null && (filter === "left" ? x.state !== "Top tier" : STATE_KEY[x.state] === filter));
 export const countIn = (houses, filter) => houses.filter((x) => inFilter(x, filter)).length;
 
 // The reward tiers of one house with where the player stands on each: done, next (the first one not yet met, on a house nobody
@@ -61,4 +65,59 @@ export function scores(houses) {
   const others = new Map();
   for (const x of houses) if (x.winner && x.winner !== "Atreides" && x.winner !== "Harkonnen") others.set(x.winner, (others.get(x.winner) || 0) + 1);
   return { atreides: by("Atreides"), harkonnen: by("Harkonnen"), others: [...others.entries()], doneOnly: houses.filter((x) => x.completed && !x.winner).length };
+}
+
+// ---- Tau's Imperial banner: who holds the Sysselraad, worked out from the 25 houses --------------------------------------------------
+// The game gives the Sysselraad to a faction with a line of five houses (any row, column or diagonal of the 5 by 5 board) or with 13 or
+// more of the 25. Neither the save nor the feed records a vote, so this is the same rule worked out from the owners, and the page says
+// so. A count is only ever called a count. The board must be complete (25 houses at 25 different positions) or nothing is worked out.
+export const SIZE = 25;
+const FACTIONS = { Atreides: "a", Harkonnen: "h" };
+export const FACTION_OF = { a: "Atreides", h: "Harkonnen" };
+const LINES_OF_FIVE = (() => {
+  const out = [];
+  for (let i = 0; i < 5; i++) { out.push([0, 1, 2, 3, 4].map((j) => i * 5 + j), [0, 1, 2, 3, 4].map((j) => j * 5 + i)); }
+  out.push([0, 6, 12, 18, 24], [4, 8, 12, 16, 20]);
+  return out;
+})();
+
+export function sysselraad(houses) {
+  const seats = new Array(SIZE).fill(null);
+  let placed = 0;
+  for (const x of houses) {
+    const at = x.board;
+    if (Number.isInteger(at) && at >= 0 && at < SIZE && seats[at] === null) { seats[at] = x; placed++; }
+  }
+  if (houses.length !== SIZE || placed !== SIZE) return { state: "unavailable", why: `Board incomplete: ${placed} of ${SIZE} houses readable`, counts: null, seats: null };
+  // an owner is read strictly: a winner that is one of the two factions, none and not completed (open); anything else cannot be read
+  const owner = (x) => (Object.hasOwn(FACTIONS, x.winner) ? FACTIONS[x.winner] : !x.winner && !x.completed ? "open" : "unknown");
+  const owners = seats.map(owner);
+  const counts = { a: owners.filter((o) => o === "a").length, h: owners.filter((o) => o === "h").length, open: owners.filter((o) => o === "open").length, unknown: owners.filter((o) => o === "unknown").length };
+  const qualifies = (f) => {
+    const routes = [];
+    if (LINES_OF_FIVE.some((line) => line.every((i) => owners[i] === f))) routes.push("five in a line");
+    if (counts[f] >= 13) routes.push("13 houses");
+    return routes;
+  };
+  const q = ["a", "h"].map((f) => ({ faction: f, routes: qualifies(f) })).filter((x) => x.routes.length);
+  const base = { counts, seats: owners };
+  if (q.length === 2) return { ...base, state: "undecidable", why: "Both factions qualify, so it cannot be decided from this data" };
+  if (q.length === 1) return { ...base, state: "secured", winner: q[0].faction, how: q[0].routes.join(" and "), maybe: counts.unknown > 0 };
+  if (counts.unknown) return { ...base, state: "undecidable", why: `${counts.unknown} ${counts.unknown === 1 ? "house" : "houses"} could not be read` };
+  return { ...base, state: "contested" };
+}
+
+// "Harkonnen lead 11 to 4 · 10 houses open", the count line of a contested board.
+export function standing(c) {
+  const tail = `${c.open} ${c.open === 1 ? "house" : "houses"} open`;
+  if (c.a === c.h) return `House count even at ${c.a} · ${tail}`;
+  return `${c.a > c.h ? "Atreides" : "Harkonnen"} lead ${Math.max(c.a, c.h)} to ${Math.min(c.a, c.h)} · ${tail}`;
+}
+
+// What the "Next term's decree" row says: a decree that was elected, or in words why there is none yet. The feed has the elected decree
+// (a decree id) and the reigning faction; neither means the Landsraad is still divided; a faction with none elected has swayed it.
+export function nextTerm(term) {
+  if (term.elected) return { kind: "decree", id: term.electedId, info: term.electedInfo, label: term.elected };
+  if (!term.reigning) return { kind: "divided", text: "The Landsraad is still divided" };
+  return { kind: "swayed", text: `${term.reigning} have swayed the Landsraad; their decree is yet to be chosen` };
 }
