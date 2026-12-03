@@ -154,7 +154,14 @@ class CarriedTabs(unittest.TestCase):
         for tab in ("inventory", "reputation"):
             panel = self.go(page, tab)
             self.assertFalse(page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"), tab)
-            self.assertFalse(page.evaluate("document.querySelector('#panel-%s .scroll-x').scrollWidth > document.querySelector('#panel-%s .scroll-x').clientWidth" % (tab, tab)), tab)  # the table itself fits
+            # a table that does not fit scrolls inside its own labelled region (which is then a tab stop), never the page; fonts differ between machines
+            region = panel.locator(".scroll-x").first
+            if region.evaluate("e => e.scrollWidth > e.clientWidth"):
+                for _ in range(40):  # the size watcher sets it a moment after the table is drawn
+                    if region.get_attribute("tabindex") == "0":
+                        break
+                    page.wait_for_timeout(50)
+                self.assertEqual(region.get_attribute("tabindex"), "0", tab)
             for label in ("Repair", "Give", "Add augment", "Set", "Delete"):
                 self.assertEqual(panel.get_by_role("button", name=label).count(), 0, label)
 
