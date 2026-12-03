@@ -431,6 +431,11 @@ class Pilot:
         # beside the state file. Whatever is wrong with either, the portal still starts, with memory-only sessions.
         self.sessions_path, self._sessions_dirty, self._sessions_saved = None, False, 0.0
         self._sessions_gen, self._sessions_written, self._save_lock = 0, 0, threading.Lock()
+        if not keep_sessions:
+            try:  # a run without the feature ends sessions without writing the file: its rows must not come back at a later start
+                os.remove(os.path.join(os.path.dirname(os.path.abspath(state)), SESSIONS_FILE))
+            except OSError:
+                pass
         if keep_sessions:
             folder = os.path.dirname(os.path.abspath(state))
             try:
@@ -829,12 +834,13 @@ class Pilot:
                 self._sessions_dirty = True
         self.save_sessions()
 
-    def end_player_sessions(self, player):
+    def end_player_sessions(self, player, save=True):
         with self.lock:
             for h in [h for h, v in self.sessions.items() if v["player"] == player]:
                 del self.sessions[h]
                 self._sessions_dirty = True
-        self.save_sessions()
+        if save:
+            self.save_sessions()
 
     # -- keeping sessions across a restart (--keep-sessions) ---------------------------------------------------
     def save_sessions(self):
@@ -846,30 +852,36 @@ class Pilot:
         if self.sessions_path is None:
             return
         with self.lock:
-            if not self._sessions_dirty:
+            dirty = self._sessions_dirty
+            if dirty:
+                self._sessions_gen += 1
+                mine = self._sessions_gen
+                self._sessions_dirty = False
+                body = {"v": 1, "kid": self.key_id(), "sessions": [
+                    {"h": h, "p": v["player"], "c": v["created"], "l": v["last"], "r": v["ref"]} for h, v in self.sessions.items()]}
+        if not dirty:
+            with self._save_lock:  # a write that already carries this change may be in flight: do not return before it is done
                 return
-            self._sessions_gen += 1
-            mine = self._sessions_gen
-            self._sessions_dirty = False
-            body = {"v": 1, "kid": self.key_id(), "sessions": [
-                {"h": h, "p": v["player"], "c": v["created"], "l": v["last"], "r": v["ref"]} for h, v in self.sessions.items()]}
         data = json.dumps(body, separators=(",", ":")).encode("ascii")
+        stale = False
         with self._save_lock:
             if mine < self._sessions_written:
-                return  # a newer copy is already on disk
+                return  # a newer copy is already on disk (or was refused and the old file removed): this one is older
             try:
                 atomic_write(self.sessions_path, data, 0o600)
-                self._sessions_written = mine
                 failed = False
             except OSError:
                 failed = True
+                try:  # still under the save lock, so no older copy can be written back after this
+                    os.remove(self.sessions_path)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    stale = True
+            self._sessions_written = mine
         with self.lock:
             if failed:
-                self.log.emit("sessions", 500, "00000000", err="NotSaved")
-                try:
-                    os.remove(self.sessions_path)
-                except OSError:
-                    pass
+                self.log.emit("sessions", 500, "00000000", err="StaleKept" if stale else "NotSaved")
                 self._sessions_dirty, self._sessions_saved = True, 0.0
             else:
                 self._sessions_saved = self.clock()
@@ -939,6 +951,12 @@ class Pilot:
         return None
 
     def unlink(self, player):
+        done = self._unlink(player)
+        if done:
+            self.save_sessions()  # after the table's lock is released: a slow disk does not hold up every request
+        return done
+
+    def _unlink(self, player):
         """Delete ALL of the player's datasets, record every token as revoked and the player as a tombstone, end every session.
         The tombstone (a salted hash of the Steam id, in the state file) is what keeps the player refused when the operator's
         tools later build their data under a NEW dataset name: revoking file names alone would serve it again. Refused (False)
@@ -969,7 +987,7 @@ class Pilot:
             self._signature = None
             self.refresh()
             self.requested.pop(player, None)
-            self.end_player_sessions(player)
+            self.end_player_sessions(player, save=False)
             return True
 
 

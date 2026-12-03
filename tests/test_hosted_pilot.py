@@ -2846,6 +2846,42 @@ class KeepSessions(unittest.TestCase):
             lasts = [row["l"] for row in json.load(f)["sessions"]]
         self.assertIn(self.env.clock.now, lasts)
 
+    def test_a_run_without_the_flag_removes_the_old_sessions_file(self):
+        self.assertTrue(os.path.exists(self.sessions_file))
+        pilot_only(self.env, clock=self.env.clock)
+        self.assertFalse(os.path.exists(self.sessions_file))
+        app, _ = self.restart()  # the flag again, same key: nothing from the earlier run comes back
+        self.assertEqual(app.sessions, {})
+
+    def test_an_older_copy_never_overwrites_after_a_newer_write_failed(self):
+        """Two saves overlap: the newer one (without an ended session) fails, the older (with it) must not be written after."""
+        real = hosted_pilot.atomic_write
+        b = Browser(self.env)
+        self.env.sign_in(b, STEAM_B)
+        sid_b = b.jar[self.env.app.cookie_session]
+        app = self.env.app
+
+        def failing(path, data, mode=None):
+            if path == self.sessions_file:
+                raise OSError("disk full")
+            return real(path, data, mode)
+        with mock.patch.object(hosted_pilot, "atomic_write", failing):
+            with app._save_lock:  # hold the write lock: both saves copy their table and then wait for it
+                with app.lock:
+                    app._sessions_dirty = True
+                older = threading.Thread(target=app.save_sessions)  # copies the table that still holds self.sid
+                older.start()
+                time.sleep(0.3)
+                newer = threading.Thread(target=app.end_session, args=(self.sid,))  # copies the table without it
+                newer.start()
+                time.sleep(0.3)
+            older.join(10)
+            newer.join(10)
+        self.assertFalse(os.path.exists(self.sessions_file))  # nothing written back
+        restarted, _ = self.restart()
+        self.assertIsNone(restarted.session(self.sid))
+        self.assertIsNone(restarted.session(sid_b))
+
     def test_an_unusable_key_removes_the_old_sessions_file(self):
         with open(self.key_file, "w", encoding="ascii") as f:
             f.write("not a key")
