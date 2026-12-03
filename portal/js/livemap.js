@@ -18,12 +18,17 @@ const niceStep = (span) => {
 
 // The plot box: padding around the points, equal scale on both axes, the Y axis up, grid lines on round numbers.
 // Returns the SVG size, a function from a point to its place in the box, the grid step and the lines with their values.
-export function frame(points, width = 480, height = 300, box = { left: 70, right: 24, top: 34, bottom: 44 }) {
+// `view` is optional: { zoom } multiplies the fitted scale (1 is Fit), { scale } replaces the fitted scale (so several
+// maps can share one), { centre } is the point the box is centred on (the middle of the points when it is not given).
+// `fit` is the scale that shows all the points, before zoom, and `inView` says whether a point falls inside the box.
+export function frame(points, width = 480, height = 300, box = { left: 70, right: 24, top: 34, bottom: 44 }, view = {}) {
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
-  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const minX = xs.length ? Math.min(...xs) : 0, maxX = xs.length ? Math.max(...xs) : 0, minY = ys.length ? Math.min(...ys) : 0, maxY = ys.length ? Math.max(...ys) : 0;
   const innerW = width - box.left - box.right, innerH = height - box.top - box.bottom;
-  const scale = Math.min(innerW / Math.max((maxX - minX) * 1.15, MIN_SPAN), innerH / Math.max((maxY - minY) * 1.15, MIN_SPAN));
-  const midX = (minX + maxX) / 2, midY = (minY + maxY) / 2;
+  const fit = Math.min(innerW / Math.max((maxX - minX) * 1.15, MIN_SPAN), innerH / Math.max((maxY - minY) * 1.15, MIN_SPAN));
+  const zoom = Number.isFinite(view.zoom) && view.zoom > 0 ? view.zoom : 1;
+  const scale = (Number.isFinite(view.scale) && view.scale > 0 ? view.scale : fit) * zoom;
+  const midX = view.centre ? view.centre.x : (minX + maxX) / 2, midY = view.centre ? view.centre.y : (minY + maxY) / 2;
   const cx = box.left + innerW / 2, cy = box.top + innerH / 2;
   const halfX = innerW / 2 / scale, halfY = innerH / 2 / scale;
   const step = niceStep(Math.max(halfX, halfY) * 2);
@@ -33,9 +38,14 @@ export function frame(points, width = 480, height = 300, box = { left: 70, right
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push({ v: Math.round(v), at: place(v) });
     return out;
   };
-  return { width, height, ...box, step, scale, at: (p) => ({ x: px(p.x), y: py(p.y) }),
+  return { width, height, ...box, step, scale, fit, at: (p) => ({ x: px(p.x), y: py(p.y) }),
+    inView: (p) => Math.abs(p.x - midX) <= halfX && Math.abs(p.y - midY) <= halfY,
     ticksX: lines(midX - halfX, midX + halfX, px), ticksY: lines(midY - halfY, midY + halfY, py) };
 }
+
+// The zoom steps of the Live Map: 1 is Fit (all the points of the map in view), smaller shows more of the surroundings.
+export const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4, 8];
+export const FIT = ZOOMS.indexOf(1);
 
 export function livemap(player) {
   const o = player.overview && typeof player.overview === "object" ? player.overview : {};

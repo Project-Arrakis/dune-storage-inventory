@@ -208,6 +208,37 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)  # you, one base, three vehicles
         self.assertEqual(page.locator("#panel-map svg.plot .plot-num").count(), 5)  # each marker carries its row number
         self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)
+        # the tools: kinds can be turned off (plot and table both), zoom in centres on the selected marker, Fit brings every point back
+        self.assertEqual(page.locator("#panel-map button[aria-pressed=true]").count(), 3)  # You, Base, Vehicle shown
+        page.click("#panel-map button:has-text('Vehicle (')")
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 2)
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 2)
+        self.assertIn("Hidden: Vehicle", page.inner_text("#panel-map [role=status]"))
+        self.assertIn("(VEHICLE HIDDEN)", page.inner_text("#panel-map table caption"))
+        page.click("#panel-map button:has-text('Vehicle (')")
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)
+        page.locator("#panel-map svg.plot .pt.base").focus()
+        self.assertIn("Selected: 2. Base", page.inner_text("#panel-map .plot-selected"))
+        for _ in range(4):
+            page.click("#panel-map button:has-text('Zoom in')")
+        status = page.inner_text("#panel-map [role=status]")
+        self.assertIn("Zoom 4×", status)
+        self.assertEqual(page.locator("#panel-map svg.plot .pt.base").count(), 1)  # centred on the selected base, so it stays
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)  # the table keeps every position
+        self.assertIn("outside this view", page.inner_text("#panel-map"))
+        page.click("#panel-map button:has-text('Fit')")
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)
+        self.assertNotIn("outside this view", page.inner_text("#panel-map"))
+        self.assertEqual(page.locator("#panel-map button:has-text('Same scale')").count(), 0)  # one map: nothing to compare
+        page.click("#panel-map button:has-text('Zoom out')")
+        page.click("#panel-map button:has-text('Zoom out')")
+        self.assertEqual(page.locator("#panel-map button[aria-disabled=true]").count(), 1)  # at 0.5x, and the button says so
+        page.click("#panel-map button:has-text('Zoom out')", force=True)  # Playwright treats aria-disabled as not clickable; a person can press it
+        self.assertIn("Already at the widest view", page.inner_text("#panel-map [role=status]"))
+        page.click("#panel-map button:has-text('Fit')")
+        page.click("#panel-map button:has-text('Fit')")
+        self.assertIn("Already at Fit", page.inner_text("#panel-map [role=status]"))
+        self.assertEqual(page.locator("#panel-map svg.plot .hit").count(), 5)  # a finger-sized area under each marker
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-server")
         text = page.inner_text("#panel-server")
@@ -219,7 +250,19 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Not available from this server", text)
         self.assertIn("Offline", text)
         page.click("#tab-map")
-        self.assertEqual(page.locator("#panel-map svg.plot").count(), 2)  # Hagga Basin and Deep Desert
+        self.assertEqual(page.locator("#panel-map svg.plot").count(), 1)  # one map at a time, chosen with the buttons
+        self.assertEqual(page.locator("#panel-map [aria-label=Map] button").count(), 2)  # Hagga Basin and Deep Desert
+        self.assertIn("HAGGA BASIN", page.inner_text("#panel-map"))
+        page.click("#panel-map button:has-text('Vehicle (')")  # turned off on Hagga Basin ...
+        page.click("#panel-map [aria-label=Map] button:has-text('Deep Desert')")
+        # ... it must not stay off on a map that has only vehicles, where there is no button to turn it back on
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 1)
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 1)
+        self.assertEqual(page.locator("#panel-map [aria-label=Map] button[aria-pressed=true]").count(), 1)
+        self.assertEqual(page.locator("#panel-map svg.plot").count(), 1)
+        self.assertIn("DEEP DESERT", page.inner_text("#panel-map"))
+        page.click("#panel-map button:has-text('Same scale')")
+        self.assertIn("same scale on every map", page.inner_text("#panel-map [role=status]"))
         page.click("#switch button[data-pick=d2]")
         page.click("#tab-activity")
         self.assertIn("Care packages are off on this server", page.inner_text("#panel-activity"))
