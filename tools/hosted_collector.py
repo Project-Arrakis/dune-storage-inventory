@@ -731,7 +731,8 @@ class Collector:
                 ok = self.refresh_one(token, reader)
             except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
                 raise  # the pass ends; what was rebuilt so far is already counted
-            except Unbuildable:
+            except Unbuildable as e:
+                self.log.emit("refresh-skipped", why=str(e))
                 self.built[token]["at"] = int(now)
                 continue
             except Exception:  # anything unforeseen in one dataset: that dataset waits another interval, the others go on
@@ -808,8 +809,12 @@ class Collector:
         actor = self.built[token]["actor"]
         reader.hard = self.max_reads
         self.refresh_listing(reader)
-        if actor not in self.listing or not self.read_profiles(reader):
-            return None  # not known now (a short listing, or the reads ran out): not a reason to forget it, try again later
+        if actor not in self.listing:
+            self.log.emit("refresh-skipped", why="NotListed")  # a short listing, or a character the console no longer lists
+            return None  # not known now: not a reason to forget it, try again later
+        if not self.read_profiles(reader):
+            self.log.emit("refresh-skipped", why="ReadsRanOut")
+            return None
         if self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
             return False
         reader.hard = reader.used + MAX_BUILD_READS
@@ -879,7 +884,8 @@ class Collector:
                     builds += 1
                     try:
                         ok = self.refresh_one(token, reader)
-                    except Unbuildable:
+                    except Unbuildable as e:
+                        self.log.emit("refresh-skipped", why=str(e))
                         self.built[token]["at"] = int(self.clock())  # the old file stays; try again after another interval
                         continue
                     if ok is None:
