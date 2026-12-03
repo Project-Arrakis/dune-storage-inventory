@@ -1536,6 +1536,136 @@ class RealAge(unittest.TestCase):
         self.assertEqual(hosted_collector.decrypt_key(hosted_collector.find_age(), identity, encrypted), KEY)
 
 
+class ActionList(unittest.TestCase):
+    """The key needs only the Read scopes of the collector's action list (issue 58 follow-up): the client refuses every other route
+    before any request, and --check-key asks the console, with harmless GETs, whether the key has those scopes."""
+
+    def test_every_route_a_full_build_uses_is_on_the_list_and_nothing_else_was_asked(self):
+        rig = Rig(self)
+        rig.ask(SID_A, SID_B)
+        self.assertEqual(rig.run()["built"], 2)
+        seen = {request[1].split("?")[0] for request in rig.fake.requests}
+        self.assertGreater(len(seen), 15)
+        for path in seen:
+            self.assertIsNotNone(hosted_collector.scope_of(path), path)
+
+    def test_a_route_that_is_not_on_the_list_is_refused_before_any_request(self):
+        rig = Rig(self)
+        reader = hosted_collector.Reader(rig.fake.url, KEY, sleep=lambda s: None, pause=0)
+        self.addCleanup(reader.close)
+        for path in ("/api/admin/users", "/api/admin/landsraad/reset", "/api/players/101/kick", "/api/players/101/currency/add",
+                     "/api/players/abc", "/api/players/%s" % ("1" * 21), "/api/bases/5/delete", "/api/bases/x/water",
+                     "/api/server/restart", "/api/server/logs", "/api/keys", "/api/settings", "/api/vehicles/5/teleport",
+                     "/api/players/101/../../admin/users", "/api/", "/api", "/", "", None, 5, "/api/players/search/", "api/players/search",
+                     "/api/players/101\n", "/api/exchange/buy", "/api/guilds/77/kick", "/api/sietches/dimensions/x"):
+            with self.assertRaises(console_api.ConsoleError, msg=repr(path)):
+                reader.get(path)
+        self.assertEqual(rig.fake.requests, [])
+
+    def test_the_list_names_only_read_scopes_and_each_route_has_one(self):
+        self.assertEqual(hosted_collector.SCOPES, ("Bases", "Exchange", "Guilds", "Landsraad", "Players", "Server", "Sietches", "Vehicles"))
+        self.assertEqual(hosted_collector.scope_of("/api/bases/5/containers/9"), "Bases")
+        self.assertEqual(hosted_collector.scope_of("/api/players/101/solaris-coin"), "Players")
+        self.assertEqual(hosted_collector.scope_of("/api/vehicles/7/storage"), "Vehicles")
+        self.assertEqual(hosted_collector.scope_of("/api/sietches/dimensions"), "Sietches")
+
+    def test_every_probe_is_on_the_list_with_the_scope_it_names(self):
+        for scope, path, params, _ in hosted_collector.PROBES:
+            self.assertEqual(hosted_collector.scope_of(path), scope, path)
+        self.assertFalse([p for p in hosted_collector.PROBES if p[1] == "/api/sietches/dimensions"])  # the console runs a command for it
+
+    def check(self, rig, **kw):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = hosted_collector.run_check_key(argparse.Namespace(config=rig.config_path, key_file=rig.key_path,
+                                                                     identity=rig.identity_path, pause=0.0), find=lambda: AGE, **kw)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_check_key_reports_each_scope_and_exits_0_when_none_is_refused(self):
+        rig = Rig(self)
+        rig.fake.title = "Example"
+        code, out, err = self.check(rig)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(len(rig.fake.requests), len(hosted_collector.PROBES))
+        self.assertTrue(all(request[0] == "GET" for request in rig.fake.requests))
+        for scope in hosted_collector.SCOPES:
+            self.assertIn(scope, out)
+        self.assertNotIn("REFUSED", out)
+        self.assertIn("cannot be tested with a GET", out)
+
+    def test_check_key_names_the_scope_the_key_lacks_and_exits_1(self):
+        rig = Rig(self)
+        rig.fake.title = None  # the fake console refuses the server status route like a key without Read on Server
+        code, out, _ = self.check(rig)
+        self.assertEqual(code, 1)
+        self.assertIn("REFUSED (no Read on Server)", out)
+        self.assertEqual(out.count("REFUSED"), 1)
+
+    def test_check_key_does_not_call_a_404_allowed_where_the_route_should_exist(self):
+        rig = Rig(self)
+        rig.fake.title = "Example"
+        rig.fake.override["/api/server/status"] = (404, {})  # this client reads a 404 here as "the key may not read it"
+        rig.fake.override["/api/players/0"] = (500, {})  # an id that does not exist: a real console answers 400 or 500
+        rig.fake.override["/api/vehicles/0/storage"] = (400, {})
+        rig.fake.override["/api/exchange/stats"] = (500, {})
+        code, out, _ = self.check(rig)
+        self.assertEqual(code, 1)
+        self.assertIn("UNCLEAR (answer 404", out)
+        self.assertIn("UNCLEAR (answer 500", out)
+        self.assertEqual(out.count("UNCLEAR"), 2)
+        self.assertNotIn("REFUSED", out)
+
+    def test_check_key_with_a_key_the_console_refuses_stops_after_one_request_and_prints_no_key(self):
+        rig = Rig(self, key="dak_" + "wrong-key-for-tests")
+        code, out, err = self.check(rig)
+        self.assertEqual(code, 1)
+        self.assertIn("refused the key itself", out)
+        self.assertEqual(len(rig.fake.requests), 1)
+        for text in (out, err):
+            self.assertNotIn("wrong-key-for-tests", text)
+
+    def test_check_key_prints_neither_the_key_nor_the_console_address_nor_a_name(self):
+        rig = Rig(self)
+        rig.fake.title = "Example"
+        code, out, err = self.check(rig)
+        for text in (out, err):
+            self.assertNotIn(KEY, text)
+            self.assertNotIn(rig.fake.url, text)
+            self.assertNotIn("Aaa", text)
+
+    def test_check_key_needs_no_folders_and_cannot_start_without_age_or_with_a_bad_config(self):
+        rig = Rig(self)
+        with open(rig.config_path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        code, out, err = self.check(rig)
+        self.assertEqual(code, 2)
+        self.assertIn("needs", err)
+        self.assertEqual(rig.fake.requests, [])
+
+    def test_the_command_line_runs_it_and_leaves_the_other_folders_optional(self):
+        rig = Rig(self)
+        rig.fake.title = "Example"
+        out = io.StringIO()
+        with mock.patch.object(hosted_collector, "find_age", return_value=AGE), contextlib.redirect_stdout(out):
+            code = hosted_collector.main(["--config", rig.config_path, "--key-file", rig.key_path, "--identity", rig.identity_path,
+                                          "--check-key", "--pause", "0"])
+        self.assertEqual(code, 0)
+        self.assertIn("allowed", out.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):  # without --check-key the folders are still required
+            hosted_collector.main(["--config", rig.config_path, "--key-file", rig.key_path, "--identity", rig.identity_path])
+        self.assertIn("--datasets is required", err.getvalue())
+
+    def test_the_deployment_page_lists_every_scope_of_the_list_and_both_documents_name_the_check(self):
+        for name in ("HOSTED-PORTAL-DEPLOYMENT.md", "HOSTED-PORTAL-THREAT-MODEL.md"):
+            with open(os.path.join(ROOT, "docs", name), encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn("--check-key", text, name)
+            if name.startswith("HOSTED-PORTAL-DEPLOYMENT"):
+                table = text[text.index("### 8.4a"):text.index("### 8.5")]
+                for scope in hosted_collector.SCOPES:
+                    self.assertIn("| %s |" % scope, table, scope)
+
+
 class Deployment(unittest.TestCase):
     """The shipped unit file says what the deployment page says it does."""
 
