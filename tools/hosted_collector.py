@@ -80,19 +80,21 @@ def scope_of(path):
     return None
 
 
-# One harmless GET per route class, for --check-key (an id of 0 answers "not found", which is not a refusal). The sietch route is
-# not probed: the console runs a command to answer it.
+# One harmless GET per route class, for --check-key: (scope, path, params, 404 is a fair answer). An id of 0 answers "not found",
+# and a console without the deleted-characters route answers 404; for every other route a 404 is NOT taken as "allowed" (this
+# repository's own client reads a 404 from the server status as "the key may not read it"). The sietch route is not probed: the
+# console runs a command to answer it.
 PROBES = (
-    ("Players", "/api/players/search", {"q": "", "page": 0, "pageSize": 1}),
-    ("Players", "/api/players/0", None),
-    ("Players", "/api/players/deleted-characters", None),
-    ("Bases", "/api/bases", {"q": "", "page": 0, "pageSize": 1}),
-    ("Bases", "/api/bases/permission-candidates", {"q": "x", "limit": 1}),
-    ("Vehicles", "/api/vehicles/0/storage", None),
-    ("Server", "/api/server/status", None),
-    ("Guilds", "/api/guilds", {"q": "x"}),
-    ("Exchange", "/api/exchange/stats", None),
-    ("Landsraad", "/api/admin/landsraad", None),
+    ("Players", "/api/players/search", {"q": "", "page": 0, "pageSize": 1}, False),
+    ("Players", "/api/players/0", None, True),
+    ("Players", "/api/players/deleted-characters", None, True),
+    ("Bases", "/api/bases", {"q": "", "page": 0, "pageSize": 1}, False),
+    ("Bases", "/api/bases/permission-candidates", {"q": "x", "limit": 1}, False),
+    ("Vehicles", "/api/vehicles/0/storage", None, True),
+    ("Server", "/api/server/status", None, False),
+    ("Guilds", "/api/guilds", {"q": "x"}, False),
+    ("Exchange", "/api/exchange/stats", None, False),
+    ("Landsraad", "/api/admin/landsraad", None, False),
 )
 STATE_FILE, LOCK_FILE = "collector-state.json", "collector.lock"
 FILE_MODE = 0o640            # datasets and the link table: the portal's user reads them through the shared group
@@ -283,9 +285,9 @@ def noop(text):
 def check_key(reader, out):
     """Ask the console, with one harmless GET per route class, whether the key may read what the collector needs. Prints one plain
     line per probe (scope, route, allowed or refused; never a body, a name or the key) through `out`; returns how many were
-    refused. A GET cannot show whether the key could write: that is checked in the console's own key dialog (docs, section 8.5)."""
+    not shown to be allowed (refused or unclear). A GET cannot show whether the key could write: that is checked in the console's own key dialog (docs, section 8.5)."""
     refused = 0
-    for scope, path, params in PROBES:
+    for scope, path, params, missing_ok in PROBES:
         try:
             status, _ = reader.get(path, params)
         except console_api.ConsoleError as e:
@@ -295,8 +297,14 @@ def check_key(reader, out):
             out("%-9s %-34s could not be asked (%s)" % (scope, path, "console error"))
             refused += 1
             continue
-        word = "REFUSED (no Read on %s)" % scope if status == 403 else "allowed"
-        refused += status == 403
+        if status == 200 or (status == 404 and missing_ok):
+            word = "allowed"
+        elif status == 403:
+            word = "REFUSED (no Read on %s)" % scope
+            refused += 1
+        else:  # a 404 where one is not expected, or anything else: it does not show that the key can read this
+            word = "UNCLEAR (answer %s: the route may be absent, or the key may lack Read on %s)" % (status, scope)
+            refused += 1
         out("%-9s %-34s %s" % (scope, path, word))
     return refused
 

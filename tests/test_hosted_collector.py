@@ -1570,7 +1570,7 @@ class ActionList(unittest.TestCase):
         self.assertEqual(hosted_collector.scope_of("/api/sietches/dimensions"), "Sietches")
 
     def test_every_probe_is_on_the_list_with_the_scope_it_names(self):
-        for scope, path, params in hosted_collector.PROBES:
+        for scope, path, params, _ in hosted_collector.PROBES:
             self.assertEqual(hosted_collector.scope_of(path), scope, path)
         self.assertFalse([p for p in hosted_collector.PROBES if p[1] == "/api/sietches/dimensions"])  # the console runs a command for it
 
@@ -1600,6 +1600,19 @@ class ActionList(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("REFUSED (no Read on Server)", out)
         self.assertEqual(out.count("REFUSED"), 1)
+
+    def test_check_key_does_not_call_a_404_allowed_where_the_route_should_exist(self):
+        rig = Rig(self)
+        rig.fake.title = "Example"
+        rig.fake.override["/api/server/status"] = (404, {})  # this client reads a 404 here as "the key may not read it"
+        rig.fake.override["/api/players/0"] = (404, {})  # an id that does not exist: a fair answer
+        rig.fake.override["/api/exchange/stats"] = (500, {})
+        code, out, _ = self.check(rig)
+        self.assertEqual(code, 1)
+        self.assertIn("UNCLEAR (answer 404", out)
+        self.assertIn("UNCLEAR (answer 500", out)
+        self.assertEqual(out.count("UNCLEAR"), 2)
+        self.assertNotIn("REFUSED", out)
 
     def test_check_key_with_a_key_the_console_refuses_stops_after_one_request_and_prints_no_key(self):
         rig = Rig(self, key="dak_" + "wrong-key-for-tests")
