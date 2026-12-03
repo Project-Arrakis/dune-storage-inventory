@@ -127,6 +127,10 @@ With `api`, only bases your character owns and that are in a Sietch are read, an
 many bases in no Sietch were left out.
 Water per base is read from the base's own water route (Read on Bases) for the character tabs of a console
 server; a base with no answer shows "not reported".
+The cargo hold of each of your own vehicles is read from `GET /api/vehicles/<id>/storage` (Read on Vehicles): one row per item
+and grade with the quantity, the number of stacks, the lowest durability in percent and how many augments are applied. A box's
+item rows carry the same two wear fields when the console gives them. A hold with no answer has no cargo line; an empty hold is
+an empty list. A durability is a percent only when both its numbers are there (never 0% or 100% for a missing one).
 
 The console's base list names an owner but gives no player id. If two or more players on a server
 have your character name (ignoring case), that server fails, and the terminal lists each matching

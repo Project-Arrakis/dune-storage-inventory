@@ -313,6 +313,17 @@ class Building(Folders):
         for never in ("NEW-V", "NEW-B", '"z"'):
             self.assertNotIn(never, text)
 
+    def test_vehicle_cargo_keeps_only_its_named_numbers(self):
+        feed = whole_feed()
+        feed["player"]["vehicles"] = [{"type": "Buggy", "cargo": {"maxSlots": 30, "usedSlots": 2, "inventoryId": "NEW-INV", "items": [
+            {"templateId": "Oil", "qualityLevel": 0, "quantity": 7, "stackCount": 1, "lowestDurabilityPercent": 20.0, "augmentCount": 2,
+             "itemId": "NEW-ITEM", "name": "NEW-NAME"}]}}]
+        player = build_portal.dataset(feed, {}, 1, "S")["player"]
+        self.assertEqual(player["vehicles"][0]["cargo"], {"maxSlots": 30, "usedSlots": 2, "items": [
+            {"templateId": "Oil", "qualityLevel": 0, "quantity": 7, "stackCount": 1, "lowestDurabilityPercent": 20.0, "augmentCount": 2}]})
+        for never in ("NEW-INV", "NEW-ITEM", "NEW-NAME"):
+            self.assertNotIn(never, json.dumps(player))
+
     def test_a_board_without_tasks_or_in_another_shape_gives_no_section(self):
         self.assertNotIn("landsraad", build_portal.dataset(whole_feed(), {}, 1, "S")["player"])  # whole_feed has {"board": [...]}
         self.assertIsNone(build_portal.landsraad_view({"tasks": []}))
