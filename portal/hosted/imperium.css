@@ -38,7 +38,7 @@ button.danger:hover { background: var(--raised); }
 a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; }
 .facts { margin: 28px 0 0; padding: 0; display: grid; gap: 14px; }
 .facts div { padding-top: 14px; border-top: 1px solid var(--hair); }
-.facts dt { margin: 0 0 2px; font: 600 12px/1.4 var(--body); letter-spacing: .1em; text-transform: uppercase; color: var(--bronze); }
+.facts dt { margin: 0 0 2px; font: 600 12px/1.4 var(--body); letter-spacing: .1em; text-transform: uppercase; color: var(--gold); }
 .facts dd { margin: 0; color: var(--dim); }
 .row { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 12px; }
 .row form { margin: 0; }

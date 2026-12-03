@@ -47,7 +47,8 @@ test("the Imperium pages keep their text readable in every theme", () => {
     };
     const check = (a, b, floor) => assert.ok(ratio(v(a), v(b)) >= floor, `theme ${id}: ${a} on ${b} is ${ratio(v(a), v(b)).toFixed(2)}:1`);
     for (const t of ["text", "dim", "gold", "danger"]) for (const g of ["ground", "panel", "raised"]) check(t, g, 4.5);
-    for (const g of ["ground", "panel"]) check("rule", g, 3);
+    for (const g of ["ground", "panel", "raised"]) check("rule", g, 3);   // a control's edge, the theme list's border included
+    // (the small heading words in the facts list are gold, held to 4.5:1 above; bronze is only a border here and fell short in some themes)
     for (const fill of ["spice", "gold"]) check("ground", fill, 4.5);   // the main button and its hover
   }
 });
