@@ -105,10 +105,12 @@ MAX_STATES_PER_CLIENT = 20   # sign-ins one client (see Limiter.who) may have st
 MAX_SESSIONS = 5000
 MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more is cut here (and flagged)
 MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
+REFRESH_ASK_INTERVAL = 5 * 60  # seconds before the same linked player may ask for fresh data again (the collector keeps its own, equal, minimum)
 SPOOL_INTERVAL = 30 * 60     # seconds before the same Steam id may ask the collector again
 PENDING_WINDOW = 60 * 60     # seconds the page says "being prepared" after a request, then the plain "nothing yet" again
 SPOOL_WINDOW = 10 * 60       # the window and the number of requests ALL players together may add to the spool in it
 SPOOL_WINDOW_MAX = 60
+REFRESH_WINDOW_MAX = 30      # of those, at most this many may be refresh asks of players who already have data: first-time players always fit
 MAX_REQUESTED = 5000         # players remembered as having asked (memory only)
 STATE_MODE = 0o640           # the state file: the owner writes it, the group may read it (the collector reads it, to honour tombstones)
 KEY_FILE, SESSIONS_FILE = "hosted-key", "hosted-sessions.json"  # beside the state file; only with --keep-sessions; owner alone (0600)
@@ -410,6 +412,8 @@ class Pilot:
             raise ValueError("--spool must be an existing folder (the portal appends requests there; the collector reads them)")
         self.spool = os.path.realpath(spool) if spool is not None else None
         self.requested, self.spool_times = {}, collections.deque()  # player -> when it asked; when requests were added (all players)
+        self.refresh_times = collections.deque()  # when refresh asks were added (all players)
+        self.refresh_asked = {}  # linked player -> when the portal last asked the collector to refresh their data (memory only)
         self.links_path, self.state_path, self.portal_dir = links, state, portal_dir
         parts = urlsplit(public_url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment \
@@ -765,6 +769,44 @@ class Pilot:
                 self.spool_times.append(now)
                 self.requested[player] = now
         except Exception:  # a failing spool must never stop a sign-in
+            self.log.emit("spool", 500, "00000000", err="Failed")
+
+    def request_refresh(self, player):
+        """A linked player opened the page: ask the collector to build their data again (issue 71). Same line, same spool, same
+        caps as note_request, and at most REFRESH_WINDOW_MAX of the spool's room; at most once per REFRESH_ASK_INTERVAL per player
+        (an ask that could not be made counts too, so a full spool is not retried on every reload). The Steam id is read from the
+        link table for this one purpose, goes into the one spool line and nowhere else. Never raises and never changes what the
+        request does."""
+        if self.spool is None:
+            return
+        try:
+            now = self.clock()
+            with self.lock:
+                self.refresh()
+                if not self._healthy or player not in self._links.owned:
+                    return
+                for old in [p for p, t in self.refresh_asked.items() if now - t >= REFRESH_ASK_INTERVAL]:
+                    del self.refresh_asked[old]
+                if player in self.refresh_asked or len(self.refresh_asked) >= MAX_REQUESTED:
+                    return
+                self.refresh_asked[player] = now
+                while self.spool_times and now - self.spool_times[0] > SPOOL_WINDOW:
+                    self.spool_times.popleft()
+                while self.refresh_times and now - self.refresh_times[0] > SPOOL_WINDOW:
+                    self.refresh_times.popleft()
+                if len(self.spool_times) >= SPOOL_WINDOW_MAX or len(self.refresh_times) >= REFRESH_WINDOW_MAX:
+                    self.log.emit("spool", 429, "00000000", err="Busy")
+                    return
+                steam_id = self._steam_id_of(player)
+                if steam_id is None:
+                    return
+                result = hosted_spool.append(self.spool, steam_id, now)
+                if result != "ok":
+                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
+                    return
+                self.spool_times.append(now)
+                self.refresh_times.append(now)
+        except Exception:
             self.log.emit("spool", 500, "00000000", err="Failed")
 
     def pending(self, player):
@@ -1281,6 +1323,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not any(body is not None for body in mine) or (not found.group(1) and (not 1 <= number <= len(mine) or mine[number - 1] is None)):
             return self.plain(404, "Nothing to show")
         if found.group(1):
+            self.app.request_refresh(session["player"])  # the page was opened: ask the collector for fresh data (a reload shows it)
             body = json.dumps({"schema": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.app.clock())),
                                "datasets": [{"id": "d%d" % n, "file": "d%d.json" % n} for n in range(1, len(mine) + 1)]}).encode("utf-8")
         else:
