@@ -28,6 +28,7 @@
   },
   "specializations": {
    "unspentSkillPoints": 3,
+   "spentSkillPoints": 24,
    "tracks": [
     {
      "name": "Combat",
@@ -70,6 +71,7 @@
      "name": "Assault Seeker",
      "type": "Ability",
      "rank": 3,
+     "pointsSpent": 6,
      "maxRank": 3,
      "school": "Trooper"
     },
@@ -77,6 +79,7 @@
      "name": "Shigawire Claw",
      "type": "Ability",
      "rank": 1,
+     "pointsSpent": 2,
      "maxRank": 3,
      "school": "Trooper"
     },
@@ -84,6 +87,7 @@
      "name": "Collapse Grenade",
      "type": "Ability",
      "rank": 1,
+     "pointsSpent": 2,
      "maxRank": 1,
      "school": "Trooper"
     },
@@ -91,6 +95,7 @@
      "name": "Suspensor Efficiency",
      "type": "Attribute",
      "rank": 2,
+     "pointsSpent": 4,
      "maxRank": 3,
      "school": "Trooper"
     },
@@ -98,6 +103,7 @@
      "name": "Iron Grip",
      "type": "Passive",
      "rank": 2,
+     "pointsSpent": 4,
      "maxRank": 5,
      "school": "Trooper"
     },
@@ -105,6 +111,7 @@
      "name": "Mind Over Matter",
      "type": "Passive",
      "rank": 0,
+     "pointsSpent": 0,
      "maxRank": 3,
      "school": "Mentat"
     },
@@ -112,6 +119,7 @@
      "name": "Prana-Bindu Strikes",
      "type": "Ability",
      "rank": 0,
+     "pointsSpent": 0,
      "maxRank": 1,
      "school": "BeneGesserit"
     },
@@ -119,6 +127,7 @@
      "name": "Litany Against Fear",
      "type": "Ability",
      "rank": 1,
+     "pointsSpent": 2,
      "maxRank": 3,
      "school": "BeneGesserit"
     },
@@ -126,6 +135,7 @@
      "name": "Blindspot",
      "type": "Ability",
      "rank": 1,
+     "pointsSpent": 2,
      "maxRank": 1,
      "school": "Swordmaster"
     },
@@ -133,6 +143,7 @@
      "name": "Sand Walker",
      "type": "Passive",
      "rank": 0,
+     "pointsSpent": 0,
      "maxRank": 3,
      "school": "Planetologist"
     },
@@ -140,6 +151,7 @@
      "name": "Cable Pull",
      "type": "Ability",
      "rank": 0,
+     "pointsSpent": 0,
      "maxRank": 3,
      "school": "Planetologist"
     },
@@ -147,6 +159,7 @@
      "name": "Healing Capsule",
      "type": "Ability",
      "rank": 1,
+     "pointsSpent": 2,
      "maxRank": 1
     }
    ]
