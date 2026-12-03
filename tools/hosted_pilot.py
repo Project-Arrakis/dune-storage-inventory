@@ -194,17 +194,21 @@ def session_hash(sid):
 def read_key(path):
     """The server's stable key from its file (64 hex digits, owner-only), made first if the file does not exist. Raises
     ValueError or OSError when the file is there but is not what it should be: the caller then keeps no sessions across restarts."""
+    folder = os.path.dirname(os.path.abspath(path))
+    if os.name == "posix" and os.stat(folder).st_mode & 0o022:
+        raise ValueError("state folder can be written by others")  # whoever can write it could swap the key and forge sessions
     try:
-        with open(path, encoding="ascii") as f:
-            text = f.read().strip()
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+        with os.fdopen(fd, encoding="ascii") as f:
+            if os.name == "posix" and (os.fstat(f.fileno()).st_uid != os.geteuid() or os.fstat(f.fileno()).st_mode & 0o077):
+                raise ValueError("key file is not owner-only")
+            text = f.read(200).strip()
     except FileNotFoundError:
         text = secrets.token_hex(32)
         atomic_write(path, text.encode("ascii"), 0o600)
         return bytes.fromhex(text)
     if not HEX64.fullmatch(text):
         raise ValueError("key shape")
-    if os.name == "posix" and os.stat(path).st_mode & 0o077:
-        raise ValueError("key file can be read by others")
     return bytes.fromhex(text)
 
 
@@ -426,6 +430,7 @@ class Pilot:
         # --keep-sessions: a stable key (so a player's keyed reference is the same after a restart) and a file of session hashes
         # beside the state file. Whatever is wrong with either, the portal still starts, with memory-only sessions.
         self.sessions_path, self._sessions_dirty, self._sessions_saved = None, False, 0.0
+        self._sessions_gen, self._sessions_written, self._save_lock = 0, 0, threading.Lock()
         if keep_sessions:
             folder = os.path.dirname(os.path.abspath(state))
             try:
@@ -433,6 +438,10 @@ class Pilot:
                 self.sessions_path = os.path.join(folder, SESSIONS_FILE)
             except (OSError, ValueError):
                 self.log.emit("sessions", 500, "00000000", err="KeyUnusable")
+                try:  # fail closed: a run without the feature must not leave rows of sessions that may be ended by then
+                    os.remove(os.path.join(folder, SESSIONS_FILE))
+                except OSError:
+                    pass
         self.limiter = Limiter(limits or DEFAULT_LIMITS, self.key, clock)
         self.lock = threading.RLock()
         self.sessions, self.states, self.nonces = {}, {}, {}
@@ -495,8 +504,9 @@ class Pilot:
                 self.refresh()
                 orphans = self.orphans()
                 self.expire_sessions(self.clock())
-                if self._sessions_dirty and self.clock() - self._sessions_saved >= SESSIONS_SAVE_EVERY:
-                    self.save_sessions()
+                due = self._sessions_dirty and self.clock() - self._sessions_saved >= SESSIONS_SAVE_EVERY
+            if due:
+                self.save_sessions()
             if orphans:
                 self.log.emit("orphans-flag", 200, "00000000", err="Flagged")
         except Exception as e:  # a failing tick must not stop the next one
@@ -771,14 +781,16 @@ class Pilot:
             mine = sorted((v["created"], s) for s, v in self.sessions.items() if v["player"] == player)
             while len(mine) >= MAX_PLAYER_SESSIONS:  # one Steam account cannot fill the table: its own oldest goes
                 del self.sessions[mine.pop(0)[1]]
-            if len(self.sessions) >= MAX_SESSIONS:
-                return None
-            sid = secrets.token_urlsafe(32)
-            # keyed by the id's hash: neither memory nor the sessions file holds an id that could be put in a cookie
-            self.sessions[session_hash(sid)] = {"player": player, "created": now, "last": now,
-                                                "ref": secrets.token_hex(4)}  # the log's opaque reference: random, per session
-            self.save_sessions()
-            return sid
+                self._sessions_dirty = True
+            sid = None
+            if len(self.sessions) < MAX_SESSIONS:
+                sid = secrets.token_urlsafe(32)
+                # keyed by the id's hash: neither memory nor the sessions file holds an id that could be put in a cookie
+                self.sessions[session_hash(sid)] = {"player": player, "created": now, "last": now,
+                                                    "ref": secrets.token_hex(4)}  # the log's opaque reference: random, per session
+                self._sessions_dirty = True
+        self.save_sessions()  # outside the table's lock: a slow disk does not hold up every request
+        return sid
 
     def csrf_for(self, sid):
         """The session's form token: derived from the server key and the id, so it need not be stored anywhere."""
@@ -802,7 +814,7 @@ class Pilot:
                 return None
             if now - value["last"] > IDLE_EXPIRY or now - value["created"] > ABSOLUTE_EXPIRY:
                 del self.sessions[h]
-                self.save_sessions()
+                self._sessions_dirty = True  # the sweep saves it; a load drops an expired row in any case
                 return None
             value["last"] = now
             self._sessions_dirty = True  # saved by the next sweep, not on every request
@@ -814,29 +826,53 @@ class Pilot:
         with self.lock:
             if isinstance(sid, str) and SESSION.fullmatch(sid):
                 self.sessions.pop(session_hash(sid), None)
-                self.save_sessions()
+                self._sessions_dirty = True
+        self.save_sessions()
 
     def end_player_sessions(self, player):
         with self.lock:
             for h in [h for h, v in self.sessions.items() if v["player"] == player]:
                 del self.sessions[h]
-            self.save_sessions()
+                self._sessions_dirty = True
+        self.save_sessions()
 
     # -- keeping sessions across a restart (--keep-sessions) ---------------------------------------------------
     def save_sessions(self):
-        """Write the sessions file (owner only, atomic) when the feature is on. A failure is logged as one fixed word and the
-        portal carries on: the sessions then live in memory only and a restart signs people out, which is today's behaviour."""
+        """Write the sessions file (owner only, atomic) when the feature is on and something changed. The table is copied under
+        its lock and written outside it (a slow disk does not hold up requests); a write that carries an older copy than one
+        already on disk is skipped. If the write FAILS the old file would bring back sessions that were ended, so it is removed
+        (a missing file means everybody signs in again) and the next sweep tries to write again at once. The portal carries on
+        either way: at worst the sessions live in memory only, which is the behaviour without the flag."""
         if self.sessions_path is None:
             return
         with self.lock:
+            if not self._sessions_dirty:
+                return
+            self._sessions_gen += 1
+            mine = self._sessions_gen
+            self._sessions_dirty = False
             body = {"v": 1, "kid": self.key_id(), "sessions": [
                 {"h": h, "p": v["player"], "c": v["created"], "l": v["last"], "r": v["ref"]} for h, v in self.sessions.items()]}
+        data = json.dumps(body, separators=(",", ":")).encode("ascii")
+        with self._save_lock:
+            if mine < self._sessions_written:
+                return  # a newer copy is already on disk
             try:
-                atomic_write(self.sessions_path, json.dumps(body, separators=(",", ":")).encode("ascii"), 0o600)
+                atomic_write(self.sessions_path, data, 0o600)
+                self._sessions_written = mine
+                failed = False
             except OSError:
+                failed = True
+        with self.lock:
+            if failed:
                 self.log.emit("sessions", 500, "00000000", err="NotSaved")
-                return
-            self._sessions_dirty, self._sessions_saved = False, self.clock()
+                try:
+                    os.remove(self.sessions_path)
+                except OSError:
+                    pass
+                self._sessions_dirty, self._sessions_saved = True, 0.0
+            else:
+                self._sessions_saved = self.clock()
 
     def key_id(self):
         return hashlib.sha256(self.key + b"|kid").hexdigest()[:16]
@@ -856,10 +892,12 @@ class Pilot:
             self.log.emit("sessions", 500, "00000000", err="Unreadable")
             return
         try:
-            if not isinstance(value, dict) or set(value) != {"v", "kid", "sessions"} or value["v"] != 1 or not isinstance(value["sessions"], list):
+            if not isinstance(value, dict) or set(value) != {"v", "kid", "sessions"} or type(value["v"]) is not int or value["v"] != 1 \
+                    or not isinstance(value["sessions"], list):
                 raise ValueError("shape")
             if value["kid"] != self.key_id():
-                return  # another key: those sessions cannot be ours
+                self.log.emit("sessions", 500, "00000000", err="KeyChanged")  # a new or restored key: those sessions cannot be ours
+                return
             now, loaded = self.clock(), {}
             for row in value["sessions"]:
                 if not isinstance(row, dict) or set(row) != {"h", "p", "c", "l", "r"}:
@@ -1400,7 +1438,7 @@ class Server(http.server.ThreadingHTTPServer):
         if self.sweeper is not None and self.sweeper is not threading.current_thread():
             self.sweeper.join(5)
         try:
-            if self.app is not None and self.app._sessions_dirty:
+            if self.app is not None:
                 self.app.save_sessions()  # the "last seen" times since the last sweep
         except Exception:
             pass

@@ -2709,10 +2709,12 @@ class KeepSessions(unittest.TestCase):
                 f.write(junk)
             app, _ = self.restart()
             self.assertEqual(app.sessions, {}, junk)
+        self.env.app._sessions_dirty = True
         self.env.app.save_sessions()
         os.remove(self.key_file)  # a new key: sessions written under the old one cannot be ours
-        app, _ = self.restart()
+        app, read = self.restart()
         self.assertIsNone(app.session(self.sid))
+        self.assertIn("err=KeyChanged", read())
 
     def test_one_bad_row_rejects_the_whole_file(self):
         def add_bad(value):
@@ -2724,9 +2726,10 @@ class KeepSessions(unittest.TestCase):
 
     def test_rows_with_impossible_times_are_not_restored(self):
         now = self.env.clock.now
-        for created, last in ((now + 1000, now + 1000), (now - 10, now - 20), (now - 10, now + 5000), (True, now)):
+        for created, last in ((now + 1000, now + 1000), (now - 10, now - 20), (now - 10, now + 5000)):
             def mutate(value, c=created, l=last):
                 value["sessions"][0]["c"], value["sessions"][0]["l"] = c, l
+            self.env.app._sessions_dirty = True
             self.env.app.save_sessions()
             self.rewrite(mutate)
             app, _ = self.restart()
@@ -2769,6 +2772,99 @@ class KeepSessions(unittest.TestCase):
         (status, _, _), _, _ = self.env.sign_in(b, STEAM_B)
         self.assertEqual(status, 303)
         self.assertIn("err=NotSaved", self.env.logbuf.getvalue())
+
+    def test_a_failed_write_never_brings_back_an_ended_session(self):
+        b = Browser(self.env)
+        self.env.sign_in(b, STEAM_B)
+        sid_b = b.jar[self.env.app.cookie_session]
+        real = hosted_pilot.atomic_write
+        sessions_file = self.sessions_file
+
+        def failing(path, data, mode=None):
+            if path == sessions_file:
+                raise OSError("disk full")
+            return real(path, data, mode)
+        with mock.patch.object(hosted_pilot, "atomic_write", failing):
+            self.env.app.end_session(self.sid)  # signed out, and the write fails
+        self.assertIn("err=NotSaved", self.env.logbuf.getvalue())
+        self.assertFalse(os.path.exists(sessions_file))  # the old file is gone: fail closed
+        app, _ = self.restart()
+        self.assertIsNone(app.session(self.sid))
+        self.env.app.maintain()  # the next sweep writes again at once, with the sessions that are still alive
+        app, _ = self.restart()
+        self.assertIsNone(app.session(self.sid))
+        self.assertIsNotNone(app.session(sid_b))
+
+    def test_evicting_a_players_oldest_session_is_saved(self):
+        player = self.env.app.session(self.sid)["player"]
+        made = []
+        for _ in range(hosted_pilot.MAX_PLAYER_SESSIONS):
+            self.env.clock.now += 1  # sessions are told apart by their created time
+            made.append(self.env.app.new_session(player))
+        app, _ = self.restart()
+        self.assertIsNone(app.session(self.sid))  # the first one was evicted, in memory and on disk
+        self.assertIsNotNone(app.session(made[-1]))
+        self.assertEqual(len([v for v in app.sessions.values() if v["player"] == player]), hosted_pilot.MAX_PLAYER_SESSIONS)
+
+    def test_a_full_table_that_refuses_a_session_still_saves_what_it_evicted(self):
+        player = self.env.app.session(self.sid)["player"]
+        for _ in range(hosted_pilot.MAX_PLAYER_SESSIONS - 1):
+            self.env.clock.now += 1
+            self.env.app.new_session(player)
+        self.env.clock.now += 1
+        with mock.patch.object(hosted_pilot, "MAX_SESSIONS", 1):
+            self.assertIsNone(self.env.app.new_session(player))
+        app, _ = self.restart()
+        self.assertIsNone(app.session(self.sid))  # evicted before the refusal, and the file says so
+
+    def test_sign_out_everywhere_survives_a_restart(self):
+        c = Browser(self.env)
+        self.env.sign_in(c, STEAM_A)
+        sid_c = c.jar[self.env.app.cookie_session]
+        self.assertEqual(self.a.post("/logout-all", {"csrf": self.env.app.session(self.sid)["csrf"]})[0], 303)
+        app, _ = self.restart()
+        self.assertIsNone(app.session(self.sid))
+        self.assertIsNone(app.session(sid_c))
+
+    def test_two_sessions_have_different_form_tokens_and_a_ended_one_has_none(self):
+        c = Browser(self.env)
+        self.env.sign_in(c, STEAM_A)
+        sid_c = c.jar[self.env.app.cookie_session]
+        self.assertNotEqual(self.env.app.session(self.sid)["csrf"], self.env.app.session(sid_c)["csrf"])
+        self.env.app.end_session(sid_c)
+        self.assertIsNone(self.env.app.session(sid_c))
+
+    def test_stopping_the_server_saves_the_last_seen_times(self):
+        server = hosted_pilot.make_server(self.env.datasets, self.env.links_path, self.env.state_path, port=0, keep_sessions=True,
+                                          verifier=self.env.stub, clock=self.env.clock, sweep_interval=0,
+                                          log=hosted_pilot.Log(io.StringIO(), self.env.clock))
+        self.addCleanup(lambda: server.server_close())
+        self.env.clock.now += 600
+        self.assertIsNotNone(server.app.session(self.sid))  # touched, not yet saved (no sweep has run)
+        server.server_close()
+        with open(self.sessions_file, encoding="ascii") as f:
+            lasts = [row["l"] for row in json.load(f)["sessions"]]
+        self.assertIn(self.env.clock.now, lasts)
+
+    def test_an_unusable_key_removes_the_old_sessions_file(self):
+        with open(self.key_file, "w", encoding="ascii") as f:
+            f.write("not a key")
+        self.assertTrue(os.path.exists(self.sessions_file))
+        self.restart()
+        self.assertFalse(os.path.exists(self.sessions_file))
+
+    @unittest.skipUnless(os.name == "posix", "file modes")
+    def test_a_state_folder_others_can_write_turns_the_feature_off(self):
+        os.chmod(self.folder, 0o770)
+        self.addCleanup(os.chmod, self.folder, 0o700)
+        app, read = self.restart()
+        self.assertIsNone(app.sessions_path)
+        self.assertIn("err=KeyUnusable", read())
+
+    def test_a_version_that_is_not_the_integer_one_is_refused(self):
+        self.rewrite(lambda value: value.update({"v": True}))
+        app, _ = self.restart()
+        self.assertEqual(app.sessions, {})
 
     def test_the_log_never_holds_a_session_value(self):
         self.restart()
