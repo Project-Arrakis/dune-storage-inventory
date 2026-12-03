@@ -4,6 +4,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import portal_pictures  # noqa: E402
 
+try:
+    import PIL  # noqa: F401
+except ImportError:  # building and measuring need Pillow, a maintainer's tool: CI does not install it, and everything else here runs without it
+    PIL = None
+
 
 class PortalPictures(unittest.TestCase):
     def test_the_shipped_pictures_match_their_manifest(self):
@@ -26,6 +31,7 @@ class PortalPictures(unittest.TestCase):
         on_disk = {(os.path.splitext(n)[0], n) for n in os.listdir(os.path.join(portal_pictures.IMG, "specialization"))}
         self.assertEqual(listed, on_disk)
 
+    @unittest.skipIf(PIL is None, "Pillow is not installed")
     def test_build_copies_by_key_hashes_and_measures_against_the_extracted_texture(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:
