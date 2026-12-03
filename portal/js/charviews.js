@@ -4,7 +4,6 @@ import { h, replace } from "./dom.js";
 import { number, runtime, stamp, ago, dated, coordinates, NOT_REPORTED } from "./format.js";
 import { table, tile, missing } from "./views.js";
 import { bases, vehicles, skills, tracks, kind, TOP_LEVEL } from "./character.js";
-import { landsraad } from "./landsraad.js";
 import { market } from "./market.js";
 import { server } from "./server.js";
 import { activity } from "./activity.js";
@@ -205,40 +204,6 @@ export function renderSpecializations(feed) {
       t.atTop === null || t.keystones === null ? h("p", { class: "note" }, "A total is not shown when any path has no number for it, because it would leave that path out as zero.") : null),
     h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Choose a path to view"), lanes, status),
     dossier);
-}
-
-export function renderLandsraad(feed) {
-  const l = landsraad(feed.player);
-  if (!l) return missing("Landsraad", "This copy has no Landsraad board for this server.");
-  const t = l.term, when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
-  const glance = l.known
-    ? [tile("Top tier", number(l.top)), tile("In progress", number(l.inProgress)), tile("Not started", number(l.notStarted))]
-    : [tile("Your contribution", "Not available from this server")];
-  const takenText = l.taken.map(([f, n]) => `${f} ${number(n)}`).concat(l.open ? [`${number(l.open)} still open`] : []).join(", ") || NOT_REPORTED;
-  return h("div", { class: "stack" },
-    h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow" }, t.number ? `Landsraad, term ${t.number}, at a glance` : "Landsraad, at a glance"),
-      h("div", { class: "tiles" }, ...glance, tile("Ends", when(t.endsAt)), tile("Houses taken", takenText, "wide"),
-        l.known ? tile("Tiers reached", `${number(l.tiersReached)} of ${number(l.tiersTotal)}`) : null,
-        l.known ? tile("Contributed in all", number(l.contributed)) : null),
-      l.known ? h("p", { class: "note" }, `Top tier, in progress and not started are counted over all ${number(l.houses.length)} houses, taken or open.`) : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your contribution, tiers reached and rewards waiting are not shown.")),
-    h("details", { class: "panel cut disclosure" },
-      h("summary", null, `Term and decrees${t.reigning ? `: ${t.reigning} reigning` : ""}${t.active ? `, ${t.active}` : ""}`),
-      h("div", { class: "tiles" }, tile("Term", t.number || NOT_REPORTED), tile("Starts", when(t.startsAt)), tile("Ends", when(t.endsAt)),
-        tile("Reigning faction", t.reigning || NOT_REPORTED), tile("Active decree", t.active || NOT_REPORTED), tile("Elected decree", t.elected || "None"))),
-    h("section", { class: "panel cut" },
-      table("Task board", [["House"], ...(l.known ? [["Your contribution", true]] : []), ["Tiers", true], ...(l.known ? [["Next reward", false, "phone-hide"]] : []), ["House progress", true, "phone-hide"]],
-        l.houses.map((x) => {
-          const status = x.winner ? `Taken: ${x.winner}` : x.completed ? "Completed" : "Open";
-          const top = x.tiers.length ? number(x.tiers[x.tiers.length - 1].threshold) : null;
-          const next = x.next ? `${number(x.next.threshold)}${x.next.amount !== null ? `: ${number(x.next.amount)}` : ""}${x.next.item ? ` ${x.next.item}` : ""} (${number(x.next.threshold - x.mine)} to go)` : "All reached";
-          return [[h("div", null, x.name + (x.special ? " (Sysselraad)" : ""), h("div", { class: "dim" }, status))],
-            ...(l.known ? [[x.mine === null ? NOT_REPORTED : number(x.mine), true]] : []),
-            [x.reached === null ? (x.tiers.length ? `${number(x.tiers.length)} tiers, top ${top}` : NOT_REPORTED) : `${number(x.reached)} of ${number(x.tiers.length)}`, true],
-            ...(l.known ? [[x.reached === null ? NOT_REPORTED : next, false, "phone-hide"]] : []),
-            [x.progress === null ? NOT_REPORTED : x.goal === null ? number(x.progress) : `${number(x.progress)} of ${number(x.goal)}`, true, "phone-hide"]];
-        })),
-      h("p", { class: "note" }, `Taken means a faction has won that house.${l.known ? " Tiers and the next reward are counted from your contribution against each tier's threshold." : ""}`)));
 }
 
 const quality = (q) => (q === null ? "" : ` (quality ${number(q)})`);

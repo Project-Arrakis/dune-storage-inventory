@@ -74,7 +74,7 @@ test("the tab ids match the plan: Tau's order for one character, Currency and Gu
 });
 
 test("the stylesheets hold no hard-coded colour outside tokens.css", () => {
-  for (const f of ["css/components.css", "css/portal.css"]) {
+  for (const f of ["css/components.css", "css/portal.css", "css/board.css"]) {
     const src = code(f);
     // Every shade, washes and gradient stops included, is a token (a light theme needs its own value for each).
     for (const c of src.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || []) assert.fail(`${f} hard-codes ${c}`);

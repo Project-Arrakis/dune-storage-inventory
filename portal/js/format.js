@@ -44,6 +44,18 @@ export function ago(iso, now = Date.now()) {
   return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
+// "in 5 d 14 h", "in 3 h 20 min", "in 12 min", "ended": the time left to a moment; `now` is a parameter so a test can fix it.
+export function until(iso, now = Date.now()) {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return NOT_REPORTED;
+  const min = Math.floor((t - now) / 60000);
+  if (min < 1) return "ended";
+  if (min < 60) return `in ${min} min`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `in ${hours} h ${min % 60} min`;
+  return `in ${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
 export function coordinates(x, y) {
   const a = finite(x), b = finite(y);
   if (a === null || b === null) return NOT_REPORTED;
