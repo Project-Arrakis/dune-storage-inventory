@@ -112,6 +112,169 @@ class PortalPage(unittest.TestCase):
             page.wait_for_timeout(100)
         self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "light")
 
+    def test_the_theme_picker_lists_every_theme_marks_the_one_in_use_and_applies_a_choice_with_the_page_policy_intact(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        root = "document.documentElement.getAttribute('data-theme')"
+        ground = "getComputedStyle(document.body).backgroundColor"
+        page.click("#theme-open")
+        self.assertTrue(page.is_visible("dialog.theme-dialog"))
+        cards = page.locator(".theme-card")
+        # the built-in pair, Follow the system, and every Console theme in tools/themes.json
+        import json
+        with open(os.path.join(ROOT, "tools", "themes.json"), encoding="utf-8") as f:
+            console = json.load(f)
+        self.assertEqual(cards.count(), len(console) + 3)
+        self.assertEqual(page.eval_on_selector_all(".theme-card[aria-pressed=true]", "els => els.map(e => e.dataset.id)"), ["system"])
+        before = page.evaluate(ground)
+        page.click('.theme-card[data-id="house-atreides"]')
+        self.assertEqual(page.evaluate(root), "house-atreides")
+        self.assertNotEqual(page.evaluate(ground), before)
+        self.assertEqual(page.evaluate(ground), "rgb(20, 25, 16)")  # House Atreides' ground, #141910
+        self.assertEqual(page.eval_on_selector_all(".theme-card[aria-pressed=true]", "els => els.map(e => e.dataset.id)"), ["house-atreides"])
+        self.assertIn("In use: House Atreides (your choice)", page.inner_text(".theme-inuse"))
+        self.assertEqual(page.evaluate("Object.keys(localStorage)"), ["imperium-theme"])
+        self.assertEqual(page.evaluate("localStorage.getItem('imperium-theme')"), "house-atreides")
+        self.assertEqual(page.evaluate("sessionStorage.length + document.cookie.length"), 0)
+        # the strict policy (no inline style or script) saw nothing to object to, and nothing was requested beyond the page's own files
+        self.assertEqual(self.problems, [])
+        page.click("dialog.theme-dialog .dialog-bar .btn")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertEqual(page.evaluate(root), "house-atreides")  # kept across a reload
+        # Follow the system removes the key and goes back to the system's own theme
+        page.click("#theme-open")
+        page.click('.theme-card[data-id="system"]')
+        self.assertEqual(page.evaluate("Object.keys(localStorage)"), [])
+        self.assertIn(page.evaluate(root), ("dark", "light"))
+        self.assertEqual(self.problems, [])
+
+    def test_the_theme_picker_filter_and_keyboard_work_and_nothing_is_below_twelve_pixels(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#theme-open")
+        page.fill("#theme-filter", "atreides")
+        shown = page.eval_on_selector_all(".theme-card:not([hidden])", "els => els.map(e => e.dataset.id)")
+        self.assertEqual(sorted(shown), ["dune-house-atreides", "house-atreides"])
+        self.assertIn("2 choices shown", page.inner_text(".theme-status"))
+        page.fill("#theme-filter", "follow")
+        self.assertIn("1 choice shown", page.inner_text(".theme-status"))  # the card of Follow the system counts: it is on show
+        page.fill("#theme-filter", "atreides")
+        page.fill("#theme-filter", "zzzz")
+        self.assertIn("No theme by that name", page.inner_text(".theme-status"))
+        page.fill("#theme-filter", "")
+        page.press("#theme-filter", "Escape")  # Escape closes at once from the filter too, not only after clearing the text
+        self.assertFalse(page.is_visible("dialog.theme-dialog"))
+        self.assertEqual(page.evaluate("document.activeElement.id"), "theme-open")
+        page.click("#theme-open")
+        # while following the system the card of the theme showing is marked too
+        self.assertEqual(page.eval_on_selector_all(".theme-use:not([hidden])", "els => els.map(e => e.closest('.theme-card').dataset.id)"), [page.evaluate("document.documentElement.getAttribute('data-theme')")])
+        # one tab stop in the grid; arrows and Home/End move focus without choosing; Enter chooses; Escape closes and returns to the button
+        self.assertEqual(page.locator('.theme-card[tabindex="0"]').count(), 1)
+        page.focus('.theme-card[tabindex="0"]')
+        focused = "document.activeElement.dataset.id"
+        first = page.evaluate(focused)
+        page.keyboard.press("ArrowRight")
+        second = page.evaluate(focused)
+        self.assertNotEqual(first, second)
+        page.keyboard.press("End")
+        self.assertEqual(page.evaluate(focused), "swatch-water-shipper-utility")
+        page.keyboard.press("Home")
+        self.assertEqual(page.evaluate(focused), "system")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Enter")
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "light")  # Dayside is the third card
+        self.assertEqual(page.get_attribute('.theme-card[data-id="light"]', "aria-pressed"), "true")
+        small = page.evaluate("""() => [...document.querySelectorAll('dialog.theme-dialog *')]
+            .filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && parseFloat(getComputedStyle(e).fontSize) < 12).map(e => e.tagName)""")
+        self.assertEqual(small, [])
+        page.keyboard.press("Escape")
+        self.assertFalse(page.is_visible("dialog.theme-dialog"))
+        self.assertEqual(page.evaluate("document.activeElement.id"), "theme-open")
+        self.assertEqual(self.problems, [])
+
+    def test_the_picker_leaves_browser_key_combinations_alone_and_announces_only_a_change_of_the_count(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#theme-open")
+        page.focus('.theme-card[tabindex="0"]')
+        # a key the page handles is cancelled; Alt+Left (Back), Ctrl+Home and Ctrl+Arrow are not, so the browser keeps them
+        page.evaluate("""() => { window.__cancelled = []; document.addEventListener('keydown', (e) => setTimeout(() => window.__cancelled.push([e.key, e.altKey, e.ctrlKey, e.defaultPrevented]), 0), true); }""")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Alt+ArrowLeft")
+        page.keyboard.press("Control+Home")
+        page.keyboard.press("Control+ArrowRight")
+        page.wait_for_timeout(50)
+        seen = [c for c in page.evaluate("window.__cancelled") if c[0] not in ("Alt", "Control")]
+        self.assertEqual([c[3] for c in seen], [True, False, False, False], seen)
+        # the live region is rewritten only when the count changes: choosing a theme alone does not touch it
+        page.evaluate("""() => { window.__writes = 0; new MutationObserver((m) => { window.__writes += m.length; }).observe(document.querySelector('.theme-status'), { childList: true, characterData: true, subtree: true }); }""")
+        page.click('.theme-card[data-id="dd-jade"]')
+        page.click('.theme-card[data-id="light"]')
+        self.assertEqual(page.evaluate("window.__writes"), 0)
+        page.fill("#theme-filter", "ja")
+        self.assertGreater(page.evaluate("window.__writes"), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_the_header_light_theme_button_is_for_the_dark_and_light_pair_and_hides_for_a_console_theme(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertTrue(page.is_visible("#theme"))
+        page.click("#theme-open")
+        page.click('.theme-card[data-id="house-atreides"]')
+        self.assertFalse(page.is_visible("#theme"))
+        page.click('.theme-card[data-id="dark"]')
+        self.assertTrue(page.is_visible("#theme"))
+        page.click("dialog.theme-dialog .dialog-bar .btn")
+        page.click("#theme")
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "light")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.evaluate("localStorage.setItem('imperium-theme', 'dd-oasis')")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertFalse(page.is_visible("#theme"))  # hidden on load too, not only after a click
+
+    def test_the_picker_says_the_choice_stays_if_the_browser_allows_storage_and_needs_a_modal_dialog(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#theme-open")
+        self.assertIn("stays in this browser if it allows storage", page.inner_text("dialog.theme-dialog"))
+        page.close()
+        # a browser without a modal dialog: the Themes button never appears, and the dark and light button still works
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.add_init_script("delete HTMLDialogElement.prototype.showModal")
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertFalse(page.is_visible("#theme-open"))
+        page.click("#theme")
+        self.assertIn(page.evaluate("document.documentElement.getAttribute('data-theme')"), ("dark", "light"))
+
+    def test_the_credit_for_the_console_themes_is_in_the_picker(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#theme-open")
+        text = page.inner_text("dialog.theme-dialog")
+        self.assertIn("Dune Docker Console", text)
+        self.assertIn("RedBlink", text)
+        self.assertIn("MIT", text)
+
+    def test_a_saved_console_theme_applies_before_the_first_paint_and_an_unknown_one_does_not(self):
+        page = self.browser.new_page(color_scheme="dark")
+        self.addCleanup(page.close)
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.evaluate("localStorage.setItem('imperium-theme', 'dd-jade')")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "dd-jade")
+        page.evaluate("localStorage.setItem('imperium-theme', 'dd-not-there')")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "dark")
+
     def test_currency_and_guilds_show_what_the_sample_holds(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")

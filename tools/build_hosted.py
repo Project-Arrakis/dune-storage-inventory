@@ -113,7 +113,8 @@ def own_only(feed, notes):
 
 
 def hosted_allow():
-    """ALLOW with the guild cut down to its name, the member count and the viewer's own role."""
+    """ALLOW with the guild cut down to its name, the member count and the viewer's own role. Vehicle cargo stays, its item key
+    templateId (a forbidden hosted key, issue 95) is renamed to item after the cut (rename_cargo_items)."""
     allow = copy.deepcopy(build_portal.ALLOW)
     allow["guild"] = {"name": True, "role": True, "membershipCount": True}
     return allow
@@ -164,15 +165,110 @@ def count_members(feed):
     return feed
 
 
-def hosted_dataset(feed, config, number, label, console=None, notes=None):
+ITEM_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,80}")  # an item's template name as the page maps it to a picture and a name
+MAX_STORAGE_BASES, MAX_BOXES, MAX_BOX_ROWS, MAX_STORAGE_ROWS = 60, 400, 400, 10000  # the last is for all boxes together (kept well under the pilot's one-file size limit)
+
+
+def rename_cargo_items(player):
+    """Vehicle cargo rows say item instead of templateId (the id-ending key is forbidden in a hosted dataset); a row whose template
+    name is not a plain word is dropped. Changes the player section it is given."""
+    for vehicle in player.get("vehicles") or []:
+        cargo = vehicle.get("cargo") if isinstance(vehicle, dict) else None
+        rows = cargo.get("items") if isinstance(cargo, dict) else None
+        if not isinstance(rows, list):
+            continue
+        out = []
+        for row in rows:
+            if not isinstance(row, dict) or "templateId" not in row:
+                continue
+            name = row.pop("templateId")
+            if isinstance(name, str) and ITEM_KEY.fullmatch(name):
+                out.append({"item": name, **row})
+        cargo["items"] = out
+
+
+def _count(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value) if float(value).is_integer() and abs(value) < 10 ** 15 else None
+
+
+def storage_view(feed):
+    """The viewer's base storage for a hosted dataset, or None when the feed carries none: {"bases": [{"name", "map", "sietch",
+    "containers": [{"name", "items": [{"item", "quality", "quantity", "stacks", "lowestDurabilityPercent"?, "augmentCount"?}]}]}],
+    "truncated": bool}. Only bases the feed itself calls Owned (the collector reads a base only when its owner list names the
+    viewer or an id the operator confirmed); no id of a base or a box is kept, nor a position. Counts only, in order of the feed."""
+    player = feed.get("player") if isinstance(feed, dict) and isinstance(feed.get("player"), dict) else None
+    storage = player.get("storage") if player else None
+    if not isinstance(storage, dict) or not isinstance(storage.get("containers"), list) or not isinstance(storage.get("items"), list):
+        return None
+    by_box, cut = {}, False
+    for row in storage["items"]:
+        if not (isinstance(row, dict) and isinstance(row.get("containerId"), str) and isinstance(row.get("templateId"), str)
+                and ITEM_KEY.fullmatch(row["templateId"])):
+            continue
+        quantity, quality = _count(row.get("quantity")), _count(row.get("qualityLevel"))
+        if quantity is None or quality is None:
+            continue
+        item = {"item": row["templateId"], "quality": quality, "quantity": quantity, "stacks": _count(row.get("stackCount"))}
+        for key in ("lowestDurabilityPercent", "augmentCount"):
+            if _count(row.get(key)) is not None:
+                item[key] = row[key]
+        by_box.setdefault(row["containerId"], []).append(item)
+    boxes, seen = {}, set()
+    if len(storage["containers"]) > MAX_BOXES * 10:
+        cut = True  # boxes past the read limit are not looked at: say so
+    for box in storage["containers"][:MAX_BOXES * 10]:
+        if isinstance(box, dict) and isinstance(box.get("baseId"), str) and isinstance(box.get("id"), str) and box["id"] not in seen:
+            seen.add(box["id"])  # one box id twice would merge two boxes' items under one name
+            boxes.setdefault(box["baseId"], []).append(box)
+    candidates = [b for b in player.get("bases") or []
+                  if isinstance(b, dict) and isinstance(b.get("id"), str) and str(b.get("ownership", "")).casefold() == "owned"]
+    if not candidates:
+        return None  # no base with an id in the feed (the console's tab list replaced them): storage is not reported, not empty
+    text = lambda v: v[:build_portal.MAX_TEXT] if isinstance(v, str) else None
+    bases, rows = [], 0
+    for base in candidates:
+        if len(bases) >= MAX_STORAGE_BASES:
+            cut = True
+            break
+        containers = []
+        for box in boxes.get(base["id"], []):
+            if len(containers) >= MAX_BOXES:
+                cut = True
+                break
+            items = by_box.get(box["id"], [])
+            if len(items) > MAX_BOX_ROWS:
+                items, cut = items[:MAX_BOX_ROWS], True
+            if rows + len(items) > MAX_STORAGE_ROWS:
+                items, cut = items[:max(0, MAX_STORAGE_ROWS - rows)], True
+            rows += len(items)
+            containers.append({"name": str(box.get("name") or "Storage")[:build_portal.MAX_TEXT], "items": items})
+        bases.append({"name": str(base.get("name") or "")[:build_portal.MAX_TEXT], "map": text(base.get("map")),
+                      "sietch": text(base.get("sietch")), "containers": containers})
+    return {"bases": bases, "truncated": bool(storage.get("truncated")) or cut}
+
+
+_AUTO = object()
+
+
+def hosted_dataset(feed, config, number, label, console=None, notes=None, storage=_AUTO):
     """One player's hosted dataset, or raise ValueError (also when the finished dataset holds a forbidden key). What was
-    dropped for not being provably the viewer's own is named in notes (a list), counts only."""
+    dropped for not being provably the viewer's own is named in notes (a list), counts only. storage: the viewer's base storage
+    from storage_view(), read from the feed itself when not given (the collector gives it, because its feed's bases are replaced
+    by the console's tabs before this is called); None leaves it out ("not reported", never zero)."""
     if not isinstance(feed, dict):
         raise ValueError("the feed is not a JSON object")
     notes = [] if notes is None else notes
+    if storage is _AUTO:
+        storage = storage_view(feed)
     data = build_portal.dataset(own_only(count_members(feed), notes), config, number, label, console, allow=HOSTED_ALLOW)
     data["person"] = None
     player = data.get("player") or {}
+    rename_cargo_items(player)
+    if storage is not None:
+        player["storage"] = storage
+        data["player"] = player
     if isinstance(player.get("bases"), list):  # a base the viewer does not own is someone else's data, name and position
         player["bases"] = [b for b in player["bases"] if isinstance(b, dict) and str(b.get("ownership", "")).casefold() == "owned"]
     bad = forbidden_keys(data)

@@ -514,6 +514,48 @@ class SharedName(unittest.TestCase):
         self.assertEqual(feed["player"]["bases"], [])
         self.assertEqual(self.paths("/inventory"), [])
 
+    def test_the_controller_the_console_names_for_the_actor_is_the_id_its_bases_use(self):
+        """Issue 97: the specs answer says which controller belongs to the actor (a replaced character keeps its controller)."""
+        class Stub:
+            def __init__(self, status, data):
+                self.status, self.data = status, data
+
+            def get(self, path, params=None):
+                self.path = path
+                return self.status, self.data
+
+        good = {"player": {"actorId": 15537, "controllerId": 15452}}
+        stub = Stub(200, good)
+        self.assertEqual(console_api.controller_ids(stub, "15537"), ("15452",))
+        self.assertEqual(stub.path, "/api/players/15537/specs")
+        for status, data in ((404, good), (200, {}), (200, {"player": 3}), (200, {"player": {"actorId": 1, "controllerId": 15452}}),
+                             (200, {"player": {"actorId": 15537, "controllerId": "x"}}), (200, {"player": {"actorId": 15537}}),
+                             (200, [])):
+            self.assertEqual(console_api.controller_ids(Stub(status, data), "15537"), (), (status, data))
+        # "could not ask" is not "has no other id": a server error or a transport failure is raised, never turned into ()
+        for status in (500, 502, 503):
+            with self.assertRaises(console_api.ConsoleError, msg=status):
+                console_api.controller_ids(Stub(status, None), "15537")
+
+        class Broken:
+            def get(self, path, params=None):
+                raise console_api.ConsoleError("down")
+        with self.assertRaises(console_api.ConsoleError):
+            console_api.controller_ids(Broken(), "15537")
+
+    def test_an_operator_confirmed_id_counts_for_base_ownership(self):
+        """Issue 97: a replaced character keeps the player id its bases were built under; the operator names it."""
+        feed = self.fetch(player_id="999", bases_optional=True, also_ids=["101"])
+        self.assertEqual([b["id"] for b in feed["player"]["bases"]], ["5"])
+        self.assertTrue(self.paths("/inventory"))
+
+    def test_a_confirmed_id_that_owns_nothing_or_is_only_rank_two_adds_nothing(self):
+        for extra in (["102"], ["777"], ["x1"], [""], []):
+            self.fake.requests.clear()
+            feed = self.fetch(player_id="999", bases_optional=True, also_ids=extra)
+            self.assertEqual(feed["player"]["bases"], [], extra)
+            self.assertEqual(self.paths("/inventory"), [])
+
     def test_bases_optional_still_reads_the_bases_the_id_owns(self):
         feed = self.fetch(player_id=101, bases_optional=True)
         self.assertEqual([b["id"] for b in feed["player"]["bases"]], ["5"])
