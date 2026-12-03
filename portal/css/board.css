@@ -1,0 +1,95 @@
+/* The Landsraad tab. Colours and sizes come from tokens.css; this file adds layout only.
+   Bars are <progress> elements (see portal.css), so no inline style is needed and the page security policy stays as it is. */
+.term-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-4) var(--s-5); align-items: end; }
+.term-head .heading { margin-bottom: 0; }
+.term-facts { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); margin: 0; }
+.term-facts > div { display: flex; flex-direction: column; gap: 3px; }
+.term-facts dt { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: var(--t-track-caps); text-transform: uppercase; color: var(--c-dim); }
+.term-facts dd { margin: 0; font: 400 var(--t-xl)/1.2 var(--t-serif); }
+.decree { display: inline-flex; align-items: center; gap: var(--s-2); }
+.art-decree { width: 40px; height: 40px; }
+
+.scores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
+.score { --cut: 8px; background: var(--c-raised); padding: var(--s-3) var(--s-4); text-align: center; border-top: 3px solid var(--edge-f, var(--c-rule)); }
+.score .eyebrow { display: block; }
+.score b { display: block; font: 400 var(--t-3xl)/1.1 var(--t-serif); margin-top: 2px; }
+.score span { color: var(--c-dim); font-size: var(--t-md); }
+.f-ok { --edge-f: var(--c-ok); } .f-bad { --edge-f: var(--c-bad); } .f-warn { --edge-f: var(--c-warn); }
+
+.board-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--s-4); align-items: start; }
+.board-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-3); }
+.board-head .heading { margin: 0; }
+.key-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-4); margin: 0 0 var(--s-3); padding: 0; font-size: var(--t-md); color: var(--c-dim); }
+.status-row { margin: 0 0 var(--s-2); }
+.sw { width: 10px; height: 10px; display: inline-block; margin-right: 6px; }
+.sw.sys { border: 2px solid var(--c-gold); }
+
+.houses { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.houses > li[hidden] { display: none; }
+.house { --cut: 8px; width: 100%; height: 100%; min-height: 150px; padding: 8px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 5px;
+  background: var(--c-raised); border-top: 3px solid var(--edge-f, var(--c-hair)); color: var(--c-text); font: inherit; text-align: center; cursor: pointer;
+  transition: background var(--mo-fast), box-shadow var(--mo-fast); }
+.house:hover { background: var(--c-hover); box-shadow: 0 0 12px var(--c-glow); }
+.house:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 3px; }
+.house.sys { --edge: var(--c-gold); border-width: 2px; border-top-width: 3px; }
+.house[aria-current="true"] { --edge: var(--c-spice); border-width: 2px; border-top-width: 3px; background: var(--w-spice-strong); }
+.house-no { align-self: stretch; display: flex; flex-wrap: wrap; justify-content: space-between; row-gap: 2px; font: 700 var(--t-xs)/1 var(--t-display); letter-spacing: .12em; color: var(--c-dim); }
+.house-no .sysmark { color: var(--c-gold); letter-spacing: .1em; }
+.house .selmark { visibility: hidden; flex-basis: 100%; text-align: left; color: var(--c-spice); letter-spacing: .08em; } /* the row is kept on every card, so choosing one moves nothing */
+.house[aria-current="true"] .selmark { visibility: visible; }
+.art-house { width: 48px; height: 48px; }
+.art-house.none { font: 700 var(--t-md)/1 var(--t-display); letter-spacing: .08em; }
+.house-name { font: 400 var(--t-lg)/1.15 var(--t-serif); text-transform: uppercase; letter-spacing: .05em; overflow-wrap: anywhere; }
+.house-state { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: .14em; text-transform: uppercase; color: var(--c-dim); display: inline-flex; align-items: center; gap: 6px; }
+.house-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--edge-f, transparent); border: 1px solid var(--edge-f, var(--c-dim)); }
+.house-mine { margin-top: auto; min-height: 1.4em; font-size: var(--t-md); color: var(--c-dim); }
+.house-mine.gave { color: var(--c-text); }
+.house progress.meter { height: 6px; }
+
+.empty-filter { display: grid; gap: var(--s-3); justify-items: start; padding: var(--s-4) 0; }
+.empty-filter[hidden] { display: none; }
+
+@media (min-width: 1001px) and (min-height: 760px) { .detail { position: sticky; top: 64px; } }
+.detail-body > * + * { margin-top: var(--s-3); }
+.detail-head { display: flex; align-items: center; gap: var(--s-3); }
+.detail-body h2.heading { text-transform: uppercase; letter-spacing: .04em; font-size: 24px; margin: var(--s-1) 0 0; overflow-wrap: anywhere; }
+.detail-body .state-line { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; margin-top: var(--s-2); }
+.detail-body .rows { display: grid; gap: 0; margin: var(--s-3) 0 0; }
+.detail-body .rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-3); padding: 8px 0; border-bottom: 1px solid var(--c-hair); }
+.detail-body .rows dt { color: var(--c-dim); }
+.detail-body .rows dd { margin: 0; font-weight: 600; text-align: right; }
+.detail-body .bar-label { display: flex; justify-content: space-between; gap: var(--s-3); margin-bottom: 6px; font-weight: 600; }
+.tiers { list-style: none; margin: var(--s-2) 0 0; padding: 0; }
+.tiers li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s-3); align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--c-hair); }
+.tiers .mark { width: 18px; text-align: center; color: var(--c-ok); font-weight: 700; }
+.tiers li[data-s="next"] .mark { color: var(--c-spice); }
+.tiers li[data-s="locked"] { color: var(--c-dim); }
+.tiers .when { font-size: var(--t-md); color: var(--c-dim); text-align: right; }
+.empty-pick { color: var(--c-dim); }
+
+dialog { width: min(560px, calc(100vw - 24px)); max-height: 90vh; padding: 0; overflow: auto; color: var(--c-text); background: var(--c-panel); border: 1px solid var(--c-bronze); border-top: 3px solid var(--c-bronze); }
+dialog::backdrop { background: var(--c-scrim); }
+.dialog-body { padding: var(--s-4); }
+.dialog-bar { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; padding: var(--s-2) var(--s-4); background: var(--c-panel); border-bottom: 1px solid var(--c-hair); }
+.dialog-bar .btn { min-height: var(--hit); }
+
+@media (min-width: 1181px) { .houses { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (max-width: 1000px) {
+  .board-layout { grid-template-columns: minmax(0, 1fr); }
+  .detail { display: none; } /* below this width the detail is the dialog; the panel would only repeat it */
+}
+@media (max-width: 700px) {
+  .houses { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .term-head { grid-template-columns: minmax(0, 1fr); }
+  .score b { font-size: 32px; }
+}
+@media (max-width: 460px) {
+  .houses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .seg .btn { flex: 1 1 auto; }
+}
+@media (forced-colors: active) {
+  .house { border-color: CanvasText; }
+  .house[aria-current="true"] { border-color: Highlight; border-width: 3px; }
+  .sw { border: 2px solid CanvasText; }
+  dialog { border-color: CanvasText; }
+}

@@ -198,22 +198,93 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.locator("#panel-vehicles img.art").count(), 1)  # the Sandbike's still shows
         self.assertIn("Buggy", page.inner_text("#panel-vehicles"))
 
-    def test_the_landsraad_tab_shows_the_board_and_says_when_it_cannot_know_your_part(self):
-        page = self.open("#sample")
+    def landsraad_tab(self, pick="d1", width=1280):
+        page = self.open("#sample", width)
         page.wait_for_selector("#viewer:not([hidden])")
-        page.click("#switch button[data-pick=d1]")
+        page.click("#switch button[data-pick=%s]" % pick)
         page.click("#tab-landsraad")
+        return page
+
+    def test_the_landsraad_tab_shows_the_term_the_scores_and_the_board_with_pictures(self):
+        page = self.landsraad_tab()
         text = page.inner_text("#panel-landsraad")
-        for expected in ("TERM 52, AT A GLANCE", "TOP TIER", "TIERS REACHED", "Example Atrea", "Taken: Atreides", "2,600", "3 of 5", "ENDS", "(300 to go)"):
+        for expected in ("The Landsraad", "TERM", "52", "REIGNING", "Atreides", "ACTIVE DECREE", "Special Vendor Active Armor", "(your time), in", "HOUSE ATREIDES", "HOUSE HARKONNEN",
+                         "Also: 5 still open.", "The Landsraad board", "Showing 7 of 7 houses", "All (7)", "Where I gave (4)", "Still open (5)", "Sysselraad", "You gave 2,600"):
             self.assertIn(expected, text)
-        page.click("#switch button[data-pick=d3]")
-        page.click("#tab-landsraad")
+        self.assertEqual(page.locator("#panel-landsraad .house").count(), 7)
+        self.pictures_loaded(page, "#panel-landsraad")
+        # a house the picture table knows (Lindaren) shows its picture; the invented ones show their board number in a box; a decree has its picture
+        self.assertEqual(page.eval_on_selector_all("#panel-landsraad .house img.art", "l => l.map(i => [i.getAttribute('src'), i.naturalWidth > 0, i.getAttribute('alt')])"), [["img/house/lindaren.png", True, ""]])
+        self.assertEqual(page.eval_on_selector_all("#panel-landsraad .house .art.none", "l => l.map(b => b.textContent)"), ["01", "02", "03", "04", "05", "06"])
+        self.assertEqual(page.eval_on_selector_all("#panel-landsraad .term-facts img.art", "l => l.map(i => [i.getAttribute('src'), i.naturalWidth > 0])"), [["img/decree/specialvendoractivearmor.png", True]])
+        # "You gave 0" is never drawn: only a known figure above zero is
+        self.assertNotIn("You gave 0", text)
+        self.assertEqual(page.eval_on_selector_all("#panel-landsraad .house-mine.gave", "l => l.map(e => e.textContent)"), ["You gave 2,600", "You gave 1,200", "You gave 300", "You gave 150"])
+        self.assertEqual(page.locator("#panel-landsraad .house[aria-current=true]").count(), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_the_landsraad_filters_and_the_chosen_house_detail(self):
+        page = self.landsraad_tab()
+        visible = lambda: page.locator("#panel-landsraad .houses > li:not([hidden])").count()
+        page.click("#panel-landsraad .seg button >> nth=1")  # Where I gave
+        self.assertEqual(visible(), 4)
+        self.assertIn("Showing 4 of 7 houses", page.inner_text("#panel-landsraad"))
+        self.assertEqual(page.locator("#panel-landsraad .seg button[aria-pressed=true]").count(), 1)
+        page.click("#panel-landsraad .seg button >> nth=2")  # Still open
+        self.assertEqual(visible(), 5)
+        page.click("#panel-landsraad .seg button >> nth=0")
+        page.click("#panel-landsraad .house >> nth=2")  # Example Corrin: 1,200 given, open
+        detail = page.inner_text("#board-detail")
+        for expected in ("HOUSE 03", "EXAMPLE CORRIN", "STILL OPEN", "Server progress", "Your contribution", "1,200", "Thresholds met", "3 of 5", "(300 more needed)", "REWARD TIERS", "Threshold met", "Next threshold", "Not met", "cannot see whether one was collected"):
+            self.assertIn(expected, detail)
+        self.assertEqual(page.get_attribute("#panel-landsraad .house >> nth=2", "aria-current"), "true")
+        self.assertIn("✓ Selected", page.inner_text("#panel-landsraad .house >> nth=2"))
+        self.assertEqual(page.eval_on_selector("#board-dialog-title", "e => e.closest('dialog').open"), False)  # the dialog is for a phone only
+        # the card's name carries the house number and the chosen state; a way to the detail is offered once a house is chosen
+        self.assertEqual(page.get_attribute("#panel-landsraad .house >> nth=2", "aria-label"), "House 03, Example Corrin, selected, still open, 2,400 of 9,000, you gave 1,200")
+        self.assertNotIn("selected", page.get_attribute("#panel-landsraad .house >> nth=3", "aria-label"))
+        page.click("#panel-landsraad .btn:has-text('Go to house detail')")
+        self.assertEqual(page.eval_on_selector("#board-detail h2", "e => e === document.activeElement"), True)
+        page.click("#panel-landsraad .house >> nth=0")  # Example Atrea: taken by Atreides, so no 'next' reward
+        detail = page.inner_text("#board-detail")
+        self.assertIn("TAKEN BY ATREIDES", detail)
+        self.assertNotIn("(300 more needed)", detail)
+        self.assertEqual(page.locator("#panel-landsraad .house[aria-current=true]").count(), 1)
+        page.click("#panel-landsraad .seg button >> nth=2")  # Still open hides the chosen (taken) house: the choice is cleared and the detail says so
+        self.assertIn("Choose a house", page.inner_text("#board-detail"))
+        self.assertEqual(page.locator("#panel-landsraad .house[aria-current=true]").count(), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_the_landsraad_says_when_it_cannot_know_your_part_and_never_shows_it_as_zero(self):
+        page = self.landsraad_tab("d3")
         text = page.inner_text("#panel-landsraad")
-        self.assertIn("Not available from this server", text)
         self.assertIn("has no way to say what your character contributed", text)
-        self.assertNotIn("TOP TIER", text)
-        self.assertIn("5 tiers, top 2,000", text)
-        self.assertNotIn("NEXT REWARD", text)  # nothing to count a reward against
+        self.assertIn("7 houses have no contribution figure in this copy.", text)
+        self.assertIn("Where I gave (0)", text)
+        self.assertNotIn("You gave", text)
+        page.click("#panel-landsraad .house >> nth=2")
+        detail = page.inner_text("#board-detail")
+        self.assertIn("Not reported", detail)
+        self.assertIn("Not known", detail)
+        self.assertNotIn("Threshold met", detail)
+        page.click("#panel-landsraad .seg button >> nth=1")
+        self.assertEqual(page.locator("#panel-landsraad .houses > li:not([hidden])").count(), 0)
+        self.assertIn("Your contributions are not reported in this copy.", page.inner_text("#panel-landsraad"))
+        page.click("#panel-landsraad .empty-filter button")
+        self.assertEqual(page.locator("#panel-landsraad .houses > li:not([hidden])").count(), 7)
+        self.assertEqual(self.problems, [])
+
+    def test_on_a_phone_the_landsraad_detail_opens_in_a_dialog_and_focus_returns_to_the_card(self):
+        page = self.landsraad_tab("d1", 390)
+        self.assertEqual(page.eval_on_selector_all("#panel-landsraad .houses", "l => getComputedStyle(l[0]).gridTemplateColumns.split(' ').length"), 2)
+        page.click("#panel-landsraad .house >> nth=2")
+        self.assertEqual(page.eval_on_selector("#board-dialog-title", "e => e.closest('dialog').open"), True)
+        self.assertIn("EXAMPLE CORRIN", page.inner_text("dialog"))
+        self.assertEqual(page.get_attribute("dialog", "aria-labelledby"), "board-dialog-title m-h")
+        self.assertEqual(page.locator("#panel-landsraad .btn:has-text('Go to house detail')").is_visible(), False)  # the panel is not there on a phone
+        page.click("dialog .btn")
+        self.assertEqual(page.eval_on_selector("#board-dialog-title", "e => e.closest('dialog').open"), False)
+        self.assertEqual(page.eval_on_selector("#panel-landsraad .house >> nth=2", "e => e === document.activeElement"), True)
         self.assertEqual(self.problems, [])
 
     def test_the_market_tab_shows_the_exchange_and_says_when_it_cannot_know_your_listings(self):

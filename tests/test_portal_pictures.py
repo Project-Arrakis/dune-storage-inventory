@@ -67,6 +67,32 @@ class PortalPictures(unittest.TestCase):
             self.assertIsNone(found["maxChannelDelta"])
             self.assertEqual(found["maxChannelDeltaScaled"], 0)
 
+    def test_a_prefix_can_be_stripped_from_the_file_name_only(self):
+        self.assertEqual(portal_pictures.file_name("DA_HouseAlexin", "DA_House"), "alexin")
+        self.assertEqual(portal_pictures.file_name("SpecialVendorActive_Armor"), "specialvendoractivearmor")
+        self.assertEqual(portal_pictures.file_name("Alexin", "DA_House"), "alexin")  # a key without the prefix is left alone
+        self.assertEqual(portal_pictures.check_keys({"DA_HouseAlexin": {"file": "a.png"}}, "DA_House"), {"DA_HouseAlexin": "alexin"})
+        with self.assertRaises(SystemExit):  # two keys that differ only in the stripped prefix collide
+            portal_pictures.check_keys({"DA_HouseAlexin": {"file": "a.png"}, "Alexin": {"file": "b.png"}}, "DA_House")
+
+    @unittest.skipIf(PIL is None, "Pillow is not installed")
+    def test_several_compare_folders_are_tried_in_order_and_a_texture_of_another_shape_gets_no_scaled_figure(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            one, two = os.path.join(tmp, "one"), os.path.join(tmp, "two")
+            os.makedirs(one)
+            os.makedirs(two)
+            image = Image.new("RGBA", (8, 4), (10, 20, 30, 255))
+            Image.new("RGBA", (8, 4), (10, 20, 30, 255)).save(os.path.join(two, "T_C.png"))
+            found = portal_pictures.compare(image, "T_C", [one, two])
+            self.assertEqual((found["comparison"], found["maxChannelDelta"]), ("identical", 0))
+            self.assertTrue(found["comparedWith"].endswith("two"))
+            self.assertEqual(portal_pictures.compare(image, "T_NONE", [one, two])["comparison"], "no extracted texture to compare with")
+            Image.new("RGBA", (16, 16), (10, 20, 30, 255)).save(os.path.join(one, "T_D.png"))  # square against a 2:1 picture
+            found = portal_pictures.compare(image, "T_D", [one, two])
+            self.assertIn("size differs", found["comparison"])
+            self.assertNotIn("maxChannelDeltaScaled", found)
+
     def test_two_keys_with_one_file_name_and_a_picture_path_outside_the_source_are_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             keys = os.path.join(tmp, "k.json")

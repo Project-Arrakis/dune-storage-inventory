@@ -71,9 +71,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: 
 .lane[aria-current="true"] .selmark { visibility: visible; }
 /* A picture from portal/img (js/art.js), or a letter in a box when there is none; the size is also set in art.js */
 .art { width: 36px; height: 36px; flex: none; object-fit: contain; box-sizing: border-box; padding: 3px; background: var(--c-art); border: 1px solid var(--c-hair); }
-.art.vehicle { width: 56px; height: 56px; }
+.art-vehicle { width: 56px; height: 56px; }
 .art.none { display: inline-flex; align-items: center; justify-content: center; border: 1px dashed var(--c-rule); background: var(--c-sunken); color: var(--c-dim); font: 700 var(--t-md)/1 var(--t-display); }
-.art.vehicle.none { font-size: var(--t-xl); }
+.art-vehicle.none { font-size: var(--t-xl); }
 .meter-gap { height: 8px; display: block; }
 progress.meter { appearance: none; -webkit-appearance: none; width: 100%; height: 8px; border: 1px solid var(--c-rule); background: var(--c-sunken); overflow: hidden; display: block; }
 progress.meter::-webkit-progress-bar { background: var(--c-sunken); }

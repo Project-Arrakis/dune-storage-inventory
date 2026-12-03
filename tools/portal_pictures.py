@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Copy the pictures the portal shows into portal/img/, with a manifest that says where each one came from.
 
-  python tools/portal_pictures.py build --set specialization --keys <key map .json> --src <folder the map's files are under> [--compare <folder of extracted textures>]
+  python tools/portal_pictures.py build --set specialization --keys <key map .json> --src <folder the map's files are under> [--compare <folder of extracted textures>, repeatable] [--strip <prefix>]
   python tools/portal_pictures.py verify
 
 `build` reads a key map (entry key -> {texture, file, source}, the form the Dune Docker Console uses in
 console/web/src/lib/gamePictures/), copies the picture each key names to portal/img/<set>/<key in lower case, letters and digits only>.png
-("Scout Ornithopter" is scoutornithopter.png), and records
+("Scout Ornithopter" is scoutornithopter.png; with `--strip DA_House`, "DA_HouseAlexin" is alexin.png), and records
 it in portal/img/manifest.json: the set, the key, the game texture the map names, where the file came from, the SHA-256 of the
 source file, a pixel hash of it (SHA-256 over width, height and the raw 8-bit RGBA pixels), the SHA-256 of the file written, and
 how it compares with the extracted texture of that name when one is given (the largest difference in any one 8-bit channel, or
@@ -26,9 +26,10 @@ NAME = re.compile(r"[a-z0-9]+")  # what a file name may be: the servers serve on
 SLUG = re.compile(r"[^a-z0-9]+")
 
 
-def file_name(key):
-    """The file name for a key: lower case, only letters and digits (the Console's labels have spaces and underscores)."""
-    return SLUG.sub("", key.lower())
+def file_name(key, strip=""):
+    """The file name for a key: lower case, only letters and digits (the Console's labels have spaces and underscores).
+    `strip` is a prefix the key may start with that is not part of the name (the Console keys houses as DA_HouseAlexin)."""
+    return SLUG.sub("", (key[len(strip):] if strip and key.startswith(strip) else key).lower())
 SET = re.compile(r"[a-z]+")
 
 
@@ -47,28 +48,32 @@ def pixel_hash(image):
 
 
 def compare(image, texture, compare_dir):
-    """What the comparison with the extracted texture of that name found, as fields for the manifest."""
+    """What the comparison with the extracted texture of that name found, as fields for the manifest. `compare_dir` is a folder
+    or a list of folders; the first one that holds the texture is used and named in `comparedWith` (its last two path parts)."""
     from PIL import Image, ImageChops
-    path = os.path.join(compare_dir, texture + ".png") if compare_dir and texture else ""
-    if not path or not os.path.isfile(path):
+    folders = [compare_dir] if isinstance(compare_dir, str) else list(compare_dir or [])
+    path = next((os.path.join(d, texture + ".png") for d in folders if texture and os.path.isfile(os.path.join(d, texture + ".png"))), "")
+    if not path:
         return {"comparison": "no extracted texture to compare with", "maxChannelDelta": None}
+    with_ = {"comparedWith": "/".join(os.path.normpath(os.path.dirname(path)).split(os.sep)[-2:])}
     other = Image.open(path).convert("RGBA")
     if other.size != image.size:
-        out = {"comparison": "size differs (%dx%d against %dx%d)" % (image.width, image.height, other.width, other.height), "maxChannelDelta": None}
-        if other.width >= image.width and other.height >= image.height:
+        out = {**with_, "comparison": "size differs (%dx%d against %dx%d)" % (image.width, image.height, other.width, other.height), "maxChannelDelta": None}
+        # only a texture of the same shape can be scaled down to the picture; one of another shape was cropped or padded, so no figure
+        if other.width >= image.width and other.height >= image.height and other.width * image.height == other.height * image.width:
             scaled = other.resize(image.size, Image.LANCZOS)
             out["maxChannelDeltaScaled"] = max(hi for _, hi in ImageChops.difference(image.convert("RGBA"), scaled).getextrema())
         return out
     delta = max(hi for _, hi in ImageChops.difference(image.convert("RGBA"), other).getextrema())
-    return {"comparison": "identical" if delta == 0 else "within 1 per channel" if delta == 1 else "differs", "maxChannelDelta": delta}
+    return {**with_, "comparison": "identical" if delta == 0 else "within 1 per channel" if delta == 1 else "differs", "maxChannelDelta": delta}
 
 
-def check_keys(keys):
+def check_keys(keys, strip=""):
     """{key: file name} for a key map, or SystemExit for a key that cannot be a safe file name, two keys that give one name, or a
     picture path that is absolute or leaves the source folder."""
     names, seen = {}, {}
     for key, entry in keys.items():
-        name = file_name(key)
+        name = file_name(key, strip)
         if not NAME.fullmatch(name) or key.startswith((".", "/", "\\")) or ".." in key:
             raise SystemExit("key %r cannot be a file name (letters and digits only)" % key)
         if name in seen:
@@ -80,12 +85,12 @@ def check_keys(keys):
     return names
 
 
-def build(set_name, keys_path, src_dir, compare_dir=None, out=IMG):
+def build(set_name, keys_path, src_dir, compare_dir=None, out=IMG, strip=""):
     if not SET.fullmatch(set_name):
         raise SystemExit("a set name is lower-case letters only")
     with open(keys_path, encoding="utf-8") as f:
         keys = json.load(f)
-    names = check_keys(keys)  # every key is checked before anything is read or written (and before Pillow is needed)
+    names = check_keys(keys, strip)  # every key is checked before anything is read or written (and before Pillow is needed)
     from PIL import Image  # only building needs Pillow: a maintainer's job, so verify and the checks above run without it
     manifest_path = os.path.join(out, "manifest.json")
     manifest = json.load(open(manifest_path, encoding="utf-8")) if os.path.isfile(manifest_path) else {"pictures": {}}
@@ -149,11 +154,12 @@ def main(argv=None):
     b.add_argument("--set", required=True)
     b.add_argument("--keys", required=True)
     b.add_argument("--src", required=True)
-    b.add_argument("--compare")
+    b.add_argument("--compare", action="append")
+    b.add_argument("--strip", default="")
     sub.add_parser("verify")
     a = ap.parse_args(argv)
     if a.cmd == "build":
-        build(a.set, a.keys, a.src, a.compare)
+        build(a.set, a.keys, a.src, a.compare, strip=a.strip)
         return 0
     problems = verify()
     for p in problems:
