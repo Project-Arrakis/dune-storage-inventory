@@ -2,7 +2,7 @@
 // What a dataset does not carry is said so, never shown as zero.
 import { h, replace } from "./dom.js";
 import { number, runtime, stamp, ago, dated, coordinates, NOT_REPORTED } from "./format.js";
-import { table, tile } from "./views.js";
+import { table, tile, missing } from "./views.js";
 import { bases, vehicles, skills, tracks, kind, TOP_LEVEL } from "./character.js";
 import { landsraad } from "./landsraad.js";
 import { market } from "./market.js";
@@ -16,7 +16,6 @@ const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
 const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
 // A sum is only given when every row has its number: a missing one is not 0.
 const total = (list, key) => (list.every((x) => x[key] !== null) ? list.reduce((sum, x) => sum + x[key], 0) : null);
-const missing = (title, why) => h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, title), h("p", { class: "dim" }, why));
 
 // The bars repeat what the words beside them say, so a reader hears the words once and never a percentage of its own.
 // A bar is only drawn for a figure the feed reported, and a value past either end stops at the end.
