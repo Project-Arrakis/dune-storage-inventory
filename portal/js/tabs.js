@@ -7,6 +7,8 @@ export const CHARACTER_TABS = [
   { id: "landsraad", label: "Landsraad", slice: 5 },
   { id: "inventory", label: "Inventory", slice: 4 },
   { id: "reputation", label: "Reputation", slice: 4 },
+  { id: "crafting", label: "Crafting", slice: 4 },
+  { id: "sets", label: "Building sets", slice: 4 },
   { id: "skills", label: "Skills", slice: 4 },
   { id: "specializations", label: "Specializations", slice: 4 },
   { id: "bases", label: "Bases", slice: 3 },
