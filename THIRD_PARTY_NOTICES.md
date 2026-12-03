@@ -13,7 +13,7 @@ from the community wiki (next section) reach the portal only through these theme
 statement applies to them.
 
 The item names in `tools/item_names.json` are the game's display names of item template ids, taken from the console's item table
-(`runtime/data/admin-items.json`); `tools/build_portal_item_names.py` turns them into `portal/js/itemnames.js`, and the portal shows them
+(`runtime/data/admin-items.json`) and from the newer copy of that same table that Tau (tabr-tau, `internal/catalog/items.json`) carries; a few hand-written names are marked as such in `tools/build_portal_item_names.py`, which turns them into `portal/js/itemnames.js`, and the portal shows them
 where an item is named (Storage, Landsraad rewards). No pictures are involved. The same MIT licence and notice apply.
 
 ```

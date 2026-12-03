@@ -10,7 +10,11 @@ Names come from the game's item tables as the Dune Docker Console's `runtime/dat
 Usage:
   python tools/build_portal_item_names.py                       write portal/js/itemnames.js from tools/item_names.json (no network, no other file)
   python tools/build_portal_item_names.py --check               write nothing, exit 1 if the generated file is out of date
-  python tools/build_portal_item_names.py --from <admin-items.json>   refresh tools/item_names.json from a Console checkout's file first, then write
+  python tools/build_portal_item_names.py --from <items.json> [--from <newer items.json> ...]
+                                                                refresh tools/item_names.json first, then write. Each file is a list of {"id", "name"} as the
+                                                                Console's admin-items.json has it; a later file wins over an earlier one for the same id. The
+                                                                committed file was made from the Console's own file, then the newer copy of the same table
+                                                                that Tau (tabr-tau, internal/catalog/items.json) carries. The OVERRIDES above win over all.
 
 An entry is left out, so the page falls back to the id as words and never shows a made-up name, when: the name is empty or equals the id,
 the name is a placeholder the game's table still holds ("XX_Cut", "PH_..."), or the same id (any letter case) carries two different names.
@@ -23,7 +27,12 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SOURCE = os.path.join(ROOT, "tools", "item_names.json")
 OUT_JS = os.path.join(ROOT, "portal", "js", "itemnames.js")
-PLACEHOLDER = re.compile(r"(^|[\s_])(XX|PH)(_|\b)", re.IGNORECASE)
+PLACEHOLDER = re.compile(r"(^|[\s_])(XX|PH)(_|\b)|^N/A", re.IGNORECASE)
+# Hand-written names, kept short and used last (they win over the tables): items the page names that must read right whatever a refresh of the
+# tables does. The wording is Tau's (tabr-tau, internal/catalog/items.json). Nothing else is invented here; add a name only with its source.
+OVERRIDES = {
+    "ProcessedIce": "Processed Ice",  # the item behind the "Ice in backpack" tile
+}
 
 
 def extract(rows):
@@ -41,6 +50,22 @@ def extract(rows):
             i, n = sorted(entries)[0]
             names[i] = n
     return dict(sorted(names.items(), key=lambda kv: kv[0].lower()))
+
+
+def merge(row_lists):
+    """One table from several lists of rows: each is read by extract(), a later list wins over an earlier one for the same id (any letter case),
+    then OVERRIDES win over all."""
+    out = {}
+    for rows in row_lists:
+        for i, n in extract(rows).items():
+            for old in [k for k in out if k.lower() == i.lower()]:
+                del out[old]
+            out[i] = n
+    for i, n in OVERRIDES.items():
+        for old in [k for k in out if k.lower() == i.lower()]:
+            del out[old]
+        out[i] = n
+    return dict(sorted(out.items(), key=lambda kv: kv[0].lower()))
 
 
 def read_source():
@@ -62,13 +87,15 @@ def same(a, b):
 
 
 def main(argv):
-    if "--from" in argv:
-        path = argv[argv.index("--from") + 1]
-        with open(path, encoding="utf-8") as f:
-            rows = json.load(f)
-        names = extract(rows)
+    paths = [argv[i + 1] for i, a in enumerate(argv) if a == "--from" and i + 1 < len(argv)]
+    if paths:
+        lists = []
+        for path in paths:
+            with open(path, encoding="utf-8") as f:
+                lists.append(json.load(f))
+        names = merge(lists)
         with open(SOURCE, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"source": "Dune Docker Console runtime/data/admin-items.json (game item tables)", "names": names}, f, ensure_ascii=False, indent=0)
+            json.dump({"source": "Dune Docker Console item table (runtime/data/admin-items.json: game item tables), newer copy as carried by Tau (internal/catalog/items.json); hand-written OVERRIDES in tools/build_portal_item_names.py", "names": names}, f, ensure_ascii=False, indent=0)
             f.write("\n")
         print("wrote %s (%d names)" % (os.path.relpath(SOURCE, ROOT), len(names)))
     names = read_source()["names"]

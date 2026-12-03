@@ -46,6 +46,18 @@ class PortalItemNames(unittest.TestCase):
         self.assertEqual(sorted(k.lower() for k in names), ["dup", "good", "mixed"])
         self.assertEqual(names["Good"], "A Good Name")
 
+    def test_a_later_table_wins_and_the_hand_written_overrides_win_over_all(self):
+        old = [{"id": "Thing", "name": "Old Name"}, {"id": "OnlyOld", "name": "Only Old"}, {"id": "ProcessedIce", "name": "Wrong Ice"}]
+        new = [{"id": "thing", "name": "New Name"}, {"id": "Cut", "name": "N/A - Auto generated"}]
+        merged = gen.merge([old, new])
+        self.assertEqual(merged["thing"], "New Name")
+        self.assertNotIn("Thing", merged)
+        self.assertEqual(merged["OnlyOld"], "Only Old")
+        self.assertNotIn("Cut", merged)  # a placeholder is never a name
+        self.assertEqual(merged["ProcessedIce"], "Processed Ice")  # the override, not the table
+        self.assertEqual(gen.OVERRIDES["ProcessedIce"], "Processed Ice")
+        self.assertLess(len(gen.OVERRIDES), 10, "the override table is for a few items, with a source each")
+
     def test_the_committed_source_is_a_plain_id_to_name_table(self):
         data = json.loads(read("tools", "item_names.json"))
         self.assertIn("Console", data["source"])
@@ -53,6 +65,7 @@ class PortalItemNames(unittest.TestCase):
         self.assertGreater(len(names), 2000)
         self.assertEqual(len({k.lower() for k in names}), len(names), "one name per id, whatever its letter case")
         self.assertEqual(names["ContainerVehicle"], "Carrier Ornithopter Cargo Container")
+        self.assertEqual(names["ProcessedIce"], "Processed Ice")
         self.assertTrue(all(isinstance(v, str) and v.strip() == v and v for v in names.values()))
 
     def test_the_script_reads_no_network_and_nothing_outside_the_repository_by_default(self):

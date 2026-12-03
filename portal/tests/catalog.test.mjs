@@ -10,6 +10,11 @@ test("an item id the game's table holds shows the game's name, whatever its lett
   assert.equal(itemName("T6_Augment_Armor1"), "Concussive Dampening");
 });
 
+test("Processed Ice, the item behind the Ice in backpack tile, has its game name", () => {
+  assert.equal(catalogName("ProcessedIce"), "Processed Ice");
+  assert.equal(itemName("ProcessedIce"), "Processed Ice");
+});
+
 test("a blueprint key finds the same name as its plain id: BP_ and _C do not matter", () => {
   const plain = catalogName("ContainerVehicle");
   assert.equal(plain, "Carrier Ornithopter Cargo Container");
@@ -27,7 +32,7 @@ test("an id the table does not hold is shown as its words, never an invented nam
 
 test("no name in the table is empty, a placeholder, or just its id", () => {
   const names = Object.entries(ITEM_NAMES);
-  assert.ok(names.length > 2000, "the table is not empty");
+  assert.ok(names.length > 2500, "the table is not empty");
   for (const [k, n] of names) {
     assert.ok(typeof n === "string" && n.trim() === n && n !== "", k);
     assert.ok(!/(^|[\s_])(XX|PH)(_|\b)/i.test(n), `${k}: ${n}`);
