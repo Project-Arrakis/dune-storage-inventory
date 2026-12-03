@@ -2974,6 +2974,86 @@ class RefreshOnOpen(unittest.TestCase):
         self.open_page(b)
         self.assertEqual(self.asked(), [STEAM_B])
 
+    # -- issue 104: the profile says whether this player's snapshot is being rebuilt ------------------------------------
+    def age(self, env, tag, seconds):
+        """Make this player's dataset file `seconds` old on the test clock."""
+        path = os.path.join(env.datasets, env.tokens[tag])
+        stamp = self.clock() - seconds
+        os.utime(path, (stamp, stamp))
+        return stamp
+
+    def sync(self, browser):
+        status, _, body = browser.get("/portal/data/profile.json")
+        self.assertEqual(status, 200)
+        return json.loads(body)["sync"]
+
+    def test_the_profile_says_updating_after_an_ask_for_an_old_snapshot_and_current_once_it_changes(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        stamp = self.age(env, "Aaa", 2 * 3600)
+        first = self.sync(a)  # this open is the ask
+        self.assertEqual(first["state"], "updating")
+        self.assertEqual(first["snapshotAt"], time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(stamp)))
+        self.assertIn("requestedAt", first)
+        self.clock.now += 20  # the page asks again: still updating, and no second line is added
+        self.assertEqual(self.sync(a)["state"], "updating")
+        self.assertEqual(self.asked(), [STEAM_A])
+        path = os.path.join(env.datasets, env.tokens["Aaa"])  # the collector writes the new snapshot
+        os.utime(path, (self.clock() + 1, self.clock() + 1))
+        self.clock.now += 5
+        done = self.sync(a)
+        self.assertEqual(done["state"], "current")
+        self.assertNotIn("requestedAt", done)
+        self.assertEqual(self.sync(a)["state"], "current")
+
+    def test_a_snapshot_that_is_young_is_never_called_updating(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.age(env, "Aaa", hosted_pilot.SYNC_OLD_ENOUGH - 30)  # the collector would not rebuild it
+        self.assertEqual(self.sync(a)["state"], "current")
+
+    def test_an_ask_that_gets_no_new_snapshot_becomes_delayed_and_then_current_again(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.age(env, "Aaa", 3 * 3600)
+        self.assertEqual(self.sync(a)["state"], "updating")
+        self.clock.now += hosted_pilot.SYNC_WINDOW + 1
+        late = self.sync(a)
+        self.assertEqual(late["state"], "delayed")
+        self.assertIn("requestedAt", late)
+        self.clock.now += hosted_pilot.SYNC_KEEP
+        self.age(env, "Aaa", 4 * 3600)
+        self.assertNotEqual(self.sync(a)["state"], "delayed")  # the ask is forgotten (a reload may ask afresh: updating)
+
+    def test_one_players_ask_says_nothing_about_another_player(self):
+        env = self.make()
+        a, b = Browser(env), Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.sign_in(b, STEAM_B)
+        self.age(env, "Aaa", 2 * 3600)
+        self.age(env, "Bbb", 60)
+        self.assertEqual(self.sync(a)["state"], "updating")
+        self.assertEqual(self.sync(b)["state"], "current")
+
+    def test_without_a_spool_the_state_is_always_current(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        os.utime(os.path.join(env.datasets, env.tokens["Aaa"]), (1, 1))
+        self.assertEqual(json.loads(a.get("/portal/data/profile.json")[2])["sync"]["state"], "current")
+
+    def test_the_sync_fields_hold_no_id_and_only_these_keys(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.age(env, "Aaa", 2 * 3600)
+        sync = self.sync(a)
+        self.assertEqual(sorted(sync), ["requestedAt", "snapshotAt", "state"])
+        self.assertNotIn(STEAM_A, json.dumps(sync))
+
     def test_a_player_with_nothing_to_show_asks_for_no_refresh(self):
         env = self.make(links=[])
         a = Browser(env)
