@@ -134,3 +134,22 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 .seg .btn { line-height: 1.25; padding: 8px 14px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 .item[aria-current="true"] { border-top-color: var(--c-spice); border-top-width: 5px; background: var(--w-spice); }
 .disclosure.pinned > summary { display: none; }
+
+/* Live Map: the tools above the plot (map, kinds, zoom). Buttons are the shared .btn; a pressed kind button is shown on the plot. */
+.map-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-3) var(--s-5); margin: var(--s-3) 0; }
+.map-tools > .tool, .map-tools > .seg { margin: 0; }
+.map-tools .legend { margin: 0; }
+.seg .key.you { color: var(--c-spice); } .seg .key.base { color: var(--c-gold); } .seg .key.vehicle { color: var(--c-ok); }
+.figure .plot { margin-top: var(--s-2); }
+.pt.sel { stroke: var(--c-text); stroke-width: 3; }
+.map-tools > .tool { display: flex; flex-direction: column; gap: var(--s-1); }
+.map-tools .tile-label { display: block; }
+.hit { fill: transparent; stroke: none; pointer-events: all; cursor: pointer; } /* a finger-sized area under each marker */
+.hit.ring { stroke: var(--c-text); stroke-width: 2; }
+.plot-num { paint-order: stroke; stroke: var(--c-sunken); stroke-width: 3px; stroke-linejoin: round; } /* a halo, so a number stays readable over a line or a marker */
+.btn[aria-disabled="true"] { opacity: .6; cursor: default; }
+@media (forced-colors: active) {
+  .pt.sel, .pt:focus { stroke: CanvasText; stroke-width: 4; }
+  .hit.ring { stroke: CanvasText; }
+  .plot-num { stroke: Canvas; }
+}

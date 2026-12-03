@@ -8,7 +8,7 @@ import { landsraad } from "./landsraad.js";
 import { market } from "./market.js";
 import { server } from "./server.js";
 import { activity } from "./activity.js";
-import { livemap, frame } from "./livemap.js";
+import { livemap, frame, ZOOMS, FIT } from "./livemap.js";
 import { s } from "./svg.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
@@ -349,32 +349,40 @@ export function renderActivity(feed) {
 
 const DENSE = 25; // more points than this on one plot and the numbers are shown for the selected marker only
 const GLYPH = { You: "●", Base: "■", Vehicle: "◆" };
+const KINDS = ["You", "Base", "Vehicle"];
 const SHAPES = {
   You: (p) => s("circle", { cx: p.x, cy: p.y, r: 8, class: "pt you" }),
   Base: (p) => s("rect", { x: p.x - 7, y: p.y - 7, width: 14, height: 14, class: "pt base" }),
   Vehicle: (p) => s("polygon", { points: `${p.x},${p.y - 9} ${p.x + 9},${p.y} ${p.x},${p.y + 9} ${p.x - 9},${p.y}`, class: "pt vehicle" }),
 };
 const key = (kindName) => h("span", { class: `key ${kindName.toLowerCase()}` }, `${GLYPH[kindName]} ${kindName}`);
+const markLabel = (p) => `${p.no}. ${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`;
+const plural = (n, one, many) => `${number(n)} ${n === 1 ? one : many}`;
 
-function plot(name, points, onSelect) {
-  const dense = points.length > DENSE, f = frame(points), right = f.width - f.right, bottom = f.height - f.bottom;
+// One plot. `f` is the frame (scale and centre), `shown` the points to draw; a point outside the box is left out of the
+// plot (the table keeps it). Each point carries `no`, its number in the map's own list, so a number never changes.
+function plot(name, shown, f, selectedNo, onSelect) {
+  const marked = shown.filter(f.inView), dense = shown.length > DENSE, right = f.width - f.right, bottom = f.height - f.bottom;
   const grid = [
     ...f.ticksX.flatMap((t) => [s("line", { x1: t.at, y1: f.top, x2: t.at, y2: bottom, class: "plot-grid" }),
       s("text", { x: t.at, y: bottom + 16, class: "plot-axis", "text-anchor": "middle" }, number(t.v))]),
     ...f.ticksY.flatMap((t) => [s("line", { x1: f.left, y1: t.at, x2: right, y2: t.at, class: "plot-grid" }),
       s("text", { x: f.left - 6, y: t.at + 4, class: "plot-axis", "text-anchor": "end" }, number(t.v))]),
   ];
-  const shapes = [], tag = dense ? s("text", { x: -50, y: -50, class: "plot-num" }) : null;
-  const marks = points.flatMap((p, i) => {
-    const at = f.at(p), shape = SHAPES[p.kind](at), label = `${i + 1}. ${p.kind}: ${p.name}, ${coordinates(p.x, p.y)}`;
-    shape.setAttribute("tabindex", i === 0 ? "0" : "-1"); // one Tab stop for the whole plot; the arrow keys move between the markers
+  const shapes = [], hits = [], labels = [], tag = dense ? s("text", { x: -50, y: -50, class: "plot-num" }) : null;
+  const stop = marked.some((p) => p.no === selectedNo) ? selectedNo : (marked[0] || {}).no; // the one Tab stop of the plot
+  marked.forEach((p, i) => {
+    const at = f.at(p), shape = SHAPES[p.kind](at), label = markLabel(p);
+    // a larger invisible area under each marker, so a finger can hit it; it also carries the ring of the selected marker
+    const hit = s("circle", { cx: at.x, cy: at.y, r: 14, class: p.no === selectedNo ? "hit ring" : "hit", "aria-hidden": "true" });
+    hits.push(hit);
+    shape.setAttribute("tabindex", p.no === stop ? "0" : "-1"); // one Tab stop for the whole plot; the arrow keys move between the markers
     shape.setAttribute("role", "img");
     shape.setAttribute("aria-label", label);
-    const pick = () => {
-      if (tag) { tag.setAttribute("x", at.x + 11); tag.setAttribute("y", at.y - 8); tag.textContent = String(i + 1); }
-      onSelect(label);
-    };
-    shape.addEventListener("focus", () => { for (const m of shapes) m.setAttribute("tabindex", m === shape ? "0" : "-1"); pick(); });
+    if (p.no === selectedNo) shape.classList.add("sel");
+    const place = () => { if (tag) { tag.setAttribute("x", at.x + 11); tag.setAttribute("y", at.y - 8); tag.textContent = String(p.no); } };
+    if (p.no === selectedNo) place();
+    shape.addEventListener("focus", () => { shapes.forEach((m, j) => { m.setAttribute("tabindex", m === shape ? "0" : "-1"); m.classList.toggle("sel", m === shape); hits[j].classList.toggle("ring", m === shape); }); place(); onSelect(p); });
     shape.addEventListener("keydown", (e) => {
       const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: shapes.length - 1 }[e.key];
       if (to === undefined || !shapes[to]) return;
@@ -382,14 +390,15 @@ function plot(name, points, onSelect) {
       shapes[to].focus();
     });
     shapes.push(shape);
-    shape.addEventListener("click", () => { shape.focus(); pick(); });
+    shape.addEventListener("click", () => shape.focus());
+    hit.addEventListener("click", () => shape.focus());
     shape.append(s("title", null, label));
     // on a crowded plot the numbers would pile into one smudge, so only the selected marker is numbered (the table has them all)
-    return dense ? [shape] : [shape, s("text", { x: at.x + 11, y: at.y - 8, class: "plot-num" }, i + 1)];
+    if (!dense) labels.push(s("text", { x: at.x + 11, y: at.y - 8, class: "plot-num" }, p.no));
   });
   return s("svg", { viewBox: `0 0 ${f.width} ${f.height}`, class: "plot", role: "group",
-    "aria-label": `Plot of ${points.length} ${points.length === 1 ? "position" : "positions"} on ${name}. Tab enters the plot and the arrow keys move between its markers. The table below lists them with the same numbers.` },
-    s("rect", { x: f.left, y: f.top, width: right - f.left, height: bottom - f.top, class: "plot-frame" }), ...grid, ...marks, tag,
+    "aria-label": `Plot of ${plural(marked.length, "position", "positions")} on ${name}. Tab enters the plot and the arrow keys move between its markers. The table below lists them with the same numbers.` },
+    s("rect", { x: f.left, y: f.top, width: right - f.left, height: bottom - f.top, class: "plot-frame" }), ...grid, ...hits, ...shapes, ...labels, tag, // numbers last, so no marker paints over a number
     s("text", { x: right, y: bottom + 34, class: "plot-axis", "text-anchor": "end" }, "X"),
     s("text", { x: 4, y: 14, class: "plot-axis", "text-anchor": "start" }, "Y (up)"));
 }
@@ -400,21 +409,97 @@ export function renderLiveMap(feed) {
   const notes = [m.youUnplaced ? "Your character's position is not reported." : "",
     m.unplaced.bases ? `${number(m.unplaced.bases)} ${m.unplaced.bases === 1 ? "base has" : "bases have"} no position in this copy.` : "",
     m.unplaced.vehicles ? `${number(m.unplaced.vehicles)} ${m.unplaced.vehicles === 1 ? "vehicle has" : "vehicles have"} no position in this copy.` : ""].filter(Boolean);
-  return h("div", { class: "stack" },
-    h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow" }, "Live Map, last known positions"),
-      h("p", { class: "dim" }, "Positions as of the snapshot, in game units, drawn on a plain grid with the Y axis up. This is not a picture of the map and it is not turned to match the in-game map. Each plot is zoomed to its own points, so compare the grid steps, not the sizes."),
-      ...notes.map((n) => h("p", { class: "note" }, n)),
-      m.maps.length ? null : h("p", { class: "dim" }, "No position can be shown.")),
-    ...m.maps.map((g) => {
-      const selected = h("p", { class: "note plot-selected" }, "Press Tab to enter the plot and the arrow keys to move between the markers, or click one, to see its details here.");
-      return h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow" }, g.name),
-      h("p", { class: "legend" }, key("You"), key("Base"), key("Vehicle")),
-      plot(g.name, g.points, (label) => { selected.textContent = `Selected: ${label}`; }),
+  const intro = h("section", { class: "panel cut" },
+    h("h2", { class: "eyebrow" }, "Live Map, last known positions"),
+    h("p", { class: "dim" }, "Positions as of the snapshot, in game units, drawn on a plain grid with the Y axis up. This is not a picture of the map and it is not turned to match the in-game map. Each plot starts zoomed to its own points, so compare the grid steps, not the sizes, or turn on the same scale."),
+    ...notes.map((n) => h("p", { class: "note" }, n)),
+    m.maps.length ? null : h("p", { class: "dim" }, "No position can be shown."));
+  if (!m.maps.length) return h("div", { class: "stack" }, intro);
+
+  // What the reader has chosen. Nothing is stored: a reload starts again at the first map, every kind shown, Fit.
+  const maps = m.maps.map((g) => ({ name: g.name, points: g.points.map((p, i) => ({ ...p, no: i + 1 })) }));
+  const shared = Math.min(...maps.map((g) => frame(g.points).fit)); // the scale that shows the widest map whole, for "same scale"
+  const state = { map: 0, hidden: new Set(), zoom: FIT, same: false, selected: null };
+
+  const title = h("h2", { class: "eyebrow" });
+  const status = h("p", { class: "note", role: "status" });
+  const figure = h("div", { class: "figure" });
+  const kindsBox = h("div", { class: "tool" });
+  const stops = []; // the Zoom out and Zoom in buttons, which can reach an end
+  const stop = (b) => (stops.push(b), b);
+  const tool = (label, node) => (node ? h("div", { class: "tool" }, h("span", { class: "tile-label" }, label), node) : null);
+  const mapButtons = [];
+  const kindOf = () => KINDS.filter((k) => maps[state.map].points.some((p) => p.kind === k));
+  // Kinds can be turned off only on a map with two or more of them, so a kind turned off on one map never hides the only kind of another.
+  const off = (k) => kindOf().length >= 2 && state.hidden.has(k);
+
+  function draw(byUser) {
+    const g = maps[state.map];
+    const shown = g.points.filter((p) => !off(p.kind));
+    const sel = shown.find((p) => p.no === state.selected) || null, zoom = ZOOMS[state.zoom];
+    const f = frame(g.points, undefined, undefined, undefined, { zoom, scale: state.same ? shared : undefined, centre: sel && zoom > 1 ? { x: sel.x, y: sel.y } : undefined });
+    const out = shown.filter((p) => !f.inView(p)).length;
+    const selected = h("p", { class: "note plot-selected" }, sel ? `Selected: ${markLabel(sel)}` : "Press Tab to enter the plot and the arrow keys to move between the markers, or click one, to see its details here.");
+    const hiddenNow = kindOf().filter(off);
+    stops.forEach((b, i) => { if ((i === 0 && state.zoom === 0) || (i === 1 && state.zoom === ZOOMS.length - 1)) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled"); });
+    title.textContent = g.name;
+    replace(figure,
+      plot(g.name, shown, f, sel ? sel.no : null, (p) => { state.selected = p.no; selected.textContent = `Selected: ${markLabel(p)}`; }),
       selected,
-      h("p", { class: "note plot-note" }, `Grid lines every ${number(frame(g.points).step)} units.`),
-      table(`Positions on ${g.name}`, [["#", true], ["Kind"], ["Name"], ["X / Y", true]],
-        g.points.map((p, i) => [[number(i + 1), true], [key(p.kind)], [p.name], [coordinates(p.x, p.y), true]])));
-    }));
+      h("p", { class: "note plot-note" }, `Grid lines every ${number(f.step)} units. Zoom ${zoom}×${zoom === 1 ? " (Fit)" : ""}${state.same ? ", same scale on every map" : ""}.`),
+      shown.length ? null : h("p", { class: "note" }, "Every kind is turned off. Turn one back on above."),
+      out ? h("p", { class: "note" }, `${plural(out, "position is", "positions are")} outside this view and not drawn. Zoom out or press Fit; the table lists ${out === 1 ? "it" : "them"}.`) : null,
+      shown.length ? table(`Positions on ${g.name}${hiddenNow.length ? ` (${hiddenNow.join(", ")} hidden)` : ""}`, [["#", true], ["Kind"], ["Name"], ["X / Y", true]],
+        shown.map((p) => [[number(p.no), true], [key(p.kind)], [p.name], [coordinates(p.x, p.y), true]])) : null);
+    if (!byUser) return;
+    status.textContent = `${g.name}: ${number(shown.length)} of ${plural(g.points.length, "position", "positions")} shown${hiddenNow.length ? `. Hidden: ${hiddenNow.join(", ")}` : ""}. Zoom ${zoom}×${zoom === 1 ? " (Fit)" : ""}${state.same ? ", same scale on every map" : ""}.${out ? ` ${plural(out, "position is", "positions are")} outside the view.` : ""}`;
+  }
+
+  function drawKinds() {
+    const present = kindOf(), g = maps[state.map];
+    const count = (k) => g.points.filter((p) => p.kind === k).length;
+    replace(kindsBox, present.length < 2
+      ? h("p", { class: "legend" }, present.map((k) => key(k)))
+      : [h("span", { class: "tile-label" }, "Show on the plot"), h("div", { class: "seg", role: "group", "aria-label": "Show on the plot" }, present.map((k) => {
+        const b = h("button", { class: "btn cut", type: "button", "aria-pressed": String(!off(k)) },
+          h("span", { class: `key ${k.toLowerCase()}`, "aria-hidden": "true" }, GLYPH[k]), ` ${k} (${number(count(k))})`);
+        b.addEventListener("click", () => { if (state.hidden.has(k)) state.hidden.delete(k); else state.hidden.add(k); b.setAttribute("aria-pressed", String(!off(k))); draw(true); });
+        return b;
+      }))]);
+  }
+
+  // A button that cannot go further says so (aria-disabled, not disabled, so the focus stays on it).
+  const act = (label, run, atLimit) => {
+    const b = h("button", { class: "btn cut", type: "button" }, label);
+    b.addEventListener("click", () => {
+      const limit = atLimit();
+      if (limit) { status.textContent = limit; return; }
+      run(); draw(true);
+    });
+    return b;
+  };
+  const sameBtn = maps.length > 1 ? h("button", { class: "btn cut", type: "button", "aria-pressed": "false" }, "Same scale on every map") : null;
+  if (sameBtn) sameBtn.addEventListener("click", () => { state.same = !state.same; sameBtn.setAttribute("aria-pressed", String(state.same)); draw(true); });
+  const mapPick = maps.length > 1 ? h("div", { class: "seg", role: "group", "aria-label": "Map" }, maps.map((g, i) => {
+    const b = h("button", { class: "btn cut", type: "button", "aria-pressed": String(i === 0) }, `${g.name} (${number(g.points.length)})`);
+    b.addEventListener("click", () => {
+      if (state.map === i) return;
+      state.map = i; state.selected = null; state.zoom = FIT; // another map starts at Fit, so no point is left outside the view
+      mapButtons.forEach((x, j) => x.setAttribute("aria-pressed", String(j === i)));
+      drawKinds(); draw(true);
+    });
+    mapButtons.push(b);
+    return b;
+  })) : null;
+  const zoomer = h("div", { class: "seg", role: "group", "aria-label": "Zoom" },
+    stop(act("Zoom out", () => { state.zoom -= 1; }, () => (state.zoom === 0 ? `Already at the widest view, ${ZOOMS[0]}×.` : ""))),
+    act("Fit", () => { state.zoom = FIT; }, () => (state.zoom === FIT ? "Already at Fit." : "")),
+    stop(act("Zoom in", () => { state.zoom += 1; }, () => (state.zoom === ZOOMS.length - 1 ? `Already at the closest view, ${ZOOMS[ZOOMS.length - 1]}×.` : ""))));
+  drawKinds();
+  draw(false);
+  return h("div", { class: "stack" }, intro,
+    h("section", { class: "panel cut" }, title,
+      h("div", { class: "map-tools" }, tool("Map", mapPick), kindsBox, tool("Zoom", zoomer), tool("Scale", sameBtn)),
+      h("p", { class: "note" }, "Zooming in centres on the selected marker, or on the middle of the points when none is selected. Fit shows every point of the map. With the same scale on, the grid steps match from map to map, and each map stays centred on its own points."),
+      status, figure));
 }
