@@ -53,7 +53,7 @@ ROUTES = (
     ("Players", r"/api/players/search"),
     ("Players", r"/api/players/deleted-characters"),
     ("Players", r"/api/players/%s" % _ID),
-    ("Players", r"/api/players/%s/(?:currency|progression|vitals|intel|solaris-coin|processed-ice|position|specs|vehicles|bases)" % _ID),
+    ("Players", r"/api/players/%s/(?:currency|progression|vitals|intel|solaris-coin|processed-ice|position|specs|vehicles|bases|inventory|factions)" % _ID),
     ("Bases", r"/api/bases"),
     ("Bases", r"/api/bases/permission-candidates"),
     ("Bases", r"/api/bases/%s/(?:water|permissions|inventory)" % _ID),
