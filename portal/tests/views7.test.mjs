@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { server } from "../js/server.js";
 import { activity } from "../js/activity.js";
-import { livemap, frame, NO_MAP } from "../js/livemap.js";
+import { livemap, frame, NO_MAP, ZOOMS, FIT } from "../js/livemap.js";
 import { collect, masker } from "../js/names.js";
 
 test("server: nothing without a serverInfo, and what a source does not say stays null or empty", () => {
@@ -139,4 +139,21 @@ test("names: a thousand names are matched quickly, longest first, and a sigma at
   const started = Date.now();
   for (let i = 0; i < 2000; i++) mask(`Row ${i}: Invented base ${i % 1000}, Fort Alpha`);
   assert.ok(Date.now() - started < 1500, `took ${Date.now() - started} ms`);
+});
+
+test("livemap frame: zoom scales about the centre, a shared scale makes maps comparable, and inView says what is drawn", () => {
+  const pts = [{ x: 0, y: 0 }, { x: 100000, y: 100000 }];
+  assert.equal(ZOOMS[FIT], 1);
+  const fit = frame(pts), two = frame(pts, undefined, undefined, undefined, { zoom: 2 });
+  assert.ok(Math.abs(two.scale - fit.scale * 2) < 1e-12 && two.fit === fit.fit);
+  assert.ok(pts.every(fit.inView)); // Fit shows every point
+  assert.ok(!frame(pts, undefined, undefined, undefined, { zoom: 8 }).inView({ x: 0, y: 0 })); // a point off the middle leaves a close view
+  const on = frame(pts, undefined, undefined, undefined, { zoom: 8, centre: { x: 0, y: 0 } });
+  assert.ok(on.inView({ x: 0, y: 0 }) && !on.inView(pts[1]));
+  assert.deepEqual(on.at({ x: 0, y: 0 }), { x: on.left + (on.width - on.left - on.right) / 2, y: on.top + (on.height - on.top - on.bottom) / 2 }); // the centre is in the middle
+  const small = [{ x: 0, y: 0 }, { x: 10000, y: 10000 }], shared = Math.min(frame(pts).fit, frame(small).fit);
+  assert.equal(frame(small, undefined, undefined, undefined, { scale: shared }).scale, frame(pts, undefined, undefined, undefined, { scale: shared }).scale);
+  assert.ok(frame(small).scale > shared); // on its own the small map is drawn larger
+  for (const bad of [0, -1, NaN, Infinity, "2"]) assert.equal(frame(pts, undefined, undefined, undefined, { zoom: bad, scale: bad }).scale, fit.scale); // junk falls back to Fit
+  assert.ok(Number.isFinite(frame([]).scale) && frame([]).ticksX.length > 0); // no points: an empty box, not a crash
 });
