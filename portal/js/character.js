@@ -38,28 +38,41 @@ export function vehicles(player) {
   }));
 }
 
-// Skills grouped by type and sorted by name, so a skill stays where you look for it.
+// Tau's skill schools in its order. The dataset names the school of a skill only when the console's skill catalog was joined in; a
+// skill with no school (or a school this list does not hold) goes to Other. Without any school in the dataset the skills are grouped
+// by their type (Ability, Passive, ...) as before, so the tab never invents a school.
+export const SCHOOLS = [["Trooper", "Trooper"], ["Mentat", "Mentat"], ["Planetologist", "Planetologist"], ["BeneGesserit", "Bene Gesserit"], ["Swordmaster", "Swordmaster"]];
+// a rank is a count: a negative one is a bad number, not a value, so it is not reported (as tracks() does)
+const count = (v) => { const n = num(v); return n !== null && n >= 0 ? n : null; };
+const schoolKey = (v) => SCHOOLS.find(([k]) => k.toLowerCase() === String(v ?? "").replace(/[^A-Za-z]/g, "").toLowerCase()) || null;
+
+// Skills grouped by school (or by type), each group sorted by name, so a skill stays where you look for it.
 export function skills(player) {
   const s = player.specializations;
   const list = s && typeof s === "object" ? rows(s.skills) : null;
   if (!list) return null;
+  const bySchool = list.some((k) => schoolKey(k.school));
   const groups = new Map();
   for (const k of list) {
-    const type = text(k.type) || text(k.specialization) || "Other";
-    if (!groups.has(type)) groups.set(type, []);
-    groups.get(type).push({ name: text(k.name) || "Unnamed skill", rank: num(k.rank), maxRank: num(k.maxRank) });
+    const type = text(k.type);
+    const own = bySchool ? (schoolKey(k.school) || ["Other", "Other"]) : [text(k.type) || text(k.specialization) || "Other", text(k.type) || text(k.specialization) || "Other"];
+    if (!groups.has(own[0])) groups.set(own[0], { label: own[1], items: [] });
+    groups.get(own[0]).items.push({ name: text(k.name) || "Unnamed skill", type, rank: count(k.rank), maxRank: count(k.maxRank) });
   }
-  // each school (type) with its own counts; rank points are only added up when every skill in it gives both numbers
-  const school = (type, items) => {
+  // each group with its own counts; rank points are only added up when every skill in it gives both numbers
+  const group = (key, { label, items }) => {
     const known = items.filter((k) => k.rank !== null);
     const full = items.every((k) => k.rank !== null && k.maxRank !== null);
-    return { type, skills: items.sort((a, b) => a.name.localeCompare(b.name)), known: known.length, learned: known.filter((k) => k.rank > 0).length,
+    return { key, type: label, school: bySchool && key !== "Other" ? key : "", skills: items.sort((a, b) => a.name.localeCompare(b.name)), known: known.length, learned: known.filter((k) => k.rank > 0).length,
       points: full && items.length ? { have: items.reduce((n, k) => n + k.rank, 0), max: items.reduce((n, k) => n + k.maxRank, 0) } : null };
   };
-  const sorted = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([type, items]) => school(type, items));
+  const order = (key) => (bySchool ? (key === "Other" ? 99 : SCHOOLS.findIndex(([k]) => k === key)) : 0);
+  const sorted = [...groups.entries()].sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0])).map(([key, g]) => group(key, g));
   const all = sorted.flatMap((g) => g.skills);
   const known = all.filter((k) => k.rank !== null);
-  return { groups: sorted, total: known.length, unknown: all.length - known.length, learned: known.filter((k) => k.rank > 0).length, unspent: num(s.unspentSkillPoints ?? s.unspentPoints) };
+  const c = player.console && typeof player.console === "object" ? player.console : {};
+  return { groups: sorted, bySchool, total: known.length, unknown: all.length - known.length, learned: known.filter((k) => k.rank > 0).length, unspent: num(s.unspentSkillPoints ?? s.unspentPoints ?? c.unspentSkillPoints),
+    earned: num(c.totalSkillPoints), spent: num(s.spentSkillPoints) };
 }
 
 // The game's top specialization level. It is a fact about the game, not a field the server sends, so the page says it is a
