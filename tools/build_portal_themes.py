@@ -17,6 +17,7 @@ Writes three files, all generated (do not edit by hand; tests/test_portal_themes
 Usage: python tools/build_portal_themes.py [--check]   (--check writes nothing and exits 1 if the files are out of date)
 """
 import json
+import math
 import os
 import re
 import sys
@@ -75,7 +76,7 @@ def ratio(a, b):
 
 def over(rgb, alpha, base):
     """A colour at some opacity laid over a base, rounded to 8 bits the way the test does."""
-    return tuple(int(round(rgb[i] * alpha + base[i] * (1 - alpha))) for i in range(3))
+    return tuple(int(math.floor(rgb[i] * alpha + base[i] * (1 - alpha) + .5)) for i in range(3))   # half rounds up, as Math.round does
 
 
 def rgba(rgb, alpha):
@@ -133,27 +134,40 @@ def map_theme(theme, darken=None):
             pulled.append((name, hexof(rnd(colour)), out, distance(rnd(colour), parse(out))))
         return out
 
-    c_spice = fix("--c-spice", k["--accent"], grounds, TEXT_RATIO)
     c_ok = fix("--c-ok", k["--success-text"], grounds, TEXT_RATIO)
     c_warn = fix("--c-warn", k["--warning"], grounds, TEXT_RATIO)
     c_bad = fix("--c-bad", k["--danger-text"], grounds, TEXT_RATIO)
-    spice_i, warn_i, bad_i = parse(c_spice), parse(c_warn), parse(c_bad)
+    warn_i, bad_i = parse(c_warn), parse(c_bad)
 
-    def washes_for(gold_rgb):
+    def washes_for(spice_rgb, gold_rgb):
         """The panel with each wash laid over it: text drawn on a wash must still read."""
-        spec = ((spice_i, .06), (spice_i, .12), (spice_i, .22), (warn_i, .07), (bad_i, .08), (gold_rgb, .08))
+        spec = ((spice_rgb, .06), (spice_rgb, .12), (spice_rgb, .22), (warn_i, .07), (bad_i, .08), (gold_rgb, .08))
         return [over(rgb, a, grounds[1]) for rgb, a in spec]
 
-    # the gold wash depends on gold itself, so each candidate is checked against its own wash
-    gold0 = rnd(k["--title"])
-    for step in range(41):
-        gold = rnd(mix(gold0, toward, step / 40))
-        if min(ratio(gold, s) for s in plain + washes_for(gold)) >= TEXT_RATIO:
+    # the accent and the heading colour each sit on washes made of themselves, so they are pulled together, a step at a time, until
+    # both pass on the grounds and on every wash
+    spice0, gold0 = rnd(k["--accent"]), rnd(k["--title"])
+    pull = lambda c0, n: rnd(mix(c0, toward, n / 40))
+    i = j = 0
+    while True:
+        spice, gold = pull(spice0, i), pull(gold0, j)
+        washes = washes_for(spice, gold)
+        spice_ok = min(ratio(spice, x) for x in grounds + washes) >= TEXT_RATIO
+        gold_ok = min(ratio(gold, x) for x in plain + washes) >= TEXT_RATIO
+        if (spice_ok and gold_ok) or (i >= 40 and j >= 40):
             break
-    c_gold = hexof(gold)
-    if gold != gold0:
-        pulled.append(("--c-gold", hexof(gold0), c_gold, distance(gold0, gold)))
-    on_text = plain + washes_for(gold)
+        if not spice_ok and i < 40:
+            i += 1
+        elif not gold_ok and j < 40:
+            j += 1
+        else:
+            i, j = min(40, i + 1), min(40, j + 1)
+    c_spice, c_gold = hexof(spice), hexof(gold)
+    for name, first, last in (("--c-spice", spice0, spice), ("--c-gold", gold0, gold)):
+        if first != last:
+            pulled.append((name, hexof(first), hexof(last), distance(first, last)))
+    spice_i = spice
+    on_text = plain + washes_for(spice_i, gold)
     c_text = fix("--c-text", text, on_text, TEXT_RATIO)
     c_dim = fix("--c-dim", k["--muted"], on_text, TEXT_RATIO)
     edge = settle(mix(k["--border-strong"], text, .15), grounds, EDGE_RATIO, toward)[0]
@@ -263,7 +277,8 @@ def doc(themes, adjusted, count):
         "",
         "1. A colour that carries text, an edge or the focus ring and misses its ratio on a ground it sits on is pulled toward white in 1/40",
         "   steps until it passes. Text, quiet text, edges and the focus ring are pulled by whatever small amount that takes; that is not listed",
-        "   below, because it does not change what the theme looks like.",
+        "   below, because it does not change what the theme looks like. The accent and heading colours are also pulled until they read on the",
+        "   washes laid over the panel (the pressed button, the selected row, the winning house), which are made of those same colours.",
         "2. Some Console themes (the Houses above all) use a mid-grey panel, and no accent of their own hue can be read as text on it: pulling",
         "   it far enough would turn the accent near-white. For those the panel and raised surfaces are darkened toward the ground, in steps of",
         "   %d%% up to %d%%, just far enough that the accent and status colours move by at most %d in total; whatever is left is pulled as in step 1."

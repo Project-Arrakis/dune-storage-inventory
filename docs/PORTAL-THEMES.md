@@ -27,7 +27,8 @@ control edges and plot lines 3:1, focus ring 3:1.
 
 1. A colour that carries text, an edge or the focus ring and misses its ratio on a ground it sits on is pulled toward white in 1/40
    steps until it passes. Text, quiet text, edges and the focus ring are pulled by whatever small amount that takes; that is not listed
-   below, because it does not change what the theme looks like.
+   below, because it does not change what the theme looks like. The accent and heading colours are also pulled until they read on the
+   washes laid over the panel (the pressed button, the selected row, the winning house), which are made of those same colours.
 2. Some Console themes (the Houses above all) use a mid-grey panel, and no accent of their own hue can be read as text on it: pulling
    it far enough would turn the accent near-white. For those the panel and raised surfaces are darkened toward the ground, in steps of
    5% up to 60%, just far enough that the accent and status colours move by at most 30 in total; whatever is left is pulled as in step 1.
@@ -58,45 +59,45 @@ A theme is listed when its panel surfaces were darkened, or when one of its acce
 | Atreides (`dune-house-atreides`) | 10% | `--c-bad` #f77870 to #f89089 |
 | Fremen (`tabr-fremen`) | 10% | `--c-bad` #f77870 to #f89089 |
 | Sardaukar Imperial (`dune-sardaukar-imperial`) | no | `--c-bad` #f77870 to #f88c85 |
-| House Alexin (`house-alexin`) | 45% | `--c-spice` #d2a552 to #d6ae63 |
-| House Argosaz (`house-argosaz`) | 55% | `--c-spice` #c48642 to #cb955a |
-| House Atreides (`house-atreides`) | 45% | `--c-spice` #9da767 to #a9b27a |
-| House Dyvetz (`house-dyvetz`) | 60% | none |
-| House Ecaz (`house-ecaz`) | 40% | `--c-spice` #dbb775 to #e0c086 |
-| House Hagal (`house-hagal`) | 60% | `--c-spice` #677d83 to #829499; `--c-gold` #8c9c9f to #9dabad |
-| House Harkonnen (`house-harkonnen`) | 60% | `--c-spice` #9d6a6e to #b1888b; `--c-gold` #af8687 to #c1a1a2 |
-| House Hurata (`house-hurata`) | 25% | `--c-gold` #b3b86f to #bcc181 |
+| House Alexin (`house-alexin`) | 60% | `--c-spice` #d2a552 to #e1c28a |
+| House Argosaz (`house-argosaz`) | 60% | `--c-spice` #c48642 to #dcb68e |
+| House Atreides (`house-atreides`) | 60% | `--c-spice` #9da767 to #bdc498 |
+| House Dyvetz (`house-dyvetz`) | 60% | `--c-spice` #bc766c to #d3a69f; `--c-gold` #ca948b to #d2a49c |
+| House Ecaz (`house-ecaz`) | 60% | `--c-spice` #dbb775 to #e7cea2 |
+| House Hagal (`house-hagal`) | 60% | `--c-spice` #677d83 to #a0aeb2; `--c-gold` #8c9c9f to #a0adb0 |
+| House Harkonnen (`house-harkonnen`) | 60% | `--c-spice` #9d6a6e to #c2a2a4; `--c-gold` #af8687 to #c3a4a5 |
+| House Hurata (`house-hurata`) | 40% | `--c-spice` #a2aa50 to #b0b76a |
 | House Imota (`house-imota`) | 5% | `--c-bad` #f77870 to #f88982 |
-| House Kenola (`house-kenola`) | 50% | none |
-| House Lindaren (`house-lindaren`) | 60% | `--c-spice` #787e93 to #8c91a3; `--c-gold` #9296a6 to #a5a8b6 |
-| House Maros (`house-maros`) | 60% | `--c-spice` #8f7240 to #a58e66; `--c-gold` #a8926a to #b7a584 |
-| House Mikarrol (`house-mikarrol`) | 60% | `--c-spice` #bf7397 to #c784a4 |
-| House Moritani (`house-moritani`) | 15% | none |
-| House Mutelli (`house-mutelli`) | 15% | none |
-| House Novebruns (`house-novebruns`) | 60% | `--c-spice` #a06c45 to #b3896a; `--c-gold` #b58e6f to #c2a288 |
-| House Richese (`house-richese`) | 45% | `--c-spice` #de9962 to #e3a87a |
-| House Sor (`house-sor`) | 60% | `--c-spice` #b56e6e to #c28787 |
+| House Kenola (`house-kenola`) | 60% | `--c-spice` #85949d to #adb7bd |
+| House Lindaren (`house-lindaren`) | 60% | `--c-spice` #787e93 to #a7abb9; `--c-gold` #9296a6 to #a8abb8 |
+| House Maros (`house-maros`) | 60% | `--c-spice` #8f7240 to #b9a788; `--c-gold` #a8926a to #b9a888 |
+| House Mikarrol (`house-mikarrol`) | 60% | `--c-spice` #bf7397 to #d7a8be |
+| House Moritani (`house-moritani`) | 25% | `--c-spice` #d2a552 to #d6ae63 |
+| House Mutelli (`house-mutelli`) | 20% | none |
+| House Novebruns (`house-novebruns`) | 60% | `--c-spice` #a06c45 to #c4a38b; `--c-gold` #b58e6f to #c4a58c |
+| House Richese (`house-richese`) | 60% | `--c-spice` #de9962 to #eabd99 |
+| House Sor (`house-sor`) | 60% | `--c-spice` #b56e6e to #d3a8a8 |
 | House Spinnette (`house-spinnette`) | no | `--c-bad` #f77870 to #f89089 |
-| House Taligari (`house-taligari`) | 40% | `--c-spice` #7fb0a8 to #92bcb5 |
-| House Thorvald (`house-thorvald`) | 50% | `--c-gold` #ce9b63 to #d4a876 |
-| House Tseida (`house-tseida`) | 35% | `--c-gold` #d9b470 to #dfbf85 |
-| House Varota (`house-varota`) | 60% | `--c-spice` #787e93 to #8c91a3; `--c-gold` #9296a6 to #a5a8b6 |
-| House Vernius (`house-vernius`) | 60% | `--c-spice` #a06c45 to #b3896a; `--c-gold` #b58e6f to #c2a288 |
-| House Wallach (`house-wallach`) | 60% | `--c-spice` #b06464 to #be7f7f; `--c-gold` #c28988 to #cb9b9a |
-| House Wayku (`house-wayku`) | 60% | `--c-spice` #b56e6e to #c08484 |
-| House Wydras (`house-wydras`) | 60% | none |
-| Blue Dasher (`swatch-blue-dasher`) | 20% | none |
-| CHOAM (`swatch-choam`) | 45% | `--c-spice` #d0ab4d to #d6b663 |
-| Dusk Rider (`swatch-dusk-rider`) | 60% | `--c-gold` #c78f85 to #cfa097 |
-| Fremen Sietch (`swatch-fremen-sietch`) | 45% | `--c-gold` #c1aa6e to #c9b580 |
-| Hot Zone (`swatch-hot-zone`) | 25% | `--c-gold` #cfd07b to #d7d892 |
-| Ixian Garment (`swatch-ixian-garment`) | 30% | `--c-gold` #a4d7dd to #bbe1e6 |
-| Maula (`swatch-maula`) | 60% | `--c-spice` #7d8d96 to #8d9ba3 |
-| Palatial Servitors (`swatch-palatial-servitors`) | 5% | none |
-| Resplendent Seraph (`swatch-resplendent-seraph`) | 60% | `--c-spice` #b88255 to #c1926a |
-| Sardaukar Tactical (`swatch-sardaukar-tactical`) | 50% | `--c-gold` #c3b179 to #cabb8a |
-| Scriveners' (`swatch-scriveners`) | 50% | `--c-gold` #db9940 to #e0a658 |
-| Smuggler (`swatch-smuggler`) | 50% | `--c-gold` #c79b61 to #cea875 |
-| Sunset Dye (`swatch-sunset-dye`) | 60% | `--c-spice` #ae713e to #bc8a60; `--c-gold` #c1926a to #cca584 |
-| Vermillius Gap (`swatch-vermillius-gap`) | 20% | none |
-| Water Shipper Utility (`swatch-water-shipper-utility`) | 60% | `--c-spice` #897468 to #a19086; `--c-gold` #a39388 to #b3a69d |
+| House Taligari (`house-taligari`) | 60% | `--c-spice` #7fb0a8 to #a9cac4 |
+| House Thorvald (`house-thorvald`) | 60% | `--c-spice` #c48642 to #d4a776; `--c-gold` #ce9b63 to #d3a573 |
+| House Tseida (`house-tseida`) | 55% | `--c-spice` #d2a552 to #dab570 |
+| House Varota (`house-varota`) | 60% | `--c-spice` #787e93 to #a7abb9; `--c-gold` #9296a6 to #a8abb8 |
+| House Vernius (`house-vernius`) | 60% | `--c-spice` #a06c45 to #c4a38b; `--c-gold` #b58e6f to #c4a58c |
+| House Wallach (`house-wallach`) | 60% | `--c-spice` #b06464 to #ce9e9e; `--c-gold` #c28988 to #cd9e9d |
+| House Wayku (`house-wayku`) | 60% | `--c-spice` #b56e6e to #cfa1a1; `--c-gold` #c79291 to #cfa2a2 |
+| House Wydras (`house-wydras`) | 60% | `--c-spice` #739673 to #a8bda8 |
+| Blue Dasher (`swatch-blue-dasher`) | 30% | none |
+| CHOAM (`swatch-choam`) | 60% | `--c-spice` #d0ab4d to #e2ca90 |
+| Dusk Rider (`swatch-dusk-rider`) | 60% | `--c-spice` #bc766c to #d09f98; `--c-gold` #c78f85 to #cfa097 |
+| Fremen Sietch (`swatch-fremen-sietch`) | 60% | `--c-spice` #b4984f to #c5af77 |
+| Hot Zone (`swatch-hot-zone`) | 40% | `--c-spice` #c5c85f to #ced077 |
+| Ixian Garment (`swatch-ixian-garment`) | 50% | none |
+| Maula (`swatch-maula`) | 60% | `--c-spice` #7d8d96 to #aab5bb |
+| Palatial Servitors (`swatch-palatial-servitors`) | 15% | none |
+| Resplendent Seraph (`swatch-resplendent-seraph`) | 60% | `--c-spice` #b88255 to #d3b195 |
+| Sardaukar Tactical (`swatch-sardaukar-tactical`) | 60% | `--c-spice` #b39c54 to #caba87 |
+| Scriveners' (`swatch-scriveners`) | 60% | `--c-spice` #d58316 to #e0a250; `--c-gold` #db9940 to #dfa353 |
+| Smuggler (`swatch-smuggler`) | 60% | `--c-spice` #bc863f to #cda46f |
+| Sunset Dye (`swatch-sunset-dye`) | 60% | `--c-spice` #ae713e to #cca686; `--c-gold` #c1926a to #cca584 |
+| Vermillius Gap (`swatch-vermillius-gap`) | 25% | `--c-spice` #d2a552 to #d6ae63 |
+| Water Shipper Utility (`swatch-water-shipper-utility`) | 60% | `--c-spice` #897468 to #b5a8a1; `--c-gold` #a39388 to #b5a9a0 |

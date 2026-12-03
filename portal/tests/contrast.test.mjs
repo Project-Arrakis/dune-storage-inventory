@@ -70,7 +70,18 @@ both("text on every wash reaches 4.5:1 over the panel", () => {
     const m = block.slice(at).match(/rgba\([^)]*\)/);
     assert.ok(m, `${name} is an rgba colour`);
     const on = over(m[0], token("--c-panel"));
-    for (const t of ["--c-text", "--c-dim", "--c-gold"]) assert.ok(ratio(token(t), on) >= 4.5, `${t} on ${name} is ${ratio(token(t), on).toFixed(2)}:1`);
+    for (const t of ["--c-text", "--c-dim", "--c-gold", "--c-spice"]) assert.ok(ratio(token(t), on) >= 4.5, `${t} on ${name} is ${ratio(token(t), on).toFixed(2)}:1`);
+  }
+});
+
+// The Landsraad, Skills and Specializations tabs (issue 63) add three combinations the checks above do not name: the mark of a house that
+// won is the accent colour on the gold wash, a finished tier box is the ground colour drawn on a status fill, and a seat or flag filled
+// with a status colour has to stand out from the panel and the raised tile it sits on. (The text and quiet-text colours on the spice and
+// gold washes are in the wash check above.)
+both("a finished box (ground on a status fill) reads, and a status-filled seat stands out from the panel and raised tile", () => {
+  for (const fill of ["--c-ok", "--c-bad", "--c-warn", "--c-gold"]) {
+    assert.ok(ratio(token("--c-ground"), token(fill)) >= 4.5, `--c-ground on ${fill} is ${ratio(token("--c-ground"), token(fill)).toFixed(2)}:1`);
+    for (const g of ["--c-panel", "--c-raised"]) assert.ok(ratio(token(fill), token(g)) >= 3, `${fill} on ${g} is ${ratio(token(fill), token(g)).toFixed(2)}:1`);
   }
 });
 

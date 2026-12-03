@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { landsraad, houseStatus, gave, hasGoal, hasProgress, inFilter, countIn, tierRows, scores } from "../js/landsraad.js";
+import { landsraad, houseStatus, gave, hasGoal, hasProgress, inFilter, countIn, tierRows, scores, FILTERS } from "../js/landsraad.js";
 
 const tiers = [250, 500, 1000].map((threshold, i) => ({ threshold, amount: (i + 1) * 10, item: "SpiceMelange" }));
 const board = (houses, known = true) => landsraad({ landsraad: { contributionsKnown: known, term: { number: "52", activeDecree: "SpecialVendorActive_Armor", electedDecree: "" }, houses } });
@@ -28,11 +28,16 @@ test("the board number is the board index plus one, or the position when the fee
   assert.equal(board([{ name: "A" }, { name: "B", board: 5 }, { name: "C" }]).houses.map((x) => x.no).join(), "1,6,3");
 });
 
-test("the filters count and select the houses", () => {
+test("the filters are Tau's Show keys and need your contribution figure", () => {
   const { houses } = sample();
-  assert.deepEqual(["all", "gave", "open"].map((f) => countIn(houses, f)), [7, 3, 3]);
-  assert.deepEqual(houses.filter((x) => inFilter(x, "open")).map((x) => x.name), ["Hagal", "Sor", "Maros"]);
-  assert.deepEqual(houses.filter((x) => inFilter(x, "gave")).map((x) => x.name), ["Alexin", "Hagal", "Wayku"]);
+  // Alexin 1200 of 3 tiers: top tier; Ecaz 0: not started; Hagal 300 and Wayku 50: in progress; Sor 0: not started; Imota 0: not started; Maros: no figure
+  assert.deepEqual(FILTERS.map(([k]) => k), ["all", "left", "new", "part", "done"]);
+  assert.deepEqual(FILTERS.map(([, label]) => label), ["All", "What is left", "Not started", "In progress", "Top tier"]);
+  assert.deepEqual(FILTERS.map(([k]) => countIn(houses, k)), [7, 5, 3, 2, 1]);
+  assert.deepEqual(houses.filter((x) => inFilter(x, "done")).map((x) => x.name), ["Alexin"]);
+  assert.deepEqual(houses.filter((x) => inFilter(x, "left")).map((x) => x.name), ["Ecaz", "Hagal", "Sor", "Wayku", "Imota"]);
+  assert.equal(houses[6].state, null); // a house with no figure is in All only, never in a group
+  assert.equal(inFilter(houses[6], "new"), false);
 });
 
 test("a bar needs a goal and a progress figure; a missing one is not drawn as zero", () => {

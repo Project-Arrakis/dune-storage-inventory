@@ -70,31 +70,84 @@
      "name": "Assault Seeker",
      "type": "Ability",
      "rank": 3,
-     "maxRank": 3
+     "maxRank": 3,
+     "school": "Trooper"
     },
     {
-     "name": "Blindspot",
+     "name": "Shigawire Claw",
      "type": "Ability",
      "rank": 1,
-     "maxRank": 1
+     "maxRank": 3,
+     "school": "Trooper"
     },
     {
-     "name": "Cable Pull",
+     "name": "Collapse Grenade",
      "type": "Ability",
-     "rank": 0,
-     "maxRank": 3
+     "rank": 1,
+     "maxRank": 1,
+     "school": "Trooper"
+    },
+    {
+     "name": "Suspensor Efficiency",
+     "type": "Attribute",
+     "rank": 2,
+     "maxRank": 3,
+     "school": "Trooper"
     },
     {
      "name": "Iron Grip",
      "type": "Passive",
      "rank": 2,
-     "maxRank": 5
+     "maxRank": 5,
+     "school": "Trooper"
+    },
+    {
+     "name": "Mind Over Matter",
+     "type": "Passive",
+     "rank": 0,
+     "maxRank": 3,
+     "school": "Mentat"
+    },
+    {
+     "name": "Prana-Bindu Strikes",
+     "type": "Ability",
+     "rank": 0,
+     "maxRank": 1,
+     "school": "BeneGesserit"
+    },
+    {
+     "name": "Litany Against Fear",
+     "type": "Ability",
+     "rank": 1,
+     "maxRank": 3,
+     "school": "BeneGesserit"
+    },
+    {
+     "name": "Blindspot",
+     "type": "Ability",
+     "rank": 1,
+     "maxRank": 1,
+     "school": "Swordmaster"
     },
     {
      "name": "Sand Walker",
      "type": "Passive",
      "rank": 0,
-     "maxRank": 3
+     "maxRank": 3,
+     "school": "Planetologist"
+    },
+    {
+     "name": "Cable Pull",
+     "type": "Ability",
+     "rank": 0,
+     "maxRank": 3,
+     "school": "Planetologist"
+    },
+    {
+     "name": "Healing Capsule",
+     "type": "Ability",
+     "rank": 1,
+     "maxRank": 1
     }
    ]
   },
@@ -272,12 +325,12 @@
     "startsAt": "2026-11-24T09:55:00+00:00",
     "endsAt": "2026-12-08T09:55:00+00:00",
     "reigningFaction": "Atreides",
-    "activeDecree": "SpecialVendorActive_Armor",
-    "electedDecree": null
+    "activeDecree": "SpecialVendorActive_Vehicles",
+    "electedDecree": "RangedDamageIncreased"
    },
    "houses": [
     {
-     "name": "Example Atrea",
+     "name": "Vernius",
      "board": 0,
      "goal": 7000,
      "progress": 7000,
@@ -314,12 +367,12 @@
      ]
     },
     {
-     "name": "Example Harkon",
+     "name": "Richese",
      "board": 1,
-     "goal": 7000,
-     "progress": 7000,
+     "goal": 8000,
+     "progress": 8000,
      "completed": true,
-     "winner": "Harkonnen",
+     "winner": "Atreides",
      "special": false,
      "mine": 0,
      "tiers": [
@@ -351,84 +404,84 @@
      ]
     },
     {
-     "name": "Example Corrin",
+     "name": "Kenola",
      "board": 2,
      "goal": 9000,
-     "progress": 2400,
-     "completed": false,
-     "winner": null,
+     "progress": 9000,
+     "completed": true,
+     "winner": "Atreides",
      "special": false,
      "mine": 1200,
      "tiers": [
       {
        "threshold": 250,
        "amount": 10,
-       "item": "SpiceMelange"
+       "item": "SolariPouch"
       },
       {
        "threshold": 500,
        "amount": 20,
-       "item": "SpiceMelange"
+       "item": "SolariPouch"
       },
       {
        "threshold": 1000,
        "amount": 30,
-       "item": "SpiceMelange"
+       "item": "SolariPouch"
       },
       {
        "threshold": 1500,
        "amount": 40,
-       "item": "SpiceMelange"
+       "item": "SolariPouch"
       },
       {
        "threshold": 2000,
        "amount": 50,
-       "item": "SpiceMelange"
+       "item": "SolariPouch"
       }
      ]
     },
     {
-     "name": "Example Vernis",
+     "name": "Alexin",
      "board": 3,
-     "goal": 5000,
-     "progress": 0,
-     "completed": false,
-     "winner": null,
+     "goal": 7000,
+     "progress": 7000,
+     "completed": true,
+     "winner": "Harkonnen",
      "special": false,
-     "mine": 0,
+     "mine": 900,
      "tiers": [
       {
        "threshold": 250,
        "amount": 10,
-       "item": "T6RangeFinder"
+       "item": "SpiceMelange"
       },
       {
        "threshold": 500,
        "amount": 20,
-       "item": "T6RangeFinder"
+       "item": "SpiceMelange"
       },
       {
        "threshold": 1000,
        "amount": 30,
-       "item": "T6RangeFinder"
+       "item": "SpiceMelange"
       },
       {
        "threshold": 1500,
        "amount": 40,
-       "item": "T6RangeFinder"
+       "item": "SpiceMelange"
       },
       {
        "threshold": 2000,
        "amount": 50,
-       "item": "T6RangeFinder"
+       "item": "SpiceMelange"
       }
      ]
     },
     {
-     "name": "Example Ordoss",
+     "name": "Thorvald",
      "board": 4,
      "goal": 8000,
-     "progress": 5200,
+     "progress": 994,
      "completed": false,
      "winner": null,
      "special": false,
@@ -437,6 +490,80 @@
       {
        "threshold": 250,
        "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Moritani",
+     "board": 5,
+     "goal": 9000,
+     "progress": 9000,
+     "completed": true,
+     "winner": "Atreides",
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SolariPouch"
+      }
+     ]
+    },
+    {
+     "name": "Hagal",
+     "board": 6,
+     "goal": 7000,
+     "progress": 1341,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 1500,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
        "item": "SpiceMelange"
       },
       {
@@ -462,14 +589,14 @@
      ]
     },
     {
-     "name": "Example Fenring",
-     "board": 5,
-     "goal": 6000,
-     "progress": 600,
-     "completed": false,
-     "winner": null,
-     "special": true,
-     "mine": 0,
+     "name": "Wallach",
+     "board": 7,
+     "goal": 8000,
+     "progress": 8000,
+     "completed": true,
+     "winner": "Atreides",
+     "special": false,
+     "mine": 620,
      "tiers": [
       {
        "threshold": 250,
@@ -499,12 +626,49 @@
      ]
     },
     {
-     "name": "Lindaren",
-     "board": 6,
-     "goal": 8000,
-     "progress": 3200,
+     "name": "Sor",
+     "board": 8,
+     "goal": 9000,
+     "progress": 1688,
      "completed": false,
      "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SolariPouch"
+      }
+     ]
+    },
+    {
+     "name": "Lindaren",
+     "board": 9,
+     "goal": 7000,
+     "progress": 7000,
+     "completed": true,
+     "winner": "Harkonnen",
      "special": false,
      "mine": 150,
      "tiers": [
@@ -519,6 +683,535 @@
        "item": "SpiceMelange"
       }
      ]
+    },
+    {
+     "name": "Argosaz",
+     "board": 10,
+     "goal": 8000,
+     "progress": 2035,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 2100,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Tseida",
+     "board": 11,
+     "goal": 9000,
+     "progress": 9000,
+     "completed": true,
+     "winner": "Atreides",
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SolariPouch"
+      }
+     ]
+    },
+    {
+     "name": "Mutelli",
+     "board": 12,
+     "goal": 7000,
+     "progress": 2382,
+     "completed": false,
+     "winner": null,
+     "special": true,
+     "mine": 260,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SpiceMelange"
+      }
+     ]
+    },
+    {
+     "name": "Hurata",
+     "board": 13,
+     "goal": 8000,
+     "progress": 8000,
+     "completed": true,
+     "winner": "Atreides",
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Wayku",
+     "board": 14,
+     "goal": 9000,
+     "progress": 9000,
+     "completed": true,
+     "winner": "Harkonnen",
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SolariPouch"
+      }
+     ]
+    },
+    {
+     "name": "Spinette",
+     "board": 15,
+     "goal": 7000,
+     "progress": 2902,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SpiceMelange"
+      }
+     ]
+    },
+    {
+     "name": "Maros",
+     "board": 16,
+     "goal": 8000,
+     "progress": 3076,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 75,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Dyvetz",
+     "board": 17,
+     "goal": 9000,
+     "progress": 3249,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SolariPouch"
+      }
+     ]
+    },
+    {
+     "name": "Varota",
+     "board": 18,
+     "goal": 7000,
+     "progress": 7000,
+     "completed": true,
+     "winner": "Atreides",
+     "special": false,
+     "mine": 480,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SpiceMelange"
+      }
+     ]
+    },
+    {
+     "name": "Novebruns",
+     "board": 19,
+     "goal": 8000,
+     "progress": 3596,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Imota",
+     "board": 20,
+     "goal": 9000,
+     "progress": 9000,
+     "completed": true,
+     "winner": "Harkonnen",
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SolariPouch"
+      }
+     ]
+    },
+    {
+     "name": "Wydras",
+     "board": 21,
+     "goal": 7000,
+     "progress": 443,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SpiceMelange"
+      }
+     ]
+    },
+    {
+     "name": "Taligari",
+     "board": 22,
+     "goal": 8000,
+     "progress": 4117,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "T6RangeFinder"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "T6RangeFinder"
+      }
+     ]
+    },
+    {
+     "name": "Mikkarol",
+     "board": 23,
+     "goal": 9000,
+     "progress": 4290,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 0,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1000,
+       "amount": 30,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 1500,
+       "amount": 40,
+       "item": "SolariPouch"
+      },
+      {
+       "threshold": 2000,
+       "amount": 50,
+       "item": "SolariPouch"
+      }
+     ]
+    },
+    {
+     "name": "Ecaz",
+     "board": 24,
+     "goal": 7000,
+     "progress": 964,
+     "completed": false,
+     "winner": null,
+     "special": true,
+     "mine": 0,
+     "tiers": []
     }
    ],
    "contributionsKnown": true

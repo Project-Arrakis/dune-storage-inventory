@@ -67,12 +67,15 @@ class PortalThemes(unittest.TestCase):
                     self.assertGreaterEqual(gen.ratio(gen.parse(d[name]), g), 3.0, "%s %s" % (t["id"], name))
             self.assertLessEqual(report["darkened"], int(gen.MAX_DARKEN * 100))
 
-    def test_a_pale_theme_that_cannot_hold_its_accent_gets_darker_surfaces_not_a_white_accent(self):
+    def test_a_pale_theme_that_cannot_hold_its_accent_gets_darker_surfaces_and_keeps_the_accent_hue(self):
+        import colorsys
         theme = next(t for t in self.themes if t["id"] == "house-alexin")
         tokens, report = gen.map_theme(theme)
         self.assertGreater(report["darkened"], 0)
-        accent = gen.parse(theme["tokens"]["--accent"])
-        self.assertLessEqual(gen.distance(accent, gen.parse(dict(tokens)["--c-spice"])), gen.MATERIAL + 4)  # the accent kept its hue
+        hue = lambda c: colorsys.rgb_to_hsv(*[x / 255 for x in c])[0]
+        before, after = gen.parse(theme["tokens"]["--accent"]), gen.parse(dict(tokens)["--c-spice"])
+        self.assertLess(min(abs(hue(before) - hue(after)), 1 - abs(hue(before) - hue(after))), 0.04)  # a lighter tint of the same colour, not a white accent
+        self.assertLess(min(after), 200)
 
     def test_the_new_files_are_ones_the_hosted_page_may_serve_to_a_signed_in_visitor(self):
         for path in ("/portal/css/themes.css", "/portal/js/themetable.js", "/portal/js/themepicker.js"):
