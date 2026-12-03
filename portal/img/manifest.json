@@ -1,0 +1,70 @@
+{
+ "note": "Pictures the portal shows, by file. Each is a picture of a game thing; it is not claimed to be the game's own texture: comparison and maxChannelDelta say what was measured against the extracted texture of the same name.",
+ "pictures": {
+  "specialization/combat.png": {
+   "key": "Combat",
+   "gameTexture": "T_UI_IconSpecialization_Path_Combat_D",
+   "mapSource": "DA_CombatTrackUIData",
+   "from": "console/web/public/images/specialization/T_UI_IconSpecialization_Path_Combat_D.png",
+   "width": 80,
+   "height": 80,
+   "sourceSha256": "70dc090e018998432105d8b4d6cebcce62d8191e72ff9c76b21e679f4d7a4c95",
+   "sourcePixelSha256": "8816d572e034f0dea4c581876bafb2c67986483f5977175d010c1e4a057133ed",
+   "sha256": "70dc090e018998432105d8b4d6cebcce62d8191e72ff9c76b21e679f4d7a4c95",
+   "comparison": "no extracted texture to compare with",
+   "maxChannelDelta": null
+  },
+  "specialization/crafting.png": {
+   "key": "Crafting",
+   "gameTexture": "T_UI_IconSpecialization_Path_Crafting_D",
+   "mapSource": "DA_CraftingTrackUIData",
+   "from": "console/web/public/images/specialization/T_UI_IconSpecialization_Path_Crafting_D.png",
+   "width": 80,
+   "height": 80,
+   "sourceSha256": "4ca93c7895e3138870928425f5488033986e6c5a4d42a976be2b921964adb227",
+   "sourcePixelSha256": "d7e140e445ab7113210890a2a36cc592e0f98ced540d6e6df7200b28ea13d17d",
+   "sha256": "4ca93c7895e3138870928425f5488033986e6c5a4d42a976be2b921964adb227",
+   "comparison": "no extracted texture to compare with",
+   "maxChannelDelta": null
+  },
+  "specialization/exploration.png": {
+   "key": "Exploration",
+   "gameTexture": "T_UI_IconSpecialization_Path_Exploration_D",
+   "mapSource": "DA_ExplorationTrackUIData",
+   "from": "console/web/public/images/specialization/T_UI_IconSpecialization_Path_Exploration_D.png",
+   "width": 80,
+   "height": 80,
+   "sourceSha256": "b21ce35f2181d0d99615049ebb1dc152c602d214ea62e25842cbcd0d87d50688",
+   "sourcePixelSha256": "cc521d0098cfccf36fbd0aecab15cd55f7442000c8bfae606203ac29f5d6a97d",
+   "sha256": "b21ce35f2181d0d99615049ebb1dc152c602d214ea62e25842cbcd0d87d50688",
+   "comparison": "no extracted texture to compare with",
+   "maxChannelDelta": null
+  },
+  "specialization/gathering.png": {
+   "key": "Gathering",
+   "gameTexture": "T_UI_IconSpecialization_Path_Gathering_D",
+   "mapSource": "DA_GatheringTrackUIData",
+   "from": "console/web/public/images/specialization/T_UI_IconSpecialization_Path_Gathering_D.png",
+   "width": 80,
+   "height": 80,
+   "sourceSha256": "11db47b4ea077d3cad34697fba97781c84f249af0d57f44fc92e13e70d535ded",
+   "sourcePixelSha256": "2c41dcc1c49a90788aefdaeee49c168d73779314986978387f2be3b187e5410d",
+   "sha256": "11db47b4ea077d3cad34697fba97781c84f249af0d57f44fc92e13e70d535ded",
+   "comparison": "no extracted texture to compare with",
+   "maxChannelDelta": null
+  },
+  "specialization/sabotage.png": {
+   "key": "Sabotage",
+   "gameTexture": "T_UI_IconSpecialization_Path_Sabotage_D",
+   "mapSource": "DA_SabotageTrackUIData",
+   "from": "console/web/public/images/specialization/T_UI_IconSpecialization_Path_Sabotage_D.png",
+   "width": 80,
+   "height": 80,
+   "sourceSha256": "f7b9d85a69ace98064cea2a655d52ff304b49ad635ccd77e9a6a24d89df18377",
+   "sourcePixelSha256": "5421a9872531a7280433671d9dc9fe086cf0901eb03f2d486ced827f263203b1",
+   "sha256": "f7b9d85a69ace98064cea2a655d52ff304b49ad635ccd77e9a6a24d89df18377",
+   "comparison": "no extracted texture to compare with",
+   "maxChannelDelta": null
+  }
+ }
+}
