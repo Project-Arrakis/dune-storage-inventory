@@ -705,13 +705,90 @@ class AdoptHandMadeDatasets(unittest.TestCase):
         path = os.path.join(rig.datasets, row["dataset"])
         with open(path, "w", encoding="utf-8") as f:
             f.write("{}")
-        os.utime(path, (rig.now - 5 * 3600, rig.now - 5 * 3600))
+        rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}  # known to the collector, and due
         rig.fake.platforms["101"] = {"platform_id": SID_B, "platform_name": "Steam"}  # the character moved to another account
         rig.collector.profiles.clear()
         counts = rig.run()
         self.assertEqual(counts["refreshed"], 0)
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), "{}")
+        self.assertNotIn(row["dataset"], rig.collector.built)  # forgotten
+        self.assertIn(row["dataset"], rig.collector.dropped)
+
+    def test_a_forgotten_dataset_is_not_adopted_again_for_another_character(self):
+        rig = Rig(self, refresh_hours=1)
+        row = self.hand_made(rig)
+        rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}
+        rig.fake.platforms["101"] = {"platform_id": SID_B, "platform_name": "Steam"}
+        rig.fake.platforms["103"] = {"platform_id": SID_A, "platform_name": "Steam"}
+        rig.fake.players.append(("103", "Ccc"))
+        rig.collector.profiles.clear()
+        rig.run()
+        rig.now += 3 * 3600
+        rig.collector.listing_at = 0.0
+        self.assertEqual(rig.run()["adopted"], 0)
+
+    def test_a_frozen_steam_id_is_not_adopted_or_refreshed(self):
+        rig = Rig(self, refresh_hours=1)
+        row = self.hand_made(rig)
+        sibling = dict(row, dataset="1" * 32 + ".json", status="disputed")
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [row, sibling]}, f)
+        rig.now += 2 * 3600
+        self.assertEqual(rig.run()["adopted"], 0)
+        # and a dataset the collector already knows is not rewritten while its Steam id is frozen
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}
+        self.assertEqual(rig.run()["refreshed"], 0)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{}")
+
+    def test_a_token_named_by_two_rows_is_not_adopted(self):
+        rig = Rig(self, refresh_hours=1)
+        row = self.hand_made(rig)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [row, {"steam_id": SID_B, "dataset": row["dataset"]}]}, f)
+        rig.now += 2 * 3600
+        self.assertEqual(rig.run()["adopted"], 0)
+        self.assertEqual(rig.collector.built, {})
+
+    def test_a_link_row_removed_during_the_build_means_nothing_is_written(self):
+        rig = Rig(self, refresh_hours=1)
+        row = self.hand_made(rig)
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}
+        real = rig.collector.build_dataset
+
+        def build_then_unlink(reader, actor):
+            text = real(reader, actor)
+            os.remove(path)  # the operator removes the row and the file by hand while the build runs
+            with open(rig.links, "w", encoding="utf-8") as f:
+                json.dump({"links": []}, f)
+            return text
+        rig.collector.build_dataset = build_then_unlink
+        counts = rig.run()
+        self.assertEqual(counts["refreshed"], 0)
+        self.assertFalse(os.path.exists(path))  # not written back
+
+    def test_a_player_that_cannot_be_adopted_costs_no_console_reads_on_every_pass(self):
+        rig = Rig(self, refresh_hours=1)
+        self.hand_made(rig)
+        rig.fake.platforms["102"] = {"platform_id": SID_A, "platform_name": "Steam"}  # two characters: ambiguous
+        rig.collector.profiles.clear()
+        calls = []
+        real = rig.collector.refresh_listing
+        rig.collector.refresh_listing = lambda reader: (calls.append(1), real(reader))[1]
+        rig.run()
+        first = len(calls)
+        self.assertGreaterEqual(first, 1)
+        for _ in range(3):
+            rig.now += 400  # past the listing's own cache time, inside the skip time
+            rig.run()
+        self.assertEqual(len(calls), first)
 
 
 class ConsoleTrouble(unittest.TestCase):

@@ -25,7 +25,7 @@ ExecStart=/usr/bin/python3 -I /opt/imperium/tools/hosted_collector.py \
   --state /var/lib/imperium/state/hosted-revoked.json \
   --spool /var/lib/imperium/spool \
   --workdir /var/lib/imperium/collector \
-  --refresh-hours 1
+  --refresh-hours 4
 # a failure (a console that refuses the key, a crash) waits five minutes: swapping the key is replacing the file and restarting
 Restart=on-failure
 RestartSec=300
