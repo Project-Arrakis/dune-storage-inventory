@@ -114,6 +114,10 @@ class CharacterNumbers(Base):
         self.assertEqual((data["health"], data["maxHealth"], data["maxHealthEstimated"]), (260, 260, True))
         self.assertEqual((data["solarisWallet"], data["houseCredit"], data["solarisBackpack"], data["intel"]),
                          (100097031961, 100063230, 0, 2125))
+        self.assertEqual((data["coldLevel"], data["maxColdLevel"], data["maxColdLevelEstimated"], data["frostbiteStage"],
+                          data["frostbiteStageName"], data["frostbiteStacks"], data["frostbiteThresholds"]),
+                         (41.5, 100, True, 1, "Chilled", 2, [0.33, 0.7]))
+        self.assertEqual((data["heatExhaustion"], data["maxHeatExhaustion"], data["sunstroke"], data["iceBackpack"]), (12.5, 100, False, 12345))
         self.assertNotIn("NOT-COPIED", json.dumps(data))  # nothing else from the player list
         self.assertNotIn("never-copied", json.dumps(data))
         for name in os.listdir(os.path.join(self.work, "portal")):
@@ -186,6 +190,12 @@ class CharacterTabs(Base):
         self.assertNotIn("spentSkillPoints", player["specializations"])  # one module gives no number, so no total is made up
         self.assertEqual(len(player["specializations"]["tracks"]), 2)
         self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
+        self.assertEqual(player["inventory"], {"maxSlots": 40, "maxVolume": 225, "truncated": False, "rows": [
+            {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack"},
+            {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
+            {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
+        self.assertEqual(player["reputation"], [{"faction": "Atreides", "reputation": 4200, "rank": 3, "rankLimit": 2},
+                                                {"faction": "Harkonnen", "reputation": 0, "rank": 0}])
         self.assertEqual(player["guild"], {"name": "Example Guild", "membershipCount": 3,
                                            "members": [{"name": "Tester"}, {"name": "Friend One"}]})
         # only GET, only this character, vehicles and bases asked for the owner's own

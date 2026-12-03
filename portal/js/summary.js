@@ -2,8 +2,12 @@
 import { h } from "./dom.js";
 import { ago, coordinates, number, playtime, stamp, NOT_REPORTED } from "./format.js";
 import { attention } from "./attention.js";
+import { coldTile, sunstrokeTile, iceTile } from "./vitals.js";
 
-const tile = (label, value, wide) => h("div", { class: `tile cut${wide ? " wide" : ""}` }, h("span", { class: "tile-label" }, label), h("span", { class: "tile-value" }, value));
+// A tile may carry a note (Tau's hover note, for an estimate): it is the value's hover title, and the summary also prints it as text under the
+// tiles, so a phone, which has no hover, reads it too.
+const tile = (label, value, wide, note) => h("div", { class: `tile cut${wide ? " wide" : ""}` }, h("span", { class: "tile-label" }, label),
+  h("span", { class: "tile-value", title: note || null }, value));
 
 const text = (v, fallback = NOT_REPORTED) => (typeof v === "string" && v.trim() ? v : fallback);
 
@@ -25,6 +29,7 @@ export function tilesFor(feed) {
   const health = one(c.health), maxHealth = one(c.maxHealth);
   const solaris = one(w.solaris ?? c.solarisWallet);
   const count = (v) => (v === null ? NOT_REPORTED : number(v));
+  const cold = coldTile(c), sun = sunstrokeTile(c), ice = iceTile(c); // the 1.6 vitals, worded as Tau words them (vitals.js)
   const all = [
     ["Character", text(o.characterName, "Unknown player"), "main"],
     ["Status", typeof o.online === "boolean" ? (o.online ? "Online" : "Offline") : NOT_REPORTED, "main"],
@@ -37,9 +42,12 @@ export function tilesFor(feed) {
     // the maximum health is worked out by the console from the character's Vitality, not read from the game
     ["Health", health === null ? NOT_REPORTED : maxHealth === null ? decimal(health) : c.maxHealthEstimated ? `${decimal(health)} (max ${number(maxHealth)} or more)` : `${decimal(health)} of ${number(maxHealth)}`, "main"],
     ["Hydration", ofMax(one(c.hydration), one(c.maxHydration)), "main"],
+    ["Cold", cold ? cold.value : NOT_REPORTED, "main", cold?.note],
+    ["Sunstroke", sun ? sun.value : NOT_REPORTED, "main", sun?.note],
     ["Spice addiction", ofMax(one(c.spiceAddiction), one(c.maxSpiceAddiction)), "main"],
     ["Solaris in wallet", count(solaris), "main"],
     ["Solaris in backpack", count(one(c.solarisBackpack)), "main"],
+    ["Ice in backpack", ice ? ice.value : NOT_REPORTED, "main"],
     ["House credit in wallet", count(one(c.houseCredit)), "main"],
     ["Journeys", Array.isArray(j.completed) ? `${number(j.completed.length)} done, ${number(j.remaining)} left` : NOT_REPORTED, "more"],
     ["Guild", text(typeof o.guild === "string" ? o.guild : p.guild?.name), "more"],
@@ -67,7 +75,8 @@ export function renderSummary(feed, onGo) {
   const snap = Number.isFinite(Date.parse(feed.observedAt)) ? `${stamp(feed.observedAt)}, ${ago(feed.observedAt)}` : NOT_REPORTED;
   return h("section", { class: "panel cut", "aria-labelledby": "summary-h" },
     h("h2", { class: "eyebrow rule", id: "summary-h" }, "Player summary"),
-    h("div", { class: "tiles summary-grid" }, all.map(([l, v]) => tile(l, v))),
+    h("div", { class: "tiles summary-grid" }, all.map(([l, v, , n]) => tile(l, v, false, n))),
+    all.some((t) => t[3]) ? h("ul", { class: "note tile-notes" }, all.filter((t) => t[3]).map(([l, , , n]) => h("li", null, h("b", null, `${l}: `), n))) : null,
     h("p", { class: "note" }, `Status and balances are as of the snapshot: ${snap}. Skill points are spent in the game.`),
     consoleAge ? h("p", { class: "note" }, `Level, XP, vitals and the wallet tiles from the console were read ${consoleAge}.`) : null,
     missing.length ? h("p", { class: "note" }, `Not reported in this copy: ${missing.join(", ")}.`) : null,

@@ -33,9 +33,13 @@ PLAYER_ROUTES = {
     "progression": {"capabilities": {"progression": True}, "xp": "229266", "level": 189,
                     "totalSkillPoints": "194", "unspentSkillPoints": "6"},
     "vitals": {"capabilities": {"vitals": True}, "currentHealth": "260.0", "maxHealth": 260, "maxHealthEstimated": True,
-               "hydration": 100, "maxHydration": 100, "spiceAddictionLevel": 0, "maxSpiceAddictionLevel": 10},
+               "hydration": 100, "maxHydration": 100, "spiceAddictionLevel": 0, "maxSpiceAddictionLevel": 10,
+               "coldLevel": 41.5, "maxColdLevel": 100, "maxColdLevelEstimated": True, "frostbiteStage": 1, "frostbiteStageName": "Chilled",
+               "frostbiteStacks": 2, "frostbiteThresholds": [0.33, 0.7], "heatExhaustion": 12.5, "maxHeatExhaustion": 100, "sunstroke": False,
+               "actorId": "NOT-COPIED"},
     "intel": {"capabilities": {"intel": True}, "intel": "2125", "maxIntel": 2779},
     "solaris-coin": {"capabilities": {"solarisCoin": True}, "total": 0},
+    "processed-ice": {"capabilities": {"processedIce": True}, "total": "12345"},
     "currency": {"capabilities": {"currency": True}, "rows": [
         {"currency_id": 1, "balance": "100097031961", "label": "Solari Credit"},
         {"currency_id": 2, "balance": "100063230", "label": "House Credit"},
@@ -55,6 +59,18 @@ TAB_ROUTES = {
         "skillModules": [{"module_id": "Skills.Ability.AssaultSeeker", "skill_points_spent": 6, "level": 3, "max_level": 3},
                          {"module_id": "Skills.Passive.IronGrip", "skill_points_spent": 0, "level": 0, "max_level": 5},
                          {"module_id": "../NOT-COPIED", "level": 1, "max_level": 1}]},
+    "inventory": {"capabilities": {"inventory": True}, "maxSlots": 40, "maxVolume": 225, "rows": [
+        {"id": "NOT-COPIED", "template_id": "Oil", "item_name": "Spice Oil", "category": "Resources", "source": "x", "stack_size": 12,
+         "quality_level": 0, "position_index": 3, "inventory_id": "NOT-COPIED", "inventory_type": 0, "current_durability": None,
+         "max_durability": None, "augments": ["NOT-COPIED"]},
+        {"id": "NOT-COPIED", "template_id": "Blade", "item_name": "", "category": "Weapons", "stack_size": 1, "quality_level": 3,
+         "position_index": 0, "inventory_id": "NOT-COPIED", "inventory_type": 1, "current_durability": "87.5", "max_durability": 100},
+        {"template_id": "Plan", "stack_size": 1, "inventory_type": 30}, {"template_id": "", "stack_size": 5}]},
+    "factions": {"capabilities": {"factions": True, "factionNames": True, "factionRanks": True},
+                 "player": {"actorId": "NOT-COPIED", "controllerId": "NOT-COPIED"}, "rows": [
+        {"faction_id": "NOT-COPIED", "faction_name": "Atreides", "reputation_amount": 4200, "estimated_rank": 3,
+         "current_rank_limit": 2, "reputation_in_sync": True, "component_reputation_amount": 4200},
+        {"faction_id": "NOT-COPIED", "faction_name": "Harkonnen", "reputation_amount": "0", "estimated_rank": 0}]},
     "vehicles": {"capabilities": {"vehicles": True}, "rows": [
         {"id": "4001", "name": "Sand Hopper", "type": "Buggy", "owner": "Tester", "relationship": "Owner", "condition_percent": 90,
          "condition_estimated": True, "fuel_percent": None, "map": "HaggaBasin", "x": "5000.5", "y": 6000, "z": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
