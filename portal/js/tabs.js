@@ -15,6 +15,7 @@ export const CHARACTER_TABS = [
   { id: "journey", label: "Journey", slice: 4 },
   { id: "bases", label: "Bases", slice: 3 },
   { id: "vehicles", label: "Vehicles", slice: 3 },
+  { id: "storage", label: "Storage", slice: 3 },
   { id: "map", label: "Live Map", slice: 7 },
   { id: "guild", label: "Guild", slice: 2 },
   { id: "market", label: "Market", slice: 6 },

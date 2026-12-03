@@ -101,6 +101,16 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 .hero-stats > div { display: flex; flex-direction: column; gap: 2px; }
 .hero-stats b { font: 400 var(--t-2xl)/1.1 var(--t-serif); color: var(--c-gold); }
 .hero-stats span { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: .14em; text-transform: uppercase; color: var(--c-dim); }
+.stor-card h2, .stor-card h3 { scroll-margin-top: calc(var(--hit, 44px) + var(--s-3)); } /* a focused heading is not left under the sticky tab row */
+.stor-summary { margin: 0 0 var(--s-2); color: var(--c-dim); font-size: var(--t-sm); overflow-wrap: anywhere; }
+.stor-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-2) var(--s-3); margin: var(--s-2) 0; }
+.stor-controls .seg { margin: 0; }
+.stor-count, .stor-shown { color: var(--c-dim); font-size: var(--t-sm); }
+.stor-items .find-wrap { display: inline-flex; flex-direction: column; gap: 4px; margin: var(--s-2) 0; }
+#panel-storage caption.cap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; } /* the heading above says it; the table keeps its name for a reader */
+.stor-name { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.stor-card .seg { margin: var(--s-2) 0; }
+.tight { font-weight: 700; } .tight.full { color: var(--c-warn); }
 .lane-badge { padding: 2px 10px; border: 1px solid var(--c-rule); font: 700 var(--t-xs)/1.5 var(--t-display); letter-spacing: .12em; text-transform: uppercase; }
 .dossier-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-bottom: var(--s-3); }
 .dossier-title > div { flex: 1 1 200px; }
@@ -136,6 +146,8 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
   .lanes > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .dossier-grid { grid-template-columns: minmax(0, 1fr); }
   .big-level b { font-size: 56px; }
+  #panel-storage .scroll-x tbody th { max-width: 38vw; } /* the name and its Open button never take the room of the numbers */
+  #panel-storage .btn.quiet { min-height: var(--hit, 44px); }
   .sk-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sk-shead .sk-stats { margin-left: 0; flex-basis: 100%; }
   .sk-count { margin-left: 0; flex-basis: 100%; }
