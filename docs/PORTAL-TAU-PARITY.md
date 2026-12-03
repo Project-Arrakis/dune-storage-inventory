@@ -101,7 +101,7 @@ These are reference constants, not fields of the feed: the XP cap (44,182) and t
 
 ## Storage
 
-The Storage tab follows Tau's Bases > Inventory (a base's containers and what is in them) and the cargo hold of a vehicle (Vehicles, open row). Tau has no page of its own called Storage, so the tab gathers the two. It reads `player.storage` and `player.vehicles[].cargo` (docs/PORTAL.md item 20). Read-only.
+The Storage tab follows Tau's Bases > Inventory (a base's containers and what is in them) and the cargo hold of a vehicle (Vehicles, open row). Tau has no page of its own called Storage, so the tab gathers the two. It reads `player.storage` and `player.vehicles[].cargo` (docs/PORTAL.md item 24). Read-only.
 
 | Tau element | Portal element | Status |
 | --- | --- | --- |

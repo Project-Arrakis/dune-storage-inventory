@@ -14,6 +14,13 @@ from urllib.parse import urlencode, urlsplit
 MAX_WAIT = 120  # longest single pause after "too many requests", seconds
 MAX_BODY = 20 * 1024 * 1024  # largest answer read, bytes
 UNNAMED = ("", "Totem_Patent")
+MAX_INVENTORY_ROWS = 600  # carried items kept (a backpack holds tens; the cap only stops a runaway answer)
+MAX_RECIPE_ROWS = 1500   # unlocked recipes kept (the answer lists the whole catalog; only the ones the player has are kept)
+MAX_RESEARCH_ROWS = 1500  # research entries kept that the character has (not "Missing")
+MAX_JOURNEY_ROWS = 2000  # journey nodes kept per group (story, contract, codex, tutorial) that the character has progressed
+MAX_CUSTOMIZATION_ROWS = 400  # unlocked or waiting cosmetics kept (the console lists about 70)
+MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
+INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
 
 
@@ -662,6 +669,178 @@ def _iso(text):
         return None
 
 
+def player_inventory(console, base):
+    """What the character carries ({"maxSlots", "maxVolume", "truncated", "rows"}) from GET <base>/inventory, or None.
+
+    Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear
+    or Schematics), durability and maxDurability. The console's item, inventory and augment ids are not kept."""
+    data = _read_capable(console, base + "/inventory", "inventory")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    out, cut = [], False
+    for r in rows:
+        if len(out) >= MAX_INVENTORY_ROWS:
+            cut = True
+            break
+        item = _text(r.get("template_id"), 120) if isinstance(r, dict) else None
+        if not item:
+            continue
+        row = {"item": item, "name": _text(r.get("item_name"), 120), "category": _text(r.get("category"), 60),
+               "stacks": _num(r.get("stack_size")), "quality": _num(r.get("quality_level")), "slot": _num(r.get("position_index")),
+               "kind": INVENTORY_KINDS.get(_num(r.get("inventory_type"))), "durability": _num(r.get("current_durability")),
+               "maxDurability": _num(r.get("max_durability"))}
+        out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"maxSlots": _num(data.get("maxSlots")), "maxVolume": _num(data.get("maxVolume")),
+            "truncated": cut, "rows": out}
+
+
+def player_reputation(console, base):
+    """The character's standing with each faction from GET <base>/factions, as [{faction, reputation, rank, rankLimit}], or None.
+
+    The answer also names the player by id; that is not kept. It does not say which faction the character stands with: the overview's
+    faction does."""
+    data = _read_capable(console, base + "/factions", "factions")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    out = []
+    for r in rows:
+        name = _text(r.get("faction_name"), 40) if isinstance(r, dict) else None
+        if not name:
+            continue
+        row = {"faction": name, "reputation": _num(r.get("reputation_amount")), "rank": _num(r.get("estimated_rank")),
+               "rankLimit": _num(r.get("current_rank_limit"))}
+        out.append({k: v for k, v in row.items() if v is not None})
+    return out
+
+
+def player_crafting(console, base):
+    """The recipes the character has unlocked, from GET <base>/crafting-recipes: {"total", "unlocked", "truncated", "rows"} or None.
+
+    The console lists its whole recipe catalog with an unlocked flag per row; only the unlocked rows are kept, with the catalog's
+    size. Row: recipe (the recipe key), name, category, source, quality. The key is the console's own text, not an id of a player."""
+    data = _read_capable(console, base + "/crafting-recipes", "craftingRecipes")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if r.get("unlocked") is True]
+    out = []
+    for r in mine[:MAX_RECIPE_ROWS]:
+        row = {"recipe": _text(r.get("recipeId"), 120), "name": _text(r.get("displayName"), 120), "category": _text(r.get("category"), 40),
+               "source": _text(r.get("source"), 40), "quality": _num(r.get("qualityLevel"))}
+        if row["recipe"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "unlocked": len(mine), "truncated": len(mine) > MAX_RECIPE_ROWS, "rows": out}
+
+
+def player_building_sets(console, base):
+    """The building sets the character owns or has waiting, from GET <base>/building-unlocks: {"total", "owned", "pending", "truncated",
+    "rows"} or None (also when the console cannot tell ownership, so a page never reads "none owned" from "unknown").
+
+    Row: item (the set's key), name, group, status (Owned or Pending). Sets the character does not have are only counted."""
+    data = _read_capable(console, base + "/building-unlocks", "buildingUnlockOwnership")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if r.get("status") in ("Owned", "Pending")]
+    out = []
+    for r in mine[:MAX_BUILDING_SET_ROWS]:
+        row = {"item": _text(r.get("itemId"), 120), "name": _text(r.get("name"), 120), "group": _text(r.get("group"), 60),
+               "status": r["status"]}
+        if row["item"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "owned": sum(1 for r in mine if r["status"] == "Owned"),
+            "pending": sum(1 for r in mine if r["status"] == "Pending"), "truncated": len(mine) > MAX_BUILDING_SET_ROWS, "rows": out}
+
+
+def player_research(console, base):
+    """The character's research, from GET <base>/research-items: {"total", "purchased", "missingUnlock", "truncated", "rows"} or None.
+
+    The console lists every research item with a per-player state. Rows are the items the character has an entry for (any state but
+    "Missing"): key, name, category, group, type, state, isNew and unlocked (purchased AND the unlock it pays for is in place).
+    missingUnlock counts purchased items whose unlock is not in place (the console's own repair flag). No recipe or unlock id is kept."""
+    data = _read_capable(console, base + "/research-items", "researchItems")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if _text(r.get("unlockedState"), 20) not in (None, "", "Missing")]
+    out = []
+    for r in mine[:MAX_RESEARCH_ROWS]:
+        row = {"key": _text(r.get("itemKey"), 120), "name": _text(r.get("displayName"), 120), "category": _text(r.get("category"), 40),
+               "group": _text(r.get("productGroup"), 60), "type": _text(r.get("type"), 40), "state": _text(r.get("unlockedState"), 20),
+               "isNew": r.get("isNew") if isinstance(r.get("isNew"), bool) else None,
+               "unlocked": r.get("unlocked") if isinstance(r.get("unlocked"), bool) else None}
+        if row["key"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "purchased": sum(1 for r in rows if r.get("researchPurchased") is True),
+            "missingUnlock": sum(1 for r in rows if r.get("needsUnlockRepair") is True), "truncated": len(mine) > MAX_RESEARCH_ROWS, "rows": out}
+
+
+JOURNEY_GROUPS = ("story", "contract", "codex", "tutorial")
+JOURNEY_UNTOUCHED = ("Incomplete", "Not Started", "Untracked")  # the console's words for a node the character has not progressed (seen live)
+
+
+def player_journey(console, base):
+    """The character's journey, from GET <base>/journey: {"story", "contract", "codex", "tutorial"}, each {"total", "complete", "truncated",
+    "rows"}, or None.
+
+    The console lists every node of its catalog with the character's state; rows are the nodes the character has progressed (anything
+    but "Incomplete", "Not Started" or "Untracked"), in the console's own order. Row: name (the console's wording, the one Tau shows), key (the node's own text),
+    depth, status, pendingReward. Node ids, parent ids and tag counts are not kept. A node the console's data file does not know
+    (newer than its catalog) is worded from its key by the console."""
+    data = _read_capable(console, base + "/journey", "journey")
+    groups = data.get("rows") if data else None
+    if not isinstance(groups, dict):
+        return None
+    out = {}
+    for group in JOURNEY_GROUPS:
+        rows = [r for r in groups.get(group) or [] if isinstance(r, dict)] if isinstance(groups.get(group), list) else []
+        done = [r for r in rows if _text(r.get("status"), 20) not in (None, "") + JOURNEY_UNTOUCHED]
+        kept = []
+        for r in done[:MAX_JOURNEY_ROWS]:
+            row = {"name": _text(r.get("name"), 120), "key": _text(r.get("rawName"), 120), "depth": _num(r.get("depth")),
+                   "status": _text(r.get("status"), 20), "pendingReward": True if r.get("pendingReward") is True else None}
+            if row["name"] or row["key"]:
+                kept.append({k: v for k, v in row.items() if v not in (None, "")})
+        out[group] = {"total": len(rows), "complete": sum(1 for r in rows if r.get("complete") is True),
+                      "truncated": len(done) > MAX_JOURNEY_ROWS, "rows": kept}
+    return out
+
+
+def player_customizations(console, base):
+    """The cosmetics the character has unlocked or has waiting, from GET <base>/customizations: {"total", "unlocked", "pending",
+    "groups", "truncated", "rows"} or None.
+
+    None when the console cannot tell what the character owns (an older console, or a character with no customization library), so a
+    page never reads "none unlocked" from "unknown". Row: item (the cosmetic's key), name, group, status (Unlocked or Pending); the
+    others are only counted, per set in groups [{name, total, unlocked}]. Unlocked means unlocked in this character, not an account
+    entitlement. The console's set ids are not kept."""
+    data = _read_capable(console, base + "/customizations", "customizationOwnership")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if r.get("status") in ("Unlocked", "Pending")]
+    out = []
+    for r in mine[:MAX_CUSTOMIZATION_ROWS]:
+        row = {"item": _text(r.get("itemId"), 120), "name": _text(r.get("name"), 120), "group": _text(r.get("group"), 60), "status": r["status"]}
+        if row["item"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    groups = {}
+    for r in rows:
+        name = _text(r.get("group"), 60) or "Other"
+        total, unlocked = groups.get(name, (0, 0))
+        groups[name] = (total + 1, unlocked + (1 if r.get("status") == "Unlocked" else 0))
+    return {"total": len(rows), "unlocked": sum(1 for r in mine if r["status"] == "Unlocked"),
+            "pending": sum(1 for r in mine if r["status"] == "Pending"),
+            "groups": [{"name": n, "total": t, "unlocked": u} for n, (t, u) in sorted(groups.items())],
+            "truncated": len(mine) > MAX_CUSTOMIZATION_ROWS, "rows": out}
+
+
 def skill_label(module_id):
     """("Assault Seeker", "Ability") from "Skills.Ability.AssaultSeeker": the console names a skill by its id only."""
     if not isinstance(module_id, str) or not re.fullmatch(r"[A-Za-z0-9_.]{1,100}", module_id):
@@ -742,6 +921,19 @@ def portal_player(console, character, progress=lambda text: None):
                 del player["specializations"]["spentSkillPoints"]
         else:
             progress("  Character tabs: skills and specializations could not be read")
+
+        for key, read, what in (("inventory", player_inventory, "carried items"), ("reputation", player_reputation, "faction reputation"),
+                                 ("crafting", player_crafting, "crafting recipes"), ("buildingSets", player_building_sets, "building sets"),
+                                 ("research", player_research, "research"), ("journey", player_journey, "journey"),
+                                 ("customizations", player_customizations, "customizations")):
+            try:  # each optional on its own: one that fails leaves only itself out
+                part = read(console, base)
+            except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+                part = None
+            if part is not None:
+                player[key] = part
+            else:
+                progress("  Character tabs: the %s could not be read, left out" % what)
 
         vehicles = _read_capable(console, base + "/vehicles", "vehicles", {"access": "owner"})
         mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None
