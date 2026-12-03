@@ -121,7 +121,8 @@ class PortalPage(unittest.TestCase):
         cards = page.locator(".theme-card")
         # the built-in pair, Follow the system, and every Console theme in tools/themes.json
         import json
-        console = json.load(open(os.path.join(ROOT, "tools", "themes.json"), encoding="utf-8"))
+        with open(os.path.join(ROOT, "tools", "themes.json"), encoding="utf-8") as f:
+            console = json.load(f)
         self.assertEqual(cards.count(), len(console) + 3)
         self.assertEqual(page.eval_on_selector_all(".theme-card[aria-pressed=true]", "els => els.map(e => e.dataset.id)"), ["system"])
         before = page.evaluate(ground)
@@ -130,7 +131,7 @@ class PortalPage(unittest.TestCase):
         self.assertNotEqual(page.evaluate(ground), before)
         self.assertEqual(page.evaluate(ground), "rgb(20, 25, 16)")  # House Atreides' ground, #141910
         self.assertEqual(page.eval_on_selector_all(".theme-card[aria-pressed=true]", "els => els.map(e => e.dataset.id)"), ["house-atreides"])
-        self.assertIn("In use: House Atreides (your choice)", page.inner_text(".theme-status"))
+        self.assertIn("In use: House Atreides (your choice)", page.inner_text(".theme-inuse"))
         self.assertEqual(page.evaluate("Object.keys(localStorage)"), ["imperium-theme"])
         self.assertEqual(page.evaluate("localStorage.getItem('imperium-theme')"), "house-atreides")
         self.assertEqual(page.evaluate("sessionStorage.length + document.cookie.length"), 0)
@@ -154,10 +155,19 @@ class PortalPage(unittest.TestCase):
         page.fill("#theme-filter", "atreides")
         shown = page.eval_on_selector_all(".theme-card:not([hidden])", "els => els.map(e => e.dataset.id)")
         self.assertEqual(sorted(shown), ["dune-house-atreides", "house-atreides"])
-        self.assertIn("2 themes shown", page.inner_text(".theme-status"))
+        self.assertIn("2 choices shown", page.inner_text(".theme-status"))
+        page.fill("#theme-filter", "follow")
+        self.assertIn("1 choice shown", page.inner_text(".theme-status"))  # the card of Follow the system counts: it is on show
+        page.fill("#theme-filter", "atreides")
         page.fill("#theme-filter", "zzzz")
         self.assertIn("No theme by that name", page.inner_text(".theme-status"))
         page.fill("#theme-filter", "")
+        page.press("#theme-filter", "Escape")  # Escape closes at once from the filter too, not only after clearing the text
+        self.assertFalse(page.is_visible("dialog.theme-dialog"))
+        self.assertEqual(page.evaluate("document.activeElement.id"), "theme-open")
+        page.click("#theme-open")
+        # while following the system the card of the theme showing is marked too
+        self.assertEqual(page.eval_on_selector_all(".theme-use:not([hidden])", "els => els.map(e => e.closest('.theme-card').dataset.id)"), [page.evaluate("document.documentElement.getAttribute('data-theme')")])
         # one tab stop in the grid; arrows and Home/End move focus without choosing; Enter chooses; Escape closes and returns to the button
         self.assertEqual(page.locator('.theme-card[tabindex="0"]').count(), 1)
         page.focus('.theme-card[tabindex="0"]')

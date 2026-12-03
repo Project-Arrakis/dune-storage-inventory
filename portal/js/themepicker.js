@@ -25,8 +25,9 @@ function start() {
   const card = (id, name, swatches, group) => {
     const button = h("button", { type: "button", class: "btn cut quiet theme-card", "data-id": id, "aria-pressed": "false", tabindex: "-1" },
       h("span", { class: "theme-name" }, name),
-      swatches ? h("span", { class: "swatches", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")) : null);
-    cards.push({ id, name, group, button, text: `${name} ${group}`.toLowerCase() });
+      swatches ? h("span", { class: "swatches", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")) : null,
+      h("span", { class: "theme-use", hidden: true }, "in use"));
+    cards.push({ id, name, group, button, use: button.querySelector(".theme-use"), text: `${name} ${group}`.toLowerCase() });
     return button;
   };
 
@@ -44,13 +45,15 @@ function start() {
   const filter = h("input", { type: "search", id: "theme-filter", class: "theme-filter", name: "theme-filter" });
   filter.placeholder = "Filter themes";
   filter.autocomplete = "off";
+  const inUse = h("p", { class: "note theme-inuse" });   // not a live region: it would be read out again on every key typed in the filter
   const status = h("p", { class: "note theme-status", role: "status" });
   const closeButton = h("button", { class: "btn cut quiet", type: "button" }, "Close");
   const dialog = h("dialog", { class: "theme-dialog", "aria-labelledby": "theme-dialog-title" },
-    h("div", { class: "dialog-bar" }, h("h2", { class: "eyebrow", id: "theme-dialog-title" }, "Themes"), closeButton),
+    h("div", { class: "theme-head" },
+      h("div", { class: "dialog-bar" }, h("h2", { class: "eyebrow", id: "theme-dialog-title" }, "Themes"), closeButton),
+      h("div", { class: "theme-tools" }, h("label", { class: "sr", for: "theme-filter" }, "Filter themes"), filter, inUse, status)),
     h("div", { class: "dialog-body" },
       h("p", { class: "dim" }, "Colours only: nothing in your data changes. The theme you choose stays in this browser and is never sent anywhere."),
-      h("div", { class: "theme-tools" }, h("label", { class: "sr", for: "theme-filter" }, "Filter themes"), filter, status),
       h("div", { class: "theme-groups" }, groupNodes),
       h("p", { class: "note" }, CREDIT)));
   document.body.append(dialog);
@@ -68,13 +71,15 @@ function start() {
     const now = api.current(), following = api.following();
     for (const c of cards) c.button.setAttribute("aria-pressed", String(c.id === SYSTEM ? following : !following && c.id === now));
     const theme = byId.get(now);
-    status.textContent = (theme ? `In use: ${theme.name} (${following ? "follows the system" : "your choice"}). ` : "") + count();
+    inUse.textContent = theme ? `In use: ${theme.name} (${following ? "follows the system" : "your choice"}).` : "";
+    for (const c of cards) c.use.hidden = !(following && c.id === now);   // while following the system, the card of the theme showing says so
+    status.textContent = count();
     roving();
   }
 
   function count() {
-    const n = visible().filter((c) => c.id !== SYSTEM).length;
-    return n === 0 ? "No theme by that name." : `${n} ${n === 1 ? "theme" : "themes"} shown.`;
+    const n = visible().length;
+    return n === 0 ? "No theme by that name." : `${n} ${n === 1 ? "choice" : "choices"} shown.`;
   }
 
   function refilter() {
@@ -103,6 +108,7 @@ function start() {
   });
 
   filter.addEventListener("input", refilter);
+  filter.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); dialog.close(); } });   // a search box would only clear itself first
   closeButton.addEventListener("click", () => dialog.close());
   dialog.addEventListener("close", () => opener.focus());
   document.addEventListener("imperium-theme", mark);
