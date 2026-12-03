@@ -270,6 +270,9 @@ class Hosted(unittest.TestCase):
                     {"recipe": text(120), "name": text(120), "category": text(40), "source": text(40), "quality": 6}] * console_api.MAX_RECIPE_ROWS},
                 "buildingSets": {"total": 9999, "owned": 9999, "pending": 0, "truncated": True, "rows": [
                     {"item": text(120), "name": text(120), "group": text(60), "status": "Owned"}] * console_api.MAX_BUILDING_SET_ROWS},
+                "customizations": {"total": 9999, "unlocked": 9999, "pending": 0, "truncated": True,
+                                   "groups": [{"name": text(60), "total": 9999, "unlocked": 9999}] * 50, "rows": [
+                    {"item": text(120), "name": text(120), "group": text(60), "status": "Unlocked"}] * console_api.MAX_CUSTOMIZATION_ROWS},
                 "research": {"total": 9999, "purchased": 9999, "missingUnlock": 0, "truncated": True, "rows": [
                     {"key": text(120), "name": text(120), "category": text(40), "group": text(60), "type": text(40), "state": text(20),
                      "isNew": True, "unlocked": True}] * console_api.MAX_RESEARCH_ROWS},
