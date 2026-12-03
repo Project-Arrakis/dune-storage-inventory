@@ -119,7 +119,7 @@ export function masker(aliases) {
 }
 
 const IDREFS = new Set(["aria-labelledby", "aria-controls", "aria-describedby", "aria-owns", "aria-activedescendant", "aria-flowto", "aria-details", "aria-errormessage"]);
-let mask = null, observer = null, hidden = false, known = new Map();
+let mask = null, observer = null, hidden = false, known = new Map(), watched = null;
 
 export const namesHidden = () => hidden;
 // A string for a place the page cannot mask by itself (the document title).
@@ -159,6 +159,13 @@ function changed(mutations) {
 // Remember the names of these datasets. Call again when the datasets change.
 export function register(datasets) {
   known = collect(datasets);
+  // New data while the names are hidden: the mask is built again from the new names and the page is masked once more, so a name that only the
+  // new snapshot has (a new base, a new guild member) is never shown in clear.
+  if (hidden && watched) {
+    mask = masker(known);
+    maskNode(watched);
+    document.title = mask(document.title);
+  }
 }
 
 // Turns hiding on or off for `root`. Off calls `redraw()`, which must draw the page again from the datasets.
@@ -167,6 +174,7 @@ export function setHidden(on, root, redraw) {
   hidden = on;
   if (on) {
     mask = masker(known);
+    watched = root;
     maskNode(root);
     document.title = mask(document.title);
     observer = new MutationObserver(changed); // anything drawn later is masked as it appears
@@ -175,6 +183,7 @@ export function setHidden(on, root, redraw) {
     observer?.disconnect();
     observer = null;
     mask = null;
+    watched = null;
     redraw();
   }
 }

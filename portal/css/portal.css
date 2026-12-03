@@ -26,6 +26,10 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: 
 #panels, #empty { max-width: 1240px; margin: 0 auto; padding: 22px 28px 60px; }
 .loading { padding-top: 22px; }
 .notice { margin-top: var(--s-3); color: var(--c-warn); }
+.sync-wrap { margin-top: var(--s-3); }
+.sync-wrap:empty { display: none; }
+.sync-wrap .alert { align-items: center; }
+.sync-wrap .alert.sync-updated { border-left-color: var(--c-ok); background: var(--w-gold); }
 .lead { font: 400 var(--t-xl)/1.3 var(--t-serif); margin-top: var(--s-4); }
 .steps { display: inline-block; text-align: left; margin: var(--s-3) 0; padding-left: 22px; }
 .steps li { margin: 4px 0; }
@@ -101,7 +105,8 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 .dossier-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); margin-bottom: var(--s-3); }
 .dossier-title > div { flex: 1 1 200px; }
 .dossier-title .heading { margin: var(--s-1) 0 0; }
-.dossier-title .art-specialization { width: 56px; height: 56px; }
+.dossier-title .art-specialization { width: 64px; height: 64px; }
+.lane .art-specialization { width: 64px; height: 64px; }
 .flag { padding: 4px 12px; border: 1px solid var(--c-rule); font: 700 var(--t-xs)/1.4 var(--t-display); letter-spacing: .14em; text-transform: uppercase; }
 .flag.is-cap { border-color: var(--c-gold); color: var(--c-gold); }
 .mastery { margin: 0; font: 700 var(--t-xs)/1.4 var(--t-display); letter-spacing: .16em; text-transform: uppercase; color: var(--c-dim); }
@@ -131,6 +136,11 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
   .lanes > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .dossier-grid { grid-template-columns: minmax(0, 1fr); }
   .big-level b { font-size: 56px; }
+  .sk-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sk-shead .sk-stats { margin-left: 0; flex-basis: 100%; }
+  .sk-count { margin-left: 0; flex-basis: 100%; }
+  .sk-row { align-items: flex-start; }
+  .sk-ctl { white-space: normal; flex-wrap: wrap; justify-content: flex-end; }
 }
 @media (forced-colors: active) {
   .lane { border-color: CanvasText; }
@@ -193,13 +203,53 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 }
 
 /* Skills: the rail of schools, the point figures and the rank pips. */
-.point-row { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); margin: var(--s-2) 0; font-size: var(--t-lg); }
-.point-row b { font-weight: 700; }
-.rail { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: var(--s-3) 0 var(--s-2); }
-.rail-btn.has-pic { min-width: 56px; min-height: 56px; padding: 4px; }
-.rail-btn .art-school { width: 40px; height: 40px; }
-.rail-label { margin: 0 0 var(--s-2); font: 700 var(--t-md)/1.3 var(--t-display); letter-spacing: .06em; }
+/* the figures: a big number with its label under it, as Tau draws them */
+.sk-stats { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); margin: var(--s-2) 0; }
+.sk-stat { display: flex; flex-direction: column; gap: 2px; }
+.sk-stat b { font: 700 var(--t-2xl)/1.1 var(--t-display); }
+.sk-stat b.dim { font-size: var(--t-lg); }
+.sk-stat > span { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: .16em; text-transform: uppercase; color: var(--c-dim); }
+.sk-stat.sk-hot b { color: var(--c-spice); }
+/* the school rail: a tile per school, icon, name and how many are learned */
+.sk-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s-2); margin: 0 0 var(--s-3); }
+.sk-tab { display: flex; align-items: center; gap: var(--s-2); text-align: left; min-height: 56px; padding: 6px 10px; }
+.sk-tab .sk-ic { flex: none; display: inline-flex; }
+.sk-tab .art-school { width: 36px; height: 36px; }
+.sk-tabtext { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.sk-tabtext b { font: 700 var(--t-md)/1.25 var(--t-display); overflow-wrap: anywhere; }
+.sk-tabtext .dim { font-size: var(--t-sm); }
+.sk-shead { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3) var(--s-4); margin: var(--s-2) 0 var(--s-3); }
+.sk-shead .sk-stats { margin: 0 0 0 auto; }
+.sk-shead .sk-stat b { font-size: var(--t-xl); }
+.sk-stxt { flex: 1 1 12rem; min-width: 0; }
+.sk-sname { margin: 0; overflow-wrap: anywhere; }
+.sk-pic .art-school { width: 56px; height: 56px; }
+.sk-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); margin: 0 0 var(--s-2); }
+.sk-filters .seg em { font-style: normal; color: var(--c-dim); margin-left: 4px; }
+.sk-count { margin-left: auto; font-size: var(--t-sm); color: var(--c-dim); }
+/* the skills of the school: one card, a row per skill */
+.sk-card { --cut: 8px; --edge: var(--c-hair); padding: var(--s-3); background: var(--c-panel); }
+.sk-chead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-1) var(--s-3); margin-bottom: var(--s-2); }
+.sk-th { margin: 0; }
+.sk-tog { display: inline-flex; align-items: center; gap: var(--s-2); min-height: 32px; padding: 0 var(--s-1); background: none; border: 0; color: var(--c-gold); font: 700 var(--t-lg)/1.2 var(--t-display); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; }
+.sk-tog:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.sk-tog .chev { display: inline-block; transition: transform .15s; }
+.sk-tog[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .sk-tog .chev { transition: none; } }
+.sk-sub { font-size: var(--t-sm); color: var(--c-dim); }
+.sk-card progress.meter { margin: 0 0 var(--s-2); }
+.sk-list { list-style: none; margin: 0; padding: 0; }
+.sk-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: 8px 2px; border-top: 1px solid var(--c-hair); }
+.sk-main { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
+.sk-nm { font-weight: 600; overflow-wrap: anywhere; }
+.sk-chip { --cut: 3px; padding: 0 8px; font-size: var(--t-xs); line-height: 1.5; letter-spacing: .12em; }
+.sk-chip.t-ability { --edge: var(--c-focus); color: var(--c-focus); }
+.sk-chip.t-technique { --edge: var(--c-ok); color: var(--c-ok); }
+.sk-chip.t-spice { --edge: var(--c-warn); color: var(--c-warn); }
+.sk-chip.t-passive, .sk-chip.t-key, .sk-chip.t-other { --edge: var(--c-rule); color: var(--c-dim); }
+.sk-ctl { display: inline-flex; align-items: center; gap: var(--s-2); white-space: nowrap; }
+.sk-rk { min-width: 2.6em; text-align: right; font-variant-numeric: tabular-nums; color: var(--c-dim); }
+.sk-rk.full { color: var(--c-gold); }
 .rankbar { letter-spacing: .12em; color: var(--c-gold); }
-.rankcell { white-space: nowrap; }
 .skill-out { margin-top: var(--s-2); }
 .art-school { width: 40px; height: 40px; }

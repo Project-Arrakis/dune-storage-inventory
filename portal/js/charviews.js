@@ -3,7 +3,7 @@
 import { h, replace } from "./dom.js";
 import { number, runtime, stamp, ago, dated, coordinates, statusTone, NOT_REPORTED } from "./format.js";
 import { table, tile, missing } from "./views.js";
-import { bases, vehicles, skills, tracks, kind, TOP_LEVEL } from "./character.js";
+import { bases, vehicles, tracks, kind, TOP_LEVEL } from "./character.js";
 import { market } from "./market.js";
 import { server } from "./server.js";
 import { activity } from "./activity.js";
@@ -77,64 +77,6 @@ export function renderVehicles(feed) {
       list.some((v) => v.fuel === null) ? h("p", { class: "note" }, "Fuel not reported means the source gave no fuel figure for that vehicle (some, such as a container, have no fuel tank).") : null));
 }
 
-// Tau's Skills tab: the skill point figures, then the skill browser (a rail of schools, the chosen school's skills with their ranks).
-// Read-only: Tau's pay-for-changes switch, Restore starter skills, the Max and Reset buttons and the Set rank boxes are not here.
-// The dataset carries no skill points per skill and, unless the console's skill catalog was joined in, no school (docs/PORTAL.md item 19),
-// so those columns and icons appear only when it does. Without a school the rail is the skill types.
-// the dots only repeat the words beside them, so a huge or bad number is cut short (never negative: repeat() would throw)
-const PIP_MAX = 50;
-const pips = (k) => {
-  if (k.rank === null || !(k.rank >= 0)) return "";
-  const have = Math.min(k.rank, PIP_MAX), max = k.maxRank === null || !(k.maxRank >= 0) ? have : Math.min(k.maxRank, PIP_MAX);
-  return `${"●".repeat(Math.min(have, max))}${"○".repeat(Math.max(0, max - have))}`;
-};
-
-// "Trooper (5 learned)"; a figure that needs ranks is never a zero when the ranks are missing
-const groupName = (g) => `${g.type} (${g.known === 0 ? "learned: not reported" : g.known < g.skills.length ? `${number(g.learned)} learned of ${number(g.known)} with a rank` : `${number(g.learned)} learned`})`;
-
-export function renderSkills(feed) {
-  const s = skills(feed.player);
-  if (!s) return missing("Skills", "This copy has no skill list for this character.");
-  if (!s.groups.length) return missing("Skills", "This copy lists no skills for this character.");
-  const status = h("p", { class: "note", role: "status" });
-  const rail = h("div", { class: "rail", role: "group", "aria-label": "Skill schools" });
-  const label = h("p", { class: "rail-label" });
-  const summary = h("p", { class: "note" });
-  const out = h("div", { class: "skill-out" });
-  const buttons = new Map();
-  const showsType = s.bySchool; // inside a school the type (Ability, Passive, ...) tells skills apart; grouped by type it would repeat the group
-  function choose(g, byUser) {
-    for (const [key, b] of buttons) b.setAttribute("aria-pressed", String(key === g));
-    label.textContent = groupName(g);
-    summary.textContent = `${number(g.skills.length)} ${g.skills.length === 1 ? "skill" : "skills"}, ${g.known === 0 ? "learned not reported" : `${number(g.learned)} learned`}.${g.known < g.skills.length ? ` ${number(g.skills.length - g.known)} ${g.skills.length - g.known === 1 ? "has" : "have"} no rank in this copy.` : ""}`;
-    const head = [["Skill"], ...(showsType ? [["Type", false, "phone-hide"]] : []), ["Rank", true]];
-    out.replaceChildren(table(`${g.type} skills`, head,
-      g.skills.map((k) => [[k.name], ...(showsType ? [[k.type || NOT_REPORTED, false, "phone-hide"]] : []),
-        [k.rank === null ? NOT_REPORTED : h("span", { class: "rankcell" }, h("span", { class: "rankbar", "aria-hidden": "true" }, pips(k)), ` ${k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`}`), true, k.rank === 0 ? "dim" : ""]])));
-    if (byUser) status.textContent = `${g.type}, ${number(g.skills.length)} skills, ${g.known === 0 ? "learned not reported" : g.known < g.skills.length ? `${number(g.learned)} learned of ${number(g.known)} with a rank` : `${number(g.learned)} learned`}`;
-  }
-  for (const g of s.groups) {
-    const pic = g.school ? picture("school", g.school, g.type, { optional: true }) : null;
-    const b = h("button", { class: `btn cut rail-btn${pic ? " has-pic" : ""}`, type: "button", "aria-pressed": "false", "aria-label": groupName(g), title: g.type }, pic, pic ? null : g.type);
-    b.addEventListener("click", () => choose(g, true));
-    buttons.set(g, b);
-    rail.append(b);
-  }
-  choose(s.groups[0], false);
-  const stat = (k, v) => h("span", null, `${k} `, h("b", { class: v === null ? "dim" : "" }, v === null ? NOT_REPORTED : number(v)));
-  return h("div", { class: "stack" },
-    h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow rule" }, "Skill points"),
-      h("p", { class: "point-row" }, stat("Earned in total", s.earned), stat("Spent in skills", s.spent), stat("Unspent", s.unspent)),
-      s.earned !== null && s.spent !== null && s.unspent !== null ? h("p", { class: "note" }, "The game does not keep spent plus unspent equal to the total (some skills are granted free), so the three numbers are shown as stored and not worked out from each other.")
-        : h("p", { class: "note" }, "A figure marked Not reported is not in this copy. The ones shown are as stored, and none is worked out from the others.")),
-    h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow rule" }, "Skill browser"),
-      rail, label, summary, status, out,
-      s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted.`) : null,
-      s.bySchool ? null : h("p", { class: "note" }, "This copy does not say which school a skill belongs to, so the skills are grouped by their type.")));
-}
-
 const keystoneText = (k) => (k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : k.keystoneTotal === 0 ? "None on this path" : `${number(k.keystones)} of ${number(k.keystoneTotal)}`);
 const levelText = (k) => (k.level === null ? NOT_REPORTED : `${number(k.level)} of ${TOP_LEVEL}`);
 const xpText = (k) => (k.xp === null ? NOT_REPORTED : `${number(k.xp)} XP`);
@@ -193,7 +135,7 @@ export function renderSpecializations(feed) {
           h("li", { class: `mark${k.level >= n ? " past" : ""}${k.level >= n && (i === all.length - 1 || k.level < all[i + 1]) ? " here" : ""}` }, h("span", { class: "dot", "aria-hidden": "true" }), h("b", null, `Lv ${n}`), k.level >= n ? h("span", { class: "sr" }, k.level >= n && (i === all.length - 1 || k.level < all[i + 1]) ? " reached, you are here" : " reached") : null)))) : null,
       h("p", { class: "note" }, `The top level (${TOP_LEVEL}) and the XP cap (${number(XP_CAP)}) are reference values from the game's level table; your server does not send them. Keystone names are not in your server's data, so only the count is shown.`));
     const line = lineName(k.name); // a path this page has no line for has no houses (an empty line would match every unmapped house)
-    const mine = board ? (line ? board.houses.filter((x) => x.line === line) : []) : null;
+    const mine = board ? (line ? board.houses.filter((x) => x.line === line).sort((a, b) => a.name.localeCompare(b.name, "en")) : []) : null; // Tau lists them by name
     replace(houses, h("p", { class: "eyebrow" }, "Landsraad intelligence"), h("h2", { class: "heading", id: "spec-houses-h" }, `Associated houses · ${k.name}`),
       mine === null ? h("p", { class: "dim" }, "The Landsraad of this copy could not be read, so the houses of this specialization are not shown.")
         : !mine.length ? h("p", { class: "dim" }, "No house of this term is listed under this specialization.")
@@ -233,8 +175,7 @@ export function renderSpecializations(feed) {
       h("div", { class: "hero-stats" },
         h("div", null, h("b", null, done === null ? NOT_REPORTED : `${number(done)} / ${number(t.tracks.length)}`), h("span", null, "Specializations completed")),
         h("div", null, h("b", null, stones === null ? NOT_REPORTED : `${number(stones.have)} / ${number(stones.total)}`), h("span", null, "Keystones"))),
-      done === null || stones === null ? h("p", { class: "note" }, "A total is not shown when any path has no number for it, because it would leave that path out as zero.") : null,
-      h("p", { class: "note" }, `Unspent skill points: ${count(t.unspent)}.`)),
+      done === null || stones === null ? h("p", { class: "note" }, "A total is not shown when any path has no number for it, because it would leave that path out as zero.") : null),
     h("section", { class: "panel cut" }, h("p", { class: "eyebrow" }, "Choose a specialization"), h("h2", { class: "heading" }, "Specialization lanes"), lanes, status),
     dossier, houses);
 }

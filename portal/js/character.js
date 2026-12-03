@@ -57,13 +57,15 @@ export function skills(player) {
     const type = text(k.type);
     const own = bySchool ? (schoolKey(k.school) || ["Other", "Other"]) : [text(k.type) || text(k.specialization) || "Other", text(k.type) || text(k.specialization) || "Other"];
     if (!groups.has(own[0])) groups.set(own[0], { label: own[1], items: [] });
-    groups.get(own[0]).items.push({ name: text(k.name) || "Unnamed skill", type, rank: count(k.rank), maxRank: count(k.maxRank) });
+    groups.get(own[0]).items.push({ name: text(k.name) || "Unnamed skill", type, rank: count(k.rank), maxRank: count(k.maxRank), spent: count(k.pointsSpent) });
   }
   // each group with its own counts; rank points are only added up when every skill in it gives both numbers
   const group = (key, { label, items }) => {
     const known = items.filter((k) => k.rank !== null);
     const full = items.every((k) => k.rank !== null && k.maxRank !== null);
+    const given = items.every((k) => k.spent !== null); // points spent in a group are only added up when every skill gives its own
     return { key, type: label, school: bySchool && key !== "Other" ? key : "", skills: items.sort((a, b) => a.name.localeCompare(b.name)), known: known.length, learned: known.filter((k) => k.rank > 0).length,
+      spent: given && items.length ? items.reduce((n, k) => n + k.spent, 0) : null,
       points: full && items.length ? { have: items.reduce((n, k) => n + k.rank, 0), max: items.reduce((n, k) => n + k.maxRank, 0) } : null };
   };
   const order = (key) => (bySchool ? (key === "Other" ? 99 : SCHOOLS.findIndex(([k]) => k === key)) : 0);
