@@ -1,49 +1,47 @@
 #!/usr/bin/env python3
 """Make the small item pictures the inventory page shows, with a manifest that says where each one came from.
 
-  python tools/item_pictures.py build --map item-pictures.tsv --b-dir <Console items folder> --c-dir <extracted textures folder>
+  python tools/item_pictures.py build --art-manifest <console/web/public/images/items/art-manifest.json> --src <console/web/public>
   python tools/item_pictures.py verify
 
-`build` reads the per-item picture map (one row per catalog item: template_id, best_source B or C, the Console picture
-path, the extracted texture), shrinks each picture to 48 x 48 and writes it to art/items/<template id>.webp, and writes
-art/items/manifest.json: for every file the item id, the source (B = the icon the Console ships, C = a texture
-extracted from the game), where it came from, the SHA-256 of the source file and the SHA-256 of the file written here.
-An item the map marks "none" gets no file and shows a plain placeholder, and so does an item whose Console picture is a
-generated swatch tile (those are CC BY-NC-SA 4.0 palette previews, not game art). A texture that one generic picture shares
-across a hundred or more items is not used: it would show the wrong thing.
+`build` reads the Console's item-art manifest (version 2: one entry per catalog item with its source, picture file, pixel hash
+and how the picture compares with the game's texture). It copies only the entries whose source is `shipped` (a picture the
+Console ships), `extracted` (a texture extracted from the game) or `generic-fallback` (the one shared texture the game names for
+the item), shrinks each to 48 x 48 and writes it to art/items/<item id in lower case>.webp, and writes art/items/manifest.json.
+Entries marked `generated-swatch` (palette previews generated from wiki data, CC BY-NC-SA 4.0) and `no-picture` are left out;
+an item without a picture shows a plain placeholder, and so does an item whose file name the Console's ATTRIBUTION.md lists as a
+generated swatch tile (build refuses to copy one). Before shrinking, every source file is checked against the manifest: its file
+SHA-256 and its pixel SHA-256 (over width, height as 4-byte big-endian numbers and the raw 8-bit RGBA pixels) are recomputed and
+must match. The manifest of the written set keeps, per picture, the source label, the original file, the game texture named, the
+manifest's own comparison with the game's picture (pixel hashes equal, or the largest per-channel difference and why) and our hashes.
+Nothing is claimed beyond that: a picture is "the game's texture" only where the pixel hashes are equal.
 
 `verify` checks that every file in the manifest exists and matches its hash, and that no stray file sits in the folder.
-The pictures show game items (see THIRD_PARTY_NOTICES.md). That a Console picture is the game's own texture is not assumed: for
-each one the manifest records which extracted texture it was compared with and the measured largest per-channel difference.
-Nothing is fetched from anywhere.
+The pictures show game items (see THIRD_PARTY_NOTICES.md). Nothing is fetched from anywhere.
 """
-import argparse, csv, hashlib, io, json, os, re, sys
+import argparse, hashlib, io, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ART = os.path.join(os.path.dirname(HERE), "art", "items")
 MANIFEST = os.path.join(ART, "manifest.json")
 SIZE = 48
 QUALITY = 80
-GENERIC_AT = 100  # a texture shared by this many items or more is a stand-in, not the item's own picture
+COPIED = ("shipped", "extracted", "generic-fallback")  # the sources of the Console's item-art manifest that may be used
+HASH = re.compile(r"[0-9a-f]{64}")
 # The Console's palette-preview swatch tiles are not game art: they are generated from wiki palette data and licensed
-# CC BY-NC-SA 4.0, which this repository does not take on. The Console names them in console/web/public/images/items/ATTRIBUTION.md
-# (section "Generated Swatch Tiles"); build reads that list and leaves exactly those files out. Other pictures whose id ends in
-# _Swatch are game icons and stay.
+# CC BY-NC-SA 4.0, which this repository does not take on. The art manifest marks them `generated-swatch`; as a second check,
+# build also reads the file names ATTRIBUTION.md (next to the manifest) lists under "Generated Swatch Tiles" and refuses to copy any.
+# Other pictures whose id ends in _Swatch are game icons and stay.
 
 
-def compared(full, source, compare_path, texture_name):
-    """How far a picture is from the extracted texture it was matched with, as measured here: the largest difference in any one
-    8-bit channel (0 = every pixel the same). A C picture is that texture, so it has nothing to be compared with."""
-    if source == "C":
-        return {"comparedTexture": texture_name, "comparison": "is the texture", "maxChannelDelta": 0}
-    if not compare_path or not os.path.isfile(compare_path):
-        return {"comparedTexture": texture_name, "comparison": "no extracted texture to compare with", "maxChannelDelta": None}
-    from PIL import Image, ImageChops
-    other = Image.open(compare_path).convert("RGBA")
-    if other.size != full.size:
-        return {"comparedTexture": texture_name, "comparison": "size differs (%dx%d against %dx%d)" % (full.width, full.height, other.width, other.height), "maxChannelDelta": None}
-    delta = max(hi for _, hi in ImageChops.difference(full, other).getextrema())
-    return {"comparedTexture": texture_name, "comparison": "identical" if delta == 0 else "within 1 per channel" if delta == 1 else "differs", "maxChannelDelta": delta}
+def comparison(entry):
+    """What the art manifest says about the picture and the game's own picture of the item, in a few fixed words."""
+    game = entry.get("game_pixel_sha256") or ""
+    if not game:
+        return "no game picture to compare with"
+    if game == entry["pixel_sha256"]:
+        return "identical to the game picture"
+    return "within 1 per channel of the game picture" if entry.get("max_delta") == 1 else "differs from the game picture"
 
 
 def pixel_hash(image):
@@ -61,29 +59,6 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def pictures(map_path, b_dir, c_dir, excluded=frozenset()):
-    """[(item id, source letter, source path, origin, game texture name, extracted texture to compare with or "")] for the rows that have a usable picture; `excluded` is a set of file names not to use."""
-    out, skipped = [], {}
-    with open(map_path, encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f, delimiter="\t"):
-            item, best = row["template_id"], row["best_source"]
-            if best == "B" and os.path.basename(row["console_picture"]) in excluded:
-                skipped[item] = "generated swatch tile, CC BY-NC-SA 4.0, not used"
-                continue
-            if best == "B":
-                out.append((item, "B", os.path.join(b_dir, os.path.basename(row["console_picture"])), "console/web/public/images/items/" + os.path.basename(row["console_picture"]), row.get("rendered_texture") or row.get("icon_texture") or "",
-                            os.path.join(c_dir, os.path.basename(row["extracted_picture"].replace("\\", "/"))) if row.get("extracted_picture") else ""))
-            elif best == "C":
-                shared = int(row.get("c_texture_shared_by_items") or 0)
-                if shared >= GENERIC_AT:
-                    skipped[item] = "generic texture shared by %d items" % shared
-                    continue
-                out.append((item, "C", os.path.join(c_dir, os.path.basename(row["extracted_picture"].replace("\\", "/"))), row["c_texture"], row["c_texture"], ""))
-            else:
-                skipped[item] = row.get("reason") or "no picture"
-    return out, skipped
-
-
 def listed_swatches(b_dir):
     """The file names ATTRIBUTION.md (next to the Console pictures) lists as generated swatch tiles."""
     path = os.path.join(b_dir, "ATTRIBUTION.md")
@@ -97,43 +72,65 @@ def listed_swatches(b_dir):
     return names
 
 
-def build(map_path, b_dir, c_dir, out=ART):
+def build(art_manifest, src_dir, out=ART):
     from PIL import Image
+    with open(art_manifest, encoding="utf-8") as f:
+        art = json.load(f)
+    if art.get("version") != 2 or not isinstance(art.get("items"), dict):
+        raise SystemExit("not a version 2 item-art manifest")
     os.makedirs(out, exist_ok=True)
-    swatches = listed_swatches(b_dir)
-    found, skipped = pictures(map_path, b_dir, c_dir, swatches)
-    with open(map_path, encoding="utf-8", newline="") as f:
-        rows_by_id = {r["template_id"]: r.get("c_texture") or "" for r in csv.DictReader(f, delimiter="\t")}
-    items, seen = {}, set()
-    for item, source, path, origin, texture, compare in found:
+    swatches = listed_swatches(os.path.dirname(os.path.abspath(art_manifest)))
+    items, skipped, seen = {}, {}, set()
+    for item, entry in sorted(art["items"].items()):
+        if entry.get("id") != item:
+            raise SystemExit("%s: the entry names another id" % item)
+        if entry.get("source") not in COPIED:
+            skipped[item] = ("generated swatch tile, CC BY-NC-SA 4.0, not used" if entry.get("source") == "generated-swatch"
+                             else entry.get("reason") or "no picture")
+            continue
+        relative = str(entry.get("file", ""))
+        if not relative or os.path.isabs(relative) or ".." in relative.replace("\\", "/").split("/"):
+            raise SystemExit("%s: the picture path must be relative to the source folder" % item)
+        if os.path.basename(relative) in swatches:
+            raise SystemExit("%s: %s is listed as a generated swatch tile (CC BY-NC-SA 4.0) and cannot be copied" % (item, relative))
+        if not (HASH.fullmatch(entry.get("pixel_sha256", "")) and HASH.fullmatch(entry.get("file_sha256", ""))):
+            raise SystemExit("%s: the manifest entry has no usable hashes" % item)
         key = item.lower()
         if key in seen:
-            raise SystemExit("two rows for %s once case is ignored" % item)
+            raise SystemExit("two entries for %s once case is ignored" % item)
         seen.add(key)
+        path = os.path.join(src_dir, *relative.split("/"))
         if not os.path.isfile(path):
-            skipped[item] = "file not found: %s" % os.path.basename(path)
-            continue
-        with open(path, "rb") as f:
-            raw = f.read()
+            raise SystemExit("%s: %s is not in %s" % (item, relative, src_dir))
+        raw = read_bytes(path)
+        if sha256(raw) != entry["file_sha256"]:
+            raise SystemExit("%s: %s does not match the manifest's file hash" % (item, relative))
         full = Image.open(io.BytesIO(raw)).convert("RGBA")
-        image = full.resize((SIZE, SIZE), Image.LANCZOS)
+        if pixel_hash(full) != entry["pixel_sha256"]:
+            raise SystemExit("%s: %s does not match the manifest's pixel hash" % (item, relative))
         buf = io.BytesIO()
-        image.save(buf, "WEBP", quality=QUALITY, method=6)
+        full.resize((SIZE, SIZE), Image.LANCZOS).save(buf, "WEBP", quality=QUALITY, method=6)
         name = key + ".webp"
         with open(os.path.join(out, name), "wb") as f:
             f.write(buf.getvalue())
-        items[key] = {"file": name, "source": source, "from": origin, "gameTexture": texture, **compared(full, source, compare, rows_by_id.get(item, "")), "sourceSha256": sha256(raw),
-                       "sourcePixelSha256": pixel_hash(full), "sha256": sha256(buf.getvalue())}
-    manifest = {"format": "webp", "size": SIZE, "quality": QUALITY,
-                "sources": {"B": "the icon the Console ships (console/web/public/images/items)",
-                            "C": "a texture extracted from the game (T_UI_Icon...)"},
-                "fields": {"gameTexture": "the icon texture the game's item table names for the item, as found by the picture audit (empty when none); for B it can differ from the shipped file",
-                           "comparedTexture": "the extracted texture (T_UI_Icon...) the picture was compared with, empty when there is none",
-                           "comparison": "what the comparison found: identical, within 1 per channel, differs, size differs, or nothing to compare with; a Console picture is not assumed to be the game's own texture",
-                           "maxChannelDelta": "the largest difference in any one 8-bit RGBA channel against that texture at the same size (null when not comparable)",
+        items[key] = {"file": name, "source": entry["source"], "from": "console/web/public/" + relative, "gameTexture": entry.get("texture", ""),
+                      "comparison": comparison(entry), "gamePixelSha256": entry.get("game_pixel_sha256", ""),
+                      "maxChannelDelta": entry.get("max_delta"), "maxChannelDeltaShown": entry.get("max_delta_shown"), "reason": entry.get("reason", ""),
+                      "sourceSha256": entry["file_sha256"], "sourcePixelSha256": entry["pixel_sha256"], "sha256": sha256(buf.getvalue())}
+    manifest = {"format": "webp", "size": SIZE, "quality": QUALITY, "artManifest": {"version": art["version"], "generated": art.get("generated", "")},
+                "sources": {"shipped": "a picture the Console ships (console/web/public/images/items)",
+                            "extracted": "a texture extracted from the game",
+                            "generic-fallback": "the one shared texture the game names for the item (it can stand for many items)"},
+                "fields": {"gameTexture": "the icon texture the Console's manifest names for the item (empty when none)",
+                           "comparison": "the manifest's comparison with the game's own picture of the item: identical (pixel hashes equal), within 1 per channel, differs, or no game picture to compare with",
+                           "gamePixelSha256": "pixel hash of the game's picture of the item (empty when there is none); equal to sourcePixelSha256 when identical",
+                           "maxChannelDelta": "the largest difference in any one 8-bit RGBA channel against the game's picture (null when not measured)",
+                           "maxChannelDeltaShown": "the same, as the picture looks (null when not measured)",
+                           "reason": "why a picture differs, when the Console's manifest says",
                            "sourcePixelSha256": "SHA-256 over width, height and the raw 8-bit RGBA pixels of the source picture, the same however the PNG was written"},
                 "leftOut": {"generatedSwatchTiles": len([s for s in skipped.values() if s.startswith("generated swatch")]),
-                            "why": "palette previews generated from wiki data, CC BY-NC-SA 4.0 (Console ATTRIBUTION.md); not used"},
+                            "noPicture": len([s for s in skipped.values() if not s.startswith("generated swatch")]),
+                            "why": "palette previews generated from wiki data are CC BY-NC-SA 4.0 (Console ATTRIBUTION.md) and are not used; the rest have no picture"},
                 "items": dict(sorted(items.items()))}
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1, sort_keys=False)
@@ -165,7 +162,7 @@ def verify(folder=ART):
     problems, listed = [], set()
     for key, entry in manifest["items"].items():
         listed.add(entry["file"])
-        if entry["file"] != key + ".webp" or entry["source"] not in ("B", "C") or not all(entry.get(n) for n in ("from", "sourceSha256", "sourcePixelSha256", "sha256")):
+        if entry["file"] != key + ".webp" or entry["source"] not in COPIED or not all(HASH.fullmatch(str(entry.get(n, ""))) for n in ("sourceSha256", "sourcePixelSha256", "sha256")) or not entry.get("from"):
             problems.append("%s: manifest entry incomplete" % key)
             continue
         file = os.path.join(folder, entry["file"])
@@ -181,13 +178,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
-    b.add_argument("--map", required=True)
-    b.add_argument("--b-dir", required=True)
-    b.add_argument("--c-dir", required=True)
+    b.add_argument("--art-manifest", required=True)
+    b.add_argument("--src", required=True)
     sub.add_parser("verify")
     a = ap.parse_args(argv)
     if a.cmd == "build":
-        build(a.map, a.b_dir, a.c_dir)
+        build(a.art_manifest, a.src)
         return 0
     problems = verify()
     for p in problems:

@@ -658,7 +658,7 @@
   },
   "vehicle/bpcontainervehicle.png": {
    "key": "BP_ContainerVehicle",
-   "gameTexture": "item picture",
+   "gameTexture": "T_UI_IconChoam_StorageContainer_MediumR_D",
    "mapSource": "item ContainerVehicle",
    "from": "console/web/public/images/items/ContainerVehicle.png",
    "width": 256,
@@ -666,8 +666,11 @@
    "sourceSha256": "7ef6f7a60508ec04c3ee8567c8f2f7db91315231fb7df82859313d85d343b7f8",
    "sourcePixelSha256": "f74066737c32918afc05f9cfa78dd13b3c7257f5e151c01f51c7d06b080288e3",
    "sha256": "7ef6f7a60508ec04c3ee8567c8f2f7db91315231fb7df82859313d85d343b7f8",
-   "comparison": "no extracted texture to compare with",
-   "maxChannelDelta": null
+   "comparison": "differs",
+   "maxChannelDelta": 255,
+   "comparedWith": "console art-manifest v2 (game_pixel_sha256)",
+   "maxChannelDeltaShown": 2,
+   "reason": "reviewed deviation: raw channels differ by at most 255 on 50465 pixels; as the picture looks at most 2 on 1040 pixels"
   },
   "vehicle/bptreadwheel.png": {
    "key": "BP_TreadWheel",
@@ -686,16 +689,17 @@
   },
   "vehicle/bpwatercontainervehicle.png": {
    "key": "BP_WaterContainerVehicle",
-   "gameTexture": "item picture",
+   "gameTexture": "T_UI_IconMTXVehWaterSCargoContainer_D",
    "mapSource": "item WaterContainerVehicle",
    "from": "console/web/public/images/items/WaterContainerVehicle.png",
    "width": 256,
    "height": 256,
-   "sourceSha256": "3e4c95a9d6f8f2cf6c717fff0ac6c76ef6ed800799cc365e9de06b19300e7d5b",
-   "sourcePixelSha256": "3f8dffaba12b3f2e4fe15787ee7a5deecebea928a0847bd57dc3d49fdfb1089b",
-   "sha256": "3e4c95a9d6f8f2cf6c717fff0ac6c76ef6ed800799cc365e9de06b19300e7d5b",
-   "comparison": "no extracted texture to compare with",
-   "maxChannelDelta": null
+   "sourceSha256": "2862cef2265c9f75ef0816751a686710ee87a4003e145a96a943555097deea93",
+   "sourcePixelSha256": "f37cd2007b9f4ef36337342e4c71558ce639dcabbf9f9f1df7f4f6ee6f422898",
+   "sha256": "2862cef2265c9f75ef0816751a686710ee87a4003e145a96a943555097deea93",
+   "comparison": "identical",
+   "maxChannelDelta": 0,
+   "comparedWith": "console art-manifest v2 (game_pixel_sha256)"
   },
   "vehicle/buggy.png": {
    "key": "Buggy",
