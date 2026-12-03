@@ -904,6 +904,27 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertEqual(rig.run()["refreshed"], 0)
         self.assertEqual(self.content(path), "{}")
 
+    def test_a_refresh_that_gives_up_says_why_in_one_word(self):
+        """Issue 89: a refresh that is skipped is logged with a fixed word and nothing else, so a stale dataset can be diagnosed."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        with mock.patch.object(hosted_collector.Collector, "build_dataset", side_effect=hosted_collector.Unbuildable("Unusable")):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertIn("event=refresh-skipped why=Unusable", rig.logbuf.getvalue())
+        self.assertEqual(self.content(path), "{}")
+
+    def test_a_character_the_console_no_longer_lists_is_logged_as_not_listed(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.fake.players = []
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertIn("event=refresh-skipped why=NotListed", rig.logbuf.getvalue())
+        self.assertEqual(self.content(path), "{}")
+
     def test_an_old_ask_is_not_worth_a_console_read(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
