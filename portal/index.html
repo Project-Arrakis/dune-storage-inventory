@@ -8,11 +8,14 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Player Portal</title>
   <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/themes.css">
   <link rel="stylesheet" href="css/components.css">
   <link rel="stylesheet" href="css/portal.css">
   <link rel="stylesheet" href="css/board.css">
+  <script src="js/themetable.js"></script>
   <script src="js/theme.js"></script>
   <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/themepicker.js"></script>
 </head>
 <body>
   <header class="site-header">
@@ -23,6 +26,7 @@
     <span class="pill cut" id="snapshot-pill" hidden><span class="dot"></span><span id="snapshot-text"></span></span>
     <button class="btn cut quiet" id="hide-names" type="button" aria-pressed="false" hidden>Hide names</button>
     <button class="btn cut quiet" id="theme" type="button" aria-pressed="false" hidden>Light theme</button>
+    <button class="btn cut quiet" id="theme-open" type="button" aria-haspopup="dialog" hidden>Themes</button>
   </header>
 
   <p class="sr" id="live" role="status"></p>
