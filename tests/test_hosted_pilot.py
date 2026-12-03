@@ -2909,5 +2909,91 @@ class KeepSessions(unittest.TestCase):
         self.assertNotIn(hosted_pilot.session_hash(self.sid), text)
 
 
+class RefreshOnOpen(unittest.TestCase):
+    """Issue 71: a linked player who opens the page asks the collector for fresh data: the same spool line, rate limited."""
+
+    def make(self, **kw):
+        self.spool = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.spool, True)
+        self.file = os.path.join(self.spool, "requests.jsonl")
+        env = Env(self, app_kw=dict(spool=self.spool), **kw)
+        self.clock = env.clock
+        return env
+
+    def asked(self):
+        import hosted_spool
+        try:
+            with open(self.file, "rb") as f:
+                return [hosted_spool.parse_line(raw, self.clock()) for raw in f.read().splitlines()]
+        except FileNotFoundError:
+            return []
+
+    def open_page(self, browser):
+        return browser.get("/portal/data/profile.json")[0]
+
+    def test_opening_the_page_adds_one_line_and_signing_in_alone_adds_none(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(self.asked(), [])  # a linked player's sign-in asks for nothing
+        self.assertEqual(self.open_page(a), 200)
+        self.assertEqual(self.asked(), [STEAM_A])
+
+    def test_a_player_asks_at_most_once_per_interval(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        for _ in range(5):
+            self.assertEqual(self.open_page(a), 200)
+        self.assertEqual(self.asked(), [STEAM_A])
+        self.clock.now += hosted_pilot.REFRESH_ASK_INTERVAL + 1
+        self.open_page(a)
+        self.assertEqual(self.asked(), [STEAM_A, STEAM_A])
+
+    def test_each_player_asks_for_their_own_id_only(self):
+        env = self.make()
+        a, b = Browser(env), Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.sign_in(b, STEAM_B)
+        self.open_page(b)
+        self.assertEqual(self.asked(), [STEAM_B])
+
+    def test_a_player_with_nothing_to_show_asks_for_no_refresh(self):
+        env = self.make(links=[])
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(self.open_page(a), 404)
+        self.assertEqual(self.asked(), [STEAM_A])  # the one "no data yet" request made at sign-in; opening the page adds no refresh
+
+    def test_a_frozen_link_asks_for_nothing(self):
+        env = self.make(links=[{"steam_id": STEAM_A, "dataset": "0" * 32 + ".json", "status": "disputed"}])
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(self.open_page(a), 404)
+        self.assertEqual(self.asked(), [])
+
+    def test_the_spool_caps_apply_and_a_full_spool_never_breaks_the_page(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        with open(self.file, "wb") as f:
+            f.write(b"x" * (64 * 1024))
+        self.assertEqual(self.open_page(a), 200)
+        self.assertIn("event=spool", env.logbuf.getvalue())
+
+    def test_no_log_line_holds_the_steam_id(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.open_page(a)
+        self.assertNotIn(STEAM_A, env.logbuf.getvalue())
+
+    def test_without_a_spool_nothing_is_written_and_the_page_works(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(self.open_page(a), 200)
+
+
 if __name__ == "__main__":
     unittest.main()
