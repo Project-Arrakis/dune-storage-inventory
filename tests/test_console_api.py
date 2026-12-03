@@ -488,6 +488,36 @@ class SharedName(unittest.TestCase):
             self.fetch(player_id="999")
         self.assertEqual(self.paths("/inventory"), [])
 
+    def test_with_bases_optional_an_id_that_owns_nothing_gets_a_feed_without_bases(self):
+        """Issue 92: the hosted collector builds a character's own data even when the character owns no base."""
+        feed = self.fetch(player_id="999", bases_optional=True)
+        self.assertEqual(feed["player"]["bases"], [])
+        self.assertEqual(feed["player"]["storage"]["containers"], [])
+        self.assertEqual(feed["player"]["storage"]["items"], [])
+        self.assertTrue(any("No base owned by this character" in w for w in feed["warnings"]))
+        self.assertEqual(self.paths("/inventory") + self.paths("/containers/"), [])  # another player's bases are never read
+        self.assertNotIn("Made Up", repr(dict(feed, observedAt="")))
+
+    def test_bases_optional_does_not_loosen_the_checks_without_an_id(self):
+        self.fake.rosters[6] = [("101", 1)]
+        with self.assertRaisesRegex(ConsoleError, r"playerId 104: 0 bases$"):
+            self.fetch(bases_optional=True)  # no id: the name is shared, the choice is still shown
+
+    def test_bases_optional_with_a_shared_name_reads_nothing_of_the_namesakes(self):
+        feed = self.fetch(player_id="102", bases_optional=True)  # rank 2 on base 5, owns none of Tester's
+        self.assertEqual(feed["player"]["bases"], [])
+        self.assertEqual(self.paths("/inventory") + self.paths("/containers/"), [])
+
+    def test_bases_optional_with_bases_in_no_sietch_only_builds_without_storage(self):
+        self.fake.rosters[7] = [("105", 1)]  # the leftover base, in no Sietch
+        feed = self.fetch(player_id="105", bases_optional=True)
+        self.assertEqual(feed["player"]["bases"], [])
+        self.assertEqual(self.paths("/inventory"), [])
+
+    def test_bases_optional_still_reads_the_bases_the_id_owns(self):
+        feed = self.fetch(player_id=101, bases_optional=True)
+        self.assertEqual([b["id"] for b in feed["player"]["bases"]], ["5"])
+
     def test_owners_that_cannot_be_read_fail_the_server(self):
         entry = {"playerId": "101", "rank": 1}
         for answer, expected in (
