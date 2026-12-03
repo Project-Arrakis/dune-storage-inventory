@@ -792,6 +792,12 @@ class CarriedAndStanding(unittest.TestCase):
         got = console_api.player_building_sets(self.Stub(200, {"capabilities": {"buildingUnlockOwnership": True}, "rows": sets}), "/api/players/1")
         self.assertEqual((got["owned"], len(got["rows"]), got["truncated"]), (len(sets), console_api.MAX_BUILDING_SET_ROWS, True))
 
+    def test_a_long_research_list_is_cut_at_the_cap_and_says_so(self):
+        rows = [{"itemKey": "R%d" % n, "unlockedState": "Purchased", "researchPurchased": True} for n in range(console_api.MAX_RESEARCH_ROWS + 3)]
+        got = console_api.player_research(self.Stub(200, {"capabilities": {"researchItems": True}, "rows": rows}), "/api/players/1")
+        self.assertEqual((got["total"], got["purchased"], len(got["rows"]), got["truncated"]),
+                         (len(rows), len(rows), console_api.MAX_RESEARCH_ROWS, True))
+
     def test_building_sets_are_left_out_when_the_console_cannot_tell_ownership(self):
         data = {"capabilities": {"buildingUnlockOwnership": False}, "rows": [{"itemId": "S", "name": "Set", "status": "Unknown"}]}
         self.assertIsNone(console_api.player_building_sets(self.Stub(200, data), "/api/players/1"))

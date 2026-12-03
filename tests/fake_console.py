@@ -70,6 +70,14 @@ TAB_ROUTES = {
         {"id": "SetA", "itemId": "SetA", "name": "Atreides Set", "category": "Buildings", "source": "x", "image": "/NOT-COPIED.png", "group": "Houses", "status": "Owned"},
         {"id": "SetB", "itemId": "SetB", "name": "Harkonnen Set", "group": "Houses", "status": "Pending"},
         {"id": "SetC", "itemId": "SetC", "name": "Ixian Set", "group": "Houses", "status": "Available"}]},
+    "research-items": {"capabilities": {"researchItems": True}, "player": {"actorId": "NOT-COPIED"}, "rows": [
+        {"itemKey": "Sandbike_Mk1", "displayName": "Sandbike Mk1", "category": "Vehicles", "productGroup": "Sandbike", "type": "Vehicle",
+         "unlockedState": "Purchased", "isNew": False, "recipeId": "NOT-COPIED", "unlockId": "NOT-COPIED", "researchPurchased": True,
+         "needsUnlockRepair": False, "unlocked": True},
+        {"itemKey": "Stillsuit_Mk2", "displayName": "Stillsuit Mk2", "category": "Water Discipline", "productGroup": "Stillsuit", "type": "Armor",
+         "unlockedState": "Purchased", "isNew": True, "researchPurchased": True, "needsUnlockRepair": True, "unlocked": False},
+        {"itemKey": "Rifle_Mk3", "displayName": "Rifle Mk3", "category": "Combat", "unlockedState": "Missing", "researchPurchased": False,
+         "needsUnlockRepair": False, "unlocked": False}]},
     "factions": {"capabilities": {"factions": True, "factionNames": True, "factionRanks": True},
                  "player": {"actorId": "NOT-COPIED", "controllerId": "NOT-COPIED"}, "rows": [
         {"faction_id": "NOT-COPIED", "faction_name": "Atreides", "reputation_amount": 4200, "estimated_rank": 3,

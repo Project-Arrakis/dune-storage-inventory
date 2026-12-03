@@ -181,6 +181,13 @@ class Hosted(unittest.TestCase):
         self.assertEqual(player["inventory"]["rows"], [{"item": "Oil", "name": "Spice Oil", "stacks": 3, "kind": "Backpack"}])
         self.assertEqual(player["reputation"], [{"faction": "Atreides", "reputation": 5, "rank": 1}])
 
+    def test_research_is_kept_and_an_id_key_is_cut(self):
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "research": {"total": 5, "purchased": 1, "missingUnlock": 0, "truncated": False,
+                             "rows": [{"key": "K", "name": "Name", "state": "Purchased", "unlocked": True, "unlockId": "U", "recipeId": "R"}]}}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["research"]["rows"], [{"key": "K", "name": "Name", "state": "Purchased", "unlocked": True}])
+
     def test_crafting_and_building_sets_are_kept_and_an_id_key_is_cut(self):
         feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
                 "crafting": {"total": 9, "unlocked": 1, "truncated": False, "rows": [{"recipe": "R", "name": "Recipe", "recipeId": "R"}]},

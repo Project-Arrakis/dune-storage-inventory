@@ -188,6 +188,11 @@ class CharacterTabs(Base):
             {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack"},
             {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
             {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
+        self.assertEqual(player["research"], {"total": 3, "purchased": 2, "missingUnlock": 1, "truncated": False, "rows": [
+            {"key": "Sandbike_Mk1", "name": "Sandbike Mk1", "category": "Vehicles", "group": "Sandbike", "type": "Vehicle", "state": "Purchased",
+             "isNew": False, "unlocked": True},
+            {"key": "Stillsuit_Mk2", "name": "Stillsuit Mk2", "category": "Water Discipline", "group": "Stillsuit", "type": "Armor",
+             "state": "Purchased", "isNew": True, "unlocked": False}]})  # the item the character has no entry for is only counted
         self.assertEqual(player["crafting"], {"total": 3, "unlocked": 2, "truncated": False, "rows": [
             {"recipe": "Schematic_Buggy", "name": "Buggy", "category": "Vehicles", "source": "Schematics", "quality": 0},
             {"recipe": "Totem_Patent", "name": "Totem", "category": "Construction", "source": "Building Patents", "quality": 0}]})

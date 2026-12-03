@@ -16,6 +16,7 @@ MAX_BODY = 20 * 1024 * 1024  # largest answer read, bytes
 UNNAMED = ("", "Totem_Patent")
 MAX_INVENTORY_ROWS = 600  # carried items kept (a backpack holds tens; the cap only stops a runaway answer)
 MAX_RECIPE_ROWS = 1500   # unlocked recipes kept (the answer lists the whole catalog; only the ones the player has are kept)
+MAX_RESEARCH_ROWS = 1500  # research entries kept that the character has (not "Missing")
 MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
 INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
@@ -735,6 +736,30 @@ def player_building_sets(console, base):
             "pending": sum(1 for r in mine if r["status"] == "Pending"), "truncated": len(mine) > MAX_BUILDING_SET_ROWS, "rows": out}
 
 
+def player_research(console, base):
+    """The character's research, from GET <base>/research-items: {"total", "purchased", "missingUnlock", "truncated", "rows"} or None.
+
+    The console lists every research item with a per-player state. Rows are the items the character has an entry for (any state but
+    "Missing"): key, name, category, group, type, state, isNew and unlocked (purchased AND the unlock it pays for is in place).
+    missingUnlock counts purchased items whose unlock is not in place (the console's own repair flag). No recipe or unlock id is kept."""
+    data = _read_capable(console, base + "/research-items", "researchItems")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if _text(r.get("unlockedState"), 20) not in (None, "", "Missing")]
+    out = []
+    for r in mine[:MAX_RESEARCH_ROWS]:
+        row = {"key": _text(r.get("itemKey"), 120), "name": _text(r.get("displayName"), 120), "category": _text(r.get("category"), 40),
+               "group": _text(r.get("productGroup"), 60), "type": _text(r.get("type"), 40), "state": _text(r.get("unlockedState"), 20),
+               "isNew": r.get("isNew") if isinstance(r.get("isNew"), bool) else None,
+               "unlocked": r.get("unlocked") if isinstance(r.get("unlocked"), bool) else None}
+        if row["key"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "purchased": sum(1 for r in rows if r.get("researchPurchased") is True),
+            "missingUnlock": sum(1 for r in rows if r.get("needsUnlockRepair") is True), "truncated": len(mine) > MAX_RESEARCH_ROWS, "rows": out}
+
+
 def skill_label(module_id):
     """("Assault Seeker", "Ability") from "Skills.Ability.AssaultSeeker": the console names a skill by its id only."""
     if not isinstance(module_id, str) or not re.fullmatch(r"[A-Za-z0-9_.]{1,100}", module_id):
@@ -808,7 +833,8 @@ def portal_player(console, character, progress=lambda text: None):
             progress("  Character tabs: skills and specializations could not be read")
 
         for key, read, what in (("inventory", player_inventory, "carried items"), ("reputation", player_reputation, "faction reputation"),
-                                 ("crafting", player_crafting, "crafting recipes"), ("buildingSets", player_building_sets, "building sets")):
+                                 ("crafting", player_crafting, "crafting recipes"), ("buildingSets", player_building_sets, "building sets"),
+                                 ("research", player_research, "research")):
             try:  # each optional on its own: one that fails leaves only itself out
                 part = read(console, base)
             except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
