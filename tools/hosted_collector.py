@@ -585,8 +585,12 @@ class Collector:
         if found is not None and found[0] != actor:
             raise Unbuildable("NameMoved")
         try:
+            # the ids a base's owner list may name for this viewer: the controller the console ties to this character, and any the
+            # operator wrote into the link row; never an id the console lists as a character of its own
+            ids = tuple(dict.fromkeys(i for i in tuple(console_api.controller_ids(reader, actor)) + tuple(aliases)
+                                      if i != actor and i not in self.listing))
             feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True,
-                                     also_ids=aliases)
+                                     also_ids=ids)
             if found is None and not feed["player"]["bases"]:
                 # a name that other players share, and no base of this id: nothing here is provably the viewer's (the tabs are
                 # read by name, so they are skipped too). Not built; the old file, if any, stays.
@@ -813,8 +817,10 @@ class Collector:
             return ()
         out = []
         for value in ids[:MAX_ALIASES]:
-            if isinstance(value, str) and console_api.is_id(value) and len(value) <= 12 and value != actor and value not in self.listing:
-                out.append(str(int(value)))
+            if isinstance(value, str) and console_api.is_id(value) and len(value) <= 12:
+                number = str(int(value))  # compare the way the listing's keys are written ("0102" is 102)
+                if number != actor and number not in self.listing:
+                    out.append(number)
         return tuple(out)
 
     def refresh_one(self, token, reader):

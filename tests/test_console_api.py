@@ -514,6 +514,25 @@ class SharedName(unittest.TestCase):
         self.assertEqual(feed["player"]["bases"], [])
         self.assertEqual(self.paths("/inventory"), [])
 
+    def test_the_controller_the_console_names_for_the_actor_is_the_id_its_bases_use(self):
+        """Issue 97: the specs answer says which controller belongs to the actor (a replaced character keeps its controller)."""
+        class Stub:
+            def __init__(self, status, data):
+                self.status, self.data = status, data
+
+            def get(self, path, params=None):
+                self.path = path
+                return self.status, self.data
+
+        good = {"player": {"actorId": 15537, "controllerId": 15452}}
+        stub = Stub(200, good)
+        self.assertEqual(console_api.controller_ids(stub, "15537"), ("15452",))
+        self.assertEqual(stub.path, "/api/players/15537/specs")
+        for status, data in ((404, good), (200, {}), (200, {"player": 3}), (200, {"player": {"actorId": 1, "controllerId": 15452}}),
+                             (200, {"player": {"actorId": 15537, "controllerId": "x"}}), (200, {"player": {"actorId": 15537}}),
+                             (200, [])):
+            self.assertEqual(console_api.controller_ids(Stub(status, data), "15537"), (), (status, data))
+
     def test_an_operator_confirmed_id_counts_for_base_ownership(self):
         """Issue 97: a replaced character keeps the player id its bases were built under; the operator names it."""
         feed = self.fetch(player_id="999", bases_optional=True, also_ids=["101"])

@@ -272,6 +272,20 @@ def base_water(console, base_id):
     return [{k: v for k, v in t.items() if v is not None} for t in tanks] or None
 
 
+def controller_ids(console, actor):
+    """The player id the console itself ties to this character: the controllerId of its specs answer, which is the id a base's
+    owner list names when the character was replaced (the actor id changes, the controller keeps its bases; issue 97). Only when
+    the answer names this very actor. () when the console cannot say. GET only."""
+    try:
+        status, data = console.get("/api/players/%s/specs" % str(int(str(actor))))
+    except ConsoleError:
+        return ()
+    player = data.get("player") if status == 200 and isinstance(data, dict) else None
+    if not isinstance(player, dict) or str(player.get("actorId")) != str(actor) or not is_id(player.get("controllerId")):
+        return ()
+    return (str(int(str(player["controllerId"]))),)
+
+
 def deleted_base_keys(console):
     """{(base id, name)} of the bases the console says belong to deleted characters; empty when it cannot say (the route
     needs Read on Players, so a key without it, or an older console, simply gets no answer). Only the id and the name of a

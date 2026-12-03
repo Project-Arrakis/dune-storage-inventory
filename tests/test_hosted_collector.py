@@ -998,6 +998,42 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertEqual(seen, [("999",)])
         self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())  # the base owned by that id was found
 
+    def test_the_controller_the_console_names_is_used_without_any_link_row_field(self):
+        """Issue 97: the console's specs answer ties the character to its controller; bases are owned by the controller."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        specs = dict(fake_console.TAB_ROUTES["specs"], player={"actorId": 101, "controllerId": 999})
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        seen = []
+        real = hosted_collector.console_api.fetch
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("also_ids"))
+            return real(*args, **kwargs)
+        with mock.patch.dict(fake_console.TAB_ROUTES, {"specs": specs}),                 mock.patch.object(hosted_collector.console_api, "fetch", side_effect=spy):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+        self.assertEqual(seen, [("999",)])
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
+
+    def test_a_controller_that_is_another_listed_character_is_not_used(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        specs = dict(fake_console.TAB_ROUTES["specs"], player={"actorId": 101, "controllerId": 102})  # 102 is Bbb's own id
+        rig.fake.rosters = {5: [("102", 1)], 8: [("102", 1)]}
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        seen = []
+        real = hosted_collector.console_api.fetch
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("also_ids"))
+            return real(*args, **kwargs)
+        with mock.patch.dict(fake_console.TAB_ROUTES, {"specs": specs}),                 mock.patch.object(hosted_collector.console_api, "fetch", side_effect=spy):
+            rig.ask(SID_A)
+            rig.run()
+        self.assertEqual(seen, [()])
+
     def test_only_safe_player_ids_of_a_link_row_are_used(self):
         rig = Rig(self, refresh_hours=24)
         rig.ask(SID_A)
@@ -1005,7 +1041,7 @@ class RefreshWhenOpened(unittest.TestCase):
         c = rig.collector
         actor = "101"
         for ids, expected in ((["999"], ("999",)), (["999", "999"], ("999", "999")), ("999", ()), ([999], ()), (["x"], ()), ([""], ()),
-                              (["101"], ()), (["102"], ()), (["1", "2", "3", "4"], ("1", "2", "3")), (["0000000000000000"], ()), (None, ())):
+                              (["101"], ()), (["102"], ()), (["1", "2", "3", "4"], ("1", "2", "3")), (["0000000000000000"], ()), (["0101"], ()), (["0102"], ()), (["00999"], ("999",)), (None, ())):
             self.assertEqual(c.aliases_for({"player_ids": ids}, actor) if ids is not None else c.aliases_for({}, actor), expected, ids)
         self.assertEqual(c.aliases_for(None, actor), ())
 
