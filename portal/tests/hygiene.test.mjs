@@ -34,14 +34,26 @@ test("the page's only request is the profile and the datasets it names, from its
   assert.match(code("js/main.js"), /loadAll\(sample \? "sample\/" : "data\/"\)/);
 });
 
-test("the theme is the only thing the page keeps in the browser: one key, one word, read and written in js/theme.js alone", () => {
+test("the theme is the only thing the page keeps in the browser: one key, one id from the closed list, read, written and removed in js/theme.js alone", () => {
   const src = code("js/theme.js");
-  assert.equal((src.match(/localStorage/g) || []).length, 2);  // one read, one write
-  assert.deepEqual(src.match(/localStorage\.[a-zA-Z]+\(/g).sort(), ["localStorage.getItem(", "localStorage.setItem("]);
+  assert.equal((src.match(/localStorage/g) || []).length, 3);  // one read, one write, one removal
+  assert.deepEqual(src.match(/localStorage\.[a-zA-Z]+\(/g).sort(), ["localStorage.getItem(", "localStorage.removeItem(", "localStorage.setItem("]);
   assert.deepEqual(src.match(/var KEY = "[^"]+"/g), ['var KEY = "imperium-theme"']);
   assert.match(src, /getItem\(KEY\)/);
-  assert.match(src, /setItem\(KEY, name\)/);
-  assert.match(src, /keep\(light \? "light" : "dark"\)/);
+  assert.match(src, /setItem\(KEY, id\)/);
+  assert.match(src, /removeItem\(KEY\)/);
+  assert.match(src, /return known\(v\) \? v : null/);   // what is read back is checked against the closed list before it is used
+  for (const f of jsFiles) if (f !== "js/theme.js") assert.ok(!/localStorage|sessionStorage|document\.cookie/.test(code(f)), `${f} stores something`);
+});
+
+test("a theme is applied by one attribute: no style is ever set from script, and the picker only reads and sets what theme.js offers", () => {
+  for (const f of jsFiles) {
+    const src = code(f);
+    assert.ok(!/\.style\b|setProperty|cssText|adoptedStyleSheets|insertRule|createElement\(["']style/.test(src), `${f} sets a style`);
+  }
+  const picker = code("js/themepicker.js");
+  assert.match(picker, /window\.ImperiumTheme/);
+  assert.ok(!/setAttribute\(["']data-theme/.test(picker), "the picker sets the theme only through js/theme.js");
 });
 
 test("no external address anywhere in the page, scripts or styles", () => {
