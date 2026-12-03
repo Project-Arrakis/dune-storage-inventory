@@ -56,6 +56,7 @@ class PortalPictures(unittest.TestCase):
                 f.write(b"x")
             self.assertTrue(any("does not match its hash" in p for p in portal_pictures.verify(out)))
 
+    @unittest.skipIf(PIL is None, "Pillow is not installed")
     def test_a_larger_extracted_texture_is_measured_after_scaling_down_and_never_called_identical(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:

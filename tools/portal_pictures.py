@@ -63,30 +63,38 @@ def compare(image, texture, compare_dir):
     return {"comparison": "identical" if delta == 0 else "within 1 per channel" if delta == 1 else "differs", "maxChannelDelta": delta}
 
 
+def check_keys(keys):
+    """{key: file name} for a key map, or SystemExit for a key that cannot be a safe file name, two keys that give one name, or a
+    picture path that is absolute or leaves the source folder."""
+    names, seen = {}, {}
+    for key, entry in keys.items():
+        name = file_name(key)
+        if not NAME.fullmatch(name) or key.startswith((".", "/", "\\")) or ".." in key:
+            raise SystemExit("key %r cannot be a file name (letters and digits only)" % key)
+        if name in seen:
+            raise SystemExit("keys %r and %r give the same file name %s" % (seen[name], key, name))
+        relative = str(entry.get("file", ""))
+        if not relative or os.path.isabs(relative) or ".." in relative.replace("\\", "/").split("/"):
+            raise SystemExit("%s: the picture path must be relative to the source folder" % key)
+        seen[name], names[key] = key, name
+    return names
+
+
 def build(set_name, keys_path, src_dir, compare_dir=None, out=IMG):
     if not SET.fullmatch(set_name):
         raise SystemExit("a set name is lower-case letters only")
     with open(keys_path, encoding="utf-8") as f:
         keys = json.load(f)
-    for key in keys:  # every key is checked before anything is read or written (and before Pillow is needed)
-        if not NAME.fullmatch(key.lower()):
-            raise SystemExit("key %r cannot be a file name (letters and digits only)" % key)
+    names = check_keys(keys)  # every key is checked before anything is read or written (and before Pillow is needed)
     from PIL import Image  # only building needs Pillow: a maintainer's job, so verify and the checks above run without it
     manifest_path = os.path.join(out, "manifest.json")
     manifest = json.load(open(manifest_path, encoding="utf-8")) if os.path.isfile(manifest_path) else {"pictures": {}}
     folder = os.path.join(out, set_name)
     os.makedirs(folder, exist_ok=True)
-    mine, names = {}, {}
+    mine = {}
     for key, entry in sorted(keys.items()):
-        name = file_name(key)
-        if not NAME.fullmatch(name) or key.startswith((".", "/", "\\")) or ".." in key:
-            raise SystemExit("key %r cannot be a file name (letters and digits only)" % key)
-        if name in names:
-            raise SystemExit("keys %r and %r give the same file name %s" % (names[name], key, name))
-        names[name] = key
+        name = names[key]
         relative = entry["file"]
-        if os.path.isabs(relative) or ".." in relative.split("/"):
-            raise SystemExit("%s: the picture path must be relative to the source folder" % key)
         source = os.path.join(src_dir, *relative.split("/"))
         if not os.path.isfile(source):
             raise SystemExit("%s: %s is not in %s" % (key, entry["file"], src_dir))
