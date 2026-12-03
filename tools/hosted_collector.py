@@ -119,6 +119,7 @@ SCOPE_WARNING = ("the key's scopes were not checked for write access; this colle
                  "cannot write is still the aim (see --check-key)")
 MAX_REFRESH_QUEUE = 50          # refresh asks of linked players kept waiting: the rest of MAX_QUEUE is for first-time players
 OPEN_REQUEST_MAX_AGE = 900      # a refresh ask older than this is not worth a console read: the player has long since looked
+MAX_ALIASES = 3                  # operator-confirmed earlier player ids one link row may name ("player_ids", issue 97)
 OPEN_REFRESH_MIN = 300         # a dataset the portal asks to have refreshed (the player opened the page) is rebuilt only if this old
 NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600}  # seconds a failed Steam id is not tried again
 
@@ -576,7 +577,7 @@ class Collector:
         return [a for a in self.listing if self.profiles.get(a, (None,))[0] == mine][:hosted_pilot.MAX_PLAYER_DATASETS]
 
     # -- building ----------------------------------------------------------------------------------------------
-    def build_dataset(self, reader, actor):
+    def build_dataset(self, reader, actor, aliases=()):
         """One character's hosted dataset (a dict) through the existing hosted allow-list, or raise Unbuildable. Every read is a
         GET. The character is read under the actor id the profile named; a name that now points at someone else is refused."""
         name = self.listing[actor]
@@ -584,7 +585,17 @@ class Collector:
         if found is not None and found[0] != actor:
             raise Unbuildable("NameMoved")
         try:
-            feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True)
+            # the ids a base's owner list may name for this viewer: the controller the console ties to this character, and any the
+            # operator wrote into the link row; never an id the console lists as a character of its own
+            try:
+                controllers = tuple(console_api.controller_ids(reader, actor))
+            except console_api.ConsoleError:
+                # "could not ask" is not "has no other id": rebuilding without it would replace a good dataset with one that holds no
+                # storage. Skip this build; the old file stays and the next pass asks again.
+                raise Transient("ConsoleFailed")
+            ids = tuple(dict.fromkeys(i for i in controllers + tuple(aliases) if i != actor and i not in self.listing))
+            feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True,
+                                     also_ids=ids)
             if found is None and not feed["player"]["bases"]:
                 # a name that other players share, and no base of this id: nothing here is provably the viewer's (the tabs are
                 # read by name, so they are skipped too). Not built; the old file, if any, stays.
@@ -801,6 +812,22 @@ class Collector:
         self.built.pop(token, None)
         self.dropped.add(token)
 
+    def aliases_for(self, row, actor):
+        """The player ids the operator wrote into this link row as "player_ids" (up to MAX_ALIASES digit strings): the same person's
+        id from before a character was replaced (issue 97). An id is ignored when it is the actor itself, or when the console lists
+        it as a current character (then it is somebody's own id, not an old one). Bases owned by such an id are read for this
+        viewer only, and only through this operator-written row."""
+        ids = row.get("player_ids") if isinstance(row, dict) else None
+        if not isinstance(ids, list):
+            return ()
+        out = []
+        for value in ids[:MAX_ALIASES]:
+            if isinstance(value, str) and console_api.is_id(value) and len(value) <= 12:
+                number = str(int(value))  # compare the way the listing's keys are written ("0102" is 102)
+                if number != actor and number not in self.listing:
+                    out.append(number)
+        return tuple(out)
+
     def refresh_one(self, token, reader):
         """Build one existing dataset again under the same file name. Skips (and forgets) anything the portal's files no longer
         support: a revoked name, a vanished row or file, a Steam id with a tombstone, a character that now belongs to someone else."""
@@ -824,7 +851,7 @@ class Collector:
         if self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
             return False
         reader.hard = reader.used + MAX_BUILD_READS
-        text = self.build_dataset(reader, actor)
+        text = self.build_dataset(reader, actor, self.aliases_for(row, actor))
         state = self.portal_state()  # again, just before the file is replaced
         _, rows = self.link_table()  # and the link table: the build may have taken a long time
         if token in state[0] or self.tombstoned(sid, state) or not self.sound_row(rows, token, sid) or not os.path.isfile(path):
