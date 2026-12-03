@@ -29,5 +29,16 @@ export async function loadAll(base) {
       failed.push(file);
     }
   }
-  return { datasets, failed, total: profile.files.length };
+  return { datasets, failed, total: profile.files.length, sync: profile.sync };
+}
+
+// Reads the profile again, only for what it says about the snapshot (the update banner polls with this). A GET of this same server, like the
+// rest; null when the profile cannot be read or says nothing, so a failed poll changes nothing on the page.
+export async function readSync(base) {
+  try {
+    const profile = parseProfile(await get(base, "profile.json"));
+    return profile.ok ? { sync: profile.sync } : null;
+  } catch {
+    return null;
+  }
 }

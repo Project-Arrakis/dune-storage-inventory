@@ -537,6 +537,14 @@ def _num(value):
     return int(value) if float(value).is_integer() else round(value, 2)
 
 
+def _pair(value):
+    """Two finite numbers (the frostbite thresholds) as a list, else None."""
+    if not isinstance(value, list) or len(value) != 2:
+        return None
+    nums = [_num(v) for v in value]
+    return nums if None not in nums else None
+
+
 def _read_capable(console, path, capability, params=None):
     """The answer of a read route that says it can do it, else None (refused, missing or unsupported)."""
     status, data = console.get(path, params)
@@ -592,13 +600,23 @@ def player_status(console, character, progress=lambda text: None):
                        maxHealthEstimated=vitals.get("maxHealthEstimated") is True,
                        hydration=_num(vitals.get("hydration")), maxHydration=_num(vitals.get("maxHydration")),
                        spiceAddiction=_num(vitals.get("spiceAddictionLevel")),
-                       maxSpiceAddiction=_num(vitals.get("maxSpiceAddictionLevel")))
+                       maxSpiceAddiction=_num(vitals.get("maxSpiceAddictionLevel")),
+                       # The 1.6 mechanics (the console's own words, read as Tau reads them): Cold and its frostbite, and heat.
+                       coldLevel=_num(vitals.get("coldLevel")), maxColdLevel=_num(vitals.get("maxColdLevel")),
+                       maxColdLevelEstimated=vitals.get("maxColdLevelEstimated") if isinstance(vitals.get("maxColdLevelEstimated"), bool) else None,
+                       frostbiteStage=_num(vitals.get("frostbiteStage")), frostbiteStageName=_text(vitals.get("frostbiteStageName"), 24),
+                       frostbiteStacks=_num(vitals.get("frostbiteStacks")), frostbiteThresholds=_pair(vitals.get("frostbiteThresholds")),
+                       heatExhaustion=_num(vitals.get("heatExhaustion")), maxHeatExhaustion=_num(vitals.get("maxHeatExhaustion")),
+                       sunstroke=vitals.get("sunstroke") if isinstance(vitals.get("sunstroke"), bool) else None)
         intel = _read_capable(console, base + "intel", "intel")
         if intel:
             out.update(intel=_num(intel.get("intel")), maxIntel=_num(intel.get("maxIntel")))
         coin = _read_capable(console, base + "solaris-coin", "solarisCoin")
         if coin:
             out["solarisBackpack"] = _num(coin.get("total"))
+        ice = _read_capable(console, base + "processed-ice", "processedIce")  # the new currency, "Ice in backpack" next to Solari
+        if ice:
+            out["iceBackpack"] = _num(ice.get("total"))
         wallet = console.get(base + "currency")[1]
         rows = wallet.get("rows") if isinstance(wallet, dict) and isinstance(wallet.get("rows"), list) else []
         labels = []
@@ -797,13 +815,22 @@ def portal_player(console, character, progress=lambda text: None):
                        "keystones": _num(t.get("keystone_count")), "keystoneTotal": _num(t.get("keystone_total"))}
                       for t in specs.get("rows") or [] if isinstance(t, dict) and _text(t.get("track_type"), 40)]
             skills = []
-            for m in specs.get("skillModules") or []:
-                label = skill_label(m.get("module_id")) if isinstance(m, dict) else None
+            modules = [m for m in specs.get("skillModules") or [] if isinstance(m, dict)]
+            spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_num(m.get("skill_points_spent")))
+            for m in modules:
+                label = skill_label(m.get("module_id"))
                 if label:
-                    skills.append({"name": label[0], "type": label[1], "rank": _num(m.get("level")), "maxRank": _num(m.get("max_level"))})
+                    skills.append({"name": label[0], "type": label[1], "rank": _num(m.get("level")), "maxRank": _num(m.get("max_level")),
+                                   "pointsSpent": spent_of(m)})
+            # Skill points spent in skills, as the console stores them per module: given only when every module gives its number
+            # (a missing one is not 0). It is not worked out from the earned and unspent points, which the game does not keep in step.
+            spent = [spent_of(m) for m in modules]
             player["specializations"] = {"unspentSkillPoints": _num(specs.get("unspentPoints")),
+                                         "spentSkillPoints": sum(spent) if modules and all(n is not None for n in spent) else None,
                                          "tracks": [{k: v for k, v in t.items() if v is not None} for t in tracks],
                                          "skills": [{k: v for k, v in s.items() if v not in (None, "")} for s in skills]}
+            if player["specializations"]["spentSkillPoints"] is None:
+                del player["specializations"]["spentSkillPoints"]
         else:
             progress("  Character tabs: skills and specializations could not be read")
 

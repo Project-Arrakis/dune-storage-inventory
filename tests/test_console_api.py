@@ -340,6 +340,39 @@ def hold(*slots, **more):
                  "deleteSafety": {"allowed": True}, "slots": list(slots)}, **more)
 
 
+class PortalSkillPoints(unittest.TestCase):
+    """Skill points spent: kept per skill, and as a total only when every module gives its number (a missing one is not 0)."""
+    def setUp(self):
+        self.fake = FakeConsole()
+        self.addCleanup(self.fake.close)
+        self.fake.players = [("501", "Tester")]
+        self.fake.tabs = True
+        self.console = Console(self.fake.url, KEY, sleep=lambda s: None)
+        self.addCleanup(self.console.close)
+
+    def specs(self, modules):
+        self.fake.actor_tabs["501"] = {"specs": {"capabilities": {"specs": True}, "unspentPoints": 1, "rows": [], "skillModules": modules}}
+        return console_api.portal_player(self.console, "Tester")["player"]["specializations"]
+
+    def test_the_total_is_the_sum_of_every_module(self):
+        out = self.specs([{"module_id": "Skills.Ability.AssaultSeeker", "skill_points_spent": 6, "level": 3, "max_level": 3},
+                          {"module_id": "Skills.Passive.IronGrip", "skill_points_spent": "2", "level": 1, "max_level": 5}])
+        self.assertEqual(out["spentSkillPoints"], 8)
+        self.assertEqual([s["pointsSpent"] for s in out["skills"]], [6, 2])
+
+    def test_a_module_without_a_number_leaves_the_total_out_and_zero_stays_zero(self):
+        out = self.specs([{"module_id": "Skills.Ability.AssaultSeeker", "skill_points_spent": 0, "level": 0, "max_level": 3},
+                          {"module_id": "Skills.Passive.IronGrip", "level": 1, "max_level": 5}])
+        self.assertNotIn("spentSkillPoints", out)
+        self.assertEqual([s.get("pointsSpent") for s in out["skills"]], [0, None])
+        self.assertNotIn("pointsSpent", {k for s in out["skills"][1:] for k in s})  # the key is left out, not 0
+
+    def test_a_negative_number_is_not_a_value(self):
+        out = self.specs([{"module_id": "Skills.Ability.AssaultSeeker", "skill_points_spent": -4, "level": 0, "max_level": 3}])
+        self.assertNotIn("spentSkillPoints", out)
+        self.assertNotIn("pointsSpent", out["skills"][0])
+
+
 class PortalCargo(unittest.TestCase):
     """The character tabs read the cargo hold of each of my own vehicles, and say nothing where the console cannot."""
     def setUp(self):
