@@ -114,6 +114,10 @@ class CharacterNumbers(Base):
         self.assertEqual((data["health"], data["maxHealth"], data["maxHealthEstimated"]), (260, 260, True))
         self.assertEqual((data["solarisWallet"], data["houseCredit"], data["solarisBackpack"], data["intel"]),
                          (100097031961, 100063230, 0, 2125))
+        self.assertEqual((data["coldLevel"], data["maxColdLevel"], data["maxColdLevelEstimated"], data["frostbiteStage"],
+                          data["frostbiteStageName"], data["frostbiteStacks"], data["frostbiteThresholds"]),
+                         (41.5, 100, True, 1, "Chilled", 2, [0.33, 0.7]))
+        self.assertEqual((data["heatExhaustion"], data["maxHeatExhaustion"], data["sunstroke"], data["iceBackpack"]), (12.5, 100, False, 12345))
         self.assertNotIn("NOT-COPIED", json.dumps(data))  # nothing else from the player list
         self.assertNotIn("never-copied", json.dumps(data))
         for name in os.listdir(os.path.join(self.work, "portal")):
@@ -182,6 +186,8 @@ class CharacterTabs(Base):
         self.assertEqual(player["bases"][0]["generatorCount"], 16)
         self.assertEqual([(s["name"], s["type"], s["rank"], s["maxRank"]) for s in player["specializations"]["skills"]],
                          [("Assault Seeker", "Ability", 3, 3), ("Iron Grip", "Passive", 0, 5)])
+        self.assertEqual([s.get("pointsSpent") for s in player["specializations"]["skills"]], [6, 0])  # the points spent per skill, as the console stores them
+        self.assertNotIn("spentSkillPoints", player["specializations"])  # one module gives no number, so no total is made up
         self.assertEqual(len(player["specializations"]["tracks"]), 2)
         self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
         self.assertEqual(player["guild"], {"name": "Example Guild", "membershipCount": 3,

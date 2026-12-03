@@ -39,6 +39,38 @@ export const houseStatus = (x) => (x.winner ? { word: x.winner, long: `Taken by 
   : x.completed ? { word: "Completed", long: "Completed, winner not reported" } : { word: "Open", long: "Still open" });
 export const isOpen = (x) => !x.winner && !x.completed;
 export const isKnown = (x) => x.mine !== null;
+// Tau's House filter: Undecided is a house no faction has taken (and that is not completed), Pledged a house a faction took.
+export const PLEDGE_FILTERS = [["any", "All"], ["open", "Undecided"], ["taken", "Pledged"]];
+export const inPledge = (x, f) => f === "any" || (f === "taken" ? !!x.winner : !x.winner && !x.completed);
+// Tau's list sorts: Square, House, Pledged to, Your progress, Tiers, Next tier. A house with no figure (null) always goes last, in either
+// direction, and is never treated as 0 earned. A house with no next tier (taken, or all tiers earned) sorts after one that has one.
+// The tie is always the name, so the order is stable.
+export const SORTS = ["position", "house", "status", "state", "tiers", "next"];
+const STATE_RANK = { "Not started": 0, "In progress": 1, "Top tier": 2 };
+const sortKey = (x, col) => {
+  switch (col) {
+    case "position": return x.no;
+    case "status": return x.winner ? (x.winner === "Atreides" ? 0 : x.winner === "Harkonnen" ? 1 : 2) : x.completed ? 3 : 4;
+    case "state": return x.state === null ? null : STATE_RANK[x.state];
+    case "tiers": return x.reached === null ? null : x.reached;
+    case "next": return x.mine === null ? null : x.next && !x.winner ? x.next.threshold - x.mine : 1e9;
+    default: return x.name;
+  }
+};
+export const GROUPS = [["none", "None"], ["spec", "By specialization"]];
+export const groupOf = (x, g) => (g === "spec" ? x.line || "" : "");
+// A new array. With a group the group heading comes first (alphabetical, houses with no line last), then the chosen sort inside it.
+export function sortHouses(houses, o) {
+  const col = SORTS.includes(o && o.sort) ? o.sort : "position", desc = !!o && o.dir === "desc", g = o && o.group === "spec" ? "spec" : "none";
+  return houses.slice().sort((x, y) => {
+    if (g !== "none") { const d = (groupOf(x, g) || "\uffff").localeCompare(groupOf(y, g) || "\uffff", "en"); if (d) return d; }
+    const a = sortKey(x, col), b = sortKey(y, col);
+    if ((a === null) !== (b === null)) return a === null ? 1 : -1;
+    let c = a === null ? 0 : typeof a === "string" ? a.localeCompare(b, "en") : a - b;
+    if (desc) c = -c;
+    return c || x.name.localeCompare(y.name, "en") || x.id - y.id;
+  });
+}
 // "You gave N" is shown only for a figure that is known and above zero: a missing figure is never drawn as 0.
 export const gave = (x) => x.mine !== null && x.mine > 0;
 export const hasGoal = (x) => Number.isFinite(x.goal) && x.goal > 0;
@@ -81,6 +113,22 @@ const LINES_OF_FIVE = (() => {
   return out;
 })();
 
+// How many of the twelve lines each faction can still make, as Tau counts them: every line that is neither held, nor blocked (houses of both
+// factions on it), nor unreadable. A line nothing is claimed on counts for both factions. With a house that cannot be read no number is given.
+export function linesLeft(owners) {
+  let a = 0, h = 0, exact = true;
+  for (const line of LINES_OF_FIVE) {
+    const own = line.map((i) => owners[i]);
+    if (own.some((o) => o !== "a" && o !== "h" && o !== "open")) { exact = false; continue; }
+    const na = own.filter((o) => o === "a").length, nh = own.filter((o) => o === "h").length;
+    if (na > 0 && nh > 0) continue;               // blocked
+    if (na === 5 || nh === 5) continue;           // held
+    if (nh === 0) a++;
+    if (na === 0) h++;
+  }
+  return { a, h, exact };
+}
+
 export function sysselraad(houses) {
   const seats = new Array(SIZE).fill(null);
   let placed = 0;
@@ -100,7 +148,7 @@ export function sysselraad(houses) {
     return routes;
   };
   const q = ["a", "h"].map((f) => ({ faction: f, routes: qualifies(f) })).filter((x) => x.routes.length);
-  const base = { counts, seats: owners };
+  const base = { counts, seats: owners, lines: linesLeft(owners) };
   if (q.length === 2) return { ...base, state: "undecidable", why: "Both factions qualify, so it cannot be decided from this data" };
   if (q.length === 1) return { ...base, state: "secured", winner: q[0].faction, how: q[0].routes.join(" and "), maybe: counts.unknown > 0 };
   if (counts.unknown) return { ...base, state: "undecidable", why: `${counts.unknown} ${counts.unknown === 1 ? "house" : "houses"} could not be read` };

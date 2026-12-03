@@ -28,9 +28,9 @@ ALLOW = {
     "overview": {"characterName": True, "level": True, "faction": True, "guild": True, "online": True,
                  "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True},
     "wallet": {"solaris": True, "intel": True},
-    "specializations": {"unspentSkillPoints": True, "unspentPoints": True,
+    "specializations": {"unspentSkillPoints": True, "unspentPoints": True, "spentSkillPoints": True,
                         "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],
-                        "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True}]},
+                        "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True, "pointsSpent": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
                   "fuel_percent": True, "map": True, "x": True, "y": True,
@@ -62,7 +62,9 @@ ALLOW = {
 CONSOLE = {"xp": True, "level": True, "unspentSkillPoints": True, "totalSkillPoints": True, "maxIntel": True, "health": True, "maxHealth": True,
            "maxHealthEstimated": True, "hydration": True, "maxHydration": True, "spiceAddiction": True,
            "maxSpiceAddiction": True, "intel": True, "solarisWallet": True, "houseCredit": True,
-           "solarisBackpack": True, "observedAt": True}
+           "solarisBackpack": True, "iceBackpack": True, "coldLevel": True, "maxColdLevel": True, "maxColdLevelEstimated": True,
+           "frostbiteStage": True, "frostbiteStageName": True, "frostbiteStacks": True, "frostbiteThresholds": [True],
+           "heatExhaustion": True, "maxHeatExhaustion": True, "sunstroke": True, "observedAt": True}
 
 
 # The Landsraad board as a feed or the console gives it. It is read with this list, then rebuilt as the dataset's own
