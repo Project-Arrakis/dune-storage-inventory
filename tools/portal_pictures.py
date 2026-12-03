@@ -5,11 +5,14 @@
   python tools/portal_pictures.py verify
 
 `build` reads a key map (entry key -> {texture, file, source}, the form the Dune Docker Console uses in
-console/web/src/lib/gamePictures/), copies the picture each key names to portal/img/<set>/<key in lower case>.png, and records
+console/web/src/lib/gamePictures/), copies the picture each key names to portal/img/<set>/<key in lower case, letters and digits only>.png
+("Scout Ornithopter" is scoutornithopter.png), and records
 it in portal/img/manifest.json: the set, the key, the game texture the map names, where the file came from, the SHA-256 of the
 source file, a pixel hash of it (SHA-256 over width, height and the raw 8-bit RGBA pixels), the SHA-256 of the file written, and
 how it compares with the extracted texture of that name when one is given (the largest difference in any one 8-bit channel, or
-that there was nothing to compare with). It is not assumed that a Console picture is the game's own texture.
+that there was nothing to compare with; when the extracted texture is larger, also how far it is from the picture once scaled down
+to the picture's size with a Lanczos filter, in `maxChannelDeltaScaled`: a measure of how close the picture is, not proof that it
+is the same file). It is not assumed that a Console picture is the game's own texture.
 
 The page picks a picture only by a key it looks up in portal/js/art.js; the file names here must be the ones that table lists
 (tests/test_portal_pictures.py checks it). `verify` checks that every manifest entry has its file with the right hash and that no
@@ -20,6 +23,12 @@ import argparse, hashlib, io, json, os, re, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMG = os.path.join(os.path.dirname(HERE), "portal", "img")
 NAME = re.compile(r"[a-z0-9]+")  # what a file name may be: the servers serve only img/<set>/<name>.png with letters and digits
+SLUG = re.compile(r"[^a-z0-9]+")
+
+
+def file_name(key):
+    """The file name for a key: lower case, only letters and digits (the Console's labels have spaces and underscores)."""
+    return SLUG.sub("", key.lower())
 SET = re.compile(r"[a-z]+")
 
 
@@ -45,9 +54,30 @@ def compare(image, texture, compare_dir):
         return {"comparison": "no extracted texture to compare with", "maxChannelDelta": None}
     other = Image.open(path).convert("RGBA")
     if other.size != image.size:
-        return {"comparison": "size differs (%dx%d against %dx%d)" % (image.width, image.height, other.width, other.height), "maxChannelDelta": None}
+        out = {"comparison": "size differs (%dx%d against %dx%d)" % (image.width, image.height, other.width, other.height), "maxChannelDelta": None}
+        if other.width >= image.width and other.height >= image.height:
+            scaled = other.resize(image.size, Image.LANCZOS)
+            out["maxChannelDeltaScaled"] = max(hi for _, hi in ImageChops.difference(image.convert("RGBA"), scaled).getextrema())
+        return out
     delta = max(hi for _, hi in ImageChops.difference(image.convert("RGBA"), other).getextrema())
     return {"comparison": "identical" if delta == 0 else "within 1 per channel" if delta == 1 else "differs", "maxChannelDelta": delta}
+
+
+def check_keys(keys):
+    """{key: file name} for a key map, or SystemExit for a key that cannot be a safe file name, two keys that give one name, or a
+    picture path that is absolute or leaves the source folder."""
+    names, seen = {}, {}
+    for key, entry in keys.items():
+        name = file_name(key)
+        if not NAME.fullmatch(name) or key.startswith((".", "/", "\\")) or ".." in key:
+            raise SystemExit("key %r cannot be a file name (letters and digits only)" % key)
+        if name in seen:
+            raise SystemExit("keys %r and %r give the same file name %s" % (seen[name], key, name))
+        relative = str(entry.get("file", ""))
+        if not relative or os.path.isabs(relative) or ".." in relative.replace("\\", "/").split("/"):
+            raise SystemExit("%s: the picture path must be relative to the source folder" % key)
+        seen[name], names[key] = key, name
+    return names
 
 
 def build(set_name, keys_path, src_dir, compare_dir=None, out=IMG):
@@ -55,9 +85,7 @@ def build(set_name, keys_path, src_dir, compare_dir=None, out=IMG):
         raise SystemExit("a set name is lower-case letters only")
     with open(keys_path, encoding="utf-8") as f:
         keys = json.load(f)
-    for key in keys:  # every key is checked before anything is read or written (and before Pillow is needed)
-        if not NAME.fullmatch(key.lower()):
-            raise SystemExit("key %r cannot be a file name (letters and digits only)" % key)
+    names = check_keys(keys)  # every key is checked before anything is read or written (and before Pillow is needed)
     from PIL import Image  # only building needs Pillow: a maintainer's job, so verify and the checks above run without it
     manifest_path = os.path.join(out, "manifest.json")
     manifest = json.load(open(manifest_path, encoding="utf-8")) if os.path.isfile(manifest_path) else {"pictures": {}}
@@ -65,10 +93,9 @@ def build(set_name, keys_path, src_dir, compare_dir=None, out=IMG):
     os.makedirs(folder, exist_ok=True)
     mine = {}
     for key, entry in sorted(keys.items()):
-        name = key.lower()
-        if not NAME.fullmatch(name):
-            raise SystemExit("key %r cannot be a file name (letters and digits only)" % key)
-        source = os.path.join(src_dir, *entry["file"].split("/")[-1:]) if not os.path.isabs(entry["file"]) else entry["file"]
+        name = names[key]
+        relative = entry["file"]
+        source = os.path.join(src_dir, *relative.split("/"))
         if not os.path.isfile(source):
             raise SystemExit("%s: %s is not in %s" % (key, entry["file"], src_dir))
         raw = read_bytes(source)

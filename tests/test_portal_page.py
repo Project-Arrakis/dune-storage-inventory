@@ -124,6 +124,14 @@ class PortalPage(unittest.TestCase):
         self.assertIn("HARKO RAIDERS", page.inner_text("#panel-guild").upper())
         self.assertEqual(self.problems, [])
 
+    def pictures_loaded(self, page, panel):
+        """Wait until every picture in a panel has finished loading (the page policy forbids wait_for_function's string eval)."""
+        for _ in range(100):
+            if page.eval_on_selector_all(panel + " img.art", "l => l.every(i => i.complete)"):
+                return
+            page.wait_for_timeout(50)
+        self.fail("pictures did not finish loading in " + panel)
+
     def test_the_character_tabs_show_bases_vehicles_skills_and_specializations(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")
@@ -134,6 +142,12 @@ class PortalPage(unittest.TestCase):
             self.assertIn(expected, text)
         page.click("#tab-vehicles")
         self.assertIn("20%", page.inner_text("#panel-vehicles"))
+        # a picture where the table has one (Buggy, Sandbike), a letter in a box where it has not (the sample's plain "Ornithopter")
+        self.pictures_loaded(page, "#panel-vehicles")
+        self.assertEqual(page.eval_on_selector_all("#panel-vehicles img.art", "l => l.map(i => [i.getAttribute('src'), i.naturalWidth > 0, i.getAttribute('alt')])"),
+                         [["img/vehicle/buggy.png", True, ""], ["img/vehicle/sandbike.png", True, ""]])
+        self.assertEqual(page.eval_on_selector_all("#panel-vehicles .art.none", "l => l.map(b => [b.textContent, b.getAttribute('aria-hidden')])"), [["O", "true"]])
+        self.assertNotIn("img/", page.inner_text("#panel-vehicles"))
         page.click("#tab-skills")
         text = page.inner_text("#panel-skills")
         for expected in ("SKILLS WITH A RANK", "3 of 5", "Assault Seeker", "3 of 3", "ABILITY SKILLS", "PASSIVE SKILLS"):
@@ -152,6 +166,9 @@ class PortalPage(unittest.TestCase):
         for expected in ("COMBAT", "4 of 41", "5,400", "UNSPENT SKILL POINTS", "TRACKS AT TOP LEVEL", "0 of 5", "KEYSTONES BOUGHT", "7 of 205"):
             self.assertIn(expected, text)
         self.assertEqual(page.locator("#panel-specializations .lane").count(), 5)
+        self.pictures_loaded(page, "#panel-specializations")
+        self.assertEqual(page.eval_on_selector_all("#panel-specializations .lane img.art", "l => l.every(i => i.naturalWidth > 0 && i.getAttribute('alt') === '')"), True)
+        self.assertEqual(page.locator("#panel-specializations .lane img.art").count(), 5)
         self.assertTrue(page.eval_on_selector("#panel-specializations .lane[aria-current]", "b => b.textContent.includes('Combat')"))
         self.assertIn("12", page.inner_text("#spec-dossier"))  # the first path is open, with its level
         page.click("#panel-specializations .lane >> nth=3")  # the Gathering path
@@ -167,6 +184,19 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.locator("#panel-specializations progress:not([aria-hidden=true])").count(), 0)
         self.assertFalse(any("Coming soon" in t for t in page.locator(".tab-panel").all_inner_texts()))  # every tab is built now
         self.assertEqual(self.problems, [])
+
+    def test_a_picture_that_cannot_be_loaded_is_replaced_by_a_letter_and_the_name_stays(self):
+        page = self.browser.new_page(viewport={"width": 1280, "height": 900})
+        self.addCleanup(page.close)
+        page.route("**/img/vehicle/buggy.png", lambda route: route.abort())
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-vehicles")
+        page.wait_for_selector("#panel-vehicles .art.none >> nth=1")  # the Ornithopter's letter and the failed Buggy picture
+        self.assertEqual(sorted(page.eval_on_selector_all("#panel-vehicles .art.none", "l => l.map(b => b.textContent)")), ["B", "O"])
+        self.assertEqual(page.locator("#panel-vehicles img.art").count(), 1)  # the Sandbike's still shows
+        self.assertIn("Buggy", page.inner_text("#panel-vehicles"))
 
     def test_the_landsraad_tab_shows_the_board_and_says_when_it_cannot_know_your_part(self):
         page = self.open("#sample")

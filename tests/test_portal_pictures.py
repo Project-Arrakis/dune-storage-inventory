@@ -26,9 +26,10 @@ class PortalPictures(unittest.TestCase):
                 self.assertNotIn(e["comparison"], ("identical", "within 1 per channel"), name)
 
     def test_the_names_on_disk_are_the_ones_art_js_lists(self):
-        text = open(os.path.join(ROOT, "portal", "js", "art.js"), encoding="utf-8").read()
-        listed = set(re.findall(r'(\w+): "(\w+\.png)"', text))
-        on_disk = {(os.path.splitext(n)[0], n) for n in os.listdir(os.path.join(portal_pictures.IMG, "specialization"))}
+        with open(os.path.join(ROOT, "portal", "js", "art.js"), encoding="utf-8") as f:
+            text = f.read()
+        listed = set(re.findall(r'"(\w+\.png)"', text))
+        on_disk = {n for d in os.listdir(portal_pictures.IMG) if os.path.isdir(os.path.join(portal_pictures.IMG, d)) for n in os.listdir(os.path.join(portal_pictures.IMG, d))}
         self.assertEqual(listed, on_disk)
 
     @unittest.skipIf(PIL is None, "Pillow is not installed")
@@ -36,24 +37,45 @@ class PortalPictures(unittest.TestCase):
         from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:
             src, cmp_, out = (os.path.join(tmp, d) for d in ("src", "cmp", "out"))
-            for d in (src, cmp_):
+            for d in (os.path.join(src, "specialization"), cmp_):
                 os.makedirs(d)
-            Image.new("RGBA", (4, 4), (10, 20, 30, 255)).save(os.path.join(src, "a.png"))
+            Image.new("RGBA", (4, 4), (10, 20, 30, 255)).save(os.path.join(src, "specialization", "a.png"))
             Image.new("RGBA", (4, 4), (10, 20, 33, 255)).save(os.path.join(cmp_, "T_A.png"))
             keys = os.path.join(tmp, "keys.json")
             json.dump({"Alpha": {"texture": "T_A", "file": "specialization/a.png", "source": "map"},
-                       "Beta": {"texture": "T_NONE", "file": "specialization/a.png", "source": "map"}}, open(keys, "w"))
+                       "Beta Two_x": {"texture": "T_NONE", "file": "specialization/a.png", "source": "map"}}, open(keys, "w"))
             portal_pictures.build("specialization", keys, src, cmp_, out)
             m = json.load(open(os.path.join(out, "manifest.json")))["pictures"]
-            self.assertEqual(sorted(m), ["specialization/alpha.png", "specialization/beta.png"])
+            self.assertEqual(sorted(m), ["specialization/alpha.png", "specialization/betatwox.png"])
             self.assertEqual((m["specialization/alpha.png"]["comparison"], m["specialization/alpha.png"]["maxChannelDelta"]), ("differs", 3))
-            self.assertIsNone(m["specialization/beta.png"]["maxChannelDelta"])
+            self.assertIsNone(m["specialization/betatwox.png"]["maxChannelDelta"])
             self.assertEqual(portal_pictures.verify(out), [])
             open(os.path.join(out, "specialization", "stray.png"), "wb").write(b"x")
             self.assertIn("specialization/stray.png: not in the manifest", portal_pictures.verify(out))
             with open(os.path.join(out, "specialization", "alpha.png"), "ab") as f:
                 f.write(b"x")
             self.assertTrue(any("does not match its hash" in p for p in portal_pictures.verify(out)))
+
+    @unittest.skipIf(PIL is None, "Pillow is not installed")
+    def test_a_larger_extracted_texture_is_measured_after_scaling_down_and_never_called_identical(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Image.new("RGBA", (4, 4), (10, 20, 30, 255))
+            Image.new("RGBA", (8, 8), (10, 20, 30, 255)).save(os.path.join(tmp, "T_B.png"))
+            found = portal_pictures.compare(image, "T_B", tmp)
+            self.assertIn("size differs", found["comparison"])
+            self.assertIsNone(found["maxChannelDelta"])
+            self.assertEqual(found["maxChannelDeltaScaled"], 0)
+
+    def test_two_keys_with_one_file_name_and_a_picture_path_outside_the_source_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            keys = os.path.join(tmp, "k.json")
+            json.dump({"Scout Ornithopter": {"texture": "", "file": "a.png"}, "scout_ornithopter": {"texture": "", "file": "a.png"}}, open(keys, "w"))
+            with self.assertRaises(SystemExit):
+                portal_pictures.build("vehicle", keys, tmp, None, os.path.join(tmp, "out"))
+            json.dump({"Out": {"texture": "", "file": "../a.png"}}, open(keys, "w"))
+            with self.assertRaises(SystemExit):
+                portal_pictures.build("vehicle", keys, tmp, None, os.path.join(tmp, "out"))
 
     def test_a_key_that_cannot_be_a_safe_file_name_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
