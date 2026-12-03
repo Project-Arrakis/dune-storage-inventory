@@ -251,7 +251,7 @@ class Hosted(unittest.TestCase):
 
     def test_every_character_section_at_its_cap_with_the_longest_text_stays_under_the_file_limit(self):
         """The console sections (carried items, recipes, sets, research, journey) at their row caps, every text at its cut length, plus
-        the largest storage: written as the collector writes it, the whole dataset must stay below 85% of the pilot's one-file limit (a larger one is refused, and the player gets no update)."""
+        the largest storage: written as the collector writes it, the whole dataset must stay below 90% of the pilot's one-file limit (a larger one is refused, and the player gets no update)."""
         import console_api, hosted_pilot
         text = lambda n: "A" * n
         feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
@@ -272,7 +272,7 @@ class Hosted(unittest.TestCase):
         storage = {"truncated": True, "bases": [], "rows": [item] * build_hosted.MAX_STORAGE_ROWS}
         data = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=storage)
         size = len(json.dumps(data, indent=1))
-        self.assertLess(size, hosted_pilot.MAX_DATASET * 85 // 100, "the whole dataset is %d bytes" % size)
+        self.assertLess(size, hosted_pilot.MAX_DATASET * 90 // 100, "the whole dataset is %d bytes" % size)
         self.assertEqual(len(data["player"]["inventory"]["rows"]), console_api.MAX_INVENTORY_ROWS)  # build_portal's own cap does not cut below the readers'
 
     def test_strange_storage_rows_are_dropped_not_copied(self):

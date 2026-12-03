@@ -194,7 +194,7 @@ class CharacterTabs(Base):
                 {"name": "Next", "key": "DA_MQ_Next", "depth": 1, "status": "Revealed"}]},  # the untouched node is only counted; no id, parent or tag count
             "contract": {"total": 1, "complete": 1, "truncated": False, "rows": [{"name": "One", "key": "One", "depth": 0, "status": "Complete"}]},
             "codex": {"total": 0, "complete": 0, "truncated": False, "rows": []},
-            "tutorial": {"total": 1, "complete": 1, "truncated": False, "rows": [{"name": "Move", "key": "Move", "depth": 0, "status": "Complete"}]}})
+            "tutorial": {"total": 2, "complete": 1, "truncated": False, "rows": [{"name": "Move", "key": "Move", "depth": 0, "status": "Complete"}]}})  # "Not Started" is only counted
         self.assertEqual(player["research"], {"total": 3, "purchased": 2, "missingUnlock": 1, "truncated": False, "rows": [
             {"key": "Sandbike_Mk1", "name": "Sandbike Mk1", "category": "Vehicles", "group": "Sandbike", "type": "Vehicle", "state": "Purchased",
              "isNew": False, "unlocked": True},

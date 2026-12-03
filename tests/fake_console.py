@@ -87,7 +87,9 @@ TAB_ROUTES = {
                    "status": "Incomplete", "complete": False, "revealed": False, "pendingReward": False, "tags": 0}],
         "contract": [{"id": "DA_CT_One", "name": "One", "rawName": "One", "category": "Contract", "depth": 0, "status": "Complete", "complete": True}],
         "codex": [], "tutorial": [{"id": "9", "name": "Move", "rawName": "Move", "category": "Tutorial", "depth": 0, "parentId": "", "status": "Complete",
-                                   "complete": True, "state": 2, "tags": 0}]}},
+                                   "complete": True, "state": 2, "tags": 0},
+                                  {"id": "10", "name": "Fight", "rawName": "Fight", "category": "Tutorial", "depth": 0, "parentId": "", "status": "Not Started",
+                                   "complete": False, "state": None, "tags": 0}]}},
     "factions": {"capabilities": {"factions": True, "factionNames": True, "factionRanks": True},
                  "player": {"actorId": "NOT-COPIED", "controllerId": "NOT-COPIED"}, "rows": [
         {"faction_id": "NOT-COPIED", "faction_name": "Atreides", "reputation_amount": 4200, "estimated_rank": 3,
