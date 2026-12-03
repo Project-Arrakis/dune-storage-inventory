@@ -127,7 +127,7 @@ test("landsraad: tiers and state come from your contribution; without it nothing
   assert.equal(known.open, 2);
   assert.equal(known.term.active, "Big Decree");
   assert.equal(known.houses[0].next, null);
-  assert.equal(known.houses[1].tiers[0].item, "T6 Range Finder");
+  assert.equal(known.houses[1].tiers[0].item, "Precision Range Finder"); // the game's name (the catalog), not the id as words
   const unknown = landsraad({ landsraad: { contributionsKnown: false, houses: [{ name: "A", mine: 999, tiers }] } }); // a stray value is not trusted without the flag
   assert.deepEqual([unknown.houses[0].mine, unknown.houses[0].state, unknown.houses[0].reached, unknown.top, unknown.contributed], [null, null, null, null, null]);
   assert.equal(landsraad({}), null);

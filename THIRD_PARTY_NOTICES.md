@@ -12,6 +12,10 @@ maps the colours in `tools/themes.json` onto the portal's own colour names and w
 from the community wiki (next section) reach the portal only through these themes, and the same
 statement applies to them.
 
+The item names in `tools/item_names.json` are the game's display names of item template ids, taken from the console's item table
+(`runtime/data/admin-items.json`); `tools/build_portal_item_names.py` turns them into `portal/js/itemnames.js`, and the portal shows them
+where an item is named (Storage, Landsraad rewards). No pictures are involved. The same MIT licence and notice apply.
+
 ```
 MIT License
 

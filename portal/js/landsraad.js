@@ -1,6 +1,7 @@
 // The Landsraad board for one character. Pure functions, no DOM. A feed gives the board and your contribution to each house;
 // a console gives the board only, so `mine` is null there and nothing about your contribution is guessed or shown as 0.
 import { kind } from "./character.js";
+import { itemName } from "./catalog.js";
 import { lineOfHouse, decreeInfo } from "./reference.js";
 
 const num = (v) => (v == null || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -11,7 +12,7 @@ export function landsraad(player) {
   if (!l || typeof l !== "object" || !Array.isArray(l.houses) || !l.houses.length) return null;
   const known = l.contributionsKnown === true;
   const houses = l.houses.filter((h) => h && typeof h === "object").map((h, index) => {
-    const tiers = (Array.isArray(h.tiers) ? h.tiers : []).map((t) => ({ threshold: num(t?.threshold), amount: num(t?.amount), item: kind(t?.item) })).filter((t) => t.threshold !== null).sort((a, b) => a.threshold - b.threshold);
+    const tiers = (Array.isArray(h.tiers) ? h.tiers : []).map((t) => ({ threshold: num(t?.threshold), amount: num(t?.amount), item: itemName(t?.item) })).filter((t) => t.threshold !== null).sort((a, b) => a.threshold - b.threshold);
     const mine = known ? num(h.mine) : null;
     const reached = mine === null ? null : tiers.filter((t) => mine >= t.threshold).length;
     const next = mine === null ? null : tiers.find((t) => mine < t.threshold) || null;
