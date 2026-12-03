@@ -1017,6 +1017,17 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertEqual(seen, [("999",)])
         self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
 
+    def test_a_failed_specs_read_skips_the_rebuild_and_keeps_the_good_dataset(self):
+        """Issue 97 review: if the controller id cannot be asked for, the old file stays; a bases-less rebuild must not replace it."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        with mock.patch.object(hosted_collector.console_api, "controller_ids", side_effect=hosted_collector.console_api.ConsoleError("down")):
+            rig.ask(SID_A)
+            rig.run()
+        self.assertEqual(self.content(path), "{}")  # the marker the test wrote into the dataset is still there: nothing was rewritten
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
+
     def test_a_controller_that_is_another_listed_character_is_not_used(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)

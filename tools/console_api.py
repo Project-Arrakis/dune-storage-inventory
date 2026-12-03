@@ -275,11 +275,12 @@ def base_water(console, base_id):
 def controller_ids(console, actor):
     """The player id the console itself ties to this character: the controllerId of its specs answer, which is the id a base's
     owner list names when the character was replaced (the actor id changes, the controller keeps its bases; issue 97). Only when
-    the answer names this very actor. () when the console cannot say. GET only."""
-    try:
-        status, data = console.get("/api/players/%s/specs" % str(int(str(actor))))
-    except ConsoleError:
-        return ()
+    the answer names this very actor. () when the console says it has nothing for this character (an answer that is not a
+    server error). A transport failure or a server error (5xx) raises ConsoleError: the caller must not mistake "could not ask"
+    for "has no other id" and rebuild without it. GET only."""
+    status, data = console.get("/api/players/%s/specs" % str(int(str(actor))))
+    if status >= 500:
+        raise ConsoleError("the console could not answer the specs read (%d)" % status)
     player = data.get("player") if status == 200 and isinstance(data, dict) else None
     if not isinstance(player, dict) or str(player.get("actorId")) != str(actor) or not is_id(player.get("controllerId")):
         return ()

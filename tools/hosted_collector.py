@@ -587,8 +587,13 @@ class Collector:
         try:
             # the ids a base's owner list may name for this viewer: the controller the console ties to this character, and any the
             # operator wrote into the link row; never an id the console lists as a character of its own
-            ids = tuple(dict.fromkeys(i for i in tuple(console_api.controller_ids(reader, actor)) + tuple(aliases)
-                                      if i != actor and i not in self.listing))
+            try:
+                controllers = tuple(console_api.controller_ids(reader, actor))
+            except console_api.ConsoleError:
+                # "could not ask" is not "has no other id": rebuilding without it would replace a good dataset with one that holds no
+                # storage. Skip this build; the old file stays and the next pass asks again.
+                raise Transient("ConsoleFailed")
+            ids = tuple(dict.fromkeys(i for i in controllers + tuple(aliases) if i != actor and i not in self.listing))
             feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True,
                                      also_ids=ids)
             if found is None and not feed["player"]["bases"]:

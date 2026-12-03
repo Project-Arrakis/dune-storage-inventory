@@ -532,6 +532,16 @@ class SharedName(unittest.TestCase):
                              (200, {"player": {"actorId": 15537, "controllerId": "x"}}), (200, {"player": {"actorId": 15537}}),
                              (200, [])):
             self.assertEqual(console_api.controller_ids(Stub(status, data), "15537"), (), (status, data))
+        # "could not ask" is not "has no other id": a server error or a transport failure is raised, never turned into ()
+        for status in (500, 502, 503):
+            with self.assertRaises(console_api.ConsoleError, msg=status):
+                console_api.controller_ids(Stub(status, None), "15537")
+
+        class Broken:
+            def get(self, path, params=None):
+                raise console_api.ConsoleError("down")
+        with self.assertRaises(console_api.ConsoleError):
+            console_api.controller_ids(Broken(), "15537")
 
     def test_an_operator_confirmed_id_counts_for_base_ownership(self):
         """Issue 97: a replaced character keeps the player id its bases were built under; the operator names it."""
