@@ -105,3 +105,20 @@ test("the stylesheets hold no hard-coded colour outside tokens.css", () => {
     for (const c of src.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || []) assert.fail(`${f} hard-codes ${c}`);
   }
 });
+
+test("the Landsraad, Skills and Specializations tabs have no write control and name no other player", () => {
+  // read-only: the only box that takes text is a search box; no form, button of a form, select, text area, number box, check box, radio or switch
+  for (const f of ["js/board.js", "js/skillview.js", "js/charviews.js"]) {
+    const src = code(f);
+    for (const bad of [/h\(\s*["'](form|textarea|select|option|fieldset)["']/, /type\s*:\s*["'](submit|number|text|checkbox|radio|password|range|file|email|url|tel)["']/, /contenteditable/i, /role\s*:\s*["'](radio|switch|checkbox|slider|spinbutton|textbox)["']/, /\.requestSubmit|\.submit\(/]) {
+      assert.ok(!bad.test(src), `${f} uses ${bad}`);
+    }
+  }
+  // player only: these tabs read their own sections, never a list of players or a contributor
+  for (const f of ["js/board.js", "js/landsraad.js", "js/skillview.js", "js/character.js"]) {
+    const src = code(f);
+    for (const bad of [/players\s*[\]\).:=,]/, /contributors\s*[\]\).=,]/i, /members/, /player_name/, /playerId/]) {
+      assert.ok(!bad.test(src), `${f} reads ${bad}`);
+    }
+  }
+});
