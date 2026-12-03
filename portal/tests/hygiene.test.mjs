@@ -31,7 +31,9 @@ test("the page's only request is the profile and the datasets it names, from its
   const load = code("js/load.js");
   assert.equal((load.match(/fetch\s*\(/g) || []).length, 1);
   assert.match(load, /fetch\(base \+ name, \{ cache: "no-store", credentials: "omit" \}\)/);
-  assert.match(code("js/main.js"), /loadAll\(sample \? "sample\/" : "data\/"\)/);
+  assert.match(code("js/main.js"), /const base = sample \? "sample\/" : "data\/"/); // the one folder, at this page's own address
+  assert.match(code("js/main.js"), /loadAll\(base\)/);
+  assert.match(load, /export async function readSync\(base\)[\s\S]*get\(base, "profile\.json"\)/); // the update banner reads the same profile, a GET, nothing else
 });
 
 test("the theme is the only thing the page keeps in the browser: one key, one id from the closed list, read, written and removed in js/theme.js alone", () => {

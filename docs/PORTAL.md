@@ -86,7 +86,7 @@ One server folder is one character on one server; a second character on the same
 
 ## Slices
 
-1. Foundation (done): look, character switch, Player Summary, tab row, data writer, serving.
+1. Foundation (done): look, character switch, Player Summary, tab row, data writer, serving. The summary also has Cold, Sunstroke and Ice in backpack tiles worded as Tau words them (`js/vitals.js`: one table of field names, Tau's estimate note kept as a title and as visible text under the tiles; a figure the data lacks is named in the Not reported line).
 2. Currency and Guilds (this one, in the All characters view). Currency: Solaris and Intel per character, per server, per person and in all; the two are never added together, items are not valued (no market prices are used), and a missing wallet is shown as not reported, never as 0. The same character on several servers is the `person` key, else the same name. Guilds: one card per guild and server, with your role, your characters in it, the member count, a role breakdown and who was online at the snapshot. Other players' names, roles, levels and status sit in a folded list, closed by default; nothing else about them (ids, last seen, positions) is read from the feed. The character switch now shows even with one character, so All characters can always be reached.
 3. Bases and Vehicles (done, for a portal feed and for a console).
 4. Skills and Specializations (done as plain tables, for both sources; the Specializations look may change when its redesign is shown).
