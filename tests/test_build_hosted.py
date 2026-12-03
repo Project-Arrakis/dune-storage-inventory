@@ -181,6 +181,15 @@ class Hosted(unittest.TestCase):
         self.assertEqual(player["inventory"]["rows"], [{"item": "Oil", "name": "Spice Oil", "stacks": 3, "kind": "Backpack"}])
         self.assertEqual(player["reputation"], [{"faction": "Atreides", "reputation": 5, "rank": 1}])
 
+    def test_crafting_and_building_sets_are_kept_and_an_id_key_is_cut(self):
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "crafting": {"total": 9, "unlocked": 1, "truncated": False, "rows": [{"recipe": "R", "name": "Recipe", "recipeId": "R"}]},
+                "buildingSets": {"total": 4, "owned": 1, "pending": 0, "truncated": False,
+                                 "rows": [{"item": "S", "name": "Set", "status": "Owned", "itemId": "S", "image": "/x.png"}]}}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["crafting"]["rows"], [{"recipe": "R", "name": "Recipe"}])
+        self.assertEqual(player["buildingSets"]["rows"], [{"item": "S", "name": "Set", "status": "Owned"}])
+
     def test_the_storage_of_the_viewers_own_bases_is_id_free_and_only_theirs(self):
         data = build_hosted.hosted_dataset(self.storage_feed(), {}, 1, "Server 1")
         storage = data["player"]["storage"]

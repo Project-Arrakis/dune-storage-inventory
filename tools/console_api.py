@@ -15,6 +15,8 @@ MAX_WAIT = 120  # longest single pause after "too many requests", seconds
 MAX_BODY = 20 * 1024 * 1024  # largest answer read, bytes
 UNNAMED = ("", "Totem_Patent")
 MAX_INVENTORY_ROWS = 600  # carried items kept (a backpack holds tens; the cap only stops a runaway answer)
+MAX_RECIPE_ROWS = 1500   # unlocked recipes kept (the answer lists the whole catalog; only the ones the player has are kept)
+MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
 INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
 
@@ -710,6 +712,47 @@ def player_reputation(console, base):
     return out
 
 
+def player_crafting(console, base):
+    """The recipes the character has unlocked, from GET <base>/crafting-recipes: {"total", "unlocked", "truncated", "rows"} or None.
+
+    The console lists its whole recipe catalog with an unlocked flag per row; only the unlocked rows are kept, with the catalog's
+    size. Row: recipe (the recipe key), name, category, source, quality. The key is the console's own text, not an id of a player."""
+    data = _read_capable(console, base + "/crafting-recipes", "craftingRecipes")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if r.get("unlocked") is True]
+    out = []
+    for r in mine[:MAX_RECIPE_ROWS]:
+        row = {"recipe": _text(r.get("recipeId"), 120), "name": _text(r.get("displayName"), 120), "category": _text(r.get("category"), 40),
+               "source": _text(r.get("source"), 40), "quality": _num(r.get("qualityLevel"))}
+        if row["recipe"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "unlocked": len(mine), "truncated": len(mine) > MAX_RECIPE_ROWS, "rows": out}
+
+
+def player_building_sets(console, base):
+    """The building sets the character owns or has waiting, from GET <base>/building-unlocks: {"total", "owned", "pending", "truncated",
+    "rows"} or None (also when the console cannot tell ownership, so a page never reads "none owned" from "unknown").
+
+    Row: item (the set's key), name, group, status (Owned or Pending). Sets the character does not have are only counted."""
+    data = _read_capable(console, base + "/building-unlocks", "buildingUnlockOwnership")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if r.get("status") in ("Owned", "Pending")]
+    out = []
+    for r in mine[:MAX_BUILDING_SET_ROWS]:
+        row = {"item": _text(r.get("itemId"), 120), "name": _text(r.get("name"), 120), "group": _text(r.get("group"), 60),
+               "status": r["status"]}
+        if row["item"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "owned": sum(1 for r in mine if r["status"] == "Owned"),
+            "pending": sum(1 for r in mine if r["status"] == "Pending"), "truncated": len(mine) > MAX_BUILDING_SET_ROWS, "rows": out}
+
+
 def skill_label(module_id):
     """("Assault Seeker", "Ability") from "Skills.Ability.AssaultSeeker": the console names a skill by its id only."""
     if not isinstance(module_id, str) or not re.fullmatch(r"[A-Za-z0-9_.]{1,100}", module_id):
@@ -791,7 +834,8 @@ def portal_player(console, character, progress=lambda text: None):
         else:
             progress("  Character tabs: skills and specializations could not be read")
 
-        for key, read, what in (("inventory", player_inventory, "carried items"), ("reputation", player_reputation, "faction reputation")):
+        for key, read, what in (("inventory", player_inventory, "carried items"), ("reputation", player_reputation, "faction reputation"),
+                                 ("crafting", player_crafting, "crafting recipes"), ("buildingSets", player_building_sets, "building sets")):
             try:  # each optional on its own: one that fails leaves only itself out
                 part = read(console, base)
             except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
