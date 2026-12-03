@@ -56,7 +56,7 @@ TAB_ROUTES = {
                          {"module_id": "Skills.Passive.IronGrip", "skill_points_spent": 0, "level": 0, "max_level": 5},
                          {"module_id": "../NOT-COPIED", "level": 1, "max_level": 1}]},
     "vehicles": {"capabilities": {"vehicles": True}, "rows": [
-        {"id": "NOT-COPIED", "name": "Sand Hopper", "type": "Buggy", "owner": "Tester", "relationship": "Owner", "condition_percent": 90,
+        {"id": "4001", "name": "Sand Hopper", "type": "Buggy", "owner": "Tester", "relationship": "Owner", "condition_percent": 90,
          "condition_estimated": True, "fuel_percent": None, "map": "HaggaBasin", "x": "5000.5", "y": 6000, "z": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
         {"id": "NOT-COPIED", "name": "Borrowed", "type": "Scout Ornithopter", "owner": "SomeoneElse", "relationship": "Co-owner",
          "condition_percent": 10, "fuel_percent": 5, "map": "HaggaBasin"}]},
@@ -138,6 +138,9 @@ class Handler(BaseHTTPRequestHandler):
             if console.deleted is None:
                 return self.reply(404, {})
             return self.reply(*console.deleted) if isinstance(console.deleted, tuple) else self.reply(200, console.deleted)
+        if len(found) == 4 and found[:2] == ["api", "vehicles"] and found[3] == "storage" and found[2] in console.vehicle_storage:
+            answer = console.vehicle_storage[found[2]]
+            return self.reply(*answer) if isinstance(answer, tuple) else self.reply(200, answer)
         if len(found) == 4 and found[:2] == ["api", "bases"] and found[3] == "water" and found[2] in console.water:
             return self.reply(*console.water[found[2]]) if isinstance(console.water[found[2]], tuple) else self.reply(200, console.water[found[2]])
         if url.path == "/api/bases":  # two to a page, and no total count
@@ -231,6 +234,7 @@ class FakeConsole:
         self.omit_totals = False  # a console that gives no counts
         self.searches = []  # the search texts asked, in order
         self.exchange_items = 3
+        self.vehicle_storage = {}  # vehicle id (text) -> the answer of that vehicle's cargo route (or a (status, body) pair)
         self.water = {}  # base id (text) -> the answer of that base's water route (or a (status, body) pair)
         self.deleted = None  # the answer of the deleted-characters route (or a (status, body) pair); None: the route does not exist
         self.platforms = {}  # actor id -> fields that replace the profile's platform_id / platform_name for that character

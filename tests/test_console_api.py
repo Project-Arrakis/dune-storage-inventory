@@ -334,6 +334,99 @@ class PortalWater(unittest.TestCase):
         self.assertEqual(sorted(asked), ["/api/bases/5/water", "/api/bases/9/water"])  # not the leftover (7) or the neighbour's (8)
 
 
+def hold(*slots, **more):
+    return dict({"supported": True, "found": True, "vehicleId": "4001", "inventoryId": "NOT-COPIED", "maxSlots": 30,
+                 "usedSlots": len(slots), "maxVolume": 100, "currentVolume": 3, "volumeComplete": True,
+                 "deleteSafety": {"allowed": True}, "slots": list(slots)}, **more)
+
+
+class PortalCargo(unittest.TestCase):
+    """The character tabs read the cargo hold of each of my own vehicles, and say nothing where the console cannot."""
+    def setUp(self):
+        self.fake = FakeConsole()
+        self.addCleanup(self.fake.close)
+        self.fake.players = [("501", "Tester")]
+        self.fake.tabs = True
+        self.console = Console(self.fake.url, KEY, sleep=lambda s: None)
+        self.addCleanup(self.console.close)
+        self.notes = []
+
+    def feed(self):
+        return console_api.portal_player(self.console, "Tester", self.notes.append)
+
+    def test_cargo_is_grouped_by_item_and_grade_with_the_worst_durability_and_the_augment_count(self):
+        self.fake.vehicle_storage["4001"] = hold(
+            {"itemId": "9001", "templateId": "Blade", "name": "Blade", "positionIndex": 0, "quantity": 1, "qualityLevel": 3,
+             "currentDurability": 40, "maxDurability": 200, "augments": [{"templateId": "A1", "name": "A1", "qualityLevel": 2}, {"templateId": "A2", "qualityLevel": 1}]},
+            {"itemId": "9002", "templateId": "Blade", "positionIndex": 1, "quantity": 1, "qualityLevel": 3,
+             "currentDurability": 150, "maxDurability": 200, "augments": []},
+            {"itemId": "9003", "templateId": "Oil", "positionIndex": 2, "quantity": 7, "qualityLevel": 0,
+             "currentDurability": None, "maxDurability": None, "augments": []})
+        vehicle = self.feed()["player"]["vehicles"][0]
+        self.assertEqual(vehicle["cargo"], {"maxSlots": 30, "usedSlots": 3, "items": [
+            {"templateId": "Blade", "qualityLevel": 3, "quantity": 2, "stackCount": 2, "lowestDurabilityPercent": 20.0, "augmentCount": 2},
+            {"templateId": "Oil", "qualityLevel": 0, "quantity": 7, "stackCount": 1}]})  # no durability given: not 0, not 100
+
+    def test_an_empty_hold_is_an_empty_list_and_a_vehicle_without_an_answer_has_no_cargo_key(self):
+        self.fake.vehicle_storage["4001"] = hold()
+        self.assertEqual(self.feed()["player"]["vehicles"][0]["cargo"], {"maxSlots": 30, "usedSlots": 0, "items": []})
+        for answer in ((500, {"error": "boom"}), (404, {}), (200, {"supported": False, "reason": "no table", "slots": []}),
+                       (200, {"supported": True, "found": False, "slots": []}), (200, {"supported": True, "found": True, "slots": "x"}),
+                       (200, hold({"templateId": "../x", "quantity": 1})), (200, hold({"templateId": "Oil", "quantity": -4})),
+                       (200, hold({"templateId": "Oil", "quantity": "many"})), (200, [1])):
+            self.fake.vehicle_storage["4001"] = answer
+            self.notes.clear()
+            vehicle = self.feed()["player"]["vehicles"][0]
+            self.assertNotIn("cargo", vehicle, answer)
+            self.assertIn("  Character tabs: cargo could not be read for 1 of 1 vehicles", self.notes, answer)
+
+    def test_only_my_own_vehicle_is_asked_for_and_its_id_is_never_kept(self):
+        self.fake.vehicle_storage["4001"] = hold({"itemId": "9003", "templateId": "Oil", "quantity": 7, "qualityLevel": 0})
+        feed = self.feed()
+        asked = [path for method, path in self.fake.requests if "/api/vehicles/" in path]
+        self.assertEqual(asked, ["/api/vehicles/4001/storage"])  # not the borrowed one
+        self.assertNotIn("4001", repr(feed))
+        self.assertNotIn("9003", repr(feed))
+        self.assertNotIn("NOT-COPIED", repr(feed))
+        self.assertEqual({method for method, _ in self.fake.requests}, {"GET"})
+
+    def test_a_vehicle_id_that_is_not_digits_is_never_put_in_a_path(self):
+        self.assertIsNone(console_api.vehicle_cargo(self.console, "../bases"))
+        self.assertIsNone(console_api.vehicle_cargo(self.console, ""))
+        self.assertEqual([p for _, p in self.fake.requests if "/api/vehicles/" in p], [])
+
+    def test_durability_is_a_percent_only_when_both_numbers_are_there(self):
+        for slot, want in (({"currentDurability": 50, "maxDurability": 200}, 25.0), ({"currentDurability": 300, "maxDurability": 200}, 100.0),
+                           ({"currentDurability": 0, "maxDurability": 200}, 0.0), ({"currentDurability": "50", "maxDurability": 200}, 25.0),
+                           ({"currentDurability": 5, "maxDurability": 0}, None), ({"currentDurability": None, "maxDurability": 200}, None),
+                           ({"currentDurability": -1, "maxDurability": 200}, None), ({"maxDurability": 200}, None), ({}, None)):
+            self.assertEqual(console_api.slot_wear(slot)[0], want, slot)
+        self.assertEqual(console_api.slot_wear({"augments": [{"templateId": "A"}, "junk", {"templateId": "B"}]})[1], 2)
+        self.assertEqual(console_api.slot_wear({"augments": "x"})[1], 0)
+
+
+class BoxWear(unittest.TestCase):
+    """Every row of a box carries the lowest durability and the augment count of its stacks, when the console says them."""
+    def setUp(self):
+        self.fake = FakeConsole()
+        self.addCleanup(self.fake.close)
+
+    def test_rows_carry_wear_only_where_the_console_gave_it(self):
+        import fake_console
+        fake_console.SLOTS["987603"] = [
+            {"templateId": "Blade", "quantity": 1, "qualityLevel": 3, "currentDurability": 20, "maxDurability": 100, "augments": [{"templateId": "A"}]},
+            {"templateId": "Blade", "quantity": 1, "qualityLevel": 3, "currentDurability": 90, "maxDurability": 100, "augments": []}]
+        self.addCleanup(fake_console.SLOTS.__setitem__, "987603", [{"templateId": "Blade", "quantity": 1, "qualityLevel": 3}])
+        console = Console(self.fake.url, KEY, sleep=lambda s: None)
+        self.addCleanup(console.close)
+        rows = {(r["templateId"], r["containerId"]): r for r in console_api.fetch(console, "Tester")["player"]["storage"]["items"]}
+        blade = rows[("Blade", "987603")]
+        self.assertEqual((blade["quantity"], blade["stackCount"], blade["lowestDurabilityPercent"], blade["augmentCount"]), (2, 2, 20.0, 1))
+        oil = rows[("Oil", "987601")]
+        self.assertNotIn("lowestDurabilityPercent", oil)
+        self.assertNotIn("augmentCount", oil)
+
+
 class SharedName(unittest.TestCase):
     """Two players named Tester: 101 owns bases 5 and 7 (in no Sietch), 104 owns base 6."""
 
