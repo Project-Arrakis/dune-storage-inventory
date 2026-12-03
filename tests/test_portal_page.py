@@ -310,7 +310,7 @@ class PortalPage(unittest.TestCase):
     def pictures_loaded(self, page, panel):
         """Wait until every picture in a panel has finished loading (the page policy forbids wait_for_function's string eval)."""
         for _ in range(100):
-            if page.eval_on_selector_all(panel + " img.art", "l => l.every(i => i.complete)"):
+            if page.eval_on_selector_all(panel + " img.art", "l => l.every(i => i.complete || !i.offsetParent)"):
                 return
             page.wait_for_timeout(50)
         self.fail("pictures did not finish loading in " + panel)
@@ -334,35 +334,77 @@ class PortalPage(unittest.TestCase):
         page.click("#tab-skills")
         text = page.inner_text("#panel-skills")
         # Tau's Skills tab: the point figures, then the browser with a rail of schools (the sample names them) and the chosen school's skills
-        for expected in ("SKILL POINTS", "Earned in total 65", "Spent in skills Not reported", "Unspent 3", "SKILL BROWSER", "Trooper (5 learned)", "5 skills, 5 learned.", "Assault Seeker", "3 of 3", "TYPE", "Ability"):
-            self.assertIn(expected, text)
+        # figures big with their label under them, as Tau draws them; the points spent come from the data now
+        for expected in ("SKILL POINTS", "65 EARNED IN TOTAL", "24 SPENT IN SKILLS", "3 UNSPENT", "TROOPER 5 LEARNED", "5 / 5 SKILLS LEARNED", "18 POINTS SPENT", "FILTER SKILLS", "ALL 5", "LEARNED 5", "NOT LEARNED 0",
+                         "EXPAND ALL", "COLLAPSE ALL", "5 SKILLS", "5 OF 5 LEARNED · 18 PTS SPENT", "ASSAULT SEEKER", "ABILITY", "3/3"):
+            self.assertIn(expected, " ".join(text.upper().split()))
+        self.assertNotIn("TYPE", text)  # no table any more: the type is a chip under the name
         self.pictures_loaded(page, "#panel-skills")
-        self.assertEqual(page.eval_on_selector_all("#panel-skills .rail img.art", "l => l.map(i => [i.getAttribute('src'), i.naturalWidth > 0, i.getAttribute('alt')])"),
+        self.assertEqual(page.eval_on_selector_all("#panel-skills .sk-tabs img.art", "l => l.map(i => [i.getAttribute('src'), i.naturalWidth > 0, i.getAttribute('alt')])"),
                          [["img/school/trooper.png", True, ""], ["img/school/mentat.png", True, ""], ["img/school/planetologist.png", True, ""], ["img/school/benegesserit.png", True, ""], ["img/school/swordmaster.png", True, ""]])
-        self.assertEqual(page.eval_on_selector_all("#panel-skills .rail button", "l => l.map(b => b.getAttribute('aria-label') || b.textContent)"),
+        self.assertEqual(page.eval_on_selector_all("#panel-skills .sk-tabs button", "l => l.map(b => b.getAttribute('aria-label'))"),
                          ["Trooper (5 learned)", "Mentat (0 learned)", "Planetologist (0 learned)", "Bene Gesserit (1 learned)", "Swordmaster (1 learned)", "Other (1 learned)"])
         self.assertNotIn("Set rank", text)  # nothing here changes a rank
-        page.click("#panel-skills .rail button >> nth=3")  # Bene Gesserit
-        self.assertEqual(page.inner_text("#panel-skills [role=status]"), "Bene Gesserit, 2 skills, 1 learned")
-        self.assertEqual(page.locator("#panel-skills .rail button[aria-pressed=true]").count(), 1)
-        self.assertEqual(page.locator("#panel-skills table caption").all_inner_texts(), ["BENE GESSERIT SKILLS"])
-        self.assertIn("1 of 3", page.inner_text("#panel-skills"))
-        page.click("#panel-skills .rail button >> nth=5")  # Other: a skill with no school
+        self.assertEqual(page.locator("#panel-skills table, #panel-skills input[type=number], #panel-skills [role=radio]").count(), 0)  # no table, no points box, no clickable pips
+        page.click("#panel-skills .sk-tab >> nth=3")  # Bene Gesserit
+        self.assertEqual(page.inner_text("#panel-skills p.sr[role=status]"), "Bene Gesserit, 2 skills, 1 learned")
+        self.assertEqual(page.locator("#panel-skills .sk-tabs button[aria-pressed=true]").count(), 1)
+        self.assertEqual(page.inner_text("#panel-skills .sk-sname"), "Bene Gesserit")
+        self.assertEqual(page.locator("#panel-skills .sk-row").count(), 2)
+        self.assertIn("1/3", page.inner_text("#panel-skills"))
+        page.click("#panel-skills .sk-tab >> nth=5")  # Other: a skill with no school
         self.assertIn("Healing Capsule", page.inner_text("#panel-skills"))
+        # the filter row: search, All / Learned / Not learned with counts, Expand all / Collapse all
+        page.click("#panel-skills .sk-tab >> nth=0")
+        page.fill("#sk-q", "iron")
+        self.assertEqual(page.eval_on_selector_all("#panel-skills .sk-row .sk-nm", "l => l.map(e => e.textContent)"), ["Iron Grip"])
+        self.assertIn("1 of 5 skills shown", page.inner_text("#panel-skills .sk-count"))
+        page.fill("#sk-q", "passive")  # the type is searched too
+        self.assertEqual(page.locator("#panel-skills .sk-row").count(), 1)
+        page.fill("#sk-q", "zzz")
+        self.assertIn("No skills match", page.inner_text("#panel-skills .skill-out"))
+        page.click("#panel-skills .skill-out .btn")  # Clear filter
+        self.assertEqual(page.locator("#panel-skills .sk-row").count(), 5)
+        page.click("#panel-skills .seg[aria-label=Show] button >> nth=2")  # Not learned: none in Trooper
+        self.assertIn("No skills match this view", page.inner_text("#panel-skills .skill-out"))
+        page.click("#panel-skills .skill-out .btn")
+        page.click("#panel-skills .sk-tab >> nth=1")  # Mentat: one skill, not learned
+        page.click("#panel-skills .seg[aria-label=Show] button >> nth=2")
+        self.assertEqual(page.eval_on_selector_all("#panel-skills .sk-row .sk-nm", "l => l.map(e => e.textContent)"), ["Mind Over Matter"])
+        page.click("#panel-skills .seg[aria-label=Show] button >> nth=0")
+        page.click("#panel-skills .seg[aria-label=Groups] button >> nth=1")  # Collapse all
+        self.assertEqual(page.get_attribute("#panel-skills .sk-tog", "aria-expanded"), "false")
+        self.assertEqual(page.locator("#panel-skills .sk-list").is_hidden(), True)
+        page.click("#panel-skills .seg[aria-label=Groups] button >> nth=0")  # Expand all
+        self.assertEqual(page.get_attribute("#panel-skills .sk-tog", "aria-expanded"), "true")
+        # Collapse all still works while a filter is on (the filter opens the card once; the toggle then decides)
+        page.click("#panel-skills .sk-tab >> nth=0")
+        page.click("#panel-skills .seg[aria-label=Groups] button >> nth=1")
+        page.fill("#sk-q", "iron")
+        self.assertEqual(page.get_attribute("#panel-skills .sk-tog", "aria-expanded"), "true")
+        page.click("#panel-skills .seg[aria-label=Groups] button >> nth=1")
+        self.assertEqual(page.get_attribute("#panel-skills .sk-tog", "aria-expanded"), "false")
+        page.click("#panel-skills .sk-tog")
+        self.assertEqual(page.get_attribute("#panel-skills .sk-tog", "aria-expanded"), "true")
+        page.fill("#sk-q", "")
         # a dataset that does not name the school (the d3 sample) groups by type and says so
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-skills")
         text = page.inner_text("#panel-skills")
         self.assertIn("does not say which school a skill belongs to", text)
-        self.assertEqual(page.locator("#panel-skills .rail img").count(), 0)
-        self.assertEqual(page.eval_on_selector_all("#panel-skills .rail button", "l => l.map(b => b.textContent)"), ["Ability", "Passive"])
+        self.assertEqual(page.locator("#panel-skills .sk-tabs img").count(), 0)
+        self.assertEqual(page.eval_on_selector_all("#panel-skills .sk-tabs button b", "l => l.map(b => b.textContent)"), ["Ability", "Passive"])
+        self.assertIn("SPENT IN SKILLS", page.inner_text("#panel-skills").upper())  # no points spent in d3: Not reported, never 0
+        self.assertEqual(page.eval_on_selector_all("#panel-skills .sk-stats .sk-stat", "l => l.map(e => e.innerText.replace(/\\s+/g, ' ').trim()).map(t => t.toLowerCase()).filter(t => t.startsWith('not reported'))"), ["not reported earned in total", "not reported spent in skills", "not reported points spent"])
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-specializations")
         text = page.inner_text("#panel-specializations")
         # Tau's Specializations tab: command header, five lanes in Tau's order, the dossier of the first, associated houses
         for expected in ("SPECIALIZATION COMMAND", "0 / 5", "SPECIALIZATIONS COMPLETED", "7 / 205", "KEYSTONES", "CHOOSE A SPECIALIZATION", "Specialization lanes", "PROGRESSION DOSSIER", "2,100 / 44,182", "42,082 XP to cap",
-                         "XP CAP NOT REACHED", "LEVEL SCALE", "LANDSRAAD INTELLIGENCE", "Associated houses · Crafting", "Unspent skill points: 3"):
+                         "XP CAP NOT REACHED", "LEVEL SCALE", "LANDSRAAD INTELLIGENCE", "Associated houses · Crafting"):
             self.assertIn(expected, text)
+        self.assertNotIn("Unspent skill points", text)  # Tau's command header does not carry them; they are on the Skills tab
+        self.assertEqual(page.eval_on_selector_all("#panel-specializations .house-links .hn strong", "l => l.map(e => e.textContent)"), ["Alexin", "Ecaz", "Hagal", "Lindaren", "Maros"])  # by name, as Tau lists them
         self.assertEqual(page.eval_on_selector_all("#panel-specializations .lane .lane-name", "l => l.map(e => e.textContent)"), ["Crafting", "Gathering", "Exploration", "Combat", "Sabotage"])
         self.assertEqual(page.eval_on_selector_all("#panel-specializations .lane .lane-badge", "l => l.map(e => e.textContent)"), ["In progress"] * 5)
         self.pictures_loaded(page, "#panel-specializations")
@@ -446,7 +488,7 @@ class PortalPage(unittest.TestCase):
         show(4)  # Top tier
         self.assertEqual(visible(), 2)
         self.assertIn("2 / 25 shown", page.inner_text("#panel-landsraad"))
-        self.assertEqual(page.locator("#panel-landsraad .seg button[aria-pressed=true]").count(), 2)  # one Show key and one layout key
+        self.assertEqual(page.locator("#panel-landsraad .seg[aria-label='Show houses'] button[aria-pressed=true], #panel-landsraad .seg[aria-label=Layout] button[aria-pressed=true]").count(), 2)  # one Show key and one layout key
         show(3)  # In progress
         self.assertEqual(visible(), 9)
         show(2)  # Not started
@@ -466,7 +508,29 @@ class PortalPage(unittest.TestCase):
         page.click("#panel-landsraad .seg[aria-label='Layout'] button >> nth=1")
         self.assertEqual(page.locator("#panel-landsraad .houses").is_visible(), False)
         self.assertEqual(page.locator("#panel-landsraad table tbody tr:not([hidden])").count(), 25)
-        self.assertIn("TIERS EARNED", page.inner_text("#panel-landsraad table thead"))
+        head = page.inner_text("#panel-landsraad table thead").upper()
+        for col in ("SQUARE", "HOUSE", "PLEDGED TO", "SPECIALIZATION", "YOUR PROGRESS", "TIERS", "NEXT TIER"):
+            self.assertIn(col, head)
+        for absent in ("LOCATION", "NOT COLLECTED", "CHOOSE", "ACTIONS"):  # data gaps and write columns Tau has
+            self.assertNotIn(absent, head)
+        names = lambda: page.eval_on_selector_all("#panel-landsraad table tbody tr:not([hidden]):not(.group-row) th[scope=row]", "l => l.map(e => e.textContent)")
+        squares = lambda: page.eval_on_selector_all("#panel-landsraad table tbody tr:not([hidden]):not(.group-row) td:first-child", "l => l.map(e => e.textContent)")
+        self.assertEqual(squares(), sorted(squares()))  # the default order is the board's
+        page.click("#panel-landsraad table thead button:has-text('House')")
+        self.assertEqual(page.get_attribute("#panel-landsraad table thead th >> nth=1", "aria-sort"), "ascending")
+        self.assertEqual(names(), sorted(names()))
+        page.click("#panel-landsraad table thead button:has-text('House')")
+        self.assertEqual(page.get_attribute("#panel-landsraad table thead th >> nth=1", "aria-sort"), "descending")
+        self.assertEqual(names(), sorted(names(), reverse=True))
+        self.assertEqual(page.get_attribute("#panel-landsraad table thead th >> nth=0", "aria-sort"), "none")
+        # Tau's Group control is in the Filter menu while the list shows: by specialization, a heading row per line with its count
+        page.click("#panel-landsraad .filter-menu summary")
+        page.click("#panel-landsraad .seg[aria-label='Group'] button >> nth=1")
+        heads = page.eval_on_selector_all("#panel-landsraad table tr.group-row:not([hidden]) td", "l => l.map(e => e.textContent)")
+        self.assertTrue(heads and all(" · " in t for t in heads), heads)
+        self.assertEqual(sum(int(t.rsplit(" · ", 1)[1]) for t in heads), 25)
+        page.click("#panel-landsraad .seg[aria-label='Group'] button >> nth=0")
+        self.assertEqual(page.locator("#panel-landsraad table tr.group-row:not([hidden])").count(), 0)
         page.click("#panel-landsraad .seg[aria-label='Layout'] button >> nth=0")
         page.click("#panel-landsraad .house >> nth=2")  # Kenola: taken by Atreides, 1,200 given, three tiers
         detail = page.inner_text("#board-detail")
@@ -494,6 +558,84 @@ class PortalPage(unittest.TestCase):
         show(4)
         self.assertIn("Choose a House", page.inner_text("#board-detail"))
         self.assertEqual(page.locator("#panel-landsraad .house[aria-current=true]").count(), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_the_filter_menu_the_victory_rail_and_the_phone_term(self):
+        page = self.landsraad_tab()
+        visible = lambda: page.locator("#panel-landsraad .houses > li:not([hidden])").count()
+        # Imperial victory analysis sits in the rail above House intelligence, with the lines still possible
+        rail = " ".join(page.inner_text("#panel-landsraad .victory").upper().split())
+        self.assertEqual(rail, "IMPERIAL VICTORY ANALYSIS SYSSELRAAD CONTESTED ATREIDES LEAD 8 TO 4 · 13 HOUSES OPEN LINES OF FIVE STILL POSSIBLE: ATREIDES 4 · HARKONNEN 3")
+        top = lambda sel: page.eval_on_selector(sel, "e => Math.round(e.getBoundingClientRect().top)")
+        self.assertLess(top("#panel-landsraad .victory"), top("#board-detail"))
+        self.assertLess(abs(top("#panel-landsraad .victory") - top("#panel-landsraad .board-layout > .panel")), 3)  # beside the board, not below it
+        # the Filter menu: House (All, Undecided, Pledged) and Specialization (one or more lines), Clear filters
+        self.assertEqual(page.locator("#panel-landsraad details.filter-menu").get_attribute("open"), None)
+        page.click("#panel-landsraad .filter-menu > summary")
+        self.assertEqual(page.eval_on_selector_all("#panel-landsraad .filter-body .seg[aria-label=House] button", "l => l.map(b => b.textContent)"), ["All", "Undecided", "Pledged"])
+        self.assertEqual(page.eval_on_selector_all("#panel-landsraad .filter-body .seg[aria-label=Specialization] button", "l => l.map(b => b.textContent)"),
+                         ["All", "Crafting", "Gathering", "Exploration", "Combat", "Sabotage"])
+        page.click("#panel-landsraad .seg[aria-label=Specialization] button:text-is('Combat')")
+        self.assertEqual(visible(), 5)  # Imota, Mikkarol, Moritani, Novebruns, Thorvald
+        self.assertIn("5 / 25 shown", page.inner_text("#panel-landsraad"))
+        self.assertEqual(" ".join(page.inner_text("#panel-landsraad .filter-menu > summary").split()), "Filter (1)")
+        page.click("#panel-landsraad .seg[aria-label=Specialization] button:text-is('Sabotage')")  # a second line adds to the first
+        self.assertEqual(visible(), 10)
+        page.click("#panel-landsraad .seg[aria-label=House] button:text-is('Pledged')")
+        names = page.eval_on_selector_all("#panel-landsraad .houses > li:not([hidden]) .house-state", "l => l.map(e => e.textContent)")
+        self.assertTrue(names and all(n.startswith("Pledged") for n in names), names)
+        page.click("#panel-landsraad .filter-menu .btn:has-text('Clear filters')")
+        self.assertEqual(visible(), 25)
+        page.click("#panel-landsraad .seg[aria-label=House] button:text-is('Undecided')")
+        self.assertEqual(visible(), 13)
+        page.click("#panel-landsraad .seg[aria-label=Specialization] button:text-is('Crafting')")
+        page.fill("#panel-landsraad input.find", "zzz")
+        page.click("#panel-landsraad .empty-filter button")  # Show all houses clears every filter
+        self.assertEqual(visible(), 25)
+        self.assertEqual(page.locator("#panel-landsraad .seg[aria-label=Specialization] button[aria-pressed=true]").count(), 1)
+        # Tau's wording: top contributors are other players, left out on purpose
+        text = page.inner_text("#panel-landsraad")
+        self.assertIn("Top contributors per faction are other players, so this page does not show them.", text)
+        self.assertEqual(self.problems, [])
+        # on a phone the term is after the board and folded to one line, with a Show button
+        phone = self.landsraad_tab(width=390)
+        self.assertEqual(phone.locator("#term-body").is_hidden(), True)
+        self.assertIn("Term 52 · Atreides · Exclusive Vehicle Import Rights", phone.inner_text("#panel-landsraad .term-sum"))
+        self.assertEqual(phone.get_attribute("#panel-landsraad .term-toggle", "aria-expanded"), "false")
+        board_bottom = phone.eval_on_selector("#panel-landsraad .board-layout", "e => e.getBoundingClientRect().bottom")
+        self.assertGreater(phone.eval_on_selector("#panel-landsraad .term-panel", "e => e.getBoundingClientRect().top"), board_bottom)
+        phone.click("#panel-landsraad .term-toggle")
+        self.assertEqual(phone.locator("#term-body").is_visible(), True)
+        self.assertEqual(phone.inner_text("#panel-landsraad .term-toggle"), "Hide")
+        self.assertEqual(phone.locator("#panel-landsraad .term-sum").is_hidden(), True)
+        # on a wide screen the panel is open and has no toggle
+        self.assertEqual(page.locator("#term-body").is_visible(), True)
+        self.assertEqual(page.locator("#panel-landsraad .term-toggle").is_hidden(), True)
+
+    def test_the_three_tabs_have_no_write_control_and_make_no_request(self):
+        page = self.landsraad_tab()
+        requests = []
+        page.on("request", lambda r: requests.append((r.method, r.url)))
+        for tab in ("landsraad", "skills", "specializations"):
+            page.click("#tab-" + tab)
+            panel = "#panel-" + tab
+            # the only box that takes text is a search box; nothing to set, save, grant, max or reset
+            self.assertEqual(page.eval_on_selector_all(panel + " input, " + panel + " textarea, " + panel + " select, " + panel + " form, " + panel + " [contenteditable]",
+                                                       "l => l.map(e => e.tagName + ':' + (e.type || ''))"), (["INPUT:search"] if tab != "specializations" else []))
+            text = page.inner_text(panel).lower()
+            for write in ("apply", "write now", "set decree", "grant", "reset", "max all", "restore", "set unspent", "pay for changes", "fill", "add xp"):
+                self.assertIsNone(re.search(r"%s" % write, text), "%s shows %r" % (tab, write))
+            self.assertEqual(page.locator(panel + " button[type=submit], " + panel + " [role=radio], " + panel + " [role=switch]").count(), 0)
+        page.click("#tab-landsraad")
+        page.click("#panel-landsraad .house >> nth=2")
+        page.click("#panel-landsraad .filter-menu > summary")
+        page.click("#tab-skills")
+        page.click("#panel-skills .sk-tab >> nth=1")
+        page.click("#tab-specializations")
+        page.click("#panel-specializations .lane >> nth=2")
+        # nothing was asked of any server by clicking around, but the portal's own pictures (GET, from its own folder)
+        self.assertEqual({m for m, _ in requests} - {"GET"}, set(), requests)
+        self.assertTrue(all("/portal/img/" in url for _, url in requests), requests)
         self.assertEqual(self.problems, [])
 
     def test_the_landsraad_says_when_it_cannot_know_your_part_and_never_shows_it_as_zero(self):
