@@ -12,8 +12,8 @@ const source = read("../js/theme.js");
 const IDS = [...table.matchAll(/"id": "([a-z0-9-]+)"/g)].map((m) => m[1]);
 const CONSOLE_ID = "house-atreides";
 
-function page({ saved, systemLight = false, storage = "ok" }) {
-  const written = [], removed = [], keysUsed = new Set();
+function page({ saved, systemLight = false, storage = "ok", withTable = true }) {
+  const written = [], removed = [], keysUsed = new Set(), reads = [];
   const store = { imperium: saved };
   const root = { attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute(k) { return this.attrs[k] ?? null; } };
   const button = { hidden: true, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, handlers: {}, addEventListener(t, f) { this.handlers[t] = f; } };
@@ -22,7 +22,7 @@ function page({ saved, systemLight = false, storage = "ok" }) {
   const window = {
     matchMedia: () => media,
     localStorage: {
-      getItem(k) { keysUsed.add(k); if (storage === "throws") throw new Error("blocked"); return k === "imperium-theme" ? store.imperium ?? null : null; },
+      getItem(k) { keysUsed.add(k); reads.push(k); if (storage === "throws") throw new Error("blocked"); return k === "imperium-theme" ? store.imperium ?? null : null; },
       setItem(k, v) { keysUsed.add(k); if (storage === "throws") throw new Error("blocked"); written.push([k, v]); store.imperium = v; },
       removeItem(k) { keysUsed.add(k); if (storage === "throws") throw new Error("blocked"); removed.push(k); delete store.imperium; },
     },
@@ -36,10 +36,10 @@ function page({ saved, systemLight = false, storage = "ok" }) {
   };
   const context = { window, document, Event: class { constructor(type) { this.type = type; } } };
   vm.createContext(context);
-  vm.runInContext(table, context);
+  if (withTable) vm.runInContext(table, context);
   vm.runInContext(source, context);
   ready();
-  return { root, button, written, removed, keysUsed, media, listeners, events, api: window.ImperiumTheme, store, click: () => button.handlers.click() };
+  return { root, button, written, removed, keysUsed, reads, media, listeners, events, api: window.ImperiumTheme, store, click: () => button.handlers.click() };
 }
 
 test("the table is a closed list that starts with the built-in pair", () => {
@@ -152,4 +152,36 @@ test("a browser that refuses storage still gets a working button, picker and fol
   assert.equal(p.root.getAttribute("data-theme"), CONSOLE_ID);
   assert.doesNotThrow(() => p.api.follow());
   assert.equal(p.root.getAttribute("data-theme"), "dark");
+});
+
+test("the stored choice is read once at load, so the attribute can never be the word null", () => {
+  for (const saved of [undefined, "light", CONSOLE_ID, "nope"]) {
+    const p = page({ saved });
+    assert.deepEqual(p.reads, ["imperium-theme"], String(saved));
+    assert.ok(IDS.includes(p.root.getAttribute("data-theme")), String(saved));
+  }
+});
+
+test("if the theme table does not load, the dark and light pair still works: a stored light is kept and the button switches", () => {
+  const p = page({ saved: "light", withTable: false });
+  assert.equal(p.root.getAttribute("data-theme"), "light");
+  p.click();
+  assert.equal(p.root.getAttribute("data-theme"), "dark");
+  assert.deepEqual(p.written, [["imperium-theme", "dark"]]);
+  assert.equal(p.api.choose(CONSOLE_ID), false);   // a Console theme is not in a table that did not load
+  assert.equal(page({ saved: CONSOLE_ID, withTable: false }).root.getAttribute("data-theme"), "dark");
+});
+
+test("the Light theme button belongs to the dark and light pair: shown for them, hidden while a Console theme is in use", () => {
+  const p = page({});
+  assert.equal(p.button.hidden, false);
+  p.api.choose(CONSOLE_ID);
+  assert.equal(p.button.hidden, true);
+  p.api.choose("light");
+  assert.equal(p.button.hidden, false);
+  assert.equal(p.button.attrs["aria-pressed"], "true");
+  p.api.choose("dune-harkonnen");
+  p.api.follow();
+  assert.equal(p.button.hidden, false);
+  assert.equal(page({ saved: CONSOLE_ID }).button.hidden, true);
 });

@@ -194,6 +194,64 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.evaluate("document.activeElement.id"), "theme-open")
         self.assertEqual(self.problems, [])
 
+    def test_the_picker_leaves_browser_key_combinations_alone_and_announces_only_a_change_of_the_count(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#theme-open")
+        page.focus('.theme-card[tabindex="0"]')
+        # a key the page handles is cancelled; Alt+Left (Back), Ctrl+Home and Ctrl+Arrow are not, so the browser keeps them
+        page.evaluate("""() => { window.__cancelled = []; document.addEventListener('keydown', (e) => setTimeout(() => window.__cancelled.push([e.key, e.altKey, e.ctrlKey, e.defaultPrevented]), 0), true); }""")
+        page.keyboard.press("ArrowRight")
+        page.keyboard.press("Alt+ArrowLeft")
+        page.keyboard.press("Control+Home")
+        page.keyboard.press("Control+ArrowRight")
+        page.wait_for_timeout(50)
+        seen = [c for c in page.evaluate("window.__cancelled") if c[0] not in ("Alt", "Control")]
+        self.assertEqual([c[3] for c in seen], [True, False, False, False], seen)
+        # the live region is rewritten only when the count changes: choosing a theme alone does not touch it
+        page.evaluate("""() => { window.__writes = 0; new MutationObserver((m) => { window.__writes += m.length; }).observe(document.querySelector('.theme-status'), { childList: true, characterData: true, subtree: true }); }""")
+        page.click('.theme-card[data-id="dd-jade"]')
+        page.click('.theme-card[data-id="light"]')
+        self.assertEqual(page.evaluate("window.__writes"), 0)
+        page.fill("#theme-filter", "ja")
+        self.assertGreater(page.evaluate("window.__writes"), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_the_header_light_theme_button_is_for_the_dark_and_light_pair_and_hides_for_a_console_theme(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertTrue(page.is_visible("#theme"))
+        page.click("#theme-open")
+        page.click('.theme-card[data-id="house-atreides"]')
+        self.assertFalse(page.is_visible("#theme"))
+        page.click('.theme-card[data-id="dark"]')
+        self.assertTrue(page.is_visible("#theme"))
+        page.click("dialog.theme-dialog .dialog-bar .btn")
+        page.click("#theme")
+        self.assertEqual(page.evaluate("document.documentElement.getAttribute('data-theme')"), "light")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.evaluate("localStorage.setItem('imperium-theme', 'dd-oasis')")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertFalse(page.is_visible("#theme"))  # hidden on load too, not only after a click
+
+    def test_the_picker_says_the_choice_stays_if_the_browser_allows_storage_and_needs_a_modal_dialog(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#theme-open")
+        self.assertIn("stays in this browser if it allows storage", page.inner_text("dialog.theme-dialog"))
+        page.close()
+        # a browser without a modal dialog: the Themes button never appears, and the dark and light button still works
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.add_init_script("delete HTMLDialogElement.prototype.showModal")
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertFalse(page.is_visible("#theme-open"))
+        page.click("#theme")
+        self.assertIn(page.evaluate("document.documentElement.getAttribute('data-theme')"), ("dark", "light"))
+
     def test_the_credit_for_the_console_themes_is_in_the_picker(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")

@@ -32,11 +32,13 @@ OUT_DOC = os.path.join(ROOT, "docs", "PORTAL-THEMES.md")
 GROUP_ORDER = ["Default", "Console palettes", "Dune factions", "Houses", "Outfits and dyes"]
 PORTAL_GROUP = "Imperium"
 TEXT_RATIO, EDGE_RATIO, FOCUS_RATIO = 4.5, 3.0, 3.0
-MAX_DARKEN = 0.6      # the most the panel surfaces are darkened toward the ground, so a Console accent colour can keep its hue
+MAX_DARKEN = 0.9      # the most the panel surfaces are darkened toward the ground, so a Console accent colour can keep its hue
 STEP_DARKEN = 0.05
-MAX_PULL_SUM = 30     # the accent and status colours may be pulled this far in total before the surfaces start to darken
+MAX_PULL_SUM = 30     # the accent and heading colours may be pulled this far in total before the surfaces start to darken
+MIN_SPICE_GOLD = 1.12  # the accent and the heading colour keep at least this contrast ratio between them (or the one the Console theme had)
 MATERIAL = 16         # an accent or status colour that moved by this much in any channel counts as adjusted in the report
 ACCENTS = ("--c-spice", "--c-gold", "--c-ok", "--c-warn", "--c-bad")
+IDENTITY = ("--c-spice", "--c-gold")   # the colours that make a theme look like itself; the status colours may be pulled freely (they come with a word)
 
 # ---- colour arithmetic (the same formulas as portal/tests/contrast.test.mjs, on colours rounded to 8 bits) ----
 
@@ -103,18 +105,25 @@ def settle(colour, surfaces, need, toward):
 # ---- the mapping ----
 
 
-def map_theme(theme, darken=None):
+def map_theme(theme, darken=None, separate=True):
     """Return (tokens in the order tokens.css lists them, report) for one Console theme.
 
-    report = {"darkened": percent the panel surfaces were darkened, "pulled": [(name, from, to, how far)]}. With darken=None the
-    least darkening is chosen that keeps the five accent and status colours close to their own value."""
+    report = {"darkened": percent the panel surfaces were darkened, "pulled": [(name, from, to, how far)], "distinct": spice and
+    heading gold are still told apart}. With darken=None the least darkening is chosen at which the accent and heading colours
+    stay close to their own value (MAX_PULL_SUM) and the accent and the heading colour come out distinct (MIN_SPICE_GOLD) without
+    help. If no darkening up to MAX_DARKEN gets both, the one with the smallest total pull is kept and, with separate=True, the
+    lighter of the two colours is pushed further toward the text side until they are told apart (the report says so)."""
     if darken is None:
+        best = None
         for i in range(int(round(MAX_DARKEN / STEP_DARKEN)) + 1):
             t = i * STEP_DARKEN
-            _, report = map_theme(theme, t)
-            if sum(m[3] for m in report["pulled"] if m[0] in ACCENTS) <= MAX_PULL_SUM:
-                break
-        return map_theme(theme, t)
+            tokens, report = map_theme(theme, t, separate=False)
+            pull = sum(m[3] for m in report["pulled"] if m[0] in IDENTITY)
+            if pull <= MAX_PULL_SUM and report["distinct"]:
+                return map_theme(theme, t)
+            if best is None or (report["distinct"], -pull) > (best[1], -best[2]):
+                best = (t, report["distinct"], pull)
+        return map_theme(theme, best[0])
     k = {name: parse(value) for name, value in theme["tokens"].items() if not value.startswith("rgba")}
     black, white = (0, 0, 0), (255, 255, 255)
     ground, text = k["--bg"], k["--text"]
@@ -125,71 +134,66 @@ def map_theme(theme, darken=None):
     lift = mix(panel, text, .04)
     hover = mix(raised, text, .10)
     grounds = [rnd(x) for x in (ground, panel, raised, sunken)]
-    plain = grounds + [rnd(lift), rnd(hover)]
-    pulled = []
+    plain = grounds + [rnd(lift), rnd(hover)]   # every surface a text colour can sit on (a hovered button is --c-hover)
+    # The colours that carry text, each pulled toward the text side one step at a time, and only while it fails somewhere it is used.
+    # The washes are made of the accent, status and heading colours themselves, so all are settled together until none fails.
+    orig = {"--c-spice": rnd(k["--accent"]), "--c-gold": rnd(k["--title"]), "--c-ok": rnd(k["--success-text"]), "--c-warn": rnd(k["--warning"]),
+            "--c-bad": rnd(k["--danger-text"]), "--c-text": rnd(text), "--c-dim": rnd(k["--muted"])}
+    steps = {n: 0 for n in orig}
+    need = min(MIN_SPICE_GOLD, ratio(orig["--c-spice"], orig["--c-gold"]))
+    pushed = False
+    pull = lambda n: rnd(mix(orig[n], toward, steps[n] / 40))
 
-    def fix(name, colour, surfaces, need):
-        out, did = settle(colour, surfaces, need, toward)
-        if did:
-            pulled.append((name, hexof(rnd(colour)), out, distance(rnd(colour), parse(out))))
-        return out
+    def washes_for(c):
+        """The panel with each wash laid over it (a wash replaces the background, so the panel is what shows through)."""
+        spec = (("--w-spice-soft", c["--c-spice"], .06), ("--w-spice", c["--c-spice"], .12), ("--w-spice-strong", c["--c-spice"], .22),
+                ("--w-warn", c["--c-warn"], .07), ("--w-bad", c["--c-bad"], .08), ("--w-gold", c["--c-gold"], .08))
+        return {n: over(rgb, a, grounds[1]) for n, rgb, a in spec}
 
-    c_ok = fix("--c-ok", k["--success-text"], grounds, TEXT_RATIO)
-    c_warn = fix("--c-warn", k["--warning"], grounds, TEXT_RATIO)
-    c_bad = fix("--c-bad", k["--danger-text"], grounds, TEXT_RATIO)
-    warn_i, bad_i = parse(c_warn), parse(c_bad)
-
-    def washes_for(spice_rgb, gold_rgb):
-        """The panel with each wash laid over it: text drawn on a wash must still read."""
-        spec = ((spice_rgb, .06), (spice_rgb, .12), (spice_rgb, .22), (warn_i, .07), (bad_i, .08), (gold_rgb, .08))
-        return [over(rgb, a, grounds[1]) for rgb, a in spec]
-
-    # the accent and the heading colour each sit on washes made of themselves, so they are pulled together, a step at a time, until
-    # both pass on the grounds and on every wash
-    spice0, gold0 = rnd(k["--accent"]), rnd(k["--title"])
-    pull = lambda c0, n: rnd(mix(c0, toward, n / 40))
-    i = j = 0
     while True:
-        spice, gold = pull(spice0, i), pull(gold0, j)
-        washes = washes_for(spice, gold)
-        spice_ok = min(ratio(spice, x) for x in grounds + washes) >= TEXT_RATIO
-        gold_ok = min(ratio(gold, x) for x in plain + washes) >= TEXT_RATIO
-        if (spice_ok and gold_ok) or (i >= 40 and j >= 40):
+        cur = {n: pull(n) for n in orig}
+        washed = washes_for(cur)
+        every, without_strong = list(washed.values()), [v for n, v in washed.items() if n != "--w-spice-strong"]
+        failing = []
+        for n in orig:
+            # a status word (ok, warn, bad) is never set on the strong accent wash: the pressed button and the selected row show text, dim, gold, spice
+            surfaces = plain + (without_strong if n in ("--c-ok", "--c-warn", "--c-bad") else every)
+            if min(ratio(cur[n], s) for s in surfaces) < TEXT_RATIO:
+                failing.append(n)
+        moving = [n for n in failing if steps[n] < 40]
+        if not moving:
+            lighter = max(("--c-spice", "--c-gold"), key=lambda n: lum(cur[n]))
+            if separate and ratio(cur["--c-spice"], cur["--c-gold"]) < need and steps[lighter] < 40:
+                steps[lighter] += 1   # told apart by lightening the lighter of the two, never by darkening the other
+                pushed = True
+                continue
             break
-        if not spice_ok and i < 40:
-            i += 1
-        elif not gold_ok and j < 40:
-            j += 1
-        else:
-            i, j = min(40, i + 1), min(40, j + 1)
-    c_spice, c_gold = hexof(spice), hexof(gold)
-    for name, first, last in (("--c-spice", spice0, spice), ("--c-gold", gold0, gold)):
-        if first != last:
-            pulled.append((name, hexof(first), hexof(last), distance(first, last)))
-    spice_i = spice
-    on_text = plain + washes_for(spice_i, gold)
-    c_text = fix("--c-text", text, on_text, TEXT_RATIO)
-    c_dim = fix("--c-dim", k["--muted"], on_text, TEXT_RATIO)
-    edge = settle(mix(k["--border-strong"], text, .15), grounds, EDGE_RATIO, toward)[0]
+        for n in moving:
+            steps[n] += 1
+    pulled = [(n, hexof(orig[n]), hexof(cur[n]), distance(orig[n], cur[n])) for n in orig if cur[n] != orig[n]]
+    edge = settle(mix(k["--border-strong"], text, .15), plain, EDGE_RATIO, toward)[0]
     grid = settle(k["--border-strong"], grounds, EDGE_RATIO, toward)[0]
     focus_from = k["--accent-strong"] if ratio(k["--accent-strong"], rnd(panel)) >= ratio(k["--accent"], rnd(panel)) else k["--title"]
-    focus = settle(focus_from, grounds, FOCUS_RATIO, toward)[0]
+    focus = settle(focus_from, plain, FOCUS_RATIO, toward)[0]
     bar1, bar2, bar3 = mix(k["--accent"], ground, .3), k["--accent"], mix(k["--accent"], text, .55)
+    spice_i, gold = cur["--c-spice"], cur["--c-gold"]
+    # the accent (selected, pressed) and the heading colour must not collapse into one colour; a theme that never had two apart is not held to it
+    distinct = ratio(spice_i, gold) >= need
 
     tokens = [
         ("--c-ground", hexof(ground)), ("--c-panel", hexof(panel)), ("--c-raised", hexof(raised)), ("--c-sunken", hexof(sunken)),
         ("--c-lift", hexof(lift)), ("--c-hover", hexof(hover)), ("--c-scrim", rgba(black, .72)),
         ("--c-art", hexof(mix(ground, panel, .5))),
         ("--c-rule", edge), ("--c-hair", hexof(k["--border"])), ("--c-grid", grid), ("--c-bronze", hexof(k["--accent"])),
-        ("--c-text", c_text), ("--c-dim", c_dim),
-        ("--c-spice", c_spice), ("--c-gold", c_gold), ("--c-glow", rgba(spice_i, .34)), ("--c-focus", focus),
-        ("--c-ok", c_ok), ("--c-warn", c_warn), ("--c-bad", c_bad),
+        ("--c-text", hexof(cur["--c-text"])), ("--c-dim", hexof(cur["--c-dim"])),
+        ("--c-spice", hexof(spice_i)), ("--c-gold", hexof(gold)), ("--c-glow", rgba(spice_i, .34)), ("--c-focus", focus),
+        ("--c-ok", hexof(cur["--c-ok"])), ("--c-warn", hexof(cur["--c-warn"])), ("--c-bad", hexof(cur["--c-bad"])),
         ("--w-spice-soft", rgba(spice_i, .06)), ("--w-spice", rgba(spice_i, .12)), ("--w-spice-strong", rgba(spice_i, .22)),
-        ("--w-warn", rgba(warn_i, .07)), ("--w-bad", rgba(bad_i, .08)), ("--w-gold", rgba(gold, .08)),
+        ("--w-warn", rgba(cur["--c-warn"], .07)), ("--w-bad", rgba(cur["--c-bad"], .08)), ("--w-gold", rgba(gold, .08)),
         ("--w-glow", rgba(spice_i, .09)),
         ("--bar-1", hexof(bar1)), ("--bar-2", hexof(bar2)), ("--bar-3", hexof(bar3)),
     ]
-    return tokens, {"darkened": int(round(darken * 100)), "pulled": pulled}
+    return tokens, {"darkened": int(round(darken * 100)), "pulled": pulled, "distinct": distinct, "pushed": pushed}
 
 
 def order(themes):
@@ -275,27 +279,52 @@ def doc(themes, adjusted, count):
         "",
         "## How a theme is made to pass",
         "",
-        "1. A colour that carries text, an edge or the focus ring and misses its ratio on a ground it sits on is pulled toward white in 1/40",
-        "   steps until it passes. Text, quiet text, edges and the focus ring are pulled by whatever small amount that takes; that is not listed",
-        "   below, because it does not change what the theme looks like. The accent and heading colours are also pulled until they read on the",
-        "   washes laid over the panel (the pressed button, the selected row, the winning house), which are made of those same colours.",
+        "Every colour that carries text, a status word, an edge or the focus ring is held to the portal's ratios on every surface it can sit on:",
+        "the four grounds, the lift (the top of a panel's gradient) and the hover shade, and, for text, the washes laid over the panel.",
+        "",
+        "1. A colour that misses its ratio somewhere is pulled toward white in 1/40 steps, one step at a time and only while it still fails, so a",
+        "   colour that already passes is never moved. Text, quiet text, edges and the focus ring are pulled by whatever small amount that takes;",
+        "   that is not listed below, because it does not change what the theme looks like. The accent, heading and status colours are settled",
+        "   together, because the washes (the pressed button, the selected row, the winning house, the alerts) are made of those same colours.",
         "2. Some Console themes (the Houses above all) use a mid-grey panel, and no accent of their own hue can be read as text on it: pulling",
         "   it far enough would turn the accent near-white. For those the panel and raised surfaces are darkened toward the ground, in steps of",
-        "   %d%% up to %d%%, just far enough that the accent and status colours move by at most %d in total; whatever is left is pulled as in step 1."
-        % (round(STEP_DARKEN * 100), round(MAX_DARKEN * 100), MAX_PULL_SUM),
+        "   %d%% up to %d%%, to the least darkening at which the accent and heading colours move by no more than %d channel units in total" % (round(STEP_DARKEN * 100), round(MAX_DARKEN * 100), MAX_PULL_SUM),
+        "   and the accent and heading colour still come out apart (step 3). Darker surfaces are preferred to washed-out accents. Where %d%% was not" % round(MAX_DARKEN * 100),
+        "   enough, the surfaces stay at %d%% and the rest is pulled as in step 1: that is why some themes below move by more than %d; the" % (round(MAX_DARKEN * 100), MAX_PULL_SUM),
+        "   figures are in the table (largest move of one colour, and the total over the five).",
+        "3. The accent (the selected tab, the pressed button) and the heading colour must stay two different colours: at least %.2f:1 apart, or as" % MIN_SPICE_GOLD,
+        "   far apart as the Console theme had them if that was less (the least any theme had is 1.06:1). Pulling both toward white brings them",
+        "   together, so a theme that would collapse is first given darker surfaces (step 2); if that is not enough the lighter of the two is",
+        "   lightened further. Those themes are marked \"kept apart\" in the table.",
         "",
         "## Themes that were adjusted",
         "",
         "A theme is listed when its panel surfaces were darkened, or when one of its accent or status colours (`--c-spice`, `--c-gold`, `--c-ok`,",
-        "`--c-warn`, `--c-bad`) moved by %d or more in any channel. **%d of %d** Console themes are listed; the other %d needed only the small pulls of step 1."
-        % (MATERIAL, len(adjusted), len(themes), len(themes) - len(adjusted)),
+        "`--c-warn`, `--c-bad`) moved by %d or more in any channel. **%d of %d** Console themes are listed%s"
+        % (MATERIAL, len(adjusted), len(themes), "; the other %d needed only the small pulls of step 1." % (len(themes) - len(adjusted)) if len(adjusted) < len(themes) else "."),
         "",
-        "| Theme | Surfaces darkened | Accent and status colours pulled (from, to) |",
-        "| --- | --- | --- |",
+        "| Theme | Surfaces darkened | Accent and status colours pulled (from, to) | Largest move / total | Kept apart |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for t, report in adjusted:
-        moves = "; ".join("`%s` %s to %s" % m[:3] for m in report["pulled"] if m[0] in ACCENTS and m[3] >= MATERIAL) or "none"
-        lines.append("| %s (`%s`) | %s | %s |" % (t["name"], t["id"], ("%d%%" % report["darkened"]) if report["darkened"] else "no", moves))
+        moved = [m for m in report["pulled"] if m[0] in ACCENTS]
+        moves = "; ".join("`%s` %s to %s" % m[:3] for m in moved if m[3] >= MATERIAL) or "none"
+        figures = "%d / %d" % (max([m[3] for m in moved], default=0), sum(m[3] for m in moved))
+        lines.append("| %s (`%s`) | %s | %s | %s | %s |" % (t["name"], t["id"], ("%d%%" % report["darkened"]) if report["darkened"] else "no", moves, figures,
+                                                         "yes" if report["pushed"] else "no"))
+    lines += [
+        "",
+        "## Limits",
+        "",
+        "- The picker keeps the choice per browser. Two tabs open at once do not follow each other: a theme chosen in one is picked up by the",
+        "  other on its next load, not live.",
+        "- \"Follow the system\" uses `matchMedia(\"(prefers-color-scheme: light)\")` and its change event; a browser without them (Safari 13 and",
+        "  older lack the change event) stays on whatever the page loaded with.",
+        "- All Console themes are dark (they were made for the Console's dark controls); the only light theme is Dayside.",
+        "- Keyboard in the picker: the arrow keys move one card at a time in reading order (Up and Down are the same as Left and Right, not a",
+        "  move by row); Alt, Ctrl and Meta combinations are left to the browser.",
+        "",
+    ]
     return "\n".join(lines) + "\n"
 
 

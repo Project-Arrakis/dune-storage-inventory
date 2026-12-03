@@ -12,7 +12,8 @@
   var root = document.documentElement;
   var query = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
   var table = window.IMPERIUM_THEMES || [];
-  var names = {};
+  // The built-in pair is always known, so the Light theme button and a stored "light" or "dark" work even if the table did not load.
+  var names = { dark: { id: "dark", name: "Arrakis night" }, light: { id: "light", name: "Dayside" } };
   for (var i = 0; i < table.length; i++) names[table[i].id] = table[i];
   function known(id) {
     return typeof id === "string" && Object.prototype.hasOwnProperty.call(names, id);
@@ -29,21 +30,26 @@
   function forget() {
     try { window.localStorage.removeItem(KEY); } catch (e) { /* nothing was kept */ }
   }
-  var chosen = saved() !== null;
+  var kept = saved();   // read once: the answer applied below is the answer that decides "chosen"
+  var chosen = kept !== null;
   function system() { return query && query.matches ? "light" : "dark"; }
+  // The header's Light theme button belongs to the dark and light pair: while a Console theme is in use it is hidden (the picker covers it).
+  function showButton(button, id) {
+    button.hidden = id !== "dark" && id !== "light";
+    button.setAttribute("aria-pressed", String(id === "light"));
+  }
   function apply(id) {
     root.setAttribute("data-theme", id);
     var button = document.getElementById("theme");
-    if (button) button.setAttribute("aria-pressed", String(id === "light"));
+    if (button) showButton(button, id);
     document.dispatchEvent(new Event("imperium-theme"));
   }
-  apply(chosen ? saved() : system());
+  apply(chosen ? kept : system());
   if (query && query.addEventListener) query.addEventListener("change", function () { if (!chosen) apply(system()); });
   document.addEventListener("DOMContentLoaded", function () {
     var button = document.getElementById("theme");
     if (!button) return;
-    button.hidden = false;
-    button.setAttribute("aria-pressed", String(root.getAttribute("data-theme") === "light"));
+    showButton(button, root.getAttribute("data-theme"));
     button.addEventListener("click", function () { choose(root.getAttribute("data-theme") === "light" ? "dark" : "light"); });
   });
   function choose(id) {

@@ -43,10 +43,17 @@ const ratio = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 const GROUNDS = ["--c-ground", "--c-panel", "--c-raised", "--c-sunken"];
+// Everything text, a status word or a control edge can sit on: the four grounds, the top of a panel's gradient (--c-lift) and a hovered
+// button, lane, house or link card (--c-hover). A hovered control keeps its text, status chips and edge, so all three kinds are held to
+// the ratios on every one of these.
+const SURFACES = [...GROUNDS, "--c-lift", "--c-hover"];
+// One known shortfall in the built-in Dayside theme (it predates the theme manager and is left as it was): its warning amber on a hovered
+// control is 4.39:1 (it must not get worse). No Console theme has an exception.
+const KNOWN = { "light|--c-warn|--c-hover": 4.39 };
+const need = (t, g, floor) => KNOWN[`${who}|${t}|${g}`] ?? floor;
 
-both("the focus ring reaches 3:1 on every ground, and the panel's own lift and hover shades keep text readable", () => {
-  for (const g of GROUNDS) assert.ok(ratio(token("--c-focus"), token(g)) >= 3, `--c-focus on ${g}`);
-  for (const g of ["--c-lift", "--c-hover"]) for (const t of ["--c-text", "--c-dim", "--c-gold"]) assert.ok(ratio(token(t), token(g)) >= 4.5, `${t} on ${g} is ${ratio(token(t), token(g)).toFixed(2)}:1`);
+both("the focus ring reaches 3:1 on every surface, the panel's lift and a hovered control included", () => {
+  for (const g of SURFACES) assert.ok(ratio(token("--c-focus"), token(g)) >= 3, `--c-focus on ${g} is ${ratio(token("--c-focus"), token(g)).toFixed(2)}:1`);
 });
 
 test("the light theme defines every colour the dark one does, with its own value, so no name falls back to a dark one", () => {
@@ -64,13 +71,17 @@ const over = (rgba, groundHex) => {
   const base = [1, 3, 5].map((i) => parseInt(groundHex.slice(i, i + 2), 16));
   return "#" + [r, g, b].map((c, i) => Math.round(c * a + base[i] * (1 - a)).toString(16).padStart(2, "0")).join("");
 };
+// A wash replaces a background (the pressed button, the selected row or card, an alert, the winning house), so the panel is what shows
+// through it. Text, quiet text, headings and the accent are read on all of them. A status word (ok, warn, bad) is read on every wash but
+// the strong accent one: a pressed button or selected row carries text, quiet text, headings and the accent, never a status word.
 both("text on every wash reaches 4.5:1 over the panel", () => {
   for (const name of ["--w-spice-soft", "--w-spice", "--w-spice-strong", "--w-warn", "--w-bad", "--w-gold"]) {
     const at = block.indexOf(`${name}:`);
     const m = block.slice(at).match(/rgba\([^)]*\)/);
     assert.ok(m, `${name} is an rgba colour`);
     const on = over(m[0], token("--c-panel"));
-    for (const t of ["--c-text", "--c-dim", "--c-gold", "--c-spice"]) assert.ok(ratio(token(t), on) >= 4.5, `${t} on ${name} is ${ratio(token(t), on).toFixed(2)}:1`);
+    const texts = ["--c-text", "--c-dim", "--c-gold", "--c-spice", ...(name === "--w-spice-strong" ? [] : ["--c-ok", "--c-warn", "--c-bad"])];
+    for (const t of texts) assert.ok(ratio(token(t), on) >= 4.5, `${t} on ${name} is ${ratio(token(t), on).toFixed(2)}:1`);
   }
 });
 
@@ -85,16 +96,21 @@ both("a finished box (ground on a status fill) reads, and a status-filled seat s
   }
 });
 
-both("text colours reach 4.5:1 on every ground", () => {
+both("text and status colours reach 4.5:1 on every surface, the lift and the hover shade included", () => {
   for (const t of ["--c-text", "--c-dim", "--c-gold", "--c-ok", "--c-warn", "--c-bad", "--c-spice"]) {
-    for (const g of GROUNDS) assert.ok(ratio(token(t), token(g)) >= 4.5, `${t} on ${g} is ${ratio(token(t), token(g)).toFixed(2)}:1`);
+    for (const g of SURFACES) assert.ok(ratio(token(t), token(g)) >= need(t, g, 4.5), `${t} on ${g} is ${ratio(token(t), token(g)).toFixed(2)}:1`);
   }
 });
 
-both("the edge of a control and the lines of a plot reach 3:1 on every ground", () => {
-  for (const t of ["--c-rule", "--c-grid"]) {
-    for (const g of GROUNDS) assert.ok(ratio(token(t), token(g)) >= 3, `${t} on ${g} is ${ratio(token(t), token(g)).toFixed(2)}:1`);
-  }
+both("the edge of a control reaches 3:1 on every surface and the lines of a plot on every ground", () => {
+  for (const g of SURFACES) assert.ok(ratio(token("--c-rule"), token(g)) >= 3, `--c-rule on ${g} is ${ratio(token("--c-rule"), token(g)).toFixed(2)}:1`);
+  for (const g of GROUNDS) assert.ok(ratio(token("--c-grid"), token(g)) >= 3, `--c-grid on ${g} is ${ratio(token("--c-grid"), token(g)).toFixed(2)}:1`);
+});
+
+// The accent (the selected tab, the pressed button, the selected row) and the heading colour are two different colours in every theme: a
+// Console theme keeps at least the contrast between them it came with, capped at 1.12:1, and the least any of them had is 1.06:1.
+both("the accent and the heading colour are not the same colour", () => {
+  assert.ok(ratio(token("--c-spice"), token("--c-gold")) >= 1.06, `--c-spice and --c-gold are ${ratio(token("--c-spice"), token("--c-gold")).toFixed(3)}:1 apart`);
 });
 
 test("every Console theme defines every colour name the dark theme does, and nothing else", () => {

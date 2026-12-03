@@ -4,7 +4,8 @@
 // js/themetable.js and js/theme.js (this file never touches storage and never sets a style); the page's colours are in css/themes.css.
 //
 // Keyboard: Tab reaches the filter and then the cards as one stop; the arrow keys, Home and End move between the visible cards without
-// choosing; Enter or Space chooses the focused card; Escape closes the dialog and returns focus to the Themes button.
+// choosing (Up and Down move by one card, like Left and Right, not by row); Enter or Space chooses the focused card; Escape closes the dialog
+// and returns focus to the Themes button. Alt, Ctrl and Meta combinations are left to the browser.
 import { h } from "./dom.js";
 
 const GROUPS = ["Imperium", "Default", "Console palettes", "Dune factions", "Houses", "Outfits and dyes"];
@@ -14,7 +15,7 @@ const SYSTEM = "system";
 function start() {
   const api = window.ImperiumTheme;
   const opener = document.getElementById("theme-open");
-  if (!api || !opener) return;
+  if (!api || !opener || typeof HTMLDialogElement !== "function" || typeof HTMLDialogElement.prototype.showModal !== "function") return;   // no modal dialog: the button stays hidden
 
   const themes = api.list();
   const byId = new Map(themes.map((t) => [t.id, t]));
@@ -53,11 +54,12 @@ function start() {
       h("div", { class: "dialog-bar" }, h("h2", { class: "eyebrow", id: "theme-dialog-title" }, "Themes"), closeButton),
       h("div", { class: "theme-tools" }, h("label", { class: "sr", for: "theme-filter" }, "Filter themes"), filter, inUse, status)),
     h("div", { class: "dialog-body" },
-      h("p", { class: "dim" }, "Colours only: nothing in your data changes. The theme you choose stays in this browser and is never sent anywhere."),
+      h("p", { class: "dim" }, "Colours only: nothing in your data changes. The theme you choose stays in this browser if it allows storage, and is never sent anywhere."),
       h("div", { class: "theme-groups" }, groupNodes),
       h("p", { class: "note" }, CREDIT)));
   document.body.append(dialog);
 
+  let announced = null;
   const visible = () => cards.filter((c) => !c.button.hidden);
 
   // The one card that is a tab stop: the one chosen, or the first on show.
@@ -73,7 +75,9 @@ function start() {
     const theme = byId.get(now);
     inUse.textContent = theme ? `In use: ${theme.name} (${following ? "follows the system" : "your choice"}).` : "";
     for (const c of cards) c.use.hidden = !(following && c.id === now);   // while following the system, the card of the theme showing says so
-    status.textContent = count();
+    const shown = count();
+    if (shown !== announced) status.textContent = shown;   // a live region: only a change of the count is announced, not a change of theme
+    announced = shown;
     roving();
   }
 
@@ -97,6 +101,7 @@ function start() {
   }
 
   dialog.querySelector(".theme-groups").addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;   // Alt+Left (Back), Ctrl+Home and the like belong to the browser
     const keys = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
     const shown = visible();
     const at = shown.findIndex((c) => c.button === document.activeElement);

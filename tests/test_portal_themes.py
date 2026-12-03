@@ -13,6 +13,16 @@ import build_portal_themes as gen  # noqa: E402
 import hosted_pilot  # noqa: E402
 
 
+_MAPPED = {}
+
+
+def mapped(theme):
+    """map_theme is a search; each theme is mapped once for the whole file."""
+    if theme["id"] not in _MAPPED:
+        _MAPPED[theme["id"]] = gen.map_theme(theme)
+    return _MAPPED[theme["id"]]
+
+
 def read(*parts):
     with open(os.path.join(ROOT, *parts), encoding="utf-8", newline="") as f:
         return f.read()
@@ -53,24 +63,50 @@ class PortalThemes(unittest.TestCase):
         self.assertNotIn(':root[data-theme="dark"]', read("portal", "css", "themes.css"))
         self.assertNotIn(':root[data-theme="light"]', read("portal", "css", "themes.css"))
 
-    def test_the_generator_pulls_a_failing_colour_and_never_drops_a_theme(self):
+    def test_the_generator_pulls_a_failing_colour_on_every_surface_and_never_drops_a_theme(self):
         self.assertEqual(len(self.themes), 66)
         for t in self.themes:
-            tokens, report = gen.map_theme(t)
+            tokens, report = mapped(t)
             d = dict(tokens)
-            ground = [gen.parse(d[n]) for n in ("--c-ground", "--c-panel", "--c-raised", "--c-sunken")]
+            surfaces = [gen.parse(d[n]) for n in ("--c-ground", "--c-panel", "--c-raised", "--c-sunken", "--c-lift", "--c-hover")]
             for name in ("--c-text", "--c-dim", "--c-gold", "--c-spice", "--c-ok", "--c-warn", "--c-bad"):
-                for g in ground:
+                for g in surfaces:  # the lift and the hover shade too: a hovered button keeps its text and status chips
                     self.assertGreaterEqual(gen.ratio(gen.parse(d[name]), g), 4.5, "%s %s" % (t["id"], name))
-            for name in ("--c-rule", "--c-grid", "--c-focus"):
-                for g in ground:
+            for name in ("--c-rule", "--c-focus"):
+                for g in surfaces:
                     self.assertGreaterEqual(gen.ratio(gen.parse(d[name]), g), 3.0, "%s %s" % (t["id"], name))
+            for g in surfaces[:4]:
+                self.assertGreaterEqual(gen.ratio(gen.parse(d["--c-grid"]), g), 3.0, "%s --c-grid" % t["id"])
             self.assertLessEqual(report["darkened"], int(gen.MAX_DARKEN * 100))
+
+    def test_the_accent_and_the_heading_colour_are_told_apart_in_every_theme(self):
+        for t in self.themes:
+            tokens, report = mapped(t)
+            d = dict(tokens)
+            k = {n: gen.parse(v) for n, v in t["tokens"].items() if not v.startswith("rgba")}
+            need = min(gen.MIN_SPICE_GOLD, gen.ratio(gen.rnd(k["--accent"]), gen.rnd(k["--title"])))
+            self.assertTrue(report["distinct"], t["id"])
+            self.assertGreaterEqual(gen.ratio(gen.parse(d["--c-spice"]), gen.parse(d["--c-gold"])), need, t["id"])
+
+    def test_a_colour_that_already_passes_is_not_moved(self):
+        # the accent is only pulled while it fails somewhere: a theme whose accent needs no pull keeps it exactly
+        moved_nothing = [t for t in self.themes if not [m for m in mapped(t)[1]["pulled"] if m[0] == "--c-spice"]]
+        self.assertTrue(moved_nothing)
+        for t in moved_nothing:
+            self.assertEqual(dict(mapped(t)[0])["--c-spice"], gen.hexof(gen.rnd(gen.parse(t["tokens"]["--accent"]))), t["id"])
+
+    def test_the_doc_states_the_real_limits_and_figures(self):
+        md = read("docs", "PORTAL-THEMES.md")
+        self.assertIn("Largest move / total", md)
+        self.assertIn("Kept apart", md)
+        self.assertIn("Safari 13", md)
+        self.assertIn("Two tabs", md)
+        self.assertNotIn("at most 30 in total", md)
 
     def test_a_pale_theme_that_cannot_hold_its_accent_gets_darker_surfaces_and_keeps_the_accent_hue(self):
         import colorsys
         theme = next(t for t in self.themes if t["id"] == "house-alexin")
-        tokens, report = gen.map_theme(theme)
+        tokens, report = mapped(theme)
         self.assertGreater(report["darkened"], 0)
         hue = lambda c: colorsys.rgb_to_hsv(*[x / 255 for x in c])[0]
         before, after = gen.parse(theme["tokens"]["--accent"]), gen.parse(dict(tokens)["--c-spice"])
