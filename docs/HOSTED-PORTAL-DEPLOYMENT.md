@@ -215,3 +215,16 @@ Tick each. Nothing here has been run by this repository. **Do steps 1 to 3 in a 
 ### 8.7 Reversal
 
 To take this back **without a code change**: (1) `sudo systemctl disable --now imperium-collector`; (2) delete `/etc/imperium-collector/key/console-key.age` and `/etc/imperium-collector/identity/collector.identity` (and any copy of the encrypted key on your PC); (3) **revoke the console key** if you will not use it again, or keep it for the PC tools; (4) remove `--spool` from the portal unit and restart it: players with no data then see the plain "Nothing to show yet" page and the portal falls back to the hand-made link table and the files you push; (5) empty the spool folder. What the collector already built **stays**: the dataset files and their link rows are the players' data, served as before, and each player can still delete theirs. If you want them gone too, delete the rows the collector made (`"note": "made by tools/hosted_collector.py"`) and their files, **and add each file name to the revoked list first** if you do not want a stray copy served; a tombstone is never removed except by you (section 3). A **rollback of the code** is the same steps with the previous checkout: the portal ignores a spool it was not told about, and an older portal without `--spool` simply never asks.
+
+### 8.8 The update banner on the page (issue 104)
+
+The profile (`profile.json`) can carry `"sync": {"state": "current" | "updating" | "delayed", "snapshotAt": <ISO time the snapshot file was written>, "requestedAt": <ISO time, only when not current>}`. The page (`portal/js/sync.js`) reads it with the datasets and does the following; the pilot's side (when the state is each of the three) is in section 7.
+
+- `current`, no `sync`, or a state it does not know: nothing at all. No banner, no polling. The local build and the sample never carry `sync`, so they never show one.
+- `updating`: a banner above the tabs says "Updating your data. You are looking at the snapshot from <time>. This takes a few minutes." and the page re-reads `profile.json` every 20 seconds (a GET of the page's own address, the only request it makes).
+- `delayed`: "Your update is taking longer than expected. You are looking at the snapshot from <time>." The page keeps looking, every 60 seconds.
+- When the profile says `current` and `snapshotAt` is newer than the snapshot on screen, the banner says "Updated. A newer snapshot of your data is ready." with one button, "Show the new data", which reads the datasets again and redraws the same tab. The page never redraws by itself, so nothing moves while someone is reading. `current` with the same `snapshotAt` (the ask ran out) just clears the banner.
+- A poll that fails changes nothing and is tried again. A page in a hidden tab does not poll. The time shown is `snapshotAt`; a time that is not a date reads "a time that is not reported".
+- The snapshot pill in the header stays. Nothing is stored in the browser for the banner, and each new state is said once to a screen reader through the page's status line.
+
+Tests: `portal/tests/sync.test.mjs` (the reading and the words), `tests/test_portal_sync.py` (the page with mock profiles for each state, on a fake clock).

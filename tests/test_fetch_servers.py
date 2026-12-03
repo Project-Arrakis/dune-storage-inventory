@@ -186,6 +186,8 @@ class CharacterTabs(Base):
         self.assertEqual(player["bases"][0]["generatorCount"], 16)
         self.assertEqual([(s["name"], s["type"], s["rank"], s["maxRank"]) for s in player["specializations"]["skills"]],
                          [("Assault Seeker", "Ability", 3, 3), ("Iron Grip", "Passive", 0, 5)])
+        self.assertEqual([s.get("pointsSpent") for s in player["specializations"]["skills"]], [6, 0])  # the points spent per skill, as the console stores them
+        self.assertNotIn("spentSkillPoints", player["specializations"])  # one module gives no number, so no total is made up
         self.assertEqual(len(player["specializations"]["tracks"]), 2)
         self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
         self.assertEqual(player["guild"], {"name": "Example Guild", "membershipCount": 3,

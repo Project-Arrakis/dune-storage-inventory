@@ -7,13 +7,16 @@ import { buildSwitch } from "./switch.js";
 import { renderCurrency, renderGuilds } from "./views.js";
 import { renderLandsraad } from "./board.js";
 import { setGo } from "./nav.js";
-import { renderBases, renderVehicles, renderSkills, renderSpecializations, renderMarket, renderServer, renderActivity, renderLiveMap } from "./charviews.js";
-import { loadAll } from "./load.js";
+import { renderSkills } from "./skillview.js";
+import { renderBases, renderVehicles, renderSpecializations, renderMarket, renderServer, renderActivity, renderLiveMap } from "./charviews.js";
+import { loadAll, readSync } from "./load.js";
+import { createSync } from "./sync.js";
 import { ago, isOld, stamp } from "./format.js";
 import { register, setHidden, namesHidden, maskText } from "./names.js";
 
 const $ = (id) => document.getElementById(id);
 const sample = location.hash === "#sample";
+const base = sample ? "sample/" : "data/"; // the folder this page reads, at its own address
 let datasets = [], tabs = null, picker = null, current = null;
 
 function snapshot(iso, prefix) {
@@ -63,6 +66,38 @@ function redraw() {
   show(current, tab, false);
 }
 
+// The update banner (issue 104): on the hosted portal the profile can say a newer snapshot is being made. Shows the newer data when asked.
+const sync = createSync({
+  host: $("sync-banner"),
+  read: () => readSync(base),
+  say: (text) => { $("live").textContent = text; },
+  focus: () => document.querySelector("[role=tab][aria-selected=true]")?.focus(), // the button that was pressed is gone: focus goes to the open tab
+  async reload() {
+    const who = (d) => (d ? `${d.feed.player.overview.characterName}\u0000${d.feed.server.name}` : null); // ids are by position in the profile: the character is found again by name
+    const was = current === "all" ? null : who(datasets.find((d) => d.id === current));
+    const loaded = await loadAll(base);
+    if (!loaded.datasets.length) throw new Error("no data");
+    datasets = loaded.datasets;
+    register(datasets);
+    const same = was === null ? null : datasets.find((d) => who(d) === was);
+    current = datasets.length === 1 ? datasets[0].id : was === null || !same ? "all" : same.id;
+    picker = buildSwitch($("switch"), datasets, (id) => show(id));
+    // read after the wait: the person may have moved to another tab or character meanwhile; a tab the new view does not have is not asked for
+    const tab = document.querySelector("[role=tab][aria-selected=true]")?.dataset.tab;
+    show(current, (current === "all" ? ALL_TABS : CHARACTER_TABS).some((t) => t.id === tab) ? tab : undefined, false);
+    readNotice(loaded);
+    $("live").textContent = was !== null && !same ? "Showing the new data. The character you were looking at is no longer listed, so all characters are shown." : "Showing the new data.";
+    return loaded;
+  },
+});
+
+// The line about datasets that could not be read; drawn again for new data, so it is never stale.
+function readNotice(loaded) {
+  const failed = loaded.failed.length > 0;
+  $("read-notice").textContent = failed ? `${loaded.failed.length} of ${loaded.total} characters could not be read (${loaded.failed.join(", ")}). Run python tools/fetch_servers.py again.` : "";
+  $("read-notice").hidden = !failed;
+}
+
 function empty(message, isError) {
   $("loading").hidden = true;
   $("empty").hidden = false;
@@ -74,16 +109,13 @@ async function start() {
   $("loading").hidden = false;
   let loaded;
   try {
-    loaded = await loadAll(sample ? "sample/" : "data/");
+    loaded = await loadAll(base);
   } catch (e) {
     return e.missing && !sample ? empty("", false) : empty(sample ? "The sample data could not be loaded." : `Your data was found but could not be read: ${e.message}`, true);
   }
   datasets = loaded.datasets;
   if (!datasets.length) return empty("Your data was found but none of it could be read. Run python tools/fetch_servers.py again.", true);
-  if (loaded.failed.length) {
-    $("read-notice").textContent = `${loaded.failed.length} of ${loaded.total} characters could not be read (${loaded.failed.join(", ")}). Run python tools/fetch_servers.py again.`;
-    $("read-notice").hidden = false;
-  }
+  readNotice(loaded);
   picker = buildSwitch($("switch"), datasets, (id) => show(id));
   register(datasets);
   const hide = $("hide-names");
@@ -97,6 +129,7 @@ async function start() {
   $("loading").hidden = true;
   $("viewer").hidden = false;
   show(datasets.length > 1 ? "all" : datasets[0].id);
+  sync.begin(loaded.sync);
 }
 
 // The sample link only changes the address, so the page starts over. (Focus returns to the top; that is fine here.)
