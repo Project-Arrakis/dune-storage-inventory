@@ -113,9 +113,12 @@ def own_only(feed, notes):
 
 
 def hosted_allow():
-    """ALLOW with the guild cut down to its name, the member count and the viewer's own role."""
+    """ALLOW with the guild cut down to its name, the member count and the viewer's own role, and the vehicles without their cargo
+    (issue 95: no hosted tab shows it, and its item key templateId is a forbidden key; the slice that shows it renames the key)."""
     allow = copy.deepcopy(build_portal.ALLOW)
     allow["guild"] = {"name": True, "role": True, "membershipCount": True}
+    for spec in allow["vehicles"]:
+        spec.pop("cargo", None)
     return allow
 
 

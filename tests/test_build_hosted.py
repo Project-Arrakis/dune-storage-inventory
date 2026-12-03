@@ -140,6 +140,17 @@ class Hosted(unittest.TestCase):
         self.assertNotIn(sid, problems[0])  # the path is named, never the text
         self.assertFalse(os.path.exists(os.path.join(self.out, "index.json")) and self.files()[0])
 
+    def test_a_vehicle_with_cargo_builds_and_the_cargo_stays_out(self):
+        """Issue 95: the cargo item key templateId is a forbidden hosted key; no hosted tab shows cargo, so it is not allowed."""
+        f = feed("A", 1)
+        f["player"]["vehicles"][0]["cargo"] = {"maxSlots": 30, "usedSlots": 1, "items": [
+            {"templateId": "SpiceMelange", "qualityLevel": 0, "quantity": 5, "stackCount": 1}]}
+        data = build_hosted.hosted_dataset(f, {}, 1, "Server 1")
+        (vehicle,) = data["player"]["vehicles"]
+        self.assertEqual(vehicle["name"], "VehA")
+        self.assertNotIn("cargo", vehicle)
+        self.assertNotIn("SpiceMelange", json.dumps(data))
+
     def test_the_guild_is_a_name_a_count_and_the_viewers_own_role(self):
         self.add("alpha", feed("Aaa", 1))
         self.build(["alpha"])
@@ -673,7 +684,13 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(paths(build_hosted.HOSTED_ALLOW) - paths(build_portal.ALLOW), set())
         removed = paths(build_portal.ALLOW) - paths(build_hosted.HOSTED_ALLOW)
         self.assertEqual(removed, {"guild.members", "guild.members.[].name", "guild.members.[].role", "guild.members.[].level",
-                                   "guild.members.[].status", "guild.onlineMembers"})
+                                   "guild.members.[].status", "guild.onlineMembers",
+                                   # issue 95: no hosted tab shows vehicle cargo, and its item key is a forbidden hosted key
+                                   "vehicles.[].cargo", "vehicles.[].cargo.maxSlots", "vehicles.[].cargo.usedSlots",
+                                   "vehicles.[].cargo.items", "vehicles.[].cargo.items.[].templateId",
+                                   "vehicles.[].cargo.items.[].qualityLevel", "vehicles.[].cargo.items.[].quantity",
+                                   "vehicles.[].cargo.items.[].stackCount", "vehicles.[].cargo.items.[].lowestDurabilityPercent",
+                                   "vehicles.[].cargo.items.[].augmentCount"})
 
     def test_the_private_build_is_unchanged(self):
         self.assertIn("members", build_portal.ALLOW["guild"])
