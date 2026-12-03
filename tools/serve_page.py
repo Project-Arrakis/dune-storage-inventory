@@ -34,10 +34,10 @@ PORTAL_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-s
                  "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 PORTAL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "portal")
 DEFAULT_PORTAL_DATA = os.path.join("data", "portal")
-PORTAL_FILE = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js|sample/(?:profile|d[0-9]+)\.json)")
+PORTAL_FILE = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js|img/[a-z]+/[a-z0-9]+\.png|sample/(?:profile|d[0-9]+)\.json)")
 PORTAL_DATA = re.compile(r"/portal/data/(profile\.json|d[0-9]+\.json)")
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-         ".js": "text/javascript; charset=utf-8", ".json": "application/json"}
+         ".js": "text/javascript; charset=utf-8", ".json": "application/json", ".png": "image/png"}
 MAX_PORTAL_FILE = 32 << 20
 
 

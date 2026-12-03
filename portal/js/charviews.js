@@ -10,6 +10,7 @@ import { server } from "./server.js";
 import { activity } from "./activity.js";
 import { livemap, frame, ZOOMS, FIT } from "./livemap.js";
 import { s } from "./svg.js";
+import { picture } from "./art.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
 const percent = (v) => (v === null ? NOT_REPORTED : `${Math.round(v)}%`);
@@ -137,17 +138,6 @@ export function renderSkills(feed) {
     s.groups.map((g) => groupEls.get(g)));
 }
 
-// Our own plain shapes for the five known paths (the game's pictures are not ours to ship); any other path gets a diamond.
-const LANE_GLYPHS = {
-  crafting: () => [s("polygon", { points: "15,4 27,25 3,25", class: "line" }), s("polygon", { points: "15,12 21,22 9,22", class: "solid" })],
-  gathering: () => [s("polygon", { points: "3,6 27,6 15,26", class: "line" }), s("circle", { cx: 15, cy: 12, r: 3, class: "solid" })],
-  exploration: () => [s("line", { x1: 15, y1: 3, x2: 15, y2: 27, class: "line" }), s("line", { x1: 3, y1: 15, x2: 27, y2: 15, class: "line" }), s("circle", { cx: 15, cy: 15, r: 5, class: "solid" })],
-  combat: () => [s("polyline", { points: "3,22 15,6 27,22", class: "line" }), s("circle", { cx: 15, cy: 12, r: 3, class: "solid" })],
-  sabotage: () => [s("line", { x1: 5, y1: 5, x2: 25, y2: 25, class: "line" }), s("line", { x1: 25, y1: 5, x2: 5, y2: 25, class: "line" })],
-};
-// Own keys only: a path called "constructor" or "toString" must not reach a function of Object.
-const laneGlyph = (name) => { const key = String(name).toLowerCase(); return s("svg", { viewBox: "0 0 30 30", class: "glyph", "aria-hidden": "true", focusable: "false" },
-  (Object.hasOwn(LANE_GLYPHS, key) ? LANE_GLYPHS[key] : () => [s("polygon", { points: "15,3 27,15 15,27 3,15", class: "line" })])()); };
 const keystoneText = (k) => (k.keystones === null ? NOT_REPORTED : k.keystoneTotal === null ? number(k.keystones) : k.keystoneTotal === 0 ? "None on this path" : `${number(k.keystones)} of ${number(k.keystoneTotal)}`);
 const levelText = (k) => (k.level === null ? NOT_REPORTED : `${number(k.level)} of ${TOP_LEVEL}`);
 const xpText = (k) => (k.xp === null ? NOT_REPORTED : `${number(k.xp)} XP`);
@@ -194,7 +184,7 @@ export function renderSpecializations(feed) {
   }
   for (const k of t.tracks) {
     const b = h("button", { class: "lane cut", type: "button" },
-      laneGlyph(k.name),
+      picture("specialization", k.name, k.name),
       h("span", { class: "lane-name" }, k.name),
       h("span", { class: "lane-level" }, k.level === null ? `Level: ${NOT_REPORTED}` : `Level ${levelText(k)}`),
       k.level === null ? h("span", { class: "meter-gap" }) : meter(Math.min(k.level, TOP_LEVEL), TOP_LEVEL),

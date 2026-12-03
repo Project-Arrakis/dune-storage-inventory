@@ -198,6 +198,7 @@ class Portal(Serving):
         self.site, self.data = os.path.join(self.folder, "site"), os.path.join(self.folder, "data")
         for name, text in (("site/index.html", "<title>Portal</title>"), ("site/css/portal.css", "p{}"),
                            ("site/js/main.js", "export {}"), ("site/sample/profile.json", "{}"),
+                           ("site/img/specialization/combat.png", "png"), ("site/img/specialization/combat.png.bak", "no"), ("site/img/specialization/Combat.png", "no"),
                            ("site/secret.txt", "no"), ("site/js/notes.txt", "no"), ("data/profile.json", '{"datasets":[]}'),
                            ("data/d1.json", "{}"), ("data/d1.json.bak", "no"), ("data/other.json", "no")):
             path = os.path.join(self.folder, *name.split("/"))
@@ -211,7 +212,7 @@ class Portal(Serving):
     def test_the_portal_files_and_data_are_served_with_the_strict_policy(self):
         self.start_portal()
         for path, kind in (("/portal/", "text/html"), ("/portal/index.html", "text/html"), ("/portal/css/portal.css", "text/css"),
-                           ("/portal/js/main.js", "text/javascript"), ("/portal/sample/profile.json", "application/json"),
+                           ("/portal/js/main.js", "text/javascript"), ("/portal/img/specialization/combat.png", "image/png"), ("/portal/sample/profile.json", "application/json"),
                            ("/portal/data/profile.json", "application/json"), ("/portal/data/d1.json", "application/json")):
             status, headers, _ = self.get(path)
             self.assertEqual(status, 200, path)
@@ -233,7 +234,10 @@ class Portal(Serving):
         for path in ("/portal/secret.txt", "/portal/js/notes.txt", "/portal/data/d1.json.bak", "/portal/data/other.json",
                      "/portal/data/", "/portal/js/", "/portal/js/../secret.txt", "/portal/js/..%2fsecret.txt", "/portal/%2e%2e/page.html",
                      "/portal/data/..%2fd1.json", "/portal/data/%2e%2e/d1.json", "/portal/css/Portal.css", "/portal//index.html",
-                     "/portalx/", "/portal/index.html/x", "/portal/data/d1.json/x", "/portal/sample/d1.json"):
+                     "/portalx/", "/portal/index.html/x", "/portal/data/d1.json/x", "/portal/sample/d1.json",
+                     "/portal/img/specialization/combat.png.bak", "/portal/img/specialization/Combat.png", "/portal/img/specialization/", "/portal/img/combat.png",
+                     "/portal/img/specialization/../../secret.txt", "/portal/img/specialization/..%2f..%2fsecret.txt", "/portal/img/specialization/a.b.png",
+                     "/portal/img/specialization/combat.png/x", "/portal/img/Specialization/combat.png"):
             self.assertEqual(self.get(path)[0], 404, path)
 
     def test_portal_without_a_slash_goes_to_the_slash(self):
