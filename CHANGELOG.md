@@ -40,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Hosted collector: a refresh that gives up now says why in one fixed word (`event=refresh-skipped why=NotListed|ReadsRanOut|NameMoved|TooLarge|ConsoleAnswer|Unusable`, issue 89), so a dataset that stays old can be diagnosed from the log. No data is in the line.
+
 - Hosted collector: the player list now holds every player. The live console answers at most 50 rows per search and ignores paging (65 players, 50 seen), so the collector asks an empty query, reads the console's own total, and adds one query per letter and digit (splitting any query that fills 50 rows by one more character, bounded) until the list reaches the total. The log says `listed=N total=M` and `listing-incomplete` when it ends short.
 
 ### Added
