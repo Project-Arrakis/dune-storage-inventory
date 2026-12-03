@@ -596,6 +596,7 @@ class Collector:
             ids = tuple(dict.fromkeys(i for i in controllers + tuple(aliases) if i != actor and i not in self.listing))
             feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True,
                                      also_ids=ids)
+            storage = build_hosted.storage_view(feed)  # before the console's tabs replace the bases (their ids are what joins boxes)
             if found is None and not feed["player"]["bases"]:
                 # a name that other players share, and no base of this id: nothing here is provably the viewer's (the tabs are
                 # read by name, so they are skipped too). Not built; the old file, if any, stays.
@@ -605,7 +606,8 @@ class Collector:
             tabs = console_api.portal_player(reader, name, progress=noop) if found else None
             status = console_api.player_status(reader, name, progress=noop) if found else None
             feed = build_portal.with_console_parts(feed, tabs)
-            data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status)
+            data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status,
+                                               storage=storage)
         except Budget:
             raise Unbuildable("TooLarge")  # one dataset may use MAX_BUILD_READS reads; more is dropped, not retried every pass
         except console_api.ConsoleError:
