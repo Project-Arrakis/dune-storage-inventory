@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Portal: the chosen theme (dark or light) is kept in the browser across reloads and restarts (issue 86). The page stores one word, `light` or `dark`, under one key, read and written only in `portal/js/theme.js`; nothing else is stored, no cookie is used, and nothing is sent anywhere. Until the button is pressed the page still follows the system. `hygiene.test.mjs` now allows storage in that one file for that one key, and `theme.test.mjs` checks the behaviour.
+
 ### Added
 
 - Portal: the Market, Server and Activity tabs use the same cards, status chips and bars as the other tabs (issue 63): listings and results are cards instead of tables, state and status words are chips (the word is always shown), players against capacity is a bar when both figures are reported. A chip is coloured only for a plainly good or bad word, never for an unknown one. No new field.
