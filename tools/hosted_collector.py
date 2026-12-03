@@ -584,12 +584,51 @@ class Collector:
         return "built"
 
     # -- refreshing --------------------------------------------------------------------------------------------
+    def adopt(self, reader):
+        """Put into the refresh list the datasets the collector did not build itself (the operator's hand-made first dataset, or one
+        built before a state reset). Only a player whose link table holds exactly ONE active row, naming a dataset file that exists
+        and is not revoked or tombstoned, and whose Steam id matches exactly ONE character on the console: with several rows or
+        characters it cannot tell which dataset is which character, so those are left alone. The refresh itself runs every check
+        again (refresh_one). The dataset's age is its file's age, so an old file is refreshed at once. Returns how many were adopted."""
+        state = self.portal_state()
+        _, rows = self.link_table()
+        active = {}
+        for r in rows:
+            sid, token = (r.get("steam_id"), r.get("dataset")) if isinstance(r, dict) else (None, None)
+            if (isinstance(sid, str) and STEAM_ID.fullmatch(sid) and isinstance(token, str) and build_hosted.TOKEN_FILE.fullmatch(token)
+                    and r.get("status", "active") == "active"):
+                active.setdefault(sid, []).append(token)
+        todo = {}
+        for sid, tokens in active.items():
+            token = tokens[0]
+            if (len(tokens) == 1 and token not in self.built and token not in state[0] and not self.tombstoned(sid, state)
+                    and os.path.isfile(os.path.join(self.datasets, token))):
+                todo[sid] = token
+        if not todo:
+            return 0
+        reader.hard = self.max_reads
+        self.refresh_listing(reader)
+        if not self.read_profiles(reader):
+            return 0  # the reads ran out: the next pass tries again
+        adopted = 0
+        for sid, token in todo.items():
+            actors = self.actors_for(sid)
+            if len(actors) != 1:
+                continue
+            try:
+                at = min(int(os.stat(os.path.join(self.datasets, token)).st_mtime), int(self.clock()))
+            except OSError:
+                continue
+            self.built[token] = {"actor": actors[0], "at": at}
+            adopted += 1
+        return adopted
+
     def refresh_one(self, token, reader):
         """Build one existing dataset again under the same file name. Skips (and forgets) anything the portal's files no longer
         support: a revoked name, a vanished row or file, a Steam id with a tombstone, a character that now belongs to someone else."""
         state = self.portal_state()
         _, rows = self.link_table()
-        row = next((r for r in rows if isinstance(r, dict) and r.get("dataset") == token and r.get("status") == "active"), None)
+        row = next((r for r in rows if isinstance(r, dict) and r.get("dataset") == token and r.get("status", "active") == "active"), None)
         sid = row.get("steam_id") if row else None
         path = os.path.join(self.datasets, token)
         if (token in state[0] or sid is None or STEAM_ID.fullmatch(sid) is None or self.tombstoned(sid, state)
@@ -618,7 +657,7 @@ class Collector:
         """One pass: take in the spool, handle waiting requests up to the build cap, then refresh old datasets up to what is left.
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
-        counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0}
+        counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0}
         now = self.clock()
         self.negative = {h: t for h, t in self.negative.items() if t > now}  # a remembered failure is forgotten when it expires
         kept, refused = self.ingest()
@@ -647,6 +686,7 @@ class Collector:
                     counts["dropped"] += 1
                     self.log.emit("dropped", why=result)
             if self.refresh:
+                counts["adopted"] = self.adopt(reader)
                 due = sorted((b["at"], t) for t, b in self.built.items() if self.clock() - b["at"] >= self.refresh)
                 for _, token in due:
                     if builds >= self.max_builds or reader.used >= self.max_reads:
