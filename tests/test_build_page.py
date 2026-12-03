@@ -92,6 +92,20 @@ class Page(Case):
                                  ("Base not known", "", "Fuel Cell", 0, 40)})
         self.assertEqual(len({r[7] for r in data["rows"]}), 2)  # two boxes stay two boxes
 
+    def test_an_item_with_a_picture_gets_it_inside_the_page_and_the_others_are_named_in_a_warning(self):
+        self.folders.add("host.example", feed=portal_feed([(987601, "Blade", 0, 1), (987602, "Oil", 0, 40)]))
+        sample = os.path.join(ROOT, "art", "items", "advancedsurvivalfabricator_patent.webp")
+        problems = []
+        data = self.collect(pictures={"blade": sample}, problems=problems)
+        by_label = {i["label"]: i for i in data["items"]}
+        self.assertEqual(by_label["Ambition"]["pic"], 0)
+        self.assertNotIn("pic", by_label["Fuel Cell"])
+        self.assertEqual(len(data["pics"]), 1)
+        self.assertTrue(data["pics"][0].startswith("data:image/webp;base64,"))
+        self.assertTrue(any("1 of 2 items have no picture" in p and "oil" in p for p in problems))
+        self.assertNotIn("blade", json.dumps({k: v for k, v in data.items() if k != "rows"}).lower().replace("ambition", ""))  # the id stays out of the page
+        self.assertEqual(self.collect(now=NOW)["pics"], [])  # no picture set given: no pictures, no warning
+
     def test_one_item_per_grade_is_rolled_up(self):
         folder = self.folders.add("a", feed=portal_feed(
             [(1, "T6SchematicFragmentQL1", 0, 40), (1, "T6SchematicFragmentQL3", 0, 7), (1, "Other", 0, 2)]))

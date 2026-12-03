@@ -73,6 +73,18 @@ What the console's repository states about licenses:
   included here.
 - Neither of those files, nor `houseSwatches.ts`, states a license for the color values themselves.
 
+## Item pictures (`art/items/`)
+
+The small item pictures the inventory page shows are pictures of Dune: Awakening items, shrunk to 48 x 48 pixels: the item icons that the
+Dune Docker Console ships (source "B"), and a few icons taken from textures extracted from the game's files (source "C").
+They are Dune: Awakening artwork and belong to their rights holders, including Funcom; they are included here for the
+unofficial fan tool and are not relicensed. `art/items/manifest.json` lists every picture with its item id, its source, where it
+came from, and the SHA-256 of the source file and of the file in this folder (`python tools/item_pictures.py verify` checks them).
+Whether a Console picture is the same as the game's own texture is not claimed: the manifest records, for each one, which extracted
+texture it was compared with and the largest per-channel pixel difference measured (many differ).
+The Console's generated palette-preview swatch tiles are licensed CC BY-NC-SA 4.0 and are not used here. No picture comes from
+any third-party companion app.
+
 ## Dune: Awakening
 
 This is an unofficial fan tool. It is not affiliated with or endorsed by Funcom or Legendary.
