@@ -53,7 +53,7 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["all"])
         page.click("#switch button[data-pick=d1]")
         self.assertEqual(page.inner_text("#character-name"), "Test Wanderer")
-        self.assertEqual(page.locator("[role=tab]").count(), 10)
+        self.assertEqual(page.locator("[role=tab]").count(), 12)
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["d1"])
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here

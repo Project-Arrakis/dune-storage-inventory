@@ -94,7 +94,7 @@ test("the tab list is a real ARIA tab pattern", () => {
 
 test("the tab ids match the plan: Tau's order for one character, Currency and Guilds for all", async () => {
   const { CHARACTER_TABS, ALL_TABS } = await import("../js/tabs.js");
-  assert.deepEqual(CHARACTER_TABS.map((t) => t.id), ["landsraad", "skills", "specializations", "bases", "vehicles", "map", "guild", "market", "server", "activity"]);
+  assert.deepEqual(CHARACTER_TABS.map((t) => t.id), ["landsraad", "inventory", "reputation", "skills", "specializations", "bases", "vehicles", "map", "guild", "market", "server", "activity"]);
   assert.deepEqual(ALL_TABS.map((t) => t.id), ["currency", "guilds"]);
 });
 
