@@ -798,6 +798,14 @@ class CarriedAndStanding(unittest.TestCase):
         self.assertEqual((got["total"], got["purchased"], len(got["rows"]), got["truncated"]),
                          (len(rows), len(rows), console_api.MAX_RESEARCH_ROWS, True))
 
+    def test_a_long_journey_group_is_cut_at_the_cap_and_a_missing_group_is_empty(self):
+        rows = [{"name": "N%d" % n, "rawName": "N%d" % n, "status": "Complete", "complete": True} for n in range(console_api.MAX_JOURNEY_ROWS + 2)]
+        got = console_api.player_journey(self.Stub(200, {"capabilities": {"journey": True}, "rows": {"story": rows, "codex": "x"}}), "/api/players/1")
+        self.assertEqual((got["story"]["total"], len(got["story"]["rows"]), got["story"]["truncated"]),
+                         (len(rows), console_api.MAX_JOURNEY_ROWS, True))
+        self.assertEqual(got["codex"], {"total": 0, "complete": 0, "truncated": False, "rows": []})
+        self.assertIsNone(console_api.player_journey(self.Stub(200, {"capabilities": {"journey": True}, "rows": []}), "/api/players/1"))
+
     def test_building_sets_are_left_out_when_the_console_cannot_tell_ownership(self):
         data = {"capabilities": {"buildingUnlockOwnership": False}, "rows": [{"itemId": "S", "name": "Set", "status": "Unknown"}]}
         self.assertIsNone(console_api.player_building_sets(self.Stub(200, data), "/api/players/1"))

@@ -78,6 +78,16 @@ TAB_ROUTES = {
          "unlockedState": "Purchased", "isNew": True, "researchPurchased": True, "needsUnlockRepair": True, "unlocked": False},
         {"itemKey": "Rifle_Mk3", "displayName": "Rifle Mk3", "category": "Combat", "unlockedState": "Missing", "researchPurchased": False,
          "needsUnlockRepair": False, "unlocked": False}]},
+    "journey": {"capabilities": {"journey": True}, "player": {"actorId": "NOT-COPIED"}, "rows": {
+        "story": [{"id": "DA_MQ_Intro", "name": "Intro", "rawName": "DA_MQ_Intro", "category": "Story", "depth": 0, "parentId": "", "status": "Complete",
+                   "complete": True, "revealed": True, "pendingReward": True, "tags": 3, "dependency": ""},
+                  {"id": "DA_MQ_Next", "name": "Next", "rawName": "DA_MQ_Next", "category": "Story", "depth": 1, "parentId": "DA_MQ_Intro",
+                   "status": "Revealed", "complete": False, "revealed": True, "pendingReward": False, "tags": 1, "dependency": "DA_MQ_Intro"},
+                  {"id": "DA_MQ_Later", "name": "Later", "rawName": "DA_MQ_Later", "category": "Story", "depth": 1, "parentId": "DA_MQ_Intro",
+                   "status": "Incomplete", "complete": False, "revealed": False, "pendingReward": False, "tags": 0}],
+        "contract": [{"id": "DA_CT_One", "name": "One", "rawName": "One", "category": "Contract", "depth": 0, "status": "Complete", "complete": True}],
+        "codex": [], "tutorial": [{"id": "9", "name": "Move", "rawName": "Move", "category": "Tutorial", "depth": 0, "parentId": "", "status": "Complete",
+                                   "complete": True, "state": 2, "tags": 0}]}},
     "factions": {"capabilities": {"factions": True, "factionNames": True, "factionRanks": True},
                  "player": {"actorId": "NOT-COPIED", "controllerId": "NOT-COPIED"}, "rows": [
         {"faction_id": "NOT-COPIED", "faction_name": "Atreides", "reputation_amount": 4200, "estimated_rank": 3,

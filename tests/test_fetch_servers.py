@@ -188,6 +188,13 @@ class CharacterTabs(Base):
             {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack"},
             {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
             {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
+        self.assertEqual(player["journey"], {
+            "story": {"total": 3, "complete": 1, "truncated": False, "rows": [
+                {"name": "Intro", "key": "DA_MQ_Intro", "depth": 0, "status": "Complete", "pendingReward": True},
+                {"name": "Next", "key": "DA_MQ_Next", "depth": 1, "status": "Revealed"}]},  # the untouched node is only counted; no id, parent or tag count
+            "contract": {"total": 1, "complete": 1, "truncated": False, "rows": [{"name": "One", "key": "One", "depth": 0, "status": "Complete"}]},
+            "codex": {"total": 0, "complete": 0, "truncated": False, "rows": []},
+            "tutorial": {"total": 1, "complete": 1, "truncated": False, "rows": [{"name": "Move", "key": "Move", "depth": 0, "status": "Complete"}]}})
         self.assertEqual(player["research"], {"total": 3, "purchased": 2, "missingUnlock": 1, "truncated": False, "rows": [
             {"key": "Sandbike_Mk1", "name": "Sandbike Mk1", "category": "Vehicles", "group": "Sandbike", "type": "Vehicle", "state": "Purchased",
              "isNew": False, "unlocked": True},

@@ -17,6 +17,7 @@ UNNAMED = ("", "Totem_Patent")
 MAX_INVENTORY_ROWS = 600  # carried items kept (a backpack holds tens; the cap only stops a runaway answer)
 MAX_RECIPE_ROWS = 1500   # unlocked recipes kept (the answer lists the whole catalog; only the ones the player has are kept)
 MAX_RESEARCH_ROWS = 1500  # research entries kept that the character has (not "Missing")
+MAX_JOURNEY_ROWS = 1500  # journey nodes kept per group (story, contract, codex, tutorial) that the character has progressed
 MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
 INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
@@ -760,6 +761,36 @@ def player_research(console, base):
             "missingUnlock": sum(1 for r in rows if r.get("needsUnlockRepair") is True), "truncated": len(mine) > MAX_RESEARCH_ROWS, "rows": out}
 
 
+JOURNEY_GROUPS = ("story", "contract", "codex", "tutorial")
+
+
+def player_journey(console, base):
+    """The character's journey, from GET <base>/journey: {"story", "contract", "codex", "tutorial"}, each {"total", "complete", "truncated",
+    "rows"}, or None.
+
+    The console lists every node of its catalog with the character's state; rows are the nodes the character has progressed (anything
+    but "Incomplete"), in the console's own order. Row: name (the console's wording, the one Tau shows), key (the node's own text),
+    depth, status, pendingReward. Node ids, parent ids and tag counts are not kept. A node the console's data file does not know
+    (newer than its catalog) is worded from its key by the console."""
+    data = _read_capable(console, base + "/journey", "journey")
+    groups = data.get("rows") if data else None
+    if not isinstance(groups, dict):
+        return None
+    out = {}
+    for group in JOURNEY_GROUPS:
+        rows = [r for r in groups.get(group) or [] if isinstance(r, dict)] if isinstance(groups.get(group), list) else []
+        done = [r for r in rows if _text(r.get("status"), 20) not in (None, "", "Incomplete")]
+        kept = []
+        for r in done[:MAX_JOURNEY_ROWS]:
+            row = {"name": _text(r.get("name"), 120), "key": _text(r.get("rawName"), 120), "depth": _num(r.get("depth")),
+                   "status": _text(r.get("status"), 20), "pendingReward": True if r.get("pendingReward") is True else None}
+            if row["name"] or row["key"]:
+                kept.append({k: v for k, v in row.items() if v not in (None, "")})
+        out[group] = {"total": len(rows), "complete": sum(1 for r in rows if r.get("complete") is True),
+                      "truncated": len(done) > MAX_JOURNEY_ROWS, "rows": kept}
+    return out
+
+
 def skill_label(module_id):
     """("Assault Seeker", "Ability") from "Skills.Ability.AssaultSeeker": the console names a skill by its id only."""
     if not isinstance(module_id, str) or not re.fullmatch(r"[A-Za-z0-9_.]{1,100}", module_id):
@@ -834,7 +865,7 @@ def portal_player(console, character, progress=lambda text: None):
 
         for key, read, what in (("inventory", player_inventory, "carried items"), ("reputation", player_reputation, "faction reputation"),
                                  ("crafting", player_crafting, "crafting recipes"), ("buildingSets", player_building_sets, "building sets"),
-                                 ("research", player_research, "research")):
+                                 ("research", player_research, "research"), ("journey", player_journey, "journey")):
             try:  # each optional on its own: one that fails leaves only itself out
                 part = read(console, base)
             except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
