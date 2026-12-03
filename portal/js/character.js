@@ -49,8 +49,14 @@ export function skills(player) {
     if (!groups.has(type)) groups.set(type, []);
     groups.get(type).push({ name: text(k.name) || "Unnamed skill", rank: num(k.rank), maxRank: num(k.maxRank) });
   }
-  const sorted = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([type, items]) => ({ type, skills: items.sort((a, b) => a.name.localeCompare(b.name)) }));
+  // each school (type) with its own counts; rank points are only added up when every skill in it gives both numbers
+  const school = (type, items) => {
+    const known = items.filter((k) => k.rank !== null);
+    const full = items.every((k) => k.rank !== null && k.maxRank !== null);
+    return { type, skills: items.sort((a, b) => a.name.localeCompare(b.name)), known: known.length, learned: known.filter((k) => k.rank > 0).length,
+      points: full && items.length ? { have: items.reduce((n, k) => n + k.rank, 0), max: items.reduce((n, k) => n + k.maxRank, 0) } : null };
+  };
+  const sorted = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([type, items]) => school(type, items));
   const all = sorted.flatMap((g) => g.skills);
   const known = all.filter((k) => k.rank !== null);
   return { groups: sorted, total: known.length, unknown: all.length - known.length, learned: known.filter((k) => k.rank > 0).length, unspent: num(s.unspentSkillPoints ?? s.unspentPoints) };

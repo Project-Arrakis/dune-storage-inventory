@@ -126,3 +126,11 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 .item-meta, .chips .chip { overflow-wrap: anywhere; }
 .chips { list-style: none; padding: 0; }
 @media (forced-colors: active) { .chip.warn { border-style: dashed; } .chip.bad { border-style: double; } .item.flag-warn, .item.flag-bad { border-top-color: Highlight; } }
+
+/* Skills: the school cards are smaller than the base cards, and the buttons that choose schools sit under them. */
+.items.schools { grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+.board-head { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.seg { display: inline-flex; flex-wrap: wrap; gap: var(--s-2); }
+.seg .btn { line-height: 1.25; padding: 8px 14px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.item[aria-current="true"] { border-top-color: var(--c-spice); border-top-width: 5px; background: var(--w-spice); }
+.disclosure.pinned > summary { display: none; }

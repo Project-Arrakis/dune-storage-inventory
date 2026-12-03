@@ -80,20 +80,61 @@ const LONG_GROUP = 12; // a skill group longer than this starts closed
 export function renderSkills(feed) {
   const s = skills(feed.player);
   if (!s) return missing("Skills", "This copy has no skill list for this character.");
+  if (!s.groups.length) return missing("Skills", "This copy lists no skills for this character.");
+  const sizeOf = (g) => g.skills.length;
+  const totalSkills = s.groups.reduce((n, g) => n + sizeOf(g), 0);
+  const groupEls = new Map();
+  for (const g of s.groups) {
+    const grid = table(`${g.type} skills`, [["Skill"], ["Rank", true]],
+      g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]]));
+    // a long list is shut until asked for, with a count, so the tab does not run to many screens
+    groupEls.set(g, g.skills.length <= LONG_GROUP ? h("section", { class: "panel cut" }, grid)
+      : h("details", { class: "panel cut disclosure" }, h("summary", null, `${g.type}: ${number(g.skills.length)} skills, ${number(g.learned)} with a rank`), grid));
+  }
+  // The school cards say how far each school has come; the buttons choose which schools' lists are shown.
+  const cards = new Map();
+  const schools = h("ul", { class: "items schools", role: "list", "aria-label": "Skill schools" }, s.groups.map((g) => cards.set(g, h("li", { class: "item cut" },
+    h("h3", { class: "item-name" }, g.type),
+    h("dl", { class: "rows" },
+      h("div", null, h("dt", null, "Skills"), h("dd", null, number(sizeOf(g)))),
+      h("div", null, h("dt", null, "Rank points"), h("dd", null, g.points ? `${number(g.points.have)} of ${number(g.points.max)}` : NOT_REPORTED))),
+    gauge("With a rank", g.known ? `${number(g.learned)} of ${number(g.known)}` : NOT_REPORTED, g.known ? g.learned : null, g.known),
+    g.known < sizeOf(g) ? h("p", { class: "note" }, `${number(sizeOf(g) - g.known)} ${sizeOf(g) - g.known === 1 ? "skill has" : "skills have"} no rank in this copy and ${sizeOf(g) - g.known === 1 ? "is" : "are"} left out of these figures.`) : null)).get(g)));
+  const status = h("p", { class: "note", role: "status" });
+  const filter = h("div", { class: "seg", role: "group", "aria-label": "Show schools" });
+  const buttons = new Map();
+  function choose(only, byUser) {
+    for (const [key, b] of buttons) b.setAttribute("aria-pressed", String(key === only));
+    cards.forEach((card, g) => { if (g === only) card.setAttribute("aria-current", "true"); else card.removeAttribute("aria-current"); });
+    for (const [g, el] of groupEls) {
+      const shown = only === null || g === only;
+      el.hidden = !shown;
+      // a chosen school's list is open and cannot be closed (its summary is hidden), so the line below never lies about it;
+      // the other lists keep whatever the reader had done with them
+      if (el.tagName === "DETAILS") { el.classList.toggle("pinned", only !== null && g === only); if (only !== null && g === only) el.open = true; }
+    }
+    status.textContent = only === null ? `Showing all schools, ${number(totalSkills)} skills` : `Showing ${only.type}, ${number(sizeOf(only))} of ${number(totalSkills)} skills, list below`;
+    const el = only === null ? null : groupEls.get(only);
+    if (byUser && el && el.getBoundingClientRect().top > innerHeight * 0.6) el.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+  if (s.groups.length > 1) {
+    for (const [key, label] of [[null, `All (${number(totalSkills)})`], ...s.groups.map((g) => [g, `${g.type} (${number(sizeOf(g))})`])]) {
+      const b = h("button", { class: "btn cut", type: "button", "aria-pressed": "false" }, label);
+      b.addEventListener("click", () => { if (b.getAttribute("aria-pressed") !== "true") choose(key, true); });
+      buttons.set(key, b);
+      filter.append(b);
+    }
+    choose(null);
+  }
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Skills"),
-      h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent)))),
-    s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null,
-    s.groups.map((g) => {
-      const grid = table(`${g.type} skills`, [["Skill"], ["Rank", true]],
-        g.skills.map((k) => [[k.name], [k.rank === null ? NOT_REPORTED : k.maxRank === null ? number(k.rank) : `${number(k.rank)} of ${number(k.maxRank)}`, true, k.rank === 0 ? "dim" : ""]]));
-      // a long list is shut until asked for, with a count, so the tab does not run to many screens
-      if (g.skills.length <= LONG_GROUP) return h("section", { class: "panel cut" }, grid);
-      const learned = g.skills.filter((k) => k.rank !== null && k.rank > 0).length;
-      return h("details", { class: "panel cut disclosure" },
-        h("summary", null, `${g.type}: ${number(g.skills.length)} skills, ${number(learned)} with a rank`), grid);
-    }));
+      h("div", { class: "tiles" }, tile("Skills with a rank", `${number(s.learned)} of ${number(s.total)}`), tile("Unspent skill points", count(s.unspent))),
+      s.unknown ? h("p", { class: "note" }, `${number(s.unknown)} ${s.unknown === 1 ? "skill has" : "skills have"} no rank in this copy and ${s.unknown === 1 ? "is" : "are"} not counted above.`) : null),
+    h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Skill schools"), schools,
+      s.groups.length > 1 ? [h("div", { class: "board-head" }, filter), status] : null),
+    h("h2", { class: "sr" }, "Skill lists"),
+    s.groups.map((g) => groupEls.get(g)));
 }
 
 // Our own plain shapes for the five known paths (the game's pictures are not ours to ship); any other path gets a diamond.
