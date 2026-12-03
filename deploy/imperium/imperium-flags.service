@@ -20,7 +20,6 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 ProtectProc=invisible
-ProcSubset=pid
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
