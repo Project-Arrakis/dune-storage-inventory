@@ -140,16 +140,68 @@ class Hosted(unittest.TestCase):
         self.assertNotIn(sid, problems[0])  # the path is named, never the text
         self.assertFalse(os.path.exists(os.path.join(self.out, "index.json")) and self.files()[0])
 
-    def test_a_vehicle_with_cargo_builds_and_the_cargo_stays_out(self):
-        """Issue 95: the cargo item key templateId is a forbidden hosted key; no hosted tab shows cargo, so it is not allowed."""
+    def test_a_vehicle_with_cargo_builds_and_its_items_say_item(self):
+        """Issues 95 and 99: the cargo item key templateId is a forbidden hosted key, so the rows say item."""
         f = feed("A", 1)
-        f["player"]["vehicles"][0]["cargo"] = {"maxSlots": 30, "usedSlots": 1, "items": [
-            {"templateId": "SpiceMelange", "qualityLevel": 0, "quantity": 5, "stackCount": 1}]}
+        f["player"]["vehicles"][0]["cargo"] = {"maxSlots": 30, "usedSlots": 2, "items": [
+            {"templateId": "SpiceMelange", "qualityLevel": 0, "quantity": 5, "stackCount": 1, "lowestDurabilityPercent": 80},
+            {"templateId": "bad name!", "qualityLevel": 0, "quantity": 1, "stackCount": 1}]}
         data = build_hosted.hosted_dataset(f, {}, 1, "Server 1")
         (vehicle,) = data["player"]["vehicles"]
         self.assertEqual(vehicle["name"], "VehA")
-        self.assertNotIn("cargo", vehicle)
-        self.assertNotIn("SpiceMelange", json.dumps(data))
+        self.assertEqual(vehicle["cargo"]["maxSlots"], 30)
+        self.assertEqual(vehicle["cargo"]["items"], [{"item": "SpiceMelange", "qualityLevel": 0, "quantity": 5, "stackCount": 1,
+                                                      "lowestDurabilityPercent": 80}])  # the row with a strange name is dropped
+        self.assertNotIn("templateId", json.dumps(data))
+
+    def storage_feed(self):
+        f = feed("A", 1)
+        f["player"]["bases"] = [
+            {"id": "5", "name": "BaseAaa", "map": "HaggaBasin", "ownership": "Owned", "partitionId": 1, "sietch": "Sietch One"},
+            {"id": "6", "name": "Shared", "map": "HaggaBasin", "ownership": "Shared", "partitionId": 1, "sietch": "Sietch One"}]
+        f["player"]["storage"] = {"truncated": False, "containers": [
+            {"id": "900", "name": "Box One", "map": "HaggaBasin", "baseId": "5", "itemTypes": 2, "totalQuantity": 12},
+            {"id": "901", "name": "Box Two", "map": "HaggaBasin", "baseId": "5", "itemTypes": 0, "totalQuantity": 0},
+            {"id": "902", "name": "Other Box", "map": "HaggaBasin", "baseId": "6", "itemTypes": 1, "totalQuantity": 3}], "items": [
+            {"containerId": "900", "containerName": "Box One", "map": "HaggaBasin", "templateId": "SpiceMelange", "qualityLevel": 0,
+             "quantity": 10, "stackCount": 1},
+            {"containerId": "900", "containerName": "Box One", "map": "HaggaBasin", "templateId": "T6RangeFinder", "qualityLevel": 6,
+             "quantity": 2, "stackCount": 2, "lowestDurabilityPercent": 75, "augmentCount": 1},
+            {"containerId": "902", "containerName": "Other Box", "map": "HaggaBasin", "templateId": "NotMine", "qualityLevel": 0,
+             "quantity": 3, "stackCount": 1}]}
+        return f
+
+    def test_the_storage_of_the_viewers_own_bases_is_id_free_and_only_theirs(self):
+        data = build_hosted.hosted_dataset(self.storage_feed(), {}, 1, "Server 1")
+        storage = data["player"]["storage"]
+        self.assertEqual(storage["truncated"], False)
+        (base,) = storage["bases"]  # the shared base and its box are not the viewer's
+        self.assertEqual((base["name"], base["map"], base["sietch"]), ("BaseAaa", "HaggaBasin", "Sietch One"))
+        self.assertEqual([c["name"] for c in base["containers"]], ["Box One", "Box Two"])
+        self.assertEqual(base["containers"][0]["items"], [
+            {"item": "SpiceMelange", "quality": 0, "quantity": 10, "stacks": 1},
+            {"item": "T6RangeFinder", "quality": 6, "quantity": 2, "stacks": 2, "lowestDurabilityPercent": 75, "augmentCount": 1}])
+        self.assertEqual(base["containers"][1]["items"], [])
+        text = json.dumps(data)
+        for private in ("NotMine", "Other Box", "900", "901", "902", "containerId", "baseId", "templateId", "partitionId"):
+            self.assertNotIn(private, text)
+        self.assertEqual(build_hosted.forbidden_keys(data), [])
+
+    def test_no_storage_in_the_feed_leaves_the_section_out_not_empty(self):
+        f = feed("A", 1)
+        self.assertNotIn("storage", build_hosted.hosted_dataset(f, {}, 1, "Server 1")["player"])
+        self.assertNotIn("storage", build_hosted.hosted_dataset(f, {}, 1, "Server 1", storage=None)["player"])
+
+    def test_strange_storage_rows_are_dropped_not_copied(self):
+        f = self.storage_feed()
+        f["player"]["storage"]["items"] += [
+            {"containerId": "900", "templateId": "has space", "qualityLevel": 0, "quantity": 1},
+            {"containerId": "900", "templateId": "Fine", "qualityLevel": "x", "quantity": 1},
+            {"containerId": "900", "templateId": "Fine", "qualityLevel": 0, "quantity": True},
+            {"containerId": 900, "templateId": "Fine", "qualityLevel": 0, "quantity": 1}, "junk", 7]
+        f["player"]["storage"]["containers"] += [{"id": 5, "baseId": "5"}, "junk", None]
+        items = build_hosted.hosted_dataset(f, {}, 1, "Server 1")["player"]["storage"]["bases"][0]["containers"][0]["items"]
+        self.assertEqual([i["item"] for i in items], ["SpiceMelange", "T6RangeFinder"])
 
     def test_the_guild_is_a_name_a_count_and_the_viewers_own_role(self):
         self.add("alpha", feed("Aaa", 1))
@@ -684,13 +736,7 @@ class Allowlist(unittest.TestCase):
         self.assertEqual(paths(build_hosted.HOSTED_ALLOW) - paths(build_portal.ALLOW), set())
         removed = paths(build_portal.ALLOW) - paths(build_hosted.HOSTED_ALLOW)
         self.assertEqual(removed, {"guild.members", "guild.members.[].name", "guild.members.[].role", "guild.members.[].level",
-                                   "guild.members.[].status", "guild.onlineMembers",
-                                   # issue 95: no hosted tab shows vehicle cargo, and its item key is a forbidden hosted key
-                                   "vehicles.[].cargo", "vehicles.[].cargo.maxSlots", "vehicles.[].cargo.usedSlots",
-                                   "vehicles.[].cargo.items", "vehicles.[].cargo.items.[].templateId",
-                                   "vehicles.[].cargo.items.[].qualityLevel", "vehicles.[].cargo.items.[].quantity",
-                                   "vehicles.[].cargo.items.[].stackCount", "vehicles.[].cargo.items.[].lowestDurabilityPercent",
-                                   "vehicles.[].cargo.items.[].augmentCount"})
+                                   "guild.members.[].status", "guild.onlineMembers"})
 
     def test_the_private_build_is_unchanged(self):
         self.assertIn("members", build_portal.ALLOW["guild"])
