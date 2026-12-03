@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { storage, cargo, room, groupOf, itemRow, holds } from "../js/storage.js";
+import { storage, cargo, room, groupOf, itemRow, holds, topContents, filterBoxes, filterItems, boxMatch, sortBoxes, pageOf } from "../js/storage.js";
 
 const it = (item, extra = {}) => ({ item, quality: 0, quantity: 5, stacks: 1, ...extra });
 
@@ -90,4 +90,41 @@ test("a vehicle container and a container named by a blueprint key are never sho
   assert.deepEqual(c.vehicles.map((v) => [v.name, v.type]), [["Carrier Ornithopter Cargo Container", "Carrier Ornithopter Cargo Container"], ["Carrier Ornithopter Water Container", "Carrier Ornithopter Water Container"]]);
   const s = storage({ storage: { bases: [{ name: "B", containers: [{ name: "BP_StorageBox_T2", type: "BP_StorageBox_T2", items: [] }] }] } });
   assert.ok(!/BP_/.test(JSON.stringify(s.bases[0].containers.map((x) => [x.name, x.type]))));
+});
+
+test("the most stored items add every grade and box, leave out a line with no quantity, and break ties by name", () => {
+  const s = storage({ storage: { bases: [{ name: "B", containers: [
+    { name: "A", type: "Chest", items: [it("IronIngot", { quantity: 400 }), it("CopperOre", { quantity: 900 }), it("Spice", { quantity: null })] },
+    { name: "B", type: "Chest", items: [it("IronIngot", { quantity: 600, quality: 2 }), it("Aaa", { quantity: 1000 })] }] }] } });
+  const top = topContents(s.bases[0].containers, 2);
+  assert.deepEqual(top.map((x) => [x.name, x.quantity]), [["Aaa", 1000], ["Iron Ingot", 1000]]); // a tie: by name
+  assert.equal(topContents(s.bases[0].containers).length, 3); // Spice has no quantity, so it is not a row at all
+  const p = storage({ storage: { bases: [{ name: "B", containers: [{ name: "A", type: "Chest", items: [it("IronIngot", { quantity: 400 }), it("IronIngot", { quantity: null, quality: 2 }), it("Aaa", { quantity: 5 })] }] }] } });
+  assert.deepEqual(topContents(p.bases[0].containers).map((x) => [x.name, x.quantity, x.partial]), [["Iron Ingot", 400, true], ["Aaa", 5, false]]); // an understated total says so
+});
+
+test("a search finds a box by its name, its type or any item in it, and counts the matching lines", () => {
+  const s = storage({ storage: { bases: [{ name: "B", containers: [
+    { name: "Spice store", type: "Storage Container", items: [it("SpiceMelange"), it("IronIngot")] },
+    { name: "Ore vault", type: "Mineral Vault", items: [it("CopperOre")] }, { name: "Empty", type: "Chest", items: [] }] }] } });
+  const cs = s.bases[0].containers;
+  assert.deepEqual(filterBoxes(cs, "spice").map((c) => c.name), ["Spice store"]);
+  assert.deepEqual(filterBoxes(cs, "copper").map((c) => c.name), ["Ore vault"]); // by an item inside
+  assert.deepEqual(filterBoxes(cs, "vault").map((c) => c.name), ["Ore vault"]); // by its name or type
+  assert.deepEqual(filterBoxes(cs, "  ").length, 3); // blank: everything
+  assert.equal(boxMatch(cs[0], "iron").lines, 1);
+  assert.equal(filterItems(cs[0].items, "MELANGE").length, 1); // case is ignored, and the game's id is searched too
+  assert.equal(filterBoxes(cs, "zzz").length, 0);
+});
+
+test("the sorts: most items, most stored, name; a box with no figure goes last in either; a stable tie", () => {
+  const mk = (name, index, lines, quantity) => ({ name, index, lines, quantity });
+  const list = [mk("B", 0, 5, 50), mk("A", 1, 5, 70), mk("C", 2, null, null), mk("D", 3, 9, null)];
+  assert.deepEqual(sortBoxes(list, "items").map((c) => c.name), ["D", "A", "B", "C"]);
+  assert.deepEqual(sortBoxes(list, "quantity").map((c) => c.name), ["A", "B", "C", "D"]); // C and D have no quantity: by name
+  assert.deepEqual(sortBoxes(list, "name").map((c) => c.name), ["A", "B", "C", "D"]);
+  assert.deepEqual(list.map((c) => c.name), ["B", "A", "C", "D"]); // the input is not changed
+  assert.deepEqual(sortBoxes([mk("", 0, 1, 1), mk("Z", 1, 1, 1), mk(null, 2, 1, 1)], "name").map((c) => c.index), [1, 0, 2]); // no name: last, in list order
+  assert.deepEqual(pageOf([1, 2, 3, 4, 5], 2), { rows: [1, 2], left: 3 });
+  assert.deepEqual(pageOf([1], 5), { rows: [1], left: 0 });
 });

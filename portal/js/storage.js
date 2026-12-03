@@ -88,3 +88,52 @@ export function room(c) {
   if (used >= c.maxSlots) return { state: "full", words: `${used} of ${c.maxSlots} slots (full)` };
   return { state: used >= c.maxSlots * 0.8 ? "near" : "ok", words: `${used} of ${c.maxSlots} slots used` };
 }
+
+// ---- big lists: what a base with a hundred boxes and hundreds of item lines needs -------------------------------------------------------
+// Pure helpers for the Storage tab: the most stored items of a base, a search over container and item names, the sorts, and paging. A
+// quantity the dataset does not carry is never counted as 0: it is left out of a total, and sorts last.
+const fold = (s) => String(s ?? "").trim().toLowerCase();
+
+// The items a base holds most of, by total quantity over every container and grade. A line without a quantity adds nothing and marks the
+// item `partial` (its total is at least the figure); an item with no quantity at all is not a row.
+export function topContents(containers, n = 5) {
+  const totals = new Map();
+  for (const c of containers || []) for (const x of c.items || []) {
+    const key = x.id || x.name, row = totals.get(key) || { name: x.name, quantity: 0, known: 0, partial: false };
+    if (x.quantity === null) row.partial = true; // the total of this item is then at least what is shown
+    else { row.quantity += x.quantity; row.known += 1; }
+    totals.set(key, row);
+  }
+  return [...totals.values()].filter((r) => r.known > 0).sort((a, b) => b.quantity - a.quantity || a.name.localeCompare(b.name, "en")).slice(0, n);
+}
+
+// Does an item line match what was typed (its name, or the game's id)?
+export const itemMatches = (x, q) => { const t = fold(q); return !t || fold(x.name).includes(t) || fold(x.id).includes(t); };
+export const filterItems = (list, q) => (list || []).filter((x) => itemMatches(x, q));
+// A container matches when its name or type does, or any item in it does; `lines` counts the item lines that match.
+export function boxMatch(c, q) {
+  const t = fold(q);
+  if (!t) return { box: true, lines: c.lines };
+  const lines = filterItems(c.items, t).length;
+  return { box: fold(c.name).includes(t) || fold(c.type).includes(t) || lines > 0, lines };
+}
+export const filterBoxes = (list, q) => list.filter((c) => boxMatch(c, q).box);
+
+export const SORTS = [["items", "Most items"], ["quantity", "Most stored"], ["name", "Name"]];
+// A new array. A figure the box does not carry goes last in either sort; the tie is the name, then the place in the list.
+export function sortBoxes(list, mode) {
+  const by = (c) => (mode === "quantity" ? c.quantity : mode === "name" ? null : c.lines);
+  return list.slice().sort((a, b) => {
+    if (mode !== "name") {
+      const x = by(a), y = by(b);
+      if ((x === null) !== (y === null)) return x === null ? 1 : -1;
+      if (x !== null && x !== y) return y - x;
+    }
+    const x = a.name ? String(a.name) : null, y = b.name ? String(b.name) : null; // a box with no name goes last
+    if ((x === null) !== (y === null)) return x === null ? 1 : -1;
+    return (x === null ? 0 : x.localeCompare(y, "en")) || a.index - b.index;
+  });
+}
+
+// The first `shown` of a list, and how many are left.
+export const pageOf = (list, shown) => ({ rows: list.slice(0, shown), left: Math.max(0, list.length - shown) });

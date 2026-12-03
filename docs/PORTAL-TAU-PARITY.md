@@ -103,6 +103,7 @@ The Storage tab follows Tau's Bases > Inventory (a base's containers and what is
 | Liquid fill (kind, amount, capacity, state) | Not shown | Gap |
 | Item names from the game's catalog | The template id as words ("SpiceMelange" is "Spice Melange"); the id is the hover title | Gap (names) |
 | "This container is empty." | Same; a container with no item list says "Not reported" | Done |
+| A base with very many containers or items (Tau shows them all) | Folded under a summary line past 12 containers, search across container and item names, three sorts, 25 boxes and 50 item lines at a time with Show more | Adapted |
 | Stack boxes, Delete, Add item, Clear this container | none | Omitted (write) |
 | Vehicle list row: type, durability, fuel, location, stored tag (Tau's Vehicles page) | Vehicles (N) table: Vehicle, Type, Map, Cargo hold; Durability and fuel stay on the Vehicles tab, which links here | Adapted |
 | Cargo hold line "N of M slots used", bold from 80 percent, "(full)" at the limit | Same, with "(nearly full)" for a reader | Done |
