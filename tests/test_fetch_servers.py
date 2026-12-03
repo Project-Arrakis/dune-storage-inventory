@@ -114,6 +114,10 @@ class CharacterNumbers(Base):
         self.assertEqual((data["health"], data["maxHealth"], data["maxHealthEstimated"]), (260, 260, True))
         self.assertEqual((data["solarisWallet"], data["houseCredit"], data["solarisBackpack"], data["intel"]),
                          (100097031961, 100063230, 0, 2125))
+        self.assertEqual((data["coldLevel"], data["maxColdLevel"], data["maxColdLevelEstimated"], data["frostbiteStage"],
+                          data["frostbiteStageName"], data["frostbiteStacks"], data["frostbiteThresholds"]),
+                         (41.5, 100, True, 1, "Chilled", 2, [0.33, 0.7]))
+        self.assertEqual((data["heatExhaustion"], data["maxHeatExhaustion"], data["sunstroke"], data["iceBackpack"]), (12.5, 100, False, 12345))
         self.assertNotIn("NOT-COPIED", json.dumps(data))  # nothing else from the player list
         self.assertNotIn("never-copied", json.dumps(data))
         for name in os.listdir(os.path.join(self.work, "portal")):
@@ -186,6 +190,18 @@ class CharacterTabs(Base):
         self.assertNotIn("spentSkillPoints", player["specializations"])  # one module gives no number, so no total is made up
         self.assertEqual(len(player["specializations"]["tracks"]), 2)
         self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
+        self.assertEqual(player["inventory"], {"maxSlots": 40, "maxVolume": 225, "truncated": False, "rows": [
+            {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack"},
+            {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
+            {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
+        self.assertEqual(player["crafting"], {"total": 3, "unlocked": 2, "truncated": False, "rows": [
+            {"recipe": "Schematic_Buggy", "name": "Buggy", "category": "Vehicles", "source": "Schematics", "quality": 0},
+            {"recipe": "Totem_Patent", "name": "Totem", "category": "Construction", "source": "Building Patents", "quality": 0}]})
+        self.assertEqual(player["buildingSets"], {"total": 3, "owned": 1, "pending": 1, "truncated": False, "rows": [
+            {"item": "SetA", "name": "Atreides Set", "group": "Houses", "status": "Owned"},
+            {"item": "SetB", "name": "Harkonnen Set", "group": "Houses", "status": "Pending"}]})  # a set not had is only counted; no image path
+        self.assertEqual(player["reputation"], [{"faction": "Atreides", "reputation": 4200, "rank": 3, "rankLimit": 2},
+                                                {"faction": "Harkonnen", "reputation": 0, "rank": 0}])
         self.assertEqual(player["guild"], {"name": "Example Guild", "membershipCount": 3,
                                            "members": [{"name": "Tester"}, {"name": "Friend One"}]})
         # only GET, only this character, vehicles and bases asked for the owner's own

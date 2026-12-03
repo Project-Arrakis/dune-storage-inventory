@@ -14,6 +14,10 @@ from urllib.parse import urlencode, urlsplit
 MAX_WAIT = 120  # longest single pause after "too many requests", seconds
 MAX_BODY = 20 * 1024 * 1024  # largest answer read, bytes
 UNNAMED = ("", "Totem_Patent")
+MAX_INVENTORY_ROWS = 600  # carried items kept (a backpack holds tens; the cap only stops a runaway answer)
+MAX_RECIPE_ROWS = 1500   # unlocked recipes kept (the answer lists the whole catalog; only the ones the player has are kept)
+MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
+INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
 
 
@@ -533,6 +537,14 @@ def _num(value):
     return int(value) if float(value).is_integer() else round(value, 2)
 
 
+def _pair(value):
+    """Two finite numbers (the frostbite thresholds) as a list, else None."""
+    if not isinstance(value, list) or len(value) != 2:
+        return None
+    nums = [_num(v) for v in value]
+    return nums if None not in nums else None
+
+
 def _read_capable(console, path, capability, params=None):
     """The answer of a read route that says it can do it, else None (refused, missing or unsupported)."""
     status, data = console.get(path, params)
@@ -588,13 +600,23 @@ def player_status(console, character, progress=lambda text: None):
                        maxHealthEstimated=vitals.get("maxHealthEstimated") is True,
                        hydration=_num(vitals.get("hydration")), maxHydration=_num(vitals.get("maxHydration")),
                        spiceAddiction=_num(vitals.get("spiceAddictionLevel")),
-                       maxSpiceAddiction=_num(vitals.get("maxSpiceAddictionLevel")))
+                       maxSpiceAddiction=_num(vitals.get("maxSpiceAddictionLevel")),
+                       # The 1.6 mechanics (the console's own words, read as Tau reads them): Cold and its frostbite, and heat.
+                       coldLevel=_num(vitals.get("coldLevel")), maxColdLevel=_num(vitals.get("maxColdLevel")),
+                       maxColdLevelEstimated=vitals.get("maxColdLevelEstimated") if isinstance(vitals.get("maxColdLevelEstimated"), bool) else None,
+                       frostbiteStage=_num(vitals.get("frostbiteStage")), frostbiteStageName=_text(vitals.get("frostbiteStageName"), 24),
+                       frostbiteStacks=_num(vitals.get("frostbiteStacks")), frostbiteThresholds=_pair(vitals.get("frostbiteThresholds")),
+                       heatExhaustion=_num(vitals.get("heatExhaustion")), maxHeatExhaustion=_num(vitals.get("maxHeatExhaustion")),
+                       sunstroke=vitals.get("sunstroke") if isinstance(vitals.get("sunstroke"), bool) else None)
         intel = _read_capable(console, base + "intel", "intel")
         if intel:
             out.update(intel=_num(intel.get("intel")), maxIntel=_num(intel.get("maxIntel")))
         coin = _read_capable(console, base + "solaris-coin", "solarisCoin")
         if coin:
             out["solarisBackpack"] = _num(coin.get("total"))
+        ice = _read_capable(console, base + "processed-ice", "processedIce")  # the new currency, "Ice in backpack" next to Solari
+        if ice:
+            out["iceBackpack"] = _num(ice.get("total"))
         wallet = console.get(base + "currency")[1]
         rows = wallet.get("rows") if isinstance(wallet, dict) and isinstance(wallet.get("rows"), list) else []
         labels = []
@@ -642,6 +664,93 @@ def _iso(text):
         return datetime.datetime.fromisoformat("%sT%s%s" % (m.group(1), m.group(2), "+00:00" if zone == "Z" else zone)).isoformat()
     except ValueError:
         return None
+
+
+def player_inventory(console, base):
+    """What the character carries ({"maxSlots", "maxVolume", "truncated", "rows"}) from GET <base>/inventory, or None.
+
+    Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear
+    or Schematics), durability and maxDurability. The console's item, inventory and augment ids are not kept."""
+    data = _read_capable(console, base + "/inventory", "inventory")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    out, cut = [], False
+    for r in rows:
+        if len(out) >= MAX_INVENTORY_ROWS:
+            cut = True
+            break
+        item = _text(r.get("template_id"), 120) if isinstance(r, dict) else None
+        if not item:
+            continue
+        row = {"item": item, "name": _text(r.get("item_name"), 120), "category": _text(r.get("category"), 60),
+               "stacks": _num(r.get("stack_size")), "quality": _num(r.get("quality_level")), "slot": _num(r.get("position_index")),
+               "kind": INVENTORY_KINDS.get(_num(r.get("inventory_type"))), "durability": _num(r.get("current_durability")),
+               "maxDurability": _num(r.get("max_durability"))}
+        out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"maxSlots": _num(data.get("maxSlots")), "maxVolume": _num(data.get("maxVolume")),
+            "truncated": cut, "rows": out}
+
+
+def player_reputation(console, base):
+    """The character's standing with each faction from GET <base>/factions, as [{faction, reputation, rank, rankLimit}], or None.
+
+    The answer also names the player by id; that is not kept. It does not say which faction the character stands with: the overview's
+    faction does."""
+    data = _read_capable(console, base + "/factions", "factions")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    out = []
+    for r in rows:
+        name = _text(r.get("faction_name"), 40) if isinstance(r, dict) else None
+        if not name:
+            continue
+        row = {"faction": name, "reputation": _num(r.get("reputation_amount")), "rank": _num(r.get("estimated_rank")),
+               "rankLimit": _num(r.get("current_rank_limit"))}
+        out.append({k: v for k, v in row.items() if v is not None})
+    return out
+
+
+def player_crafting(console, base):
+    """The recipes the character has unlocked, from GET <base>/crafting-recipes: {"total", "unlocked", "truncated", "rows"} or None.
+
+    The console lists its whole recipe catalog with an unlocked flag per row; only the unlocked rows are kept, with the catalog's
+    size. Row: recipe (the recipe key), name, category, source, quality. The key is the console's own text, not an id of a player."""
+    data = _read_capable(console, base + "/crafting-recipes", "craftingRecipes")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if r.get("unlocked") is True]
+    out = []
+    for r in mine[:MAX_RECIPE_ROWS]:
+        row = {"recipe": _text(r.get("recipeId"), 120), "name": _text(r.get("displayName"), 120), "category": _text(r.get("category"), 40),
+               "source": _text(r.get("source"), 40), "quality": _num(r.get("qualityLevel"))}
+        if row["recipe"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "unlocked": len(mine), "truncated": len(mine) > MAX_RECIPE_ROWS, "rows": out}
+
+
+def player_building_sets(console, base):
+    """The building sets the character owns or has waiting, from GET <base>/building-unlocks: {"total", "owned", "pending", "truncated",
+    "rows"} or None (also when the console cannot tell ownership, so a page never reads "none owned" from "unknown").
+
+    Row: item (the set's key), name, group, status (Owned or Pending). Sets the character does not have are only counted."""
+    data = _read_capable(console, base + "/building-unlocks", "buildingUnlockOwnership")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    rows = [r for r in rows if isinstance(r, dict)]
+    mine = [r for r in rows if r.get("status") in ("Owned", "Pending")]
+    out = []
+    for r in mine[:MAX_BUILDING_SET_ROWS]:
+        row = {"item": _text(r.get("itemId"), 120), "name": _text(r.get("name"), 120), "group": _text(r.get("group"), 60),
+               "status": r["status"]}
+        if row["item"] or row["name"]:
+            out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"total": len(rows), "owned": sum(1 for r in mine if r["status"] == "Owned"),
+            "pending": sum(1 for r in mine if r["status"] == "Pending"), "truncated": len(mine) > MAX_BUILDING_SET_ROWS, "rows": out}
 
 
 def skill_label(module_id):
@@ -724,6 +833,17 @@ def portal_player(console, character, progress=lambda text: None):
                 del player["specializations"]["spentSkillPoints"]
         else:
             progress("  Character tabs: skills and specializations could not be read")
+
+        for key, read, what in (("inventory", player_inventory, "carried items"), ("reputation", player_reputation, "faction reputation"),
+                                 ("crafting", player_crafting, "crafting recipes"), ("buildingSets", player_building_sets, "building sets")):
+            try:  # each optional on its own: one that fails leaves only itself out
+                part = read(console, base)
+            except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+                part = None
+            if part is not None:
+                player[key] = part
+            else:
+                progress("  Character tabs: the %s could not be read, left out" % what)
 
         vehicles = _read_capable(console, base + "/vehicles", "vehicles", {"access": "owner"})
         mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None
