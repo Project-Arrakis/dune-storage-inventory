@@ -8,8 +8,13 @@ const img = new URL("../img/", import.meta.url);
 test("a key is looked up in a closed table; nothing from the feed becomes part of an address", () => {
   assert.equal(pictureFile("specialization", "Combat"), "img/specialization/combat.png");
   assert.equal(pictureFile("specialization", "combat"), "img/specialization/combat.png");
-  for (const bad of ["constructor", "__proto__", "toString", "../combat", "combat.png", "combat/", "", " combat", "Combat%2f", undefined, null, 5])
+  for (const bad of ["constructor", "__proto__", "toString", "../combat", "combat.png", "combat/", "", "Combat%2f", "scoutornithopter", "scout-ornithopter", undefined, null, 5])
     assert.equal(pictureFile("specialization", bad), null, String(bad));
+  assert.equal(pictureFile("specialization", " Combat "), "img/specialization/combat.png");
+  assert.equal(pictureFile("vehicle", "Scout Ornithopter"), "img/vehicle/scoutornithopter.png");
+  assert.equal(pictureFile("vehicle", "BP_TreadWheel"), "img/vehicle/bptreadwheel.png");
+  assert.equal(pictureFile("vehicle", "Ornithopter"), null); // a type the table does not hold gets a letter, not a guess
+  assert.equal(pictureFile("vehicle", "combat"), null); // sets do not mix
   for (const set of ["constructor", "__proto__", "nosuchset", "../specialization", "Specialization", "", undefined])
     assert.equal(pictureFile(set, "combat"), null, String(set));
 });
@@ -20,7 +25,7 @@ test("every address the table can give is a letters-and-digits png the servers s
     assert.match(name, /^[a-z0-9]+\.png$/);
     assert.ok(existsSync(new URL(`${set}/${name}`, img)), `${set}/${name} is missing`);
   }
-  assert.ok(knownFiles().length >= 5);
+  assert.ok(knownFiles().length >= 15);
 });
 
 test("no file sits in portal/img that the table does not list", () => {
