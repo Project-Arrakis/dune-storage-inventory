@@ -66,6 +66,7 @@ MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
                  "cannot write is still the aim")
+MAX_REFRESH_QUEUE = 50          # refresh asks of linked players kept waiting: the rest of MAX_QUEUE is for first-time players
 OPEN_REQUEST_MAX_AGE = 900      # a refresh ask older than this is not worth a console read: the player has long since looked
 OPEN_REFRESH_MIN = 300         # a dataset the portal asks to have refreshed (the player opened the page) is rebuilt only if this old
 NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600}  # seconds a failed Steam id is not tried again
@@ -275,6 +276,7 @@ class Collector:
         self.profiles = {}                       # actor id -> (keyed hash of its Steam id, or None, when read)
         self.negative = {}                       # keyed hash of a Steam id -> when it may be tried again
         self.queue, self.built = [], {}          # [{"s", "t"}], {token: {"actor", "at"}}; saved in workdir
+        self.open_tried = 0                      # how many datasets the last refresh-on-open request tried to rebuild
         self.open_done = 0                       # how many datasets the last refresh-on-open request rebuilt
         self.dropped = set()                     # tokens a refresh forgot: never adopted again (until a restart)
         self.adopt_skip = {}                     # keyed hash of a Steam id -> when adoption may look at it again
@@ -374,29 +376,49 @@ class Collector:
             pass
         except OSError:
             self.log.emit("spool", err="RenameFailed")
-        if not os.path.lexists(work):
-            return 0, 0
-        try:
-            ids, refused = hosted_spool.read_requests(work, now)
-        except OSError:
-            self.log.emit("spool", err="Unreadable")
-            ids, refused = [], 1
-        try:
-            os.remove(work)
-        except OSError:
+        asks, refused = [], 0
+        if os.path.lexists(work):
             try:
-                os.rmdir(work)  # a folder put in the file's place (by anything that can write the spool folder)
+                asks, refused = hosted_spool.read_asks(work, now)
             except OSError:
-                self.log.emit("spool", err="RemoveFailed")
-        waiting, kept = {q["s"] for q in self.queue}, 0
-        for sid in ids:
-            if sid in waiting or self.negative.get(self.hash_of(sid), 0) > now:
+                self.log.emit("spool", err="Unreadable")
+                asks, refused = [], 1
+            try:
+                os.remove(work)
+            except OSError:
+                try:
+                    os.rmdir(work)  # a folder put in the file's place (by anything that can write the spool folder)
+                except OSError:
+                    self.log.emit("spool", err="RemoveFailed")
+        try:
+            rows = self.link_table()[1]
+        except Unsafe:
+            rows = None  # the pass stops on it later; until then every ask is kept as before
+        if rows is not None:  # a refresh ask nobody will act on (refreshing off, or old: the player has long since looked) never waits
+            self.queue = [q for q in self.queue
+                          if not (self.has_row(rows, q["s"]) and (not self.refresh or now - q["t"] > OPEN_REQUEST_MAX_AGE))]
+        latest = {}
+        for sid, at in asks:  # one entry per Steam id, with the newest time it was asked
+            latest[sid] = max(at, latest.get(sid, at))
+        waiting = {q["s"]: q for q in self.queue}
+        kept = 0
+        linked_waiting = sum(1 for q in self.queue if rows is not None and self.has_row(rows, q["s"]))
+        for sid, at in latest.items():
+            if sid in waiting:
+                waiting[sid]["t"] = max(waiting[sid]["t"], at)
                 continue
+            if self.negative.get(self.hash_of(sid), 0) > now:
+                continue
+            if rows is not None and self.has_row(rows, sid):
+                if not self.refresh or now - at > OPEN_REQUEST_MAX_AGE:
+                    continue
+                if linked_waiting >= MAX_REFRESH_QUEUE:
+                    continue
+                linked_waiting += 1
             if len(self.queue) >= MAX_QUEUE:
                 refused += 1
                 continue
-            waiting.add(sid)
-            self.queue.append({"s": sid, "t": now})
+            self.queue.append({"s": sid, "t": at})
             kept += 1
         return kept, refused
 
@@ -547,7 +569,7 @@ class Collector:
         self.negative[self.hash_of(steam_id)] = self.clock() + NEGATIVE.get(why, NEGATIVE["unbuildable"])
         return why
 
-    def handle(self, request, reader):
+    def handle(self, request, reader, room=None):
         """What became of one request: "built", "wait" (kept in the queue), or the reason it was dropped."""
         sid, now = request["s"], self.clock()
         if STEAM_ID.fullmatch(sid) is None or now - request["t"] > hosted_spool.MAX_AGE:
@@ -561,7 +583,7 @@ class Collector:
         if self.has_row(rows, sid):
             if not self.refresh or now - request["t"] > OPEN_REQUEST_MAX_AGE:
                 return "linked"  # refreshing is off (--refresh-hours 0), or the ask is old: the request is simply answered
-            return self.refresh_for_open(sid, rows, reader)
+            return self.refresh_for_open(sid, rows, reader, self.max_builds if room is None else room)
         if self.players_in(rows) >= self.max_players:
             return "full"
         reader.hard = self.max_reads
@@ -609,34 +631,41 @@ class Collector:
                 return False
         return len(mine) == 1 or not single
 
-    def refresh_for_open(self, sid, rows, reader):
+    def refresh_for_open(self, sid, rows, reader, room):
         """A linked player opened the page and the portal asked for fresh data (issue 71). Rebuild that player's datasets the
         collector knows (built or adopted), each only if it is at least OPEN_REFRESH_MIN old, so one player cannot make the console
-        be read more often than that, and never more than a pass may build or read (max_builds, max_reads): the rest wait for the
-        next ask. Every refresh keeps all of refresh_one's checks. Returns "refreshed" (and sets open_done to how many were rebuilt)
-        when at least one was, "linked" otherwise (nothing to do: the request is simply answered)."""
-        now, done, self.open_done = self.clock(), 0, 0
+        be read more often than that. Every attempt counts against the pass's build room (room), whether it succeeds or not, and the
+        reads stop at max_reads: what does not fit waits for the next ask. Every refresh keeps all of refresh_one's checks.
+        open_tried and open_done say how many were tried and how many were rebuilt (set as it goes, so a pass that stops partway still
+        counts them). Returns "refreshed" when at least one was rebuilt, "linked" otherwise (the request is simply answered)."""
+        now, self.open_tried, self.open_done = self.clock(), 0, 0
         tokens = [t for t in dict.fromkeys(r["dataset"] for r in rows if isinstance(r, dict) and r.get("steam_id") == sid
                                            and r.get("dataset") in self.built)]
         for token in tokens[:hosted_pilot.MAX_PLAYER_DATASETS]:
-            if done >= self.max_builds or reader.used >= self.max_reads:
+            if self.open_tried >= room or reader.used >= self.max_reads:
                 break
             if token not in self.built or now - self.built[token]["at"] < OPEN_REFRESH_MIN:
                 continue
+            self.open_tried += 1
             try:
                 ok = self.refresh_one(token, reader)
+            except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
+                raise  # the pass ends; what was rebuilt so far is already counted
             except Unbuildable:
+                self.built[token]["at"] = int(now)
+                continue
+            except Exception:  # anything unforeseen in one dataset: that dataset waits another interval, the others go on
+                self.log.emit("unbuildable", err="Unexpected")
                 self.built[token]["at"] = int(now)
                 continue
             if ok is None:
                 self.built[token]["at"] = int(now)  # not known right now: try again after another interval
             elif ok:
                 self.built[token]["at"] = int(now)
-                done += 1
+                self.open_done += 1
             else:
                 self.forget(token)
-        self.open_done = done
-        return "refreshed" if done else "linked"
+        return "refreshed" if self.open_done else "linked"
 
     def adopt(self, reader):
         """Put into the refresh list the datasets the collector did not build itself (the operator's hand-made first dataset, or one
@@ -740,22 +769,25 @@ class Collector:
             for request in queue:  # a request leaves the queue the moment it is answered or dropped
                 if builds >= self.max_builds or reader.used >= self.max_reads:
                     break
+                self.open_tried = self.open_done = 0
                 try:
-                    result = self.handle(request, reader)
+                    result = self.handle(request, reader, self.max_builds - builds)
                 except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
                     raise  # the pass ends (below); the request waits
                 except Exception:  # anything unforeseen in one request: that request is dropped and not tried again for a while
                     result = self.drop(request["s"], "unbuildable")
                     self.log.emit("unbuildable", err="Unexpected")
+                finally:  # a refresh-on-open request spent builds and rebuilt datasets even when the pass stops partway
+                    builds += self.open_tried
+                    counts["refreshed"] += self.open_done
                 if result == "wait":
                     continue
                 self.queue.remove(request)
                 if result == "built":
                     builds += 1
                     counts["built"] += 1
-                elif result == "refreshed":
-                    builds += max(self.open_done, 1)
-                    counts["refreshed"] += self.open_done
+                elif result == "refreshed" or (result == "linked" and self.open_tried):
+                    pass  # counted above (a refresh that was tried and failed is not a dropped request either)
                 else:
                     counts["dropped"] += 1
                     self.log.emit("dropped", why=result)

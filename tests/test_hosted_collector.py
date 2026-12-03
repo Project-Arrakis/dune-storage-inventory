@@ -952,6 +952,62 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertTrue(any(r["steam_id"] == SID_B for r in rig.rows()))
         self.assertEqual(self.content(path), "{}")
 
+    def test_an_old_ask_in_the_spool_is_answered_at_once_and_never_queued(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += 3600
+        with open(os.path.join(rig.spool, hosted_spool.FILE), "ab") as f:
+            f.write(line(SID_A, rig.now - hosted_collector.OPEN_REQUEST_MAX_AGE - 60))  # written long ago, read only now
+        counts = rig.run()
+        self.assertEqual((counts["kept"], counts["refreshed"]), (0, 0))
+        self.assertEqual(rig.collector.queue, [])
+        self.assertEqual(self.content(path), "{}")
+
+    def test_an_old_refresh_ask_that_was_already_waiting_is_removed(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += 3600
+        rig.collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_collector.OPEN_REQUEST_MAX_AGE - 60)}]
+        rig.collector.ingest()
+        self.assertEqual(rig.collector.queue, [])
+
+    def test_a_flood_of_refresh_asks_leaves_room_for_first_time_players(self):
+        rig = Rig(self, refresh_hours=24)
+        rows = [{"steam_id": "7656119%010d" % n, "dataset": "%032x.json" % n, "status": "active"}
+                for n in range(hosted_collector.MAX_REFRESH_QUEUE + 20)]
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": rows}, f)
+        rig.ask(*[r["steam_id"] for r in rows], SID_B)  # SID_B has no row: a first-time player
+        rig.start()
+        kept, refused = rig.collector.ingest()
+        self.assertEqual(kept, hosted_collector.MAX_REFRESH_QUEUE + 1)
+        self.assertTrue(any(q["s"] == SID_B for q in rig.collector.queue))
+
+    def test_the_builds_left_in_the_pass_limit_a_refresh_ask(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        collector = rig.start()
+        _, rows = collector.link_table()
+        reader = collector.make_reader()
+        result = collector.handle({"s": SID_A, "t": int(rig.now)}, reader, 0)  # no builds left in this pass
+        self.assertEqual((result, collector.open_tried), ("linked", 0))
+        self.assertEqual(self.content(path), "{}")
+
+    def test_a_refresh_that_was_tried_and_failed_still_counts_and_is_not_a_dropped_request(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.fake.players = [("102", "Bbb")]  # Aaa is not on the console's list any more: the refresh cannot be made
+        rig.start()
+        rig.collector.listing_at = 0
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["dropped"], counts["refreshed"]), (0, 0))
+        self.assertEqual(rig.collector.open_tried, 1)
+        self.assertNotIn("event=dropped", rig.logbuf.getvalue())
+        self.assertEqual(self.content(path), "{}")
+
 
 class ConsoleTrouble(unittest.TestCase):
     def test_a_failing_console_keeps_the_request_and_the_next_pass_waits_longer(self):
@@ -1083,17 +1139,17 @@ class ConsoleTrouble(unittest.TestCase):
         collector = rig.start()
         real = collector.handle
 
-        def handle(request, reader):
+        def handle(request, reader, room=None):
             if request["s"] == SID_A:
                 raise ZeroDivisionError("odd console data")
-            return real(request, reader)
+            return real(request, reader, room)
         collector.handle = handle
         counts = rig.run()
         self.assertEqual((counts["built"], counts["dropped"]), (1, 1))
         self.assertIn("event=unbuildable err=Unexpected", rig.logbuf.getvalue())
         self.assertNotIn("Traceback", rig.logbuf.getvalue())
         self.assertNotIn("odd console data", rig.logbuf.getvalue())
-        collector.handle = lambda request, reader: (_ for _ in ()).throw(ValueError("x"))
+        collector.handle = lambda request, reader, room=None: (_ for _ in ()).throw(ValueError("x"))
         rig.ask(SID_C)
         collector.queue.append({"s": SID_C, "t": int(rig.now)})
         collector.negative.clear()
