@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- The api source reads the cargo hold of each of your own vehicles (`GET /api/vehicles/<id>/storage`, GET only) and the wear of stored items (issue 61): a vehicle gets a `cargo` list (item, grade, quantity, stacks, lowest durability percent, augment count; the vehicle's id is only used in the request) and each storage row gets `lowestDurabilityPercent` and `augmentCount` when the console reports them. A hold or a number the console does not give is left out, never zero. The portal allow-list names the new vehicle fields; nothing else from the hold is copied.
+
 ### Changed
 
 - Hosted portal UI redesign (issue 63): the Skills tab adds one card per school (skill count, rank points when every skill reports both numbers, a bar of skills with a rank) and buttons that choose which schools' lists are shown.

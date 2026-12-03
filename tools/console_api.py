@@ -392,8 +392,25 @@ def refuse_shared_name(console, character, mine):
                        % (len(players), character, "\n".join(lines)))
 
 
-def stacks_by_grade(console, base_id, box_id):
-    """{(item id, grade): [quantity, stacks]} for one box, or None if it no longer exists."""
+TEMPLATE_ID = re.compile(r"[-A-Za-z0-9_.]{1,100}")
+
+
+def slot_wear(slot):
+    """(durability percent or None, number of applied augments) of one slot as the console reports it. The percent is only
+    given when both numbers are there and the maximum is above zero: a missing number is "not reported", never 0% or 100%."""
+    current, maximum = _num(slot.get("currentDurability")), _num(slot.get("maxDurability"))
+    percent = None
+    if current is not None and maximum is not None and maximum > 0 and current >= 0:
+        percent = round(min(current / maximum, 1) * 100, 1)
+    augments = slot.get("augments")
+    return percent, len([a for a in augments if isinstance(a, dict)]) if isinstance(augments, list) else 0
+
+
+def stacks_by_grade(console, base_id, box_id, wear=None):
+    """{(item id, grade): [quantity, stacks]} for one box, or None if it no longer exists.
+
+    When wear is a dict it is filled with {(item id, grade): [lowest durability percent or None, augments]}: the worst
+    stack of each kind and how many augments sit on all of them. Reading it needs no further request."""
     status, data = console.get("/api/bases/%s/containers/%s" % (base_id, box_id))
     if status == 200 and isinstance(data, dict) and data.get("supported") and data.get("found") is False:
         return None
@@ -403,10 +420,52 @@ def stacks_by_grade(console, base_id, box_id):
     found = collections.defaultdict(lambda: [0, 0])
     for inventory in data["inventories"]:
         for slot in inventory["slots"]:
-            entry = found[(str(slot["templateId"]), int(slot.get("qualityLevel") or 0))]
+            key = (str(slot["templateId"]), int(slot.get("qualityLevel") or 0))
+            entry = found[key]
             entry[0] += int(slot["quantity"])
             entry[1] += 1
+            if wear is not None:
+                percent, augments = slot_wear(slot)
+                seen = wear.setdefault(key, [None, 0])
+                if percent is not None and (seen[0] is None or percent < seen[0]):
+                    seen[0] = percent
+                seen[1] += augments
     return found
+
+
+def vehicle_cargo(console, vehicle_id):
+    """The cargo hold of one vehicle as {"maxSlots", "usedSlots", "items": [...]}, or None when the console cannot say (a
+    key that may not read vehicles, an older console, a vehicle with no hold, an answer that is not a hold). An empty hold
+    is an empty list, not None. Items are grouped like a box: one row per item and grade, with the lowest durability
+    percent and the number of applied augments. GET only; no item id or inventory id is kept."""
+    if not is_id(vehicle_id):
+        return None
+    status, data = console.get("/api/vehicles/%s/storage" % vehicle_id)
+    if (status != 200 or not isinstance(data, dict) or data.get("supported") is not True or data.get("found") is not True
+            or not isinstance(data.get("slots"), list)):
+        return None
+    groups = collections.OrderedDict()
+    for slot in data["slots"]:
+        if not isinstance(slot, dict) or not TEMPLATE_ID.fullmatch(str(slot.get("templateId", ""))):
+            return None
+        quantity, grade = _num(slot.get("quantity")), _num(slot.get("qualityLevel")) or 0
+        if quantity is None or quantity < 0:
+            return None
+        key = (str(slot["templateId"]), int(grade))
+        row = groups.setdefault(key, {"templateId": key[0], "qualityLevel": key[1], "quantity": 0, "stackCount": 0})
+        row["quantity"] += int(quantity)
+        row["stackCount"] += 1
+        percent, augments = slot_wear(slot)
+        if percent is not None and percent < row.get("lowestDurabilityPercent", 101):
+            row["lowestDurabilityPercent"] = percent
+        if augments:
+            row["augmentCount"] = row.get("augmentCount", 0) + augments
+    out = {"items": sorted(groups.values(), key=lambda r: (r["templateId"], r["qualityLevel"]))}
+    for key in ("maxSlots", "usedSlots"):
+        value = _num(data.get(key))
+        if value is not None and value >= 0:
+            out[key] = int(value)
+    return out
 
 
 def fetch(console, character, grades=True, sietch_override=None, progress=lambda text: None, player_id=None):
@@ -644,6 +703,18 @@ def portal_player(console, character, progress=lambda text: None):
                                    "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map")),
                                    "x": _num(v.get("x")), "y": _num(v.get("y"))}
                                   for v in mine]
+            blind = 0
+            for shown, v in zip(player["vehicles"], mine):  # one read per own vehicle; a failure leaves only that cargo out
+                try:
+                    cargo = vehicle_cargo(console, str(v.get("id", "")))
+                except ConsoleError:
+                    cargo = None
+                if cargo is not None:
+                    shown["cargo"] = cargo
+                else:
+                    blind += 1
+            if blind:
+                progress("  Character tabs: cargo could not be read for %d of %d vehicles" % (blind, len(mine)))
         else:
             progress("  Character tabs: vehicles could not be read")
 
@@ -883,10 +954,11 @@ def _fetch(console, character, grades, sietch_override, progress, player_id):
             if not is_id(box_id):
                 raise ConsoleError("unexpected box id from the console")
             items = box.get("items") or []
+            wear = {}
             if not items:
                 stacks = {}
             elif grades:
-                stacks = stacks_by_grade(console, base_id, box_id)
+                stacks = stacks_by_grade(console, base_id, box_id, wear)
                 if stacks is None:
                     warnings.append("Box %s was removed while reading and is left out." % box_id)
                     continue
@@ -896,9 +968,15 @@ def _fetch(console, character, grades, sietch_override, progress, player_id):
             containers.append({"id": box_id, "name": label, "map": b.get("map"), "baseId": base_id,
                                "itemTypes": len(stacks), "totalQuantity": sum(q for q, _ in stacks.values())})
             for (template, grade), (quantity, count) in sorted(stacks.items()):
-                rows.append({"containerId": box_id, "containerName": label, "map": b.get("map"),
-                             "templateId": template, "qualityLevel": grade, "quantity": quantity,
-                             "stackCount": count})
+                row = {"containerId": box_id, "containerName": label, "map": b.get("map"),
+                       "templateId": template, "qualityLevel": grade, "quantity": quantity,
+                       "stackCount": count}
+                lowest, augments = wear.get((template, grade), (None, 0))
+                if lowest is not None:
+                    row["lowestDurabilityPercent"] = lowest
+                if augments:
+                    row["augmentCount"] = augments
+                rows.append(row)
     if not grades:
         warnings.append("Item grades were not read (grades is false in server.json).")
     title = server_title(console, progress)
