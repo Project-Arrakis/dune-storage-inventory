@@ -52,7 +52,7 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["all"])
         page.click("#switch button[data-pick=d1]")
         self.assertEqual(page.inner_text("#character-name"), "Test Wanderer")
-        self.assertEqual(page.locator("[role=tab]").count(), 9)
+        self.assertEqual(page.locator("[role=tab]").count(), 10)
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["d1"])
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
@@ -106,6 +106,22 @@ class PortalPage(unittest.TestCase):
         self.assertNotIn("Test Alt (", guild_text)  # this character's console gives no role, so none is shown for it
         self.assertTrue(page.eval_on_selector("#panel-guilds details", "d => !d.open"))  # other players' names stay folded
         self.assertNotIn("Sample Smith", page.locator("#panel-guilds").first.inner_text().split("Member list")[0].replace("Sample Smith (you)", ""))
+        self.assertEqual(self.problems, [])
+
+    def test_one_characters_guild_tab_shows_only_their_guild(self):
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-guild")
+        self.assertEqual(page.locator("#panel-guild article.guild").count(), 1)
+        text = page.inner_text("#panel-guild")
+        self.assertIn("THE DUST WALKERS", text.upper())
+        self.assertIn("Test Wanderer (Leader)", text)
+        self.assertNotIn("Harko Raiders", text)  # the other character's guild is not on this tab
+        self.assertTrue(page.eval_on_selector("#panel-guild details", "d => !d.open"))  # other players' names stay folded
+        page.click("#switch button[data-pick=d2]")
+        page.click("#tab-guild")
+        self.assertIn("HARKO RAIDERS", page.inner_text("#panel-guild").upper())
         self.assertEqual(self.problems, [])
 
     def test_the_character_tabs_show_bases_vehicles_skills_and_specializations(self):
@@ -298,6 +314,10 @@ class PortalPage(unittest.TestCase):
         page.click("#tab-map")  # a tab drawn while hidden is hidden too
         self.assertNotIn("Windtrap Ridge", everywhere())
         self.assertIn("Base #1", page.inner_text("#panel-map"))
+        page.click("#tab-guild")  # the guild's name is hidden on the character's own Guild tab too
+        guild_page = page.inner_text("#panel-guild")
+        self.assertNotIn("Dust Walkers", guild_page)
+        self.assertIn("Guild #1", guild_page)
         page.click("#tab-server")
         panel = page.inner_text("#panel-server")
         self.assertNotIn("Welcome to the example server", panel)  # the message of the day may name anyone
