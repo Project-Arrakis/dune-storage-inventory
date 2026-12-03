@@ -57,7 +57,7 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
 
-    def test_the_theme_follows_the_system_and_the_button_switches_it_without_keeping_anything(self):
+    def test_the_theme_follows_the_system_and_the_button_switches_it_and_keeps_only_the_theme_word(self):
         for scheme, first, second in (("dark", "dark", "light"), ("light", "light", "dark")):
             page = self.browser.new_page(viewport={"width": 1280, "height": 900}, color_scheme=scheme)
             self.addCleanup(page.close)
@@ -74,11 +74,30 @@ class PortalPage(unittest.TestCase):
             self.assertEqual(page.evaluate(root), second)
             self.assertEqual(page.get_attribute("#theme", "aria-pressed"), str(second == "light").lower())
             self.assertNotEqual(page.evaluate("getComputedStyle(document.body).backgroundColor"), ground)
-            # once chosen, a change of the system does not override the choice; nothing is written to the browser
+            # once chosen, a change of the system does not override the choice; the only thing written is the theme word
             page.emulate_media(color_scheme="light" if scheme == "dark" else "dark")
             self.assertEqual(page.evaluate(root), second)
-            self.assertEqual(page.evaluate("localStorage.length + sessionStorage.length + document.cookie.length"), 0)
+            self.assertEqual(page.evaluate("Object.keys(localStorage)"), ["imperium-theme"])
+            self.assertEqual(page.evaluate("localStorage.getItem('imperium-theme')"), second)
+            self.assertEqual(page.evaluate("sessionStorage.length + document.cookie.length"), 0)
             self.assertEqual(problems, [])
+
+    def test_the_chosen_theme_is_kept_across_a_reload_and_a_bad_value_is_ignored(self):
+        page = self.browser.new_page(color_scheme="dark")
+        self.addCleanup(page.close)
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        root = "document.documentElement.getAttribute('data-theme')"
+        page.click("#theme")
+        self.assertEqual(page.evaluate(root), "light")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertEqual(page.evaluate(root), "light")  # the system is dark, the saved choice wins
+        self.assertEqual(page.get_attribute("#theme", "aria-pressed"), "true")
+        page.evaluate("localStorage.setItem('imperium-theme', 'purple')")
+        page.reload()
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertEqual(page.evaluate(root), "dark")  # a value that is neither word is ignored: the system decides
 
     def test_the_theme_follows_a_system_change_until_the_button_is_pressed(self):
         page = self.browser.new_page(color_scheme="dark")
