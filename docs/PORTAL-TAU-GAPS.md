@@ -14,9 +14,9 @@ How to read it: **Done** is the same thing, **Adapted** the same job in a differ
 | --- | --- | --- | --- | --- |
 | Character, Status, Map, Faction, Level, XP, Skill points (unspent and earned), Intel, Health, Hydration | Same tiles, same figures; health says "max N or more" where the maximum is only worked out | Done | none | none |
 | Currency tiles: Solari in backpack, Solari in wallet, House credit in wallet | Same three | Done | none | none |
-| **Ice carried** (Processed Ice is an item in the backpack, not a currency) | Not shown | Gap | Collector (item totals from `inventory`; route exists) then page tile | S |
-| **Cold** (raw number, frostbite stacks; Tau adds a stage word flagged as a guess: Cold from 33, Deep Cold from 70, Frostbite from 100) | Not shown | Gap | Collector (`vitals`; answer unchecked, the collector session is checking field names) then page tile; the stage word stays labelled an estimate, no maximum is invented | S |
-| **Sunstroke** (heat bar out of 100 and a flag; a flag the save does not hold is not "not active") | Not shown | Gap | Same as Cold | S |
+| **Ice in backpack** (Processed Ice is an item in the backpack, not a currency; the operator's wording, matching "Solari in backpack"; field `iceBackpack`, placed right after "Solari in backpack") | Not shown | Gap | Collector: PR 108 puts `iceBackpack` under `player.console` (counted from the backpack like Solari in backpack); then page tile | S |
+| **Cold** (raw number, frostbite stacks; Tau adds a stage word flagged as a guess: Cold from 33, Deep Cold from 70, Frostbite from 100) | Not shown | Gap | Collector: PR 108 puts `coldLevel`, `maxColdLevel`, `maxColdLevelEstimated`, `frostbiteStage`, `frostbiteStageName`, `frostbiteStacks`, `frostbiteThresholds` under `player.console`; then page tile copying Tau's wording; the stage word stays labelled an estimate, no maximum is invented | S |
+| **Sunstroke** (heat bar out of 100 and a flag; a flag the save does not hold is not "not active") | Not shown | Gap | Collector: PR 108 puts `heatExhaustion`, `maxHeatExhaustion`, `sunstroke` under `player.console`; then page tile | S |
 | Spice addiction | Shown | Done | none | none |
 | Account and database ids (platform, Funcom, FLS, player, account, controller, state), hidden until Show | Never shown | Not possible by design | A hosted copy keeps no id (the build refuses keys ending in `id`) | none |
 | Journey line in Character > Overview | "Journeys: N done, M left" tile | Adapted | none | none |
@@ -37,7 +37,7 @@ How to read it: **Done** is the same thing, **Adapted** the same job in a differ
 | Crafting | Known recipes: name, recipe id, category, source, known or not; a category rail with counts; filter; "N of M known"; limited-use tag | Not shown | **Gap** | Collector (`crafting-recipes` route exists; answer unchecked) then page. Names from the game's recipe tables (catalog PR) | M |
 | Research | Cards per category (All, Combat, Construction, and so on, plus the game's Water Discipline tab) with purchased and missing-unlock counts, and a table: research, key, type, product group, state (Unlocked, Purchased with the unlock missing, Locked) | Not shown | **Gap** | Collector (`research-items` route exists; answer unchecked) then page: category rail, cards and table | L |
 | Building sets | Every set with Learned or In inventory or Not owned, group, experimental tag, "N of M learned", new buildable pieces | Not shown | **Gap** | Collector (`building-unlocks` route exists) then page | M |
-| Customizations | The cosmetics catalog (379 rows) by set with "N of M unlocked", filter all, unlocked, not owned; entitlement or DLC requirement | Not shown | **Gap** | Collector (`customizations` route exists) then page; Tau's own source says the save keeps no list of owned cosmetics it can read (it falls back to "in inventory" when the library is unavailable), so what the Console answers is unchecked | M |
+| Customizations | The cosmetics catalog (379 rows) by set with "N of M unlocked", filter all, unlocked, not owned; entitlement or DLC requirement | Not shown | **Gap** | Collector: the Console route has no owned state (only Pending and Available), so it cannot say what the player owns. Out of the build order until the operator decides on a new route in the fork; nothing is built meanwhile | M |
 | Skills | School rail, points, filters, rank pips | Same, parity pass 2 (this document, Skills) | Done / Adapted | none | none |
 | Specialization | Paths, levels, keystones | Same (this document, Specializations) | Done / Adapted | none | none |
 | Journey | The journey browser: Story, Contract, Codex, Tutorial lists with readable names, depth, status (Complete, Revealed, Started), tags, "reward pending", filter; plus Player tags | Summary tile "N done, M left" only | **Gap** | Collector (`journey` route exists; whether it gives per-node status the way Tau's browser does is **unchecked**) then page. The node name table comes from the game's data (catalog PR) | L |
@@ -66,9 +66,19 @@ How to read it: **Done** is the same thing, **Adapted** the same job in a differ
 
 Guild, Market, Server, Activity, Currency and Guilds in the All characters view, Hide names, Themes and the pictures: they come from the Console, not from a save, and stay.
 
+### Build order (approved by the operator, 2026-12-03)
+
+1. Cold, Sunstroke and Ice in backpack tiles (collector: PR 108).
+2. Carried Inventory and Reputation (item-name catalog first, PR 109).
+3. Crafting and Building sets, one shared list view. Customizations is out of this step (see its row).
+4. Research and Journey (the Journey node names must be compared with Tau's wording before they are shown).
+5. Base structure health and vehicle components, after the Console's answers are read.
+
+Saved map picture and markers wait for a separate decision. Each step is one draft PR; the page waits for the exact field names of the collector session before it is built.
+
 ### Where to start (a suggestion, not a decision)
 
-1. Cold, Sunstroke and Ice carried: three tiles, one collector change, the operator's own report. S each.
+1. Cold, Sunstroke and Ice in backpack: three tiles, one collector change, the operator's own report. S each.
 2. Inventory (carried), Reputation: the same collector change, the item-name catalog first.
 3. Crafting, Building sets, Customizations: three lists with one shape (name, group, state, count), so one view fits all; M.
 4. Research and Journey: the largest; both want the game's names and possibly structure the Console does not give.
