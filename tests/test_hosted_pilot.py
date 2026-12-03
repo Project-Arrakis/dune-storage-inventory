@@ -2597,7 +2597,7 @@ class SpoolRequests(unittest.TestCase):
             src = f.read()
         for banned in ("read_requests", "requests.work", "hosted_spool.WORK", "hosted_spool.parse_line", "os.read("):
             self.assertNotIn(banned, src, banned)
-        self.assertEqual(re.findall(r"hosted_spool\.[a-z_]+\(", src), ["hosted_spool.append("])  # the one call the portal makes
+        self.assertEqual(set(re.findall(r"hosted_spool\.[a-z_]+\(", src)), {"hosted_spool.append("})  # the one function the portal calls (for a new player and for a refresh ask)
         with open(os.path.join(ROOT, "tools", "hosted_spool.py"), encoding="utf-8") as f:
             spool_src = f.read()
         for banned in ("console_api", "subprocess", "urllib", "socket", "http.client", "os.environ", "shell"):
