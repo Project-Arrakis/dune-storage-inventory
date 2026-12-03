@@ -280,7 +280,7 @@ class BadRows(Base):
         hold = page.inner_text("#panel-storage .stor-card:not([hidden]) >> nth=-1")
         self.assertIn("CARGO HOLD: SANDBIKE", hold.upper())
         self.assertNotIn("-4", hold)
-        self.assertIn("item line", hold)  # given by its lines
+        self.assertIn("item row", hold)  # given by its lines
         self.assertEqual(self.problems, [])
 
     def test_two_vehicles_with_one_name_link_to_the_right_hold_and_a_vehicle_without_one_gets_no_link(self):
@@ -388,16 +388,25 @@ def big_storage():
         data = json.load(f)
     player = data["player"]
 
+    def line(i, c):
+        """A row is one item at one grade: most are small, about one in twenty is a bulk resource with a quantity of ten thousand and more."""
+        if rng.randrange(19) == 0:
+            quantity = 10000 + rng.randrange(700000)
+            return {"item": i, "quality": c % 3, "quantity": quantity, "stacks": max(1, quantity // 100)}
+        return {"item": i, "quality": c % 3, "quantity": 1 + rng.randrange(900), "stacks": 1 + rng.randrange(4)}
+
     def base(name, boxes, total):
         out = []
         for c in range(boxes):
             n = total // boxes + (1 if c < total % boxes else 0)
             kind = "Medium Ore Refinery" if c % 8 == 1 else "Fabricator" if c % 8 == 3 else "Storage Container"
             out.append({"name": "%s %02d" % ("Silo" if c % 5 == 0 else "Store", c), "type": kind,
-                        "items": [{"item": i, "quality": c % 3, "quantity": 1 + rng.randrange(900), "stacks": 1 + rng.randrange(4)} for i in rng.sample(ITEM_POOL, min(n, len(ITEM_POOL)))]})
+                        "items": [line(i, c) for i in rng.sample(ITEM_POOL, min(n, len(ITEM_POOL)))]})
         return {"name": name, "map": "Hagga Basin", "sietch": None, "containers": out}
 
     player["storage"] = {"bases": [base("Big base", 96, 415), base("Mid base", 67, 529), base("Small base", 6, 37)], "truncated": False}
+    # the largest stack count the operator's live storage holds, and a quantity past three million, so the widest numbers are always on the page
+    player["storage"]["bases"][0]["containers"][0]["items"][0].update(quantity=3458829, stacks=767872)
     player["vehicles"].append({"type": "Buggy", "name": "Sixth", "condition_percent": 80, "fuel_percent": 60, "map": "Hagga Basin", "x": -100000, "y": 30000})
     for v in player["vehicles"]:
         v["cargo"] = {"maxSlots": 120, "usedSlots": 40, "items": [{"item": i, "quality": 0, "quantity": 1 + rng.randrange(500), "stacks": 1} for i in rng.sample(ITEM_POOL, 12)]}
@@ -430,7 +439,7 @@ class BigStorage(Base):
     def test_a_base_with_many_boxes_starts_folded_under_a_summary(self):
         page = self.storage()
         text = page.inner_text("#panel-storage .stor-summary")
-        for expected in ("96 containers", "415 item lines", "Most stored:"):
+        for expected in ("96 containers", "415 item rows", "stacks", "total quantity", "Most stored:"):
             self.assertIn(expected, text)
         self.assertEqual(page.locator("#stor-list table").count(), 0)  # folded: no rows at all
         self.assertEqual(page.get_attribute("#panel-storage .stor-controls button[aria-controls=stor-list]", "aria-expanded"), "false")
@@ -477,7 +486,7 @@ class BigStorage(Base):
         names = lambda: page.eval_on_selector_all("#stor-list tbody th .stor-name > span", "l => l.map(e => e.textContent)")
         page.click("#panel-storage .seg[aria-label='Sort containers'] button:has-text('Name')")
         self.assertEqual(names(), sorted(names(), key=str.lower))
-        page.click("#panel-storage .seg[aria-label='Sort containers'] button:has-text('Most items')")
+        page.click("#panel-storage .seg[aria-label='Sort containers'] button:has-text('Most rows')")
         counts = page.eval_on_selector_all("#stor-list tbody tr td:nth-child(3)", "l => l.map(e => Number(e.textContent.replace(/[^0-9]/g, '')))")
         self.assertEqual(counts, sorted(counts, reverse=True))
         page.focus("#stor-q")
@@ -497,6 +506,54 @@ class BigStorage(Base):
         hold.locator("input[name=find-item]").fill("extra1")
         self.assertGreater(hold.locator("tbody tr").count(), 0)
         self.assertLess(hold.locator("tbody tr").count(), 20)
+
+    def test_the_counts_are_rows_stacks_and_total_quantity_never_items_and_big_numbers_have_separators(self):
+        page = self.storage()
+        text = page.inner_text("#panel-storage")
+        self.assertNotIn("item lines", text)
+        for expected in ("Item rows in containers", "Stacks in containers", "Total quantity", "415 item rows", "stacks", "total quantity"):
+            self.assertIn(expected.upper(), text.upper())
+        tiles = page.inner_text("#panel-storage .tiles").replace("\n", " ")
+        self.assertRegex(tiles, r"981")  # 415 + 529 + 37 rows over the three bases
+        self.assertRegex(tiles, r"\d{1,3}(,\d{3})+")  # stacks and total quantity read with thousands separators
+        page.fill("#stor-q", "silo 00")
+        page.click("#stor-list tbody button:has-text('Open')")
+        head = page.eval_on_selector_all("#stor-list thead th", "l => l.map(e => e.textContent.trim())")
+        self.assertEqual(head, ["Container", "Type", "Rows", "Stacks", "Total quantity"])
+        box = page.inner_text("#stor-box-card")
+        self.assertIn("767,872", box)
+        self.assertIn("3,458,829", box)
+        self.assertNotRegex(box, r"767872|3458829")
+        self.assertEqual(self.problems, [])
+
+    def test_the_widest_numbers_do_not_make_the_phone_scroll_sideways(self):
+        page = self.storage(width=390)
+        page.click("#panel-storage .stor-controls button[aria-controls=stor-list]")
+        page.fill("#stor-q", "silo 00")
+        page.click("#stor-list tbody button:has-text('Open')")
+        self.assertIn("767,872", page.inner_text("#stor-box-card"))
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), page.evaluate("document.documentElement.clientWidth"))
+        for region in page.query_selector_all("#panel-storage .scroll-x"):  # a table wider than the phone scrolls inside its own region and can be reached by keyboard
+            if region.evaluate("e => e.scrollWidth > e.clientWidth"):
+                page.wait_for_function("e => e.getAttribute('tabindex') === '0'", arg=region, timeout=2000)
+
+    def test_the_big_storage_opens_and_the_tab_draws_in_time(self):
+        t0 = time.perf_counter()
+        page = self.storage()
+        opened = time.perf_counter() - t0  # page load, the dataset, the switch to it and the Storage tab drawn
+        t1 = time.perf_counter()
+        page.click("#panel-storage .stor-controls button[aria-controls=stor-list]")  # unfold: 25 boxes
+        page.wait_for_selector("#stor-list tbody tr")
+        unfold = time.perf_counter() - t1
+        t2 = time.perf_counter()
+        page.fill("#stor-q", "spicemelange")  # a search over ~1,000 rows
+        page.wait_for_selector("#panel-storage .stor-count:has-text('match')")
+        search = time.perf_counter() - t2
+        print("big storage (169 boxes, 981 rows): open %.2fs, unfold %.2fs, search %.2fs" % (opened, unfold, search))
+        self.assertLess(opened, 8.0)
+        self.assertLess(unfold, 1.5)
+        self.assertLess(search, 1.5)
+        self.assertEqual(self.problems, [])
 
     def test_the_other_bases_open_and_the_phone_does_not_scroll_sideways(self):
         page = self.storage(width=390)

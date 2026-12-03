@@ -281,6 +281,72 @@
     }
    }
   ],
+  "inventory": {
+    "maxSlots": 40,
+    "maxVolume": 300,
+    "truncated": false,
+    "rows": [
+      { "item": "Literjon", "name": "Literjon", "category": "Water", "stacks": 3, "slot": 0, "kind": "Backpack" },
+      { "item": "ProcessedIce", "name": "Processed Ice", "category": "Resources", "stacks": 4210, "slot": 1, "kind": "Backpack" },
+      { "item": "SandbikeEngine", "category": "Vehicle parts", "stacks": 1, "quality": 2, "slot": 2, "kind": "Backpack" },
+      { "item": "StillsuitBody", "name": "Stillsuit Body", "category": "Armor", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 410, "maxDurability": 500 },
+      { "item": "Maula", "name": "Maula Pistol", "category": "Weapons", "stacks": 1, "quality": 2, "slot": 1, "kind": "Gear", "durability": 90, "maxDurability": 90 },
+      { "item": "JourneyUniqueSchematic", "name": "Unique Schematic: Sample Blade", "category": "Schematics", "stacks": 1, "slot": 0, "kind": "Schematics" }
+    ]
+  },
+  "reputation": [
+    { "faction": "Atreides", "reputation": 8450, "rank": 4, "rankLimit": 10000 },
+    { "faction": "Harkonnen", "reputation": 120, "rank": 1, "rankLimit": 1000 },
+    { "faction": "Smugglers", "rank": 0 },
+    { "faction": "Fremen", "reputation": 0, "rank": 0, "rankLimit": 500 }
+  ],
+  "crafting": {
+    "total": 412,
+    "unlocked": 4,
+    "truncated": false,
+    "rows": [
+      { "recipe": "Recipe_StillsuitBody", "name": "Stillsuit Body", "category": "Essentials", "source": "Schematics", "quality": 1 },
+      { "recipe": "Recipe_Sandbike", "name": "Sandbike", "category": "Vehicles", "source": "Schematics", "quality": 2 },
+      { "recipe": "Recipe_Maula", "name": "Maula Pistol", "category": "Combat", "source": "Schematics" },
+      { "recipe": "Recipe_FoundationBasic", "category": "Construction", "source": "Building Patents" }
+    ]
+  },
+  "buildingSets": {
+    "total": 38,
+    "owned": 2,
+    "pending": 1,
+    "truncated": false,
+    "rows": [
+      { "item": "BuildingSet_Basic", "name": "Basic Building Set", "group": "Starter", "status": "Owned" },
+      { "item": "BuildingSet_Fremen", "name": "Fremen Building Set", "group": "Faction", "status": "Owned" },
+      { "item": "BuildingSet_Atreides", "name": "Atreides Building Set", "group": "Faction", "status": "Pending" }
+    ]
+  },
+  "research": {
+    "total": 150,
+    "purchased": 3,
+    "missingUnlock": 1,
+    "truncated": false,
+    "rows": [
+      { "key": "Research_Stillsuit", "name": "Stillsuit Mk1", "category": "Essentials", "group": "Stillsuits", "type": "Item", "state": "Purchased", "isNew": false, "unlocked": true },
+      { "key": "Research_Sandbike", "name": "Sandbike Engine", "category": "Vehicles", "group": "Sandbikes", "type": "Item", "state": "Purchased", "isNew": true, "unlocked": false },
+      { "key": "Research_WaterSealing", "category": "Water Discipline", "group": "Water", "type": "Technique", "state": "Unlocked", "unlocked": true }
+    ]
+  },
+  "journey": {
+    "story": { "total": 40, "complete": 2, "truncated": false, "rows": [
+      { "name": "Arrival on Arrakis", "key": "Story_Arrival", "depth": 0, "status": "Complete" },
+      { "name": "First Water", "key": "Story_FirstWater", "depth": 1, "status": "Complete", "pendingReward": true },
+      { "name": "The Deep Desert", "key": "Story_DeepDesert", "depth": 1, "status": "Revealed" }
+    ] },
+    "contract": { "total": 12, "complete": 1, "truncated": false, "rows": [
+      { "name": "Spice Delivery", "key": "Contract_Spice", "depth": 0, "status": "Complete" }
+    ] },
+    "codex": { "total": 30, "complete": 0, "truncated": false, "rows": [] },
+    "tutorial": { "total": 8, "complete": 1, "truncated": false, "rows": [
+      { "key": "Tutorial_Move", "depth": 2, "status": "Complete" }
+    ] }
+  },
   "bases": [
    {
     "name": "Windtrap Ridge",

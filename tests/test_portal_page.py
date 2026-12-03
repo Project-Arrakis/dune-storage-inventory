@@ -53,7 +53,7 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["all"])
         page.click("#switch button[data-pick=d1]")
         self.assertEqual(page.inner_text("#character-name"), "Test Wanderer")
-        self.assertEqual(page.locator("[role=tab]").count(), 11)
+        self.assertEqual(page.locator("[role=tab]").count(), 17)
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["d1"])
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
@@ -704,7 +704,7 @@ class PortalPage(unittest.TestCase):
     def test_the_storage_tab_lists_bases_groups_containers_and_their_items(self):
         page = self.storage_tab()
         text = page.inner_text("#panel-storage")
-        for expected in ("STORAGE", "Bases listed", "Containers", "Item lines in containers", "Vehicles with a cargo hold", "Read-only", "BASES (3)", "Windtrap Ridge", "Sietch Abbir", "OPEN BELOW",
+        for expected in ("STORAGE", "Bases listed", "Containers", "Item rows in containers", "Vehicles with a cargo hold", "Read-only", "BASES (3)", "Windtrap Ridge", "Sietch Abbir", "OPEN BELOW",
                          "INVENTORY: WINDTRAP RIDGE", "Storage (3)", "Refining (1)", "Crafting (1)", "Other (2)", "Spice store", "Storage Container", "7,734", "Mineral Vault", "Only containers that belong to this base are listed"):
             self.assertIn(expected.upper(), text.upper())  # headings are drawn in capitals
         self.assertEqual(page.get_attribute("#panel-storage .seg button >> nth=0", "aria-pressed"), "true")

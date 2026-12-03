@@ -9,6 +9,8 @@ import { renderLandsraad } from "./board.js";
 import { renderStorage } from "./storeview.js";
 import { setGo } from "./nav.js";
 import { renderSkills } from "./skillview.js";
+import { renderInventory, renderReputation } from "./carriedview.js";
+import { renderCrafting, renderBuildingSets, renderResearch, renderJourney } from "./knownview.js";
 import { renderBases, renderVehicles, renderSpecializations, renderMarket, renderServer, renderActivity, renderLiveMap } from "./charviews.js";
 import { loadAll, readSync } from "./load.js";
 import { createSync } from "./sync.js";
@@ -38,7 +40,7 @@ function show(id, tab, focus = true) {
     $("character-name").textContent = name;
     if (Number.isFinite(Date.parse(feed.observedAt))) snapshot(feed.observedAt, "Snapshot");
     else $("snapshot-text").textContent = "Snapshot time not reported";
-    const drawn = { landsraad: renderLandsraad, market: renderMarket, server: renderServer, activity: renderActivity, map: renderLiveMap, guild: (f) => renderGuilds([{ feed: f }], true), bases: renderBases, vehicles: renderVehicles, storage: renderStorage, skills: renderSkills, specializations: renderSpecializations };
+    const drawn = { landsraad: renderLandsraad, inventory: renderInventory, reputation: renderReputation, crafting: renderCrafting, research: renderResearch, sets: renderBuildingSets, journey: renderJourney, market: renderMarket, server: renderServer, activity: renderActivity, map: renderLiveMap, guild: (f) => renderGuilds([{ feed: f }], true), bases: renderBases, vehicles: renderVehicles, storage: renderStorage, skills: renderSkills, specializations: renderSpecializations };
     setGo((t) => tabs.select(t, true)); // a link on one tab opens another (nav.js); set before the tabs are built, they register what they do when linked to
     tabs = buildTabs($("tablist"), $("panels"), CHARACTER_TABS.map((t) => (drawn[t.id] ? { ...t, render: () => drawn[t.id](feed) } : t)));
     replace($("summary"), renderSummary(feed, (t) => tabs.select(t, true)));
