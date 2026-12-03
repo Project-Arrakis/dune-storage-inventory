@@ -28,7 +28,7 @@ test("bases add the water of every tank, and say nothing when a tank or the capa
 
 test("vehicles keep fuel and condition as not reported when the feed does not say", () => {
   const [v, w] = vehicles({ vehicles: [{ type: "Buggy", name: "Hopper", condition_percent: 90, condition_estimated: true, fuel_percent: null }, { fuel_percent: 0, condition_percent: "" }, 5, null] });
-  assert.deepEqual(v, { name: "Hopper", type: "Buggy", map: "", condition: 90, estimated: true, fuel: null, poor: false, lowFuel: false });
+  assert.deepEqual(v, { name: "Hopper", type: "Buggy", art: ["Buggy"], map: "", condition: 90, estimated: true, fuel: null, poor: false, lowFuel: false });
   assert.equal(w.fuel, 0);
   assert.equal(w.poor, false); // an empty condition is not reported, so it is not poor
   assert.equal(w.lowFuel, true); // a fuel of zero is reported, and low
@@ -38,7 +38,40 @@ test("vehicles keep fuel and condition as not reported when the feed does not sa
 
 test("a blueprint name becomes words, and a plain name is left alone", () => {
   const t = vehicles({ vehicles: [{ type: "BP_ContainerVehicle" }, { type: "Scout Ornithopter" }, { type: "BP_Sand_Bike2" }] }).map((v) => v.type);
-  assert.deepEqual(t, ["Container Vehicle", "Scout Ornithopter", "Sand Bike2"]);
+  assert.deepEqual(t, ["Carrier Ornithopter Cargo Container", "Scout Ornithopter", "Sand Bike2"]);
+});
+
+test("vehicle containers read as the game's names, never as a blueprint key", async () => {
+  const { vehicleKind, vehicleLabel, isBlueprint } = await import("../js/rules.js");
+  assert.equal(vehicleKind("BP_ContainerVehicle"), "Carrier Ornithopter Cargo Container");
+  assert.equal(vehicleKind("BP_WaterContainerVehicle"), "Carrier Ornithopter Water Container");
+  assert.equal(vehicleKind("BP_WaterContainerVehicle_C_2147483"), "Carrier Ornithopter Water Container"); // an instance class name
+  assert.equal(vehicleKind("ContainerVehicle"), "Carrier Ornithopter Cargo Container"); // the item key without the prefix
+  assert.equal(vehicleKind("BP_Buggy"), "Buggy"); // no table entry: the words of the blueprint
+  assert.equal(vehicleKind("Scout Ornithopter"), "Scout Ornithopter");
+  assert.equal(vehicleKind(null), "");
+  assert.equal(isBlueprint("BP_Anything"), true);
+  assert.equal(isBlueprint("Hopper"), false);
+  // a vehicle the console names by its blueprint is called by its type; a name somebody gave it stays
+  assert.equal(vehicleLabel({ name: "BP_ContainerVehicle", type: "BP_ContainerVehicle" }), "Carrier Ornithopter Cargo Container");
+  assert.equal(vehicleLabel({ name: "", type: "BP_WaterContainerVehicle" }), "Carrier Ornithopter Water Container");
+  assert.equal(vehicleLabel({ name: "Hopper", type: "BP_ContainerVehicle" }), "Hopper");
+  assert.equal(vehicleLabel({ name: "BP_Buggy", custom_name: "Dusty" }), "Dusty");
+  assert.equal(vehicleLabel({}), "Vehicle");
+  for (const v of vehicles({ vehicles: [{ name: "BP_ContainerVehicle", type: "BP_ContainerVehicle" }, { type: "BP_WaterContainerVehicle" }] })) {
+    assert.ok(!/BP_/i.test(`${v.name} ${v.type}`), v.name);
+    assert.ok(v.art.some((k) => /^BP_/.test(k))); // the picture is looked up by the raw key too, which is never shown
+  }
+  // the picture key: the raw blueprint, without its class suffix, as the console's label, as the game's name
+  assert.deepEqual(vehicles({ vehicles: [{ type: "BP_Buggy" }] })[0].art, ["BP_Buggy", "Buggy"]);
+  assert.ok(vehicles({ vehicles: [{ type: "BP_ContainerVehicle_C_1" }] })[0].art.includes("BP_ContainerVehicle"));
+  // a lower-case prefix is dropped as well, and a readable type beats a blueprint name
+  assert.equal(vehicleKind("bp_buggy"), "buggy");
+  assert.equal(vehicleLabel({ name: "BP_Ornithopter_Scout", type: "Scout Ornithopter" }), "Scout Ornithopter");
+  assert.equal(vehicleLabel({ name: "Container Vehicle", type: "Buggy" }), "Container Vehicle"); // a name somebody typed stays
+  assert.equal(vehicleLabel({ name: "BP_ContainerVehicle", type: "Vehicle" }), "Carrier Ornithopter Cargo Container"); // the collector's stand-in type does not win
+  const { attention } = await import("../js/attention.js");
+  assert.match(attention({ vehicles: [{ name: "BP_ContainerVehicle", type: "BP_ContainerVehicle", condition_percent: 5 }] }).map((a) => a.text).join("|"), /^Carrier Ornithopter Cargo Container is in poor condition/);
 });
 
 test("skills are grouped by type and sorted, counting only a rank above zero as learned", () => {

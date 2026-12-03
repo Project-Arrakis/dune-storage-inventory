@@ -71,7 +71,7 @@ class Hardening(Base):
         page = self.one()
         page.click("#tab-map")
         self.assertEqual(page.locator("#panel-map .pt[tabindex='0']").count(), 1)  # one Tab stop for the whole plot
-        self.assertEqual(page.locator("#panel-map .pt[tabindex='-1']").count(), 4)
+        self.assertEqual(page.locator("#panel-map .pt[tabindex='-1']").count(), 6)
         first = page.locator("#panel-map .pt").first
         first.focus()
         selected = page.inner_text("#panel-map .plot-selected")
@@ -79,11 +79,11 @@ class Hardening(Base):
         page.keyboard.press("ArrowRight")
         self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 2. "))
         page.keyboard.press("End")
-        self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 5. "))
+        self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 7. "))
         page.keyboard.press("ArrowRight")  # no marker after the last
-        self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 5. "))
+        self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 7. "))
         self.assertEqual(page.locator("#panel-map .pt[tabindex='0']").count(), 1)
-        label = page.locator("#panel-map .pt").nth(4).get_attribute("aria-label")
+        label = page.locator("#panel-map .pt").nth(6).get_attribute("aria-label")
         self.assertIn(label, page.inner_text("#panel-map .plot-selected"))  # the line says what the marker's own label says
         page.locator("#panel-map .pt").nth(3).click()
         self.assertTrue(page.inner_text("#panel-map .plot-selected").startswith("Selected: 4. "))

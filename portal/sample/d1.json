@@ -191,6 +191,21 @@
     "map": "Hagga Basin",
     "x": -130200,
     "y": 12000
+   },
+   {
+    "name": "BP_ContainerVehicle",
+    "type": "BP_ContainerVehicle",
+    "condition_percent": 100,
+    "map": "Hagga Basin",
+    "x": -109800,
+    "y": 35200
+   },
+   {
+    "type": "BP_WaterContainerVehicle",
+    "condition_percent": 100,
+    "map": "Hagga Basin",
+    "x": -109600,
+    "y": 35400
    }
   ],
   "bases": [

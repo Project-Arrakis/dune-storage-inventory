@@ -9,7 +9,7 @@ import { server } from "./server.js";
 import { activity } from "./activity.js";
 import { livemap, frame, ZOOMS, FIT } from "./livemap.js";
 import { s } from "./svg.js";
-import { picture } from "./art.js";
+import { picture, pictureFile } from "./art.js";
 import { landsraad } from "./landsraad.js";
 import { onGoto, goto } from "./nav.js";
 import { LINES, lineName, XP_CAP } from "./reference.js";
@@ -68,7 +68,7 @@ export function renderVehicles(feed) {
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Your vehicles"),
       h("ul", { class: "items", role: "list", "aria-label": "Your vehicles" }, flagged(list.map((v) => ({ ...v, flag: v.poor || v.lowFuel }))).map((v) => h("li", { class: `item cut${v.poor ? " flag-bad" : v.lowFuel ? " flag-warn" : ""}` },
-        h("div", { class: "item-head" }, picture("vehicle", v.type, v.type || v.name), h("h3", { class: "item-name" }, v.name)),
+        h("div", { class: "item-head" }, picture("vehicle", v.art.find((k) => pictureFile("vehicle", k)) ?? "", v.type || v.name), h("h3", { class: "item-name" }, v.name)),
         chips([...(v.poor ? [["bad", "Poor condition"]] : []), ...(v.lowFuel ? [["warn", "Low fuel"]] : [])]),
         metaLine([v.type === v.name ? "" : v.type, v.map], "Type and map not reported"),
         gauge("Condition", v.condition === null ? NOT_REPORTED : `${floored(v.condition)}${v.estimated ? " est." : ""}`, v.condition, 100),
