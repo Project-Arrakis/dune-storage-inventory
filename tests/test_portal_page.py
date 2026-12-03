@@ -53,7 +53,7 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["all"])
         page.click("#switch button[data-pick=d1]")
         self.assertEqual(page.inner_text("#character-name"), "Test Wanderer")
-        self.assertEqual(page.locator("[role=tab]").count(), 10)
+        self.assertEqual(page.locator("[role=tab]").count(), 17)
         self.assertEqual(page.eval_on_selector_all("#switch button", pressed), ["d1"])
         self.assertIn("Showing Test Wanderer", page.inner_text("#live"))
         self.assertEqual(self.problems, [])  # a policy violation or a script error would show here
@@ -315,6 +315,26 @@ class PortalPage(unittest.TestCase):
             page.wait_for_timeout(50)
         self.fail("pictures did not finish loading in " + panel)
 
+    def test_no_tab_shows_a_blueprint_name_in_text_a_title_an_alt_or_an_aria_label(self):
+        """The console names a vehicle container by its blueprint (BP_ContainerVehicle); the page shows the game's name for it."""
+        page = self.open("#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        for scheme in ("d1", "d2", "d3"):
+            page.click("#switch button[data-pick=%s]" % scheme)
+            for tab in page.eval_on_selector_all("#viewer [role=tab]", "l => l.map(b => b.id)"):
+                page.click("#" + tab)
+                attrs = page.eval_on_selector_all("#viewer *", "l => l.flatMap(e => ['title', 'aria-label', 'alt'].map(a => e.getAttribute(a)).filter(Boolean))")
+                bad = [s for s in attrs + [page.inner_text("#viewer")] if "BP_" in s.upper()]
+                self.assertEqual(bad, [], (scheme, tab))
+        # the sample's two containers read as the game names, on the card and on the map list
+        page.click("#switch button[data-pick=d1]")
+        page.click("#tab-vehicles")
+        text = page.inner_text("#panel-vehicles")
+        self.assertIn("Carrier Ornithopter Cargo Container", text)
+        self.assertIn("Carrier Ornithopter Water Container", text)
+        page.click("#tab-map")
+        self.assertIn("Carrier Ornithopter Cargo Container", page.inner_text("#panel-map"))
+
     def test_the_character_tabs_show_bases_vehicles_skills_and_specializations(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")
@@ -328,7 +348,8 @@ class PortalPage(unittest.TestCase):
         # a picture where the table has one (Buggy, Sandbike), a letter in a box where it has not (the sample's plain "Ornithopter")
         self.pictures_loaded(page, "#panel-vehicles")
         self.assertEqual(page.eval_on_selector_all("#panel-vehicles img.art", "l => l.map(i => [i.getAttribute('src'), i.naturalWidth > 0, i.getAttribute('alt')])"),
-                         [["img/vehicle/buggy.png", True, ""], ["img/vehicle/sandbike.png", True, ""]])
+                         [["img/vehicle/buggy.png", True, ""], ["img/vehicle/sandbike.png", True, ""],
+                          ["img/vehicle/bpcontainervehicle.png", True, ""], ["img/vehicle/bpwatercontainervehicle.png", True, ""]])
         self.assertEqual(page.eval_on_selector_all("#panel-vehicles .art.none", "l => l.map(b => [b.textContent, b.getAttribute('aria-hidden')])"), [["O", "true"]])
         self.assertNotIn("img/", page.inner_text("#panel-vehicles"))
         page.click("#tab-skills")
@@ -442,7 +463,7 @@ class PortalPage(unittest.TestCase):
         page.click("#tab-vehicles")
         page.wait_for_selector("#panel-vehicles .art.none >> nth=1")  # the Ornithopter's letter and the failed Buggy picture
         self.assertEqual(sorted(page.eval_on_selector_all("#panel-vehicles .art.none", "l => l.map(b => b.textContent)")), ["B", "O"])
-        self.assertEqual(page.locator("#panel-vehicles img.art").count(), 1)  # the Sandbike's still shows
+        self.assertEqual(page.locator("#panel-vehicles img.art").count(), 3)  # the Sandbike and the two containers still show
         self.assertIn("Buggy", page.inner_text("#panel-vehicles"))
 
     def landsraad_tab(self, pick="d1", width=1280):
@@ -673,6 +694,111 @@ class PortalPage(unittest.TestCase):
         self.assertEqual(page.eval_on_selector("#panel-landsraad .house >> nth=2", "e => e === document.activeElement"), True)
         self.assertEqual(self.problems, [])
 
+    def storage_tab(self, pick="d1", width=1280):
+        page = self.open("#sample", width)
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=%s]" % pick)
+        page.click("#tab-storage")
+        return page
+
+    def test_the_storage_tab_lists_bases_groups_containers_and_their_items(self):
+        page = self.storage_tab()
+        text = page.inner_text("#panel-storage")
+        for expected in ("STORAGE", "Bases listed", "Containers", "Item rows in containers", "Vehicles with a cargo hold", "Read-only", "BASES (3)", "Windtrap Ridge", "Sietch Abbir", "OPEN BELOW",
+                         "INVENTORY: WINDTRAP RIDGE", "Storage (3)", "Refining (1)", "Crafting (1)", "Other (2)", "Spice store", "Storage Container", "7,734", "Mineral Vault", "Only containers that belong to this base are listed"):
+            self.assertIn(expected.upper(), text.upper())  # headings are drawn in capitals
+        self.assertEqual(page.get_attribute("#panel-storage .seg button >> nth=0", "aria-pressed"), "true")
+        page.click("#panel-storage .seg button >> nth=3")  # Other: the recycler
+        self.assertIn("Recycler", page.inner_text("#panel-storage .stor-card"))
+        self.assertIn("Quantum cache", page.inner_text("#panel-storage .stor-card"))  # a type the page does not know is Other
+        self.assertEqual(page.eval_on_selector("#panel-storage [data-group='other']", "e => e === document.activeElement"), True)  # the row is drawn again, focus stays on the chosen group
+        page.click("#panel-storage .seg button >> nth=0")
+        page.click("#panel-storage [data-box='0']")  # Spice store
+        box = page.inner_text("#stor-box-h")
+        self.assertIn("INVENTORY: SPICE STORE", box.upper())
+        table = page.inner_text("#panel-storage .stor-card:not([hidden]) >> nth=1")
+        for expected in ("Spice Melange", "Iron Ingot", "Copper Ore", "Plasteel Plate", "1,450", "88%"):
+            self.assertIn(expected, table)
+        self.assertEqual(page.eval_on_selector("#stor-box-h", "e => e === document.activeElement"), True)  # focus goes to the opened items
+        self.assertEqual(page.get_attribute("#panel-storage [data-box='0']", "aria-expanded"), "true")
+        page.click("#panel-storage [data-box='0']")  # close again: focus returns to the button
+        self.assertEqual(page.eval_on_selector("#panel-storage [data-box='0']", "e => e === document.activeElement"), True)
+        page.click("#panel-storage [data-box='1']")  # Main chest is empty
+        self.assertIn("This container is empty.", page.inner_text("#panel-storage"))
+        self.assertEqual(self.problems, [])
+
+    def test_the_storage_tab_says_what_it_cannot_know(self):
+        page = self.storage_tab()
+        page.click("#panel-storage table tbody tr:has-text('Sietch Annex') button")
+        text = page.inner_text("#panel-storage")
+        self.assertIn("INVENTORY: SIETCH ANNEX", text.upper())
+        # the real data omits a container's type: no groups can be made, so the boxes are listed together and the page says why
+        self.assertEqual(page.locator("#panel-storage [data-group]").count(), 0)
+        self.assertIn("does not give the type of a container", text)
+        self.assertIn("Water spares", text)
+        self.assertIn("Mystery box", text)
+        self.assertNotIn("TYPE", page.inner_text("#panel-storage .stor-card:not([hidden]) thead").upper())
+        self.assertIn("slot capacity is not in this copy", text)
+        page.click("#panel-storage table tbody tr:has-text('Outpost Nine') button")
+        self.assertIn("No containers in this group.", page.inner_text("#panel-storage"))
+        # a copy with no storage section at all: not zero, not an empty list
+        page.click("#switch button[data-pick=d3]")
+        page.click("#tab-storage")
+        text = page.inner_text("#panel-storage")
+        self.assertIn("Not reported", text)
+        self.assertNotIn("Bases (0)", text)
+        self.assertEqual(page.locator("#panel-storage table").count(), 0)
+        self.assertEqual(self.problems, [])
+
+    def test_an_empty_group_stays_chosen_and_says_so(self):
+        page = self.storage_tab()
+        page.click("#panel-storage table tbody tr:has-text('Outpost Nine') button")  # no box at all: Tau's four groups, each at 0
+        self.assertEqual(page.locator("#panel-storage [data-group]").count(), 4)
+        page.click("#panel-storage [data-group='refining']")  # an empty group stays the chosen one
+        self.assertEqual(page.get_attribute("#panel-storage [data-group='refining']", "aria-pressed"), "true")
+        self.assertEqual(page.get_attribute("#panel-storage [data-group='storage']", "aria-pressed"), "false")
+        self.assertIn("Refining (0)", page.inner_text("#panel-storage"))
+        self.assertIn("No containers in this group.", page.inner_text("#panel-storage"))
+        self.assertEqual(page.eval_on_selector("#panel-storage [data-group='refining']", "e => e === document.activeElement"), True)
+
+    def test_the_vehicle_cargo_holds_open_with_their_room(self):
+        page = self.storage_tab()
+        text = page.inner_text("#panel-storage")
+        for expected in ("VEHICLES (4)", "17 of 20 slots used", "6 of 6 slots (full)", "12 of 40 slots used", "Carrier Ornithopter Cargo Container", "1 other vehicle has no cargo figures"):
+            self.assertIn(expected.upper(), text.upper())
+        self.assertEqual(page.locator("#panel-storage .tight.full").count(), 1)
+        self.assertEqual(page.locator("#panel-storage .tight:not(.full)").count(), 1)  # 17 of 20 is nearly full
+        self.assertIn("(nearly full)", page.locator("#panel-storage .tight:not(.full) .sr").text_content())
+        page.click("#panel-storage [data-veh='0']")
+        hold = page.inner_text("#panel-storage .stor-card:not([hidden]) >> nth=-1")
+        for expected in ("Cargo hold: Buggy", "17 of 20 slots used", "Iron Ingot", "Copper Ore", "Spice Melange", "400", "100%"):
+            self.assertIn(expected.upper(), hold.upper())
+        self.assertEqual(page.eval_on_selector("#stor-hold-h", "e => e === document.activeElement"), True)
+        self.assertEqual(self.problems, [])
+
+    def test_a_base_and_a_vehicle_link_to_their_storage(self):
+        page = self.storage_tab()
+        page.click("#tab-bases")
+        page.click("#panel-bases .item:has-text('Sietch Annex') button:has-text('Open storage')")
+        self.assertEqual(page.get_attribute("#tab-storage", "aria-selected"), "true")
+        self.assertIn("INVENTORY: SIETCH ANNEX", page.inner_text("#panel-storage").upper())
+        page.click("#tab-vehicles")
+        page.click("#panel-vehicles .item:has-text('Sandbike') button:has-text('Open storage')")
+        self.assertEqual(page.get_attribute("#tab-storage", "aria-selected"), "true")
+        self.assertIn("CARGO HOLD: SANDBIKE", page.inner_text("#stor-hold-h").upper())
+        page.click("#tab-vehicles")
+        self.assertEqual(page.locator("#panel-vehicles .item:has(h3:text-is('Ornithopter')) button:has-text('Open storage')").count(), 0)  # no cargo figures, no link
+        self.assertEqual(self.problems, [])
+
+    def test_hiding_names_hides_the_names_in_the_storage_tab(self):
+        page = self.storage_tab()
+        page.click("#hide-names")
+        text = page.inner_text("#panel-storage")
+        self.assertNotIn("Windtrap Ridge", text)
+        self.assertNotIn("Sietch Abbir", text)
+        self.assertIn("Base #", text)
+        self.assertEqual(self.problems, [])
+
     def test_the_market_tab_shows_the_exchange_and_says_when_it_cannot_know_your_listings(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")
@@ -718,9 +844,9 @@ class PortalPage(unittest.TestCase):
         for expected in ("LIVE MAP, LAST KNOWN POSITIONS", "not a picture of the map", "1 base has no position", "HAGGA BASIN", "Windtrap Ridge", "-98,000 / 45,000", "Grid lines every"):
             self.assertIn(expected, text)
         self.assertEqual(page.locator("#panel-map svg.plot").count(), 1)
-        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)  # you, one base, three vehicles
-        self.assertEqual(page.locator("#panel-map svg.plot .plot-num").count(), 5)  # each marker carries its row number
-        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 7)  # you, one base, five vehicles
+        self.assertEqual(page.locator("#panel-map svg.plot .plot-num").count(), 7)  # each marker carries its row number
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 7)
         # the tools: kinds can be turned off (plot and table both), zoom in centres on the selected marker, Fit brings every point back
         self.assertEqual(page.locator("#panel-map button[aria-pressed=true]").count(), 3)  # You, Base, Vehicle shown
         page.click("#panel-map button:has-text('Vehicle (')")
@@ -729,7 +855,7 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Hidden: Vehicle", page.inner_text("#panel-map [role=status]"))
         self.assertIn("(VEHICLE HIDDEN)", page.inner_text("#panel-map table caption"))
         page.click("#panel-map button:has-text('Vehicle (')")
-        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 7)
         page.locator("#panel-map svg.plot .pt.base").focus()
         self.assertIn("Selected: 2. Base", page.inner_text("#panel-map .plot-selected"))
         for _ in range(4):
@@ -737,10 +863,10 @@ class PortalPage(unittest.TestCase):
         status = page.inner_text("#panel-map [role=status]")
         self.assertIn("Zoom 4×", status)
         self.assertEqual(page.locator("#panel-map svg.plot .pt.base").count(), 1)  # centred on the selected base, so it stays
-        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 5)  # the table keeps every position
+        self.assertEqual(page.locator("#panel-map table tbody tr").count(), 7)  # the table keeps every position
         self.assertIn("outside this view", page.inner_text("#panel-map"))
         page.click("#panel-map button:has-text('Fit')")
-        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 5)
+        self.assertEqual(page.locator("#panel-map svg.plot .pt").count(), 7)
         self.assertNotIn("outside this view", page.inner_text("#panel-map"))
         self.assertEqual(page.locator("#panel-map button:has-text('Same scale')").count(), 0)  # one map: nothing to compare
         page.click("#panel-map button:has-text('Zoom out')")
@@ -751,7 +877,7 @@ class PortalPage(unittest.TestCase):
         page.click("#panel-map button:has-text('Fit')")
         page.click("#panel-map button:has-text('Fit')")
         self.assertIn("Already at Fit", page.inner_text("#panel-map [role=status]"))
-        self.assertEqual(page.locator("#panel-map svg.plot .hit").count(), 5)  # a finger-sized area under each marker
+        self.assertEqual(page.locator("#panel-map svg.plot .hit").count(), 7)  # a finger-sized area under each marker
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-server")
         text = page.inner_text("#panel-server")

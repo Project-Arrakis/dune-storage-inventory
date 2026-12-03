@@ -187,7 +187,32 @@
     "fuel_percent": 40,
     "map": "Hagga Basin",
     "x": -110500,
-    "y": 36000
+    "y": 36000,
+    "cargo": {
+     "maxSlots": 20,
+     "usedSlots": 17,
+     "items": [
+      {
+       "item": "IronIngot",
+       "quality": 0,
+       "quantity": 400,
+       "stacks": 2
+      },
+      {
+       "item": "CopperOre",
+       "quality": 0,
+       "quantity": 900,
+       "stacks": 3
+      },
+      {
+       "item": "SpiceMelange",
+       "quality": 0,
+       "quantity": 60,
+       "stacks": 1,
+       "lowestDurabilityPercent": 100
+      }
+     ]
+    }
    },
    {
     "type": "Sandbike",
@@ -195,7 +220,19 @@
     "fuel_percent": 82,
     "map": "Hagga Basin",
     "x": -60500,
-    "y": 71000
+    "y": 71000,
+    "cargo": {
+     "maxSlots": 6,
+     "usedSlots": 6,
+     "items": [
+      {
+       "item": "ScrapMetal",
+       "quality": 0,
+       "quantity": 80,
+       "stacks": 6
+      }
+     ]
+    }
    },
    {
     "type": "Ornithopter",
@@ -204,8 +241,112 @@
     "map": "Hagga Basin",
     "x": -130200,
     "y": 12000
+   },
+   {
+    "name": "BP_ContainerVehicle",
+    "type": "BP_ContainerVehicle",
+    "condition_percent": 100,
+    "map": "Hagga Basin",
+    "x": -109800,
+    "y": 35200,
+    "cargo": {
+     "maxSlots": 40,
+     "usedSlots": 12,
+     "items": [
+      {
+       "item": "IronIngot",
+       "quality": 0,
+       "quantity": 1200,
+       "stacks": 4
+      },
+      {
+       "item": "SpiceMelange",
+       "quality": 0,
+       "quantity": 300,
+       "stacks": 2
+      }
+     ]
+    }
+   },
+   {
+    "type": "BP_WaterContainerVehicle",
+    "condition_percent": 100,
+    "map": "Hagga Basin",
+    "x": -109600,
+    "y": 35400,
+    "cargo": {
+     "maxSlots": 0,
+     "usedSlots": 0,
+     "items": []
+    }
    }
   ],
+  "inventory": {
+    "maxSlots": 40,
+    "maxVolume": 300,
+    "truncated": false,
+    "rows": [
+      { "item": "Literjon", "name": "Literjon", "category": "Water", "stacks": 3, "slot": 0, "kind": "Backpack" },
+      { "item": "ProcessedIce", "name": "Processed Ice", "category": "Resources", "stacks": 4210, "slot": 1, "kind": "Backpack" },
+      { "item": "SandbikeEngine", "category": "Vehicle parts", "stacks": 1, "quality": 2, "slot": 2, "kind": "Backpack" },
+      { "item": "StillsuitBody", "name": "Stillsuit Body", "category": "Armor", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 410, "maxDurability": 500 },
+      { "item": "Maula", "name": "Maula Pistol", "category": "Weapons", "stacks": 1, "quality": 2, "slot": 1, "kind": "Gear", "durability": 90, "maxDurability": 90 },
+      { "item": "JourneyUniqueSchematic", "name": "Unique Schematic: Sample Blade", "category": "Schematics", "stacks": 1, "slot": 0, "kind": "Schematics" }
+    ]
+  },
+  "reputation": [
+    { "faction": "Atreides", "reputation": 8450, "rank": 4, "rankLimit": 10000 },
+    { "faction": "Harkonnen", "reputation": 120, "rank": 1, "rankLimit": 1000 },
+    { "faction": "Smugglers", "rank": 0 },
+    { "faction": "Fremen", "reputation": 0, "rank": 0, "rankLimit": 500 }
+  ],
+  "crafting": {
+    "total": 412,
+    "unlocked": 4,
+    "truncated": false,
+    "rows": [
+      { "recipe": "Recipe_StillsuitBody", "name": "Stillsuit Body", "category": "Essentials", "source": "Schematics", "quality": 1 },
+      { "recipe": "Recipe_Sandbike", "name": "Sandbike", "category": "Vehicles", "source": "Schematics", "quality": 2 },
+      { "recipe": "Recipe_Maula", "name": "Maula Pistol", "category": "Combat", "source": "Schematics" },
+      { "recipe": "Recipe_FoundationBasic", "category": "Construction", "source": "Building Patents" }
+    ]
+  },
+  "buildingSets": {
+    "total": 38,
+    "owned": 2,
+    "pending": 1,
+    "truncated": false,
+    "rows": [
+      { "item": "BuildingSet_Basic", "name": "Basic Building Set", "group": "Starter", "status": "Owned" },
+      { "item": "BuildingSet_Fremen", "name": "Fremen Building Set", "group": "Faction", "status": "Owned" },
+      { "item": "BuildingSet_Atreides", "name": "Atreides Building Set", "group": "Faction", "status": "Pending" }
+    ]
+  },
+  "research": {
+    "total": 150,
+    "purchased": 3,
+    "missingUnlock": 1,
+    "truncated": false,
+    "rows": [
+      { "key": "Research_Stillsuit", "name": "Stillsuit Mk1", "category": "Essentials", "group": "Stillsuits", "type": "Item", "state": "Purchased", "isNew": false, "unlocked": true },
+      { "key": "Research_Sandbike", "name": "Sandbike Engine", "category": "Vehicles", "group": "Sandbikes", "type": "Item", "state": "Purchased", "isNew": true, "unlocked": false },
+      { "key": "Research_WaterSealing", "category": "Water Discipline", "group": "Water", "type": "Technique", "state": "Unlocked", "unlocked": true }
+    ]
+  },
+  "journey": {
+    "story": { "total": 40, "complete": 2, "truncated": false, "rows": [
+      { "name": "Arrival on Arrakis", "key": "Story_Arrival", "depth": 0, "status": "Complete" },
+      { "name": "First Water", "key": "Story_FirstWater", "depth": 1, "status": "Complete", "pendingReward": true },
+      { "name": "The Deep Desert", "key": "Story_DeepDesert", "depth": 1, "status": "Revealed" }
+    ] },
+    "contract": { "total": 12, "complete": 1, "truncated": false, "rows": [
+      { "name": "Spice Delivery", "key": "Contract_Spice", "depth": 0, "status": "Complete" }
+    ] },
+    "codex": { "total": 30, "complete": 0, "truncated": false, "rows": [] },
+    "tutorial": { "total": 8, "complete": 1, "truncated": false, "rows": [
+      { "key": "Tutorial_Move", "depth": 2, "status": "Complete" }
+    ] }
+  },
   "bases": [
    {
     "name": "Windtrap Ridge",
@@ -1355,6 +1496,163 @@
      "summary": "Backpack was full"
     }
    ]
+  },
+  "storage": {
+   "bases": [
+    {
+     "name": "Windtrap Ridge",
+     "map": "Hagga Basin",
+     "sietch": "Sietch Abbir",
+     "containers": [
+      {
+       "name": "Spice store",
+       "type": "Storage Container",
+       "items": [
+        {
+         "item": "SpiceMelange",
+         "quality": 0,
+         "quantity": 1450,
+         "stacks": 3
+        },
+        {
+         "item": "IronIngot",
+         "quality": 0,
+         "quantity": 820,
+         "stacks": 2
+        },
+        {
+         "item": "CopperOre",
+         "quality": 1,
+         "quantity": 5400,
+         "stacks": 6
+        },
+        {
+         "item": "PlasteelPlate",
+         "quality": 2,
+         "quantity": 64,
+         "stacks": 1,
+         "lowestDurabilityPercent": 88.5
+        }
+       ]
+      },
+      {
+       "name": "Main chest",
+       "type": "Chest",
+       "items": []
+      },
+      {
+       "name": "Ore vault",
+       "type": "Mineral Vault",
+       "items": [
+        {
+         "item": "CopperOre",
+         "quality": 0,
+         "quantity": 12000,
+         "stacks": 12
+        },
+        {
+         "item": "IronOre",
+         "quality": 0,
+         "quantity": 8800,
+         "stacks": 9
+        }
+       ]
+      },
+      {
+       "name": "Refinery east",
+       "type": "Medium Ore Refinery",
+       "items": [
+        {
+         "item": "IronOre",
+         "quality": 0,
+         "quantity": 300,
+         "stacks": 1
+        },
+        {
+         "item": "IronIngot",
+         "quality": 0,
+         "quantity": 45,
+         "stacks": 1
+        }
+       ]
+      },
+      {
+       "name": "Recycler",
+       "type": "Recycler",
+       "items": [
+        {
+         "item": "ScrapMetal",
+         "quality": 0,
+         "quantity": 130,
+         "stacks": 1
+        }
+       ]
+      },
+      {
+       "name": "Fabricator",
+       "type": "Survival Fabricator",
+       "items": [
+        {
+         "item": "LasgunBattery",
+         "quality": 3,
+         "quantity": 2,
+         "stacks": 2,
+         "lowestDurabilityPercent": 40,
+         "augmentCount": 1
+        }
+       ]
+      },
+      {
+       "name": "Quantum cache",
+       "type": "Quantum Locker",
+       "items": [
+        {
+         "item": "SpiceMelange",
+         "quality": 1,
+         "quantity": 12,
+         "stacks": null
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Sietch Annex",
+     "map": "Hagga Basin",
+     "sietch": null,
+     "containers": [
+      {
+       "name": "Water spares",
+       "items": [
+        {
+         "item": "LiteralWaterBottle",
+         "quality": 0,
+         "quantity": 6,
+         "stacks": null
+        }
+       ]
+      },
+      {
+       "name": "Mystery box",
+       "items": [
+        {
+         "item": "SpiceMelange",
+         "quality": 1,
+         "quantity": 12,
+         "stacks": 1
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Outpost Nine",
+     "map": null,
+     "sietch": null,
+     "containers": []
+    }
+   ],
+   "truncated": false
   }
  },
  "_note": "INVENTED sample data. No real player, server or base."

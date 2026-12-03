@@ -3,11 +3,11 @@
 // is drawn again from the datasets when the switch goes off, so no real name has to be kept anywhere while they are hidden.
 // Text marked data-private (the server's message of the day, which may name anyone) is replaced as a whole.
 // Nothing is stored: a reload shows names again. Coordinates are not names and are not hidden.
-import { kind as pretty } from "./character.js";
+import { kind as pretty, vehicleKind, vehicleLabel } from "./character.js";
 
-const KINDS = { person: "Person", character: "Character", guild: "Guild", member: "Member", sietch: "Sietch", base: "Base", vehicle: "Vehicle", server: "Server" };
+const KINDS = { person: "Person", character: "Character", guild: "Guild", member: "Member", sietch: "Sietch", base: "Base", container: "Container", vehicle: "Vehicle", server: "Server" };
 // Words the page itself uses: a thing that is named like one of these is not hidden (it would rewrite the page's own text).
-const GENERIC = new Set(["base", "vehicle", "you", "server", "character", "guild", "member", "sietch", "person"]);
+const GENERIC = new Set(["base", "container", "vehicle", "you", "server", "character", "guild", "member", "sietch", "person"]);
 export const PRIVATE = "Hidden while names are hidden.";
 
 const nameOf = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
@@ -39,9 +39,13 @@ export function collect(datasets) {
     for (const m of Array.isArray(g.onlineMembers) ? g.onlineMembers : []) add("member", m);
     add("sietch", o.homeSietch?.name);
     for (const b of Array.isArray(p.bases) ? p.bases : []) add("base", b?.name);
+    for (const b of Array.isArray(p.storage?.bases) ? p.storage.bases : []) { add("base", b?.name); add("sietch", b?.sietch);
+      for (const c of Array.isArray(b?.containers) ? b.containers : []) { const type = nameOf(c?.type).toLowerCase(); add("container", c?.name, new Set([type, pretty(nameOf(c?.type)).toLowerCase()])); } // a box named like its own type is just the type
+    } // the Storage tab names them too
     for (const v of Array.isArray(p.vehicles) ? p.vehicles : []) {
-      const type = nameOf(v?.type).toLowerCase(), shown = pretty(nameOf(v?.type)).toLowerCase();
-      add("vehicle", v?.name, new Set([type, shown])); // a vehicle named like its own type is just the type
+      const type = nameOf(v?.type).toLowerCase(), shown = pretty(nameOf(v?.type)).toLowerCase(), named = vehicleKind(nameOf(v?.type)).toLowerCase();
+      add("vehicle", v?.name, new Set([type, shown, named]));
+      add("vehicle", vehicleLabel(v || {}), new Set([type, shown, named])); // the name as shown when the source name was a blueprint key // a vehicle named like its own type is just the type
     }
   }
   return aliases;

@@ -1,9 +1,9 @@
 // What one character's tabs show: Bases, Vehicles, Skills and Specializations. Pure functions, no DOM. Each returns null
 // when the dataset has no such section (the tab then says so) and never turns a missing value into zero.
 
-import { lowPower, lowWater, poorCondition, lowFuel, kind, baseLabel, vehicleLabel } from "./rules.js";
+import { lowPower, lowWater, poorCondition, lowFuel, kind, baseLabel, vehicleLabel, vehicleKind, vehicleKeys } from "./rules.js";
 
-export { kind }; // other pages import it from here
+export { kind, vehicleKind, vehicleLabel }; // other pages import them from here
 
 const num = (v) => (v == null || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
 const text = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
@@ -32,7 +32,7 @@ export function vehicles(player) {
   const list = rows(player.vehicles);
   if (!list) return null;
   return list.map((v) => ({
-    name: vehicleLabel(v), type: kind(v.type) || "Vehicle", map: text(v.map),
+    name: vehicleLabel(v), type: vehicleKind(v.type) || "Vehicle", art: vehicleKeys(v.type), map: text(v.map),
     condition: num(v.condition_percent), estimated: v.condition_estimated === true, fuel: num(v.fuel_percent),
     poor: poorCondition(v), lowFuel: lowFuel(v),
   }));

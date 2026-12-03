@@ -172,6 +172,45 @@ class Hosted(unittest.TestCase):
              "quantity": 3, "stackCount": 1}]}
         return f
 
+    def test_carried_items_and_reputation_are_kept_and_an_id_key_is_cut(self):
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "inventory": {"maxSlots": 40, "maxVolume": 225, "truncated": False,
+                              "rows": [{"item": "Oil", "name": "Spice Oil", "stacks": 3, "kind": "Backpack", "templateId": "X"}]},
+                "reputation": [{"faction": "Atreides", "reputation": 5, "rank": 1, "factionId": 9}]}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["inventory"]["rows"], [{"item": "Oil", "name": "Spice Oil", "stacks": 3, "kind": "Backpack"}])
+        self.assertEqual(player["reputation"], [{"faction": "Atreides", "reputation": 5, "rank": 1}])
+
+    def test_journey_is_kept_and_an_id_key_is_cut(self):
+        group = {"total": 2, "complete": 1, "truncated": False, "rows": [{"name": "Intro", "key": "DA_MQ_Intro", "status": "Complete", "parentId": "P"}]}
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"}, "journey": {"story": group}}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["journey"]["story"]["rows"], [{"name": "Intro", "key": "DA_MQ_Intro", "status": "Complete"}])
+
+    def test_customizations_are_kept_and_an_id_key_is_cut(self):
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "customizations": {"total": 66, "unlocked": 1, "pending": 0, "truncated": False, "groups": [{"name": "Atreides", "total": 14, "unlocked": 1, "groupId": "g"}],
+                                   "rows": [{"item": "AtreHelmet", "name": "Helmet", "group": "Atreides", "status": "Unlocked", "itemId": "x"}]}}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["customizations"]["rows"], [{"item": "AtreHelmet", "name": "Helmet", "group": "Atreides", "status": "Unlocked"}])
+        self.assertEqual(player["customizations"]["groups"], [{"name": "Atreides", "total": 14, "unlocked": 1}])
+
+    def test_research_is_kept_and_an_id_key_is_cut(self):
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "research": {"total": 5, "purchased": 1, "missingUnlock": 0, "truncated": False,
+                             "rows": [{"key": "K", "name": "Name", "state": "Purchased", "unlocked": True, "unlockId": "U", "recipeId": "R"}]}}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["research"]["rows"], [{"key": "K", "name": "Name", "state": "Purchased", "unlocked": True}])
+
+    def test_crafting_and_building_sets_are_kept_and_an_id_key_is_cut(self):
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "crafting": {"total": 9, "unlocked": 1, "truncated": False, "rows": [{"recipe": "R", "name": "Recipe", "recipeId": "R"}]},
+                "buildingSets": {"total": 4, "owned": 1, "pending": 0, "truncated": False,
+                                 "rows": [{"item": "S", "name": "Set", "status": "Owned", "itemId": "S", "image": "/x.png"}]}}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["crafting"]["rows"], [{"recipe": "R", "name": "Recipe"}])
+        self.assertEqual(player["buildingSets"]["rows"], [{"item": "S", "name": "Set", "status": "Owned"}])
+
     def test_the_storage_of_the_viewers_own_bases_is_id_free_and_only_theirs(self):
         data = build_hosted.hosted_dataset(self.storage_feed(), {}, 1, "Server 1")
         storage = data["player"]["storage"]
@@ -217,6 +256,35 @@ class Hosted(unittest.TestCase):
         item = {"item": "A" * 80, "quality": 5, "quantity": 99999, "stacks": 999, "lowestDurabilityPercent": 100, "augmentCount": 9}
         text = json.dumps({"rows": [item] * build_hosted.MAX_STORAGE_ROWS}, indent=1)
         self.assertLess(len(text), 4 << 20)
+
+    def test_every_character_section_at_its_cap_with_the_longest_text_stays_under_the_file_limit(self):
+        """The console sections (carried items, recipes, sets, research, journey) at their row caps, every text at its cut length, plus
+        the largest storage: written as the collector writes it, the whole dataset must stay below 90% of the pilot's one-file limit (a larger one is refused, and the player gets no update)."""
+        import console_api, hosted_pilot
+        text = lambda n: "A" * n
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "inventory": {"maxSlots": 40, "maxVolume": 225, "truncated": True, "rows": [
+                    {"item": text(120), "name": text(120), "category": text(60), "stacks": 99999, "quality": 6, "slot": 999, "kind": "Schematics",
+                     "durability": 100.5, "maxDurability": 100.5}] * console_api.MAX_INVENTORY_ROWS},
+                "crafting": {"total": 9999, "unlocked": 9999, "truncated": True, "rows": [
+                    {"recipe": text(120), "name": text(120), "category": text(40), "source": text(40), "quality": 6}] * console_api.MAX_RECIPE_ROWS},
+                "buildingSets": {"total": 9999, "owned": 9999, "pending": 0, "truncated": True, "rows": [
+                    {"item": text(120), "name": text(120), "group": text(60), "status": "Owned"}] * console_api.MAX_BUILDING_SET_ROWS},
+                "customizations": {"total": 9999, "unlocked": 9999, "pending": 0, "truncated": True,
+                                   "groups": [{"name": text(60), "total": 9999, "unlocked": 9999}] * 50, "rows": [
+                    {"item": text(120), "name": text(120), "group": text(60), "status": "Unlocked"}] * console_api.MAX_CUSTOMIZATION_ROWS},
+                "research": {"total": 9999, "purchased": 9999, "missingUnlock": 0, "truncated": True, "rows": [
+                    {"key": text(120), "name": text(120), "category": text(40), "group": text(60), "type": text(40), "state": text(20),
+                     "isNew": True, "unlocked": True}] * console_api.MAX_RESEARCH_ROWS},
+                "journey": {g: {"total": 9999, "complete": 9999, "truncated": True, "rows": [
+                    {"name": text(120), "key": text(120), "depth": 9, "status": text(20), "pendingReward": True}] * console_api.MAX_JOURNEY_ROWS}
+                            for g in ("story", "contract", "codex", "tutorial")}}}
+        item = {"item": text(80), "quality": 5, "quantity": 99999, "stacks": 999, "lowestDurabilityPercent": 100, "augmentCount": 9}
+        storage = {"truncated": True, "bases": [], "rows": [item] * build_hosted.MAX_STORAGE_ROWS}
+        data = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=storage)
+        size = len(json.dumps(data, indent=1))
+        self.assertLess(size, hosted_pilot.MAX_DATASET * 90 // 100, "the whole dataset is %d bytes" % size)
+        self.assertEqual(len(data["player"]["inventory"]["rows"]), console_api.MAX_INVENTORY_ROWS)  # build_portal's own cap does not cut below the readers'
 
     def test_strange_storage_rows_are_dropped_not_copied(self):
         f = self.storage_feed()

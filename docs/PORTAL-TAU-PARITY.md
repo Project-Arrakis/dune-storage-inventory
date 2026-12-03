@@ -98,3 +98,50 @@ What this pass added to the data path: the collector reads `skill_points_spent` 
 ## Reference tables in the portal
 
 These are reference constants, not fields of the feed: the XP cap (44,182) and the top level (100), and closed tables in `portal/js/reference.js`, each labelled where it is used: the five line names in Tau's order, the line each house raises (the public community tracker's table, as Tau uses it), and the decree names and effect lines (from the game's decree table through Tau). The school icons are the Console's own pictures. See `THIRD_PARTY_NOTICES.md`.
+
+## Storage
+
+The Storage tab follows Tau's Bases > Inventory (a base's containers and what is in them) and the cargo hold of a vehicle (Vehicles, open row). Tau has no page of its own called Storage, so the tab gathers the two. It reads `player.storage` and `player.vehicles[].cargo` (docs/PORTAL.md item 24). Read-only.
+
+| Tau element | Portal element | Status |
+| --- | --- | --- |
+| Bases list: name, type, owner, map, generators, pieces, placeables, coordinates, Open | Bases (N) table: Base name, Map, Sietch, Containers, Item rows, Stacks, with Open or Open below in the first cell | Adapted (type, owner, generators, pieces, placeables and coordinates belong to the Bases tab or are not in the storage data) |
+| Export for console, Back up and remove, Recycle base, Move the Reserve into storage | none | Omitted (write or export) |
+| Base card with Power, Water, Inventory, Land claim, Structures | The base's Inventory card, reached from this tab or from "Open storage" on a base card of the Bases tab | Adapted |
+| Inventory groups Storage, Refining, Crafting, Other, each with a count | Same four, same counts, all shown even at 0 (a group chosen while empty stays chosen and says "No containers in this group."); the group comes from the container's type through a closed table (reference constants in `portal/js/storage.js`, from Tau's lists) | Done |
+| A container of a type the table does not hold | Listed under Other (Tau does not list it) | Adapted |
+| Containers whose type the data omits (the real data does) | Listed together, no groups, no Type column, with a line saying why | Gap (needs `type` per container, or a `group`) |
+| Containers table: Container, Type, Items, Slots used, Open | Container, Type, Rows, Stacks, Total quantity, Open. Tau's Items column counts slots, one stack each; here a row is one item at one grade and holds several stacks, so the page says Rows, Stacks and Total quantity and never calls a row an item | Adapted |
+| Slots used ("1 of 20") | Not shown; the note says the capacity is not in this copy | Gap |
+| "Only containers that belong to this base are listed." | Same | Done |
+| Container card "Inventory: name": Slot, Item, Stack, Liquid | Item, Quantity, Stacks, Grade; Lowest durability and Augments when a row has them | Adapted |
+| Slot number of each item | Not shown | Gap |
+| Liquid fill (kind, amount, capacity, state) | Not shown | Gap |
+| Item names from the game's catalog | The template id as words ("SpiceMelange" is "Spice Melange"); the id is the hover title | Gap (names) |
+| "This container is empty." | Same; a container with no item list says "Not reported" | Done |
+| A base with very many containers or items (Tau shows them all) | Folded under a summary line past 12 containers, search across container and item names, three sorts, 25 boxes and 50 item rows at a time with Show more | Adapted |
+| Stack boxes, Delete, Add item, Clear this container | none | Omitted (write) |
+| Vehicle list row: type, durability, fuel, location, stored tag (Tau's Vehicles page) | Vehicles (N) table: Vehicle, Type, Map, Cargo hold; Durability and fuel stay on the Vehicles tab, which links here | Adapted |
+| Cargo hold line "N of M slots used", bold from 80 percent, "(full)" at the limit | Same, with "(nearly full)" for a reader | Done |
+| Cargo hold volume ("at least N of M volume") | Not shown | Gap |
+| Cargo hold card: Slot, Item, Quantity, Grade | Item, Quantity, Stacks, Grade (and durability, augments) | Adapted |
+| "This vehicle has no cargo hold." | Same wording for a hold with 0 slots | Done |
+| "The cargo hold is empty." | Same | Done |
+| Stored vehicles and "Waiting for recovery" | Not shown | Gap |
+| Add item, Delete, Clear in a hold | none | Omitted (write) |
+| Hide names | Base, Sietch and container names are hidden like on every tab (a container named like its type is the type) | Done |
+
+Storage gaps and what would fill them:
+
+| Gap | What would supply it |
+| --- | --- |
+| Container capacity, "slots used" | `maxSlots` (and `usedSlots`) per container in `player.storage.bases[].containers[]`, from the save's `inventories.max_item_count` |
+| Slot of each item | `slot` per item row (`items.position_index`) |
+| Liquid fill | a `fill` object per item or container (kind, amount, capacity), as Tau's `fill` |
+| Item names | an item catalog (template id to in-game name), for example the Console's item catalog or `art/items`' manifest names; the page would look the id up in a closed table as it does for pictures |
+| Item pictures | none are shown in Tau's Storage either; `art/items` pictures could join through the same closed-table method |
+| Cargo volume | `volume`, `volumeUsed` and `volumeUnknown` in `player.vehicles[].cargo` |
+| Stored vehicles | a `stored` flag per vehicle (and a recovery list) |
+| Container group | a `group` per container, instead of the page's own type table |
+
+The tab says "At least N" when the list was cut. The hosted build refuses any key ending in `id`: the local build's cargo rows still use `templateId`, `qualityLevel` and `stackCount`, which the page reads too, and which have to be renamed to `item`, `quality` and `stacks` for the hosted dataset. The storage rows carry no id of any kind (the hosted rule forbids keys ending in `id`), so nothing here can join a container to a placeable or an item to a row of the save.

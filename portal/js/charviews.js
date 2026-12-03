@@ -9,9 +9,10 @@ import { server } from "./server.js";
 import { activity } from "./activity.js";
 import { livemap, frame, ZOOMS, FIT } from "./livemap.js";
 import { s } from "./svg.js";
-import { picture } from "./art.js";
+import { picture, pictureFile } from "./art.js";
 import { landsraad } from "./landsraad.js";
 import { onGoto, goto } from "./nav.js";
+import { storage, cargo } from "./storage.js";
 import { LINES, lineName, XP_CAP } from "./reference.js";
 
 const count = (v) => (v === null || v === undefined ? NOT_REPORTED : number(v));
@@ -32,8 +33,14 @@ const flagged = (list) => [...list.filter((x) => x.flag), ...list.filter((x) => 
 const floored = (v) => (v === null ? NOT_REPORTED : `${Math.floor(v)}%`);
 const metaLine = (parts, none) => h("p", { class: "dim item-meta" }, parts.filter(Boolean).join(" · ") || none);
 
+// Tau opens a base's Inventory on the Bases page; here it is its own tab, so a card links to it (a move between tabs, nothing is written).
+// `key` is what the Storage tab finds it by: a base by its name (only offered when no other base has it, on either tab), a vehicle by its place in the list.
+const storageLink = (what, name, key, known) => (known.has(key) ? (() => { const b = h("button", { type: "button", class: "btn cut quiet", "aria-label": `Open the storage of ${name}` }, "Open storage"); b.addEventListener("click", () => goto("storage", `${what}:${key}`)); return b; })() : null);
+
 export function renderBases(feed) {
   const list = bases(feed.player);
+  const st = storage(feed.player), once = (names, n) => names.filter((x) => x === n).length === 1;
+  const boxes = new Set(st ? st.bases.map((x) => x.name).filter((n) => once(st.bases.map((x) => x.name), n) && once(list ? list.map((x) => x.name) : [], n)) : []);
   if (!list) return missing("Bases", "This copy has no bases for this character.");
   if (!list.length) return missing("Bases", "This character owns no base in a Sietch.");
   const noWater = list.filter((b) => b.water === null).length;
@@ -55,24 +62,27 @@ export function renderBases(feed) {
           h("div", null, h("dt", null, "Generator runtime"), h("dd", null, b.generators === 0 ? "No generators" : b.runtime === null ? NOT_REPORTED : runtime(b.runtime))),
           h("div", null, h("dt", null, "Buildings"), h("dd", null, count(b.buildings))),
           h("div", null, h("dt", null, "Generators"), h("dd", null, count(b.generators)))),
-        gauge("Water", b.water ? `${number(Math.round(b.water.stored))} of ${number(Math.round(b.water.capacity))} (${percent(b.water.percent)})` : NOT_REPORTED, b.water ? b.water.percent : null, 100)))),
+        gauge("Water", b.water ? `${number(Math.round(b.water.stored))} of ${number(Math.round(b.water.capacity))} (${percent(b.water.percent)})` : NOT_REPORTED, b.water ? b.water.percent : null, 100),
+        storageLink("base", b.name, b.name, boxes)))),
       noWater ? h("p", { class: "note" }, `Water is not in this copy for ${noWater === list.length ? "any base" : `${noWater} of ${list.length} bases`}: the source gave no water figure for it (a console reports it when the key may read bases and the base has water tanks).`) : null));
 }
 
 export function renderVehicles(feed) {
   const list = vehicles(feed.player);
+  const cg = cargo(feed.player), holds = new Set(cg ? cg.vehicles.map((x) => String(x.index)) : []);
   if (!list) return missing("Vehicles", "This copy has no vehicles for this character.");
   if (!list.length) return missing("Vehicles", "This character owns no vehicle.");
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Vehicles"), h("div", { class: "tiles" }, tile("Vehicles", number(list.length)), tile("Need attention", number(list.filter((v) => v.poor || v.lowFuel).length)))),
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Your vehicles"),
-      h("ul", { class: "items", role: "list", "aria-label": "Your vehicles" }, flagged(list.map((v) => ({ ...v, flag: v.poor || v.lowFuel }))).map((v) => h("li", { class: `item cut${v.poor ? " flag-bad" : v.lowFuel ? " flag-warn" : ""}` },
-        h("div", { class: "item-head" }, picture("vehicle", v.type, v.type || v.name), h("h3", { class: "item-name" }, v.name)),
+      h("ul", { class: "items", role: "list", "aria-label": "Your vehicles" }, flagged(list.map((v, i) => ({ ...v, i, flag: v.poor || v.lowFuel }))).map((v) => h("li", { class: `item cut${v.poor ? " flag-bad" : v.lowFuel ? " flag-warn" : ""}` },
+        h("div", { class: "item-head" }, picture("vehicle", v.art.find((k) => pictureFile("vehicle", k)) ?? "", v.type || v.name), h("h3", { class: "item-name" }, v.name)),
         chips([...(v.poor ? [["bad", "Poor condition"]] : []), ...(v.lowFuel ? [["warn", "Low fuel"]] : [])]),
         metaLine([v.type === v.name ? "" : v.type, v.map], "Type and map not reported"),
         gauge("Condition", v.condition === null ? NOT_REPORTED : `${floored(v.condition)}${v.estimated ? " est." : ""}`, v.condition, 100),
-        gauge("Fuel", floored(v.fuel), v.fuel, 100)))),
+        gauge("Fuel", floored(v.fuel), v.fuel, 100),
+        storageLink("vehicle", v.name, String(v.i), holds)))),
       list.some((v) => v.estimated) ? h("p", { class: "note" }, "Condition marked est. is the console's own estimate.") : null,
       list.some((v) => v.fuel === null) ? h("p", { class: "note" }, "Fuel not reported means the source gave no fuel figure for that vehicle (some, such as a container, have no fuel tank).") : null));
 }
