@@ -14,6 +14,8 @@ from urllib.parse import urlencode, urlsplit
 MAX_WAIT = 120  # longest single pause after "too many requests", seconds
 MAX_BODY = 20 * 1024 * 1024  # largest answer read, bytes
 UNNAMED = ("", "Totem_Patent")
+MAX_INVENTORY_ROWS = 600  # carried items kept (a backpack holds tens; the cap only stops a runaway answer)
+INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
 
 
@@ -662,6 +664,52 @@ def _iso(text):
         return None
 
 
+def player_inventory(console, base):
+    """What the character carries ({"maxSlots", "maxVolume", "truncated", "rows"}) from GET <base>/inventory, or None.
+
+    Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear
+    or Schematics), durability and maxDurability. The console's item, inventory and augment ids are not kept."""
+    data = _read_capable(console, base + "/inventory", "inventory")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    out, cut = [], False
+    for r in rows:
+        if len(out) >= MAX_INVENTORY_ROWS:
+            cut = True
+            break
+        item = _text(r.get("template_id"), 120) if isinstance(r, dict) else None
+        if not item:
+            continue
+        row = {"item": item, "name": _text(r.get("item_name"), 120), "category": _text(r.get("category"), 60),
+               "stacks": _num(r.get("stack_size")), "quality": _num(r.get("quality_level")), "slot": _num(r.get("position_index")),
+               "kind": INVENTORY_KINDS.get(_num(r.get("inventory_type"))), "durability": _num(r.get("current_durability")),
+               "maxDurability": _num(r.get("max_durability"))}
+        out.append({k: v for k, v in row.items() if v not in (None, "")})
+    return {"maxSlots": _num(data.get("maxSlots")), "maxVolume": _num(data.get("maxVolume")),
+            "truncated": cut, "rows": out}
+
+
+def player_reputation(console, base):
+    """The character's standing with each faction from GET <base>/factions, as [{faction, reputation, rank, rankLimit}], or None.
+
+    The answer also names the player by id; that is not kept. It does not say which faction the character stands with: the overview's
+    faction does."""
+    data = _read_capable(console, base + "/factions", "factions")
+    rows = data.get("rows") if data else None
+    if not isinstance(rows, list):
+        return None
+    out = []
+    for r in rows:
+        name = _text(r.get("faction_name"), 40) if isinstance(r, dict) else None
+        if not name:
+            continue
+        row = {"faction": name, "reputation": _num(r.get("reputation_amount")), "rank": _num(r.get("estimated_rank")),
+               "rankLimit": _num(r.get("current_rank_limit"))}
+        out.append({k: v for k, v in row.items() if v is not None})
+    return out
+
+
 def skill_label(module_id):
     """("Assault Seeker", "Ability") from "Skills.Ability.AssaultSeeker": the console names a skill by its id only."""
     if not isinstance(module_id, str) or not re.fullmatch(r"[A-Za-z0-9_.]{1,100}", module_id):
@@ -742,6 +790,16 @@ def portal_player(console, character, progress=lambda text: None):
                 del player["specializations"]["spentSkillPoints"]
         else:
             progress("  Character tabs: skills and specializations could not be read")
+
+        for key, read, what in (("inventory", player_inventory, "carried items"), ("reputation", player_reputation, "faction reputation")):
+            try:  # each optional on its own: one that fails leaves only itself out
+                part = read(console, base)
+            except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+                part = None
+            if part is not None:
+                player[key] = part
+            else:
+                progress("  Character tabs: the %s could not be read, left out" % what)
 
         vehicles = _read_capable(console, base + "/vehicles", "vehicles", {"access": "owner"})
         mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None
