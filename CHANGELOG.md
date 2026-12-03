@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Portal: Crafting and Building sets tabs after Reputation, like Tau's progress pages (issue 63): the recipes the character has unlocked and the building sets they own or have pending, each with a group rail, filter, paging and "N of M" over the whole catalog. Read-only; a section the console could not answer says so instead of showing none. Needs the collector's `crafting` and `buildingSets` sections (PR 111).
 - Portal: Inventory and Reputation tabs after the Landsraad, like Tau's Character pages (issue 63): what the character carries by the console's groups with a filter, paging, grade and durability, and the standing with each faction with the summary's faction marked and the rank labelled as an estimate. Read-only; a missing figure is never shown as 0. Needs the collector's `inventory` and `reputation` sections (PR 110).
 - Hosted dataset: the viewer's storage, for the Storage tab (issue 99). `player.storage` holds the viewer's own bases (`name`, `map`, `sietch`) with their boxes and the items in them (`item`, `quality`, `quantity`, `stacks`, `lowestDurabilityPercent`, `augmentCount`), and `player.vehicles[].cargo` is back with its item rows saying `item` (the old key `templateId` is a forbidden hosted key, issue 95). A base is included only when the collector read it as the viewer's own; no base or box id and no position is kept; a section the build could not read is left out rather than shown empty.
 

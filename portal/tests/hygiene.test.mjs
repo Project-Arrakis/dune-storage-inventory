@@ -92,7 +92,7 @@ test("the tab list is a real ARIA tab pattern", () => {
 
 test("the tab ids match the plan: Tau's order for one character, Currency and Guilds for all", async () => {
   const { CHARACTER_TABS, ALL_TABS } = await import("../js/tabs.js");
-  assert.deepEqual(CHARACTER_TABS.map((t) => t.id), ["landsraad", "inventory", "reputation", "skills", "specializations", "bases", "vehicles", "map", "guild", "market", "server", "activity"]);
+  assert.deepEqual(CHARACTER_TABS.map((t) => t.id), ["landsraad", "inventory", "reputation", "crafting", "sets", "skills", "specializations", "bases", "vehicles", "map", "guild", "market", "server", "activity"]);
   assert.deepEqual(ALL_TABS.map((t) => t.id), ["currency", "guilds"]);
 });
 
@@ -106,14 +106,14 @@ test("the stylesheets hold no hard-coded colour outside tokens.css", () => {
 
 test("the Landsraad, Skills and Specializations tabs have no write control and name no other player", () => {
   // read-only: the only box that takes text is a search box; no form, button of a form, select, text area, number box, check box, radio or switch
-  for (const f of ["js/board.js", "js/skillview.js", "js/charviews.js"]) {
+  for (const f of ["js/board.js", "js/skillview.js", "js/charviews.js", "js/carriedview.js", "js/knownview.js"]) {
     const src = code(f);
     for (const bad of [/h\(\s*["'](form|textarea|select|option|fieldset)["']/, /type\s*:\s*["'](submit|number|text|checkbox|radio|password|range|file|email|url|tel)["']/, /contenteditable/i, /role\s*:\s*["'](radio|switch|checkbox|slider|spinbutton|textbox)["']/, /\.requestSubmit|\.submit\(/]) {
       assert.ok(!bad.test(src), `${f} uses ${bad}`);
     }
   }
   // player only: these tabs read their own sections, never a list of players or a contributor
-  for (const f of ["js/board.js", "js/landsraad.js", "js/skillview.js", "js/character.js"]) {
+  for (const f of ["js/board.js", "js/landsraad.js", "js/skillview.js", "js/character.js", "js/carried.js", "js/carriedview.js", "js/known.js", "js/knownview.js"]) {
     const src = code(f);
     for (const bad of [/players\s*[\]\).:=,]/, /contributors\s*[\]\).=,]/i, /members/, /player_name/, /playerId/]) {
       assert.ok(!bad.test(src), `${f} reads ${bad}`);

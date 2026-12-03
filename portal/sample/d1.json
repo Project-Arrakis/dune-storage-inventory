@@ -225,6 +225,28 @@
     { "faction": "Smugglers", "rank": 0 },
     { "faction": "Fremen", "reputation": 0, "rank": 0, "rankLimit": 500 }
   ],
+  "crafting": {
+    "total": 412,
+    "unlocked": 4,
+    "truncated": false,
+    "rows": [
+      { "recipe": "Recipe_StillsuitBody", "name": "Stillsuit Body", "category": "Essentials", "source": "Schematics", "quality": 1 },
+      { "recipe": "Recipe_Sandbike", "name": "Sandbike", "category": "Vehicles", "source": "Schematics", "quality": 2 },
+      { "recipe": "Recipe_Maula", "name": "Maula Pistol", "category": "Combat", "source": "Schematics" },
+      { "recipe": "Recipe_FoundationBasic", "category": "Construction", "source": "Building Patents" }
+    ]
+  },
+  "buildingSets": {
+    "total": 38,
+    "owned": 2,
+    "pending": 1,
+    "truncated": false,
+    "rows": [
+      { "item": "BuildingSet_Basic", "name": "Basic Building Set", "group": "Starter", "status": "Owned" },
+      { "item": "BuildingSet_Fremen", "name": "Fremen Building Set", "group": "Faction", "status": "Owned" },
+      { "item": "BuildingSet_Atreides", "name": "Atreides Building Set", "group": "Faction", "status": "Pending" }
+    ]
+  },
   "bases": [
    {
     "name": "Windtrap Ridge",
