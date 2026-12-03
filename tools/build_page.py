@@ -5,19 +5,19 @@
   python tools/build_page.py --hide-names    leave out Sietch, base and box names
 
 The page is a single file that needs no server and loads nothing from anywhere. It holds only what
-it shows: item names, quantities, grades, where they are and when they were counted. No ids,
+it shows: item names and their small pictures (art/items, built in as data), quantities, grades, where they are and when they were counted. No ids,
 coordinates, other players, server addresses or folder names. Each server folder also gets
 storage_holdings.json and storage_inventory.csv.
 
 A server is marked "Out of date" when its last fetch failed or its count is more than 3 days old.
 Exit code 1, with a message, if the item catalog is missing or bad, or no server folder is usable.
 """
-import argparse, datetime, json, os, re, sys, tempfile
+import argparse, base64, datetime, json, os, re, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-import build_inventory, servers  # noqa: E402
+import build_inventory, item_pictures, servers  # noqa: E402
 from build_inventory import CatalogError, load_catalog  # noqa: E402
 
 TEMPLATE = os.path.join(HERE, "page_template.html")
@@ -156,8 +156,8 @@ def unique_labels(entries):
         used.add(entry["label"])
 
 
-def collect(root, catalog, failures=None, hide=False, problems=None, now=None):
-    """The page's data for every server."""
+def collect(root, catalog, failures=None, hide=False, problems=None, now=None, pictures=None):
+    """The page's data for every server. `pictures` maps a lower-case item id to a picture file (item_pictures.load())."""
     failures = failures or {}
     now = now or datetime.datetime.now(datetime.timezone.utc)
     found, bad = servers.load(root)
@@ -228,9 +228,22 @@ def collect(root, catalog, failures=None, hide=False, problems=None, now=None):
     for row in rows:
         row[4] = order[row[4]]
     page_items = [{k: items[i][k] for k in ("name", "label", "group", "volume")} for i in sorted(items)]
+    # The game's own icon for each item that has one, as a small picture inside the page (the page loads nothing from anywhere).
+    # An item says which picture it uses by a running number; its id stays out of the page. An item with no picture shows a plain square.
+    pics, missing = [], []
+    for item, shown in zip(sorted(items), page_items):
+        path = (pictures or {}).get(items[item]["id"])
+        if path:
+            with open(path, "rb") as f:
+                pics.append("data:image/webp;base64," + base64.b64encode(f.read()).decode("ascii"))
+            shown["pic"] = len(pics) - 1
+        else:
+            missing.append(items[item]["id"])
+    if pictures is not None and missing and problems is not None:
+        problems.append("%d of %d items have no picture and show a plain square: %s" % (len(missing), len(items), ", ".join(missing[:40]) + (" ..." if len(missing) > 40 else "")))
     unique_labels(page_servers)
     return {"generated": now.isoformat(timespec="seconds"),
-            "servers": page_servers, "items": page_items, "rows": rows}
+            "servers": page_servers, "items": page_items, "pics": pics, "rows": rows}
 
 
 def render(data, template=TEMPLATE, themes=THEMES):
@@ -249,7 +262,7 @@ def build_all(root, items_path, out=OUT, failures=None, hide=False):
         catalog = load_catalog(items_path)
     except CatalogError as e:
         sys.exit("%s The page was not written." % e)
-    data = collect(root, catalog, failures, hide, problems)
+    data = collect(root, catalog, failures, hide, problems, pictures=item_pictures.load())
     for problem in problems:
         print("WARNING:", problem, file=sys.stderr)
     if not data["servers"]:
