@@ -190,6 +190,34 @@ class CharacterTabs(Base):
         self.assertNotIn("spentSkillPoints", player["specializations"])  # one module gives no number, so no total is made up
         self.assertEqual(len(player["specializations"]["tracks"]), 2)
         self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
+        self.assertEqual(player["inventory"], {"maxSlots": 40, "maxVolume": 225, "truncated": False, "rows": [
+            {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack"},
+            {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
+            {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
+        self.assertEqual(player["customizations"], {"total": 3, "unlocked": 1, "pending": 1, "truncated": False, "groups": [
+            {"name": "Atreides", "total": 2, "unlocked": 1}, {"name": "Smuggler", "total": 1, "unlocked": 0}], "rows": [
+            {"item": "AtreHelmet", "name": "Atreides Helmet", "group": "Atreides", "status": "Unlocked"},
+            {"item": "SmugBoots", "name": "Smuggler Boots", "group": "Smuggler", "status": "Pending"}]})  # no set id, image or Available row kept
+        self.assertEqual(player["journey"], {
+            "story": {"total": 3, "complete": 1, "truncated": False, "rows": [
+                {"name": "Intro", "key": "DA_MQ_Intro", "depth": 0, "status": "Complete", "pendingReward": True},
+                {"name": "Next", "key": "DA_MQ_Next", "depth": 1, "status": "Revealed"}]},  # the untouched node is only counted; no id, parent or tag count
+            "contract": {"total": 1, "complete": 1, "truncated": False, "rows": [{"name": "One", "key": "One", "depth": 0, "status": "Complete"}]},
+            "codex": {"total": 0, "complete": 0, "truncated": False, "rows": []},
+            "tutorial": {"total": 2, "complete": 1, "truncated": False, "rows": [{"name": "Move", "key": "Move", "depth": 0, "status": "Complete"}]}})  # "Not Started" is only counted
+        self.assertEqual(player["research"], {"total": 3, "purchased": 2, "missingUnlock": 1, "truncated": False, "rows": [
+            {"key": "Sandbike_Mk1", "name": "Sandbike Mk1", "category": "Vehicles", "group": "Sandbike", "type": "Vehicle", "state": "Purchased",
+             "isNew": False, "unlocked": True},
+            {"key": "Stillsuit_Mk2", "name": "Stillsuit Mk2", "category": "Water Discipline", "group": "Stillsuit", "type": "Armor",
+             "state": "Purchased", "isNew": True, "unlocked": False}]})  # the item the character has no entry for is only counted
+        self.assertEqual(player["crafting"], {"total": 3, "unlocked": 2, "truncated": False, "rows": [
+            {"recipe": "Schematic_Buggy", "name": "Buggy", "category": "Vehicles", "source": "Schematics", "quality": 0},
+            {"recipe": "Totem_Patent", "name": "Totem", "category": "Construction", "source": "Building Patents", "quality": 0}]})
+        self.assertEqual(player["buildingSets"], {"total": 3, "owned": 1, "pending": 1, "truncated": False, "rows": [
+            {"item": "SetA", "name": "Atreides Set", "group": "Houses", "status": "Owned"},
+            {"item": "SetB", "name": "Harkonnen Set", "group": "Houses", "status": "Pending"}]})  # a set not had is only counted; no image path
+        self.assertEqual(player["reputation"], [{"faction": "Atreides", "reputation": 4200, "rank": 3, "rankLimit": 2},
+                                                {"faction": "Harkonnen", "reputation": 0, "rank": 0}])
         self.assertEqual(player["guild"], {"name": "Example Guild", "membershipCount": 3,
                                            "members": [{"name": "Tester"}, {"name": "Friend One"}]})
         # only GET, only this character, vehicles and bases asked for the owner's own
