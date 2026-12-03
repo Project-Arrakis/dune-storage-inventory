@@ -31,7 +31,7 @@ PHONE, DESKTOP = {"width": 390, "height": 844}, {"width": 1440, "height": 900}
 NOW = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
 OLD = "2026-01-15T12:00:00Z"
 ITEM_ROWS = """() => [...document.querySelectorAll('#view tr.item')].map(tr => [
-    tr.querySelector('.rowtoggle > span').firstChild.textContent, [...tr.cells].slice(1).map(td => td.textContent)])"""
+    tr.querySelector('.rowtoggle > span:not(.pic)').firstChild.textContent, [...tr.cells].slice(1).map(td => td.textContent)])"""
 CARDS = """() => Object.fromEntries([...document.querySelectorAll('.card')].map(c =>
     [c.querySelector('span').textContent, c.querySelector('strong').textContent]))"""
 TEXTS = "els => els.map(e => e.textContent)"
@@ -121,7 +121,9 @@ class Script(Browser):
         return self.data["items"][row[4]]["label"]
 
     def assert_text_only(self, page):
-        self.assertEqual(page.locator("img, b").count(), 0)
+        self.assertEqual(page.locator("b").count(), 0)
+        # the only pictures are the game's own icons, built in as data and decorative (the name is beside each one)
+        self.assertEqual(page.locator("img:not(.pic), img.pic:not([src^='data:image/webp;base64,']), img.pic:not([alt=''])").count(), 0)
         self.assertIsNone(page.evaluate("window.__ran"))
 
     def test_names_stay_text_in_every_view(self):

@@ -826,6 +826,187 @@ class AdoptHandMadeDatasets(unittest.TestCase):
         self.assertEqual(len(calls), first)
 
 
+class RefreshWhenOpened(unittest.TestCase):
+    """Issue 71: the portal asks (the same spool line) when a linked player opens the page; the collector rebuilds that player's
+    data if it is old enough, with every check the periodic refresh has."""
+
+    def built(self, rig):
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        return row, path
+
+    def content(self, path):
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def test_an_old_dataset_is_rebuilt_when_its_player_asks(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["refreshed"], counts["built"]), (1, 0))
+        self.assertIn("BaseAaa", self.content(path))
+        self.assertEqual(len(rig.rows()), 1)  # the link table is untouched
+
+    def test_a_young_dataset_is_left_alone_however_often_the_player_asks(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN - 10
+        for _ in range(3):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")
+
+    def test_a_player_cannot_make_the_console_be_read_more_often_than_the_minimum(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        rig.now += 30
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")
+
+    def test_a_hand_made_dataset_is_adopted_then_rebuilt_in_the_same_pass(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.collector.built.clear()
+        os.utime(path, (rig.now - 3600, rig.now - 3600))
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["adopted"], counts["refreshed"]), (1, 1))
+        self.assertIn("BaseAaa", self.content(path))
+
+    def test_a_dataset_the_collector_does_not_know_is_not_touched(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.collector.built.clear()
+        rig.fake.platforms["102"] = {"platform_id": SID_A, "platform_name": "Steam"}  # ambiguous: cannot be adopted
+        rig.collector.profiles.clear()
+        rig.now += 3600
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")
+
+    def test_with_refreshing_off_an_ask_rebuilds_nothing(self):
+        rig = Rig(self, refresh_hours=0)
+        row, path = self.built(rig)
+        rig.now += 3600
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")
+
+    def test_an_old_ask_is_not_worth_a_console_read(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += 3600
+        rig.collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_collector.OPEN_REQUEST_MAX_AGE - 60)}]  # waited in the queue
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")
+
+    def test_a_revoked_or_tombstoned_player_is_not_rebuilt_when_asking(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        pepper = "f" * 64
+        rig.write_state({"revoked": [], "pepper": pepper, "tombstones": [hosted_pilot.tombstone(pepper, SID_A)]})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")  # (the request is refused at once; the periodic refresh forgets the dataset later)
+
+    def test_another_players_ask_does_not_touch_this_players_file(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_B)  # builds Bbb's data; Aaa's file stays as it was
+        rig.run()
+        self.assertEqual(self.content(path), "{}")
+
+    def test_two_link_rows_for_the_same_dataset_do_not_crash_the_pass(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [row, dict(row)]}, f)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        rig.run()
+        self.assertNotIn("err=Unexpected", rig.logbuf.getvalue())
+        self.assertEqual(self.content(path), "{}")  # a token two rows name is frozen: not rewritten
+
+    def test_a_first_time_player_is_served_before_a_refresh_ask_when_builds_are_limited(self):
+        rig = Rig(self, refresh_hours=24, max_builds=1)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A, SID_B)  # Aaa asks to refresh (first in the file), Bbb is new
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["refreshed"]), (1, 0))
+        self.assertTrue(any(r["steam_id"] == SID_B for r in rig.rows()))
+        self.assertEqual(self.content(path), "{}")
+
+    def test_an_old_ask_in_the_spool_is_answered_at_once_and_never_queued(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += 3600
+        with open(os.path.join(rig.spool, hosted_spool.FILE), "ab") as f:
+            f.write(line(SID_A, rig.now - hosted_collector.OPEN_REQUEST_MAX_AGE - 60))  # written long ago, read only now
+        counts = rig.run()
+        self.assertEqual((counts["kept"], counts["refreshed"]), (0, 0))
+        self.assertEqual(rig.collector.queue, [])
+        self.assertEqual(self.content(path), "{}")
+
+    def test_an_old_refresh_ask_that_was_already_waiting_is_removed(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += 3600
+        rig.collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_collector.OPEN_REQUEST_MAX_AGE - 60)}]
+        rig.collector.ingest()
+        self.assertEqual(rig.collector.queue, [])
+
+    def test_a_flood_of_refresh_asks_leaves_room_for_first_time_players(self):
+        rig = Rig(self, refresh_hours=24)
+        rows = [{"steam_id": "7656119%010d" % n, "dataset": "%032x.json" % n, "status": "active"}
+                for n in range(hosted_collector.MAX_REFRESH_QUEUE + 20)]
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": rows}, f)
+        rig.ask(*[r["steam_id"] for r in rows], SID_B)  # SID_B has no row: a first-time player
+        rig.start()
+        kept, refused = rig.collector.ingest()
+        self.assertEqual(kept, hosted_collector.MAX_REFRESH_QUEUE + 1)
+        self.assertTrue(any(q["s"] == SID_B for q in rig.collector.queue))
+
+    def test_the_builds_left_in_the_pass_limit_a_refresh_ask(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        collector = rig.collector
+        _, rows = collector.link_table()
+        reader = collector.make_reader()
+        result = collector.handle({"s": SID_A, "t": int(rig.now)}, reader, 0)  # no builds left in this pass
+        self.assertEqual((result, collector.open_tried), ("linked", 0))
+        self.assertEqual(self.content(path), "{}")
+
+    def test_a_refresh_that_was_tried_and_failed_still_counts_and_is_not_a_dropped_request(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.fake.players = [("102", "Bbb")]  # Aaa is not on the console's list any more: the refresh cannot be made
+        rig.collector.listing_at = 0
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["dropped"], counts["refreshed"]), (0, 0))
+        self.assertEqual(rig.collector.open_tried, 1)
+        self.assertNotIn("event=dropped", rig.logbuf.getvalue())
+        self.assertEqual(self.content(path), "{}")
+
+
 class ConsoleTrouble(unittest.TestCase):
     def test_a_failing_console_keeps_the_request_and_the_next_pass_waits_longer(self):
         rig = Rig(self)
@@ -956,17 +1137,17 @@ class ConsoleTrouble(unittest.TestCase):
         collector = rig.start()
         real = collector.handle
 
-        def handle(request, reader):
+        def handle(request, reader, room=None):
             if request["s"] == SID_A:
                 raise ZeroDivisionError("odd console data")
-            return real(request, reader)
+            return real(request, reader, room)
         collector.handle = handle
         counts = rig.run()
         self.assertEqual((counts["built"], counts["dropped"]), (1, 1))
         self.assertIn("event=unbuildable err=Unexpected", rig.logbuf.getvalue())
         self.assertNotIn("Traceback", rig.logbuf.getvalue())
         self.assertNotIn("odd console data", rig.logbuf.getvalue())
-        collector.handle = lambda request, reader: (_ for _ in ()).throw(ValueError("x"))
+        collector.handle = lambda request, reader, room=None: (_ for _ in ()).throw(ValueError("x"))
         rig.ask(SID_C)
         collector.queue.append({"s": SID_C, "t": int(rig.now)})
         collector.negative.clear()

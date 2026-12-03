@@ -61,6 +61,13 @@ def append(folder, steam_id, now):
 
 def parse_line(raw, now):
     """The Steam id a request line asks for, or None when the line is anything but exactly what the portal writes."""
+    ask = parse_ask(raw, now)
+    return ask[0] if ask else None
+
+
+def parse_ask(raw, now):
+    """(Steam id, the time the portal wrote the line) of a request line, or None when the line is anything but exactly what the
+    portal writes."""
     if not isinstance(raw, bytes) or len(raw) > MAX_LINE:
         return None
     try:
@@ -74,11 +81,17 @@ def parse_line(raw, now):
         return None
     if not isinstance(sid, str) or STEAM_ID.fullmatch(sid) is None:
         return None
-    return sid
+    return sid, at
 
 
 def read_requests(path, now):
-    """(Steam ids in file order, how many lines were refused) from a spool file the collector owns. A link or anything that is
+    """(Steam ids in file order, how many lines were refused) from a spool file the collector owns."""
+    asks, refused = read_asks(path, now)
+    return [sid for sid, _ in asks], refused
+
+
+def read_asks(path, now):
+    """([(Steam id, time written)] in file order, how many lines were refused) from a spool file the collector owns. A link or anything that is
     not a plain file is refused whole. Reads at most MAX_READ bytes; the rest counts as refused."""
     flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
              | getattr(os, "O_NONBLOCK", 0))  # a pipe put in the file's place opens at once and is then refused, never waited on
@@ -98,13 +111,13 @@ def read_requests(path, now):
     data = b"".join(chunks)
     cut = len(data) > MAX_READ
     lines = data[:MAX_READ].split(b"\n")
-    ids, refused = [], (1 if cut else 0)
+    asks, refused = [], (1 if cut else 0)
     for n, raw in enumerate(lines):
         if not raw and n == len(lines) - 1:
             continue  # the end of the last line
-        sid = parse_line(raw, now)
-        if sid is None:
+        ask = parse_ask(raw, now)
+        if ask is None:
             refused += 1
         else:
-            ids.append(sid)
-    return ids, refused
+            asks.append(ask)
+    return asks, refused

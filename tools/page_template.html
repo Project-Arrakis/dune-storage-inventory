@@ -77,6 +77,10 @@ th button, .rowtoggle { border: 0; background: transparent; padding: 0; color: i
 .panel.wide tr.item:hover > td.total, .panel.wide tr.item.open > td.total { background: var(--panel-soft); }
 .rowtoggle { text-align: left; justify-content: flex-start; align-items: flex-start; min-height: 24px; }
 .grades { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.pic { width: 28px; height: 28px; flex: none; object-fit: contain; border-radius: 4px; background: var(--panel-muted); }
+.pic.none { display: inline-block; background: transparent; border: 1px dashed var(--border-strong); opacity: .6; }
+.rowtoggle .pic { margin: 0 8px 0 4px; }
+.named { display: flex; align-items: flex-start; gap: 8px; }
 .chip { border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 8px; color: var(--title); font-size: 12px; white-space: nowrap; }
 .rowtoggle::before { content: "\25B8"; color: var(--muted); width: 1em; flex: 0 0 auto; }
 .rowtoggle[aria-expanded="true"]::before { content: "\25BE"; }
@@ -216,6 +220,10 @@ for (const rows of grouped(ROWS, (r) => [r.s, r.sietch, r.base, r.box].join("|")
 }
 for (const item of DATA.items) item.label = item.label || item.name;
 const graded = (rows) => rows.some((r) => r.grade);
+/* A picture of an item, 28 px, from the pictures inside this page; an item with none gets a plain square, so rows line up.
+   The name is always beside it, so the picture is decoration and has empty alt text. */
+const thumb = (item) => item.pic == null ? el("span", { class: "pic none", "aria-hidden": "true" })
+  : el("img", { class: "pic", src: DATA.pics[item.pic], alt: "", width: 28, height: 28 });
 const byGrade = (rows) => [...grouped(rows, (r) => r.grade)].sort((a, b) => b[0] - a[0]);
 const gradeName = (g) => g ? "Grade " + g : "No grade";
 const gradeHeading = (g, part) => gradeName(g) + " \u00b7 quantity " + fmt(sum(part, (r) => r.qty));
@@ -356,7 +364,7 @@ function itemTable(rows, partial) {
   const list = [...grouped(rows, (r) => r.item)].map(([item, r]) => {
     const name = item.label;
     const total = sum(r, (x) => x.qty);
-    return { name, rows: r, grades: graded(r) ? gradeCounts(r) : null, group: r[0].item.group, total, per: servers.map((i) => sum(r.filter((x) => x.s === i), (x) => x.qty)),
+    return { name, item, rows: r, grades: graded(r) ? gradeCounts(r) : null, group: r[0].item.group, total, per: servers.map((i) => sum(r.filter((x) => x.s === i), (x) => x.qty)),
       boxes: new Set(r.map(boxId)).size,
       volume: r[0].item.volume == null ? null : Math.round(total * r[0].item.volume * 10) / 10 };
   });
@@ -376,7 +384,7 @@ function itemTable(rows, partial) {
         open ? state.open.delete(x.name) : state.open.add(x.name);
         drawView();
         [...$("view").querySelectorAll("[data-item]")].find((b) => b.dataset.item === x.name).focus({ preventScroll: true });
-      } }, el("span", null, x.name, x.grades ? el("span", { class: "grades" }, x.grades) : null))),
+      } }, thumb(x.item), el("span", null, x.name, x.grades ? el("span", { class: "grades" }, x.grades) : null))),
       narrow ? null : [el("td", null, x.group),
         servers.length ? x.per.map((n) => el("td", { class: n ? "num" : "num none" }, n ? fmt(n) : "–"))
           : [el("td", { class: "num" }, fmt(x.boxes)), el("td", { class: "num" }, x.volume == null ? "–" : fmt(x.volume))]],
@@ -397,7 +405,7 @@ function itemTable(rows, partial) {
 function boxContents(rows) {
   const boxes = [...grouped(rows, (r) => r.boxLabel)].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
     .map(([label, held]) => [label, [...grouped(held, (r) => r.item)].sort((a, b) => a[0].label.localeCompare(b[0].label))]);
-  const name = (item, part) => el("span", null, item.label, graded(part) ? el("span", { class: "grades" }, gradeCounts(part)) : null);
+  const name = (item, part) => el("span", { class: "named" }, thumb(item), el("span", null, item.label, graded(part) ? el("span", { class: "grades" }, gradeCounts(part)) : null));
   const held = (part) => fmt(sum(part, (r) => r.qty));
   if (NARROW.matches) return boxes.flatMap(([label, items]) => [el("p", { class: "box-name" }, label),
     el("ul", { class: "lines" }, items.map(([item, part]) => el("li", { class: "pair" },
