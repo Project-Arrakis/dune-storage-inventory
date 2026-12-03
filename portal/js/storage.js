@@ -2,6 +2,7 @@
 // dataset's `player.storage` and `player.vehicles[].cargo`. Nothing is guessed: a section the dataset does not carry gives null (the
 // page says "Not reported"), a figure it does not carry is null, and a count of nothing is never shown as 0 unless the dataset says so.
 import { kind, baseLabel, vehicleLabel, vehicleKind } from "./rules.js";
+import { itemName } from "./catalog.js";
 
 const num = (v) => (v == null || v === "" || typeof v === "boolean" || !Number.isFinite(Number(v)) ? null : Number(v));
 const count = (v) => { const n = num(v); return n !== null && n >= 0 ? n : null; }; // a negative count is a bad number, not a value
@@ -26,12 +27,12 @@ add("crafting", ["Fabricator", "Survival Fabricator", "Vehicles Fabricator", "We
 add("other", ["Recycler", "Repair Station", "Sub-Fief Console", "Advanced Sub-Fief", "Totem Small", "Totem"]);
 export const groupOf = (type) => (Object.hasOwn(TYPE_GROUP, typeKey(type)) ? TYPE_GROUP[typeKey(type)] : "other");
 
-// One item row. The id is the game's template id text (SpiceMelange); the name is that id as words, as the Landsraad rewards show it, since
-// the dataset carries no item catalog. Durability is a percent: a value outside 0 to 100 is not read.
+// One item row. The id is the game's template id text (SpiceMelange); the name is the game's own (portal/js/catalog.js), or the id as words when
+// the catalog has none. Durability is a percent: a value outside 0 to 100 is not read.
 export function itemRow(r) {
   const id = text(r.item ?? r.templateId); // the hosted contract says `item`; the local build keeps the console's `templateId`, `qualityLevel`, `stackCount`
   const durability = num(r.lowestDurabilityPercent);
-  return { id, name: kind(id) || "Unnamed item", quality: count(r.quality ?? r.qualityLevel), quantity: count(r.quantity), stacks: count(r.stacks ?? r.stackCount),
+  return { id, name: itemName(id) || "Unnamed item", quality: count(r.quality ?? r.qualityLevel), quantity: count(r.quantity), stacks: count(r.stacks ?? r.stackCount),
     durability: durability !== null && durability >= 0 && durability <= 100 ? durability : null, augments: count(r.augmentCount) };
 }
 const items = (v) => { const list = rows(v); return list ? list.map(itemRow) : null; };
