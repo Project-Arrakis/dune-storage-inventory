@@ -147,6 +147,9 @@ def inflate(count):
     player["vehicles"] = [dict(player["vehicles"][i % 3], name="Invented vehicle %d" % i, x=-100000 + i * 13, y=30000 + i * 17) for i in range(count * 4)]
     player["specializations"]["skills"] = [{"name": "Invented skill %d" % i, "type": "Group %d" % (i % 6), "rank": i % 4, "maxRank": 3} for i in range(count * 2)]
     player["market"]["items"] = [dict(player["market"]["items"][i % 3], name="Invented item %d" % i) for i in range(count)]
+    player["storage"] = {"bases": [{"name": "Invented base %d" % b, "map": "Hagga Basin", "sietch": None, "containers": [
+        {"name": "Box %d" % c, "type": "Storage Container", "items": [{"item": "Item%d" % i, "quality": 0, "quantity": 1 + i, "stacks": 1} for i in range(25)]} for c in range(30)]} for b in range(40)], "truncated": False}
+    player["vehicles"][0]["cargo"] = {"maxSlots": 500, "usedSlots": 400, "items": [{"item": "Item%d" % i, "quality": 1, "quantity": i, "stacks": 1} for i in range(400)]}
     player["carePackages"]["history"] = [{"timestamp": "2026-11-%02dT10:00:00+00:00" % (1 + i % 28), "status": "delivered", "kitName": "Invented kit %d" % i, "summary": "Delivered"} for i in range(count)]
     return data
 
@@ -159,6 +162,14 @@ def bad_rows():
     player = data["player"]
     player["specializations"]["skills"] += [{"name": "Negative rank", "type": "Ability", "rank": -1, "maxRank": 3, "school": "Trooper"},
                                             {"name": "Huge rank", "type": "Ability", "rank": 5, "maxRank": 1000000000, "school": "Trooper"}]
+    player["storage"] = {"bases": [{"name": "Hostile", "containers": [
+        {"name": "constructor", "type": "constructor", "items": [{"item": "__proto__", "quality": -3, "quantity": -5, "stacks": "x", "lowestDurabilityPercent": 140, "augmentCount": -1}, {"item": 7, "quantity": 1e30}, "junk"]},
+        {"type": "Chest", "items": "not a list"}, "junk"]}, "junk", {"name": "No list", "containers": "bad"}], "truncated": True}
+    player["vehicles"][1]["cargo"] = {"maxSlots": -4, "usedSlots": 1e12, "items": [{"item": "X", "quantity": -1}]}
+    player["vehicles"][2]["cargo"] = "junk"
+    player["vehicles"][2]["type"] = "Sandbike"  # two vehicles with the same name: only the one with a hold links to it
+    player["vehicles"][1]["cargo"]["items"].append({"item": "Z", "quantity": 2})
+    player["storage"]["bases"][0]["containers"].append({"name": "My secret stash", "type": "Chest", "items": []})
     player["specializations"]["tracks"].append({"name": "Mystery", "level": 3, "xp": 10, "keystones": 1, "keystoneTotal": 2})
     tiers = [{"threshold": 100, "amount": 1, "item": "SpiceMelange"}]
     player["landsraad"]["houses"] = [{"name": "A", "goal": 100, "progress": 10, "mine": 5, "tiers": tiers},
@@ -226,6 +237,54 @@ class BadRows(Base):
         self.assertIn("f-warn", cls)
         self.assertEqual(self.problems, [])
 
+    def test_hostile_storage_rows_are_read_strictly_and_never_stop_the_page(self):
+        page = self.one()  # the Storage tab is built when the page opens
+        page.click("#tab-storage")
+        text = page.inner_text("#panel-storage")
+        self.assertIn("HOSTILE", text.upper())
+        self.assertIn("At least", text)  # a cut list understates its totals
+        self.assertIn("cut when this copy was made", text)
+        self.assertNotIn("Bases (0)", text)
+        self.assertEqual(page.locator("#panel-storage table tbody tr").count() >= 3, True)
+        page.click("#panel-storage .seg button:has-text('Other')")  # a type named like an object property is just an unknown type
+        page.click("#panel-storage [data-box='0']")  # the box named "constructor", full of bad rows
+        box = page.inner_text("#panel-storage .stor-card:not([hidden]) >> nth=1").upper()
+        self.assertIn("NOT REPORTED", box)  # a negative quantity, a text stack and a bad grade are not values
+        self.assertNotIn("-5", box)
+        self.assertNotIn("140", box)  # durability past 100 percent is not read
+        self.assertEqual(page.locator("#panel-storage .stor-card:not([hidden]) img").count(), 0)
+        page.click("#panel-storage .seg button:has-text('Storage')")
+        page.click("#panel-storage [data-box='1']")
+        self.assertIn("Not reported: this copy lists no items", page.inner_text("#panel-storage"))
+        page.click("#panel-storage [data-veh='1']")  # a hold with a negative slot count is called by its lines, not by a negative room
+        hold = page.inner_text("#panel-storage .stor-card:not([hidden]) >> nth=-1")
+        self.assertIn("CARGO HOLD: SANDBIKE", hold.upper())
+        self.assertNotIn("-4", hold)
+        self.assertIn("item line", hold)  # given by its lines
+        self.assertEqual(self.problems, [])
+
+    def test_two_vehicles_with_one_name_link_to_the_right_hold_and_a_vehicle_without_one_gets_no_link(self):
+        page = self.one()
+        page.click("#tab-vehicles")
+        cards = page.locator("#panel-vehicles .item:has-text('Sandbike')")
+        self.assertEqual(cards.count(), 2)
+        self.assertEqual(page.locator("#panel-vehicles .item:has-text('Sandbike') button:has-text('Open storage')").count(), 1)
+        page.click("#panel-vehicles .item:has-text('Sandbike') button:has-text('Open storage')")
+        self.assertEqual(page.get_attribute("#tab-storage", "aria-selected"), "true")
+        self.assertIn("CARGO HOLD: SANDBIKE", page.inner_text("#stor-hold-h").upper())
+        self.assertEqual(page.get_attribute("#panel-storage [data-veh='1']", "aria-expanded"), "true")
+
+    def test_hide_names_hides_a_containers_own_name_but_not_its_type(self):
+        page = self.one()
+        page.click("#tab-storage")
+        self.assertIn("My secret stash", page.inner_text("#panel-storage"))
+        page.click("#hide-names")
+        page.click("#tab-storage")
+        text = page.inner_text("#panel-storage")
+        self.assertNotIn("My secret stash", text)
+        self.assertIn("Container #", text)
+        self.assertIn("Chest", text)  # the type is the game's word, not a name
+
     def test_a_path_with_no_line_has_no_associated_houses(self):
         page = self.one()
         page.click("#tab-specializations")
@@ -267,7 +326,7 @@ class Large(Base):
         opened = time.time() - started
         self.assertLess(opened, 8, "opening took %.1f s" % opened)
         page.click("#switch button[data-pick=d1]")
-        for tab in ("bases", "vehicles", "skills", "map", "market", "activity", "server", "landsraad", "specializations"):
+        for tab in ("bases", "vehicles", "storage", "skills", "map", "market", "activity", "server", "landsraad", "specializations"):
             began = time.time()
             page.click("#tab-" + tab)
             page.wait_for_selector("#panel-%s:not([hidden])" % tab)

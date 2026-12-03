@@ -174,7 +174,32 @@
     "fuel_percent": 40,
     "map": "Hagga Basin",
     "x": -110500,
-    "y": 36000
+    "y": 36000,
+    "cargo": {
+     "maxSlots": 20,
+     "usedSlots": 17,
+     "items": [
+      {
+       "item": "IronIngot",
+       "quality": 0,
+       "quantity": 400,
+       "stacks": 2
+      },
+      {
+       "item": "CopperOre",
+       "quality": 0,
+       "quantity": 900,
+       "stacks": 3
+      },
+      {
+       "item": "SpiceMelange",
+       "quality": 0,
+       "quantity": 60,
+       "stacks": 1,
+       "lowestDurabilityPercent": 100
+      }
+     ]
+    }
    },
    {
     "type": "Sandbike",
@@ -182,7 +207,19 @@
     "fuel_percent": 82,
     "map": "Hagga Basin",
     "x": -60500,
-    "y": 71000
+    "y": 71000,
+    "cargo": {
+     "maxSlots": 6,
+     "usedSlots": 6,
+     "items": [
+      {
+       "item": "ScrapMetal",
+       "quality": 0,
+       "quantity": 80,
+       "stacks": 6
+      }
+     ]
+    }
    },
    {
     "type": "Ornithopter",
@@ -1331,6 +1368,163 @@
      "summary": "Backpack was full"
     }
    ]
+  },
+  "storage": {
+   "bases": [
+    {
+     "name": "Windtrap Ridge",
+     "map": "Hagga Basin",
+     "sietch": "Sietch Abbir",
+     "containers": [
+      {
+       "name": "Spice store",
+       "type": "Storage Container",
+       "items": [
+        {
+         "item": "SpiceMelange",
+         "quality": 0,
+         "quantity": 1450,
+         "stacks": 3
+        },
+        {
+         "item": "IronIngot",
+         "quality": 0,
+         "quantity": 820,
+         "stacks": 2
+        },
+        {
+         "item": "CopperOre",
+         "quality": 1,
+         "quantity": 5400,
+         "stacks": 6
+        },
+        {
+         "item": "PlasteelPlate",
+         "quality": 2,
+         "quantity": 64,
+         "stacks": 1,
+         "lowestDurabilityPercent": 88.5
+        }
+       ]
+      },
+      {
+       "name": "Main chest",
+       "type": "Chest",
+       "items": []
+      },
+      {
+       "name": "Ore vault",
+       "type": "Mineral Vault",
+       "items": [
+        {
+         "item": "CopperOre",
+         "quality": 0,
+         "quantity": 12000,
+         "stacks": 12
+        },
+        {
+         "item": "IronOre",
+         "quality": 0,
+         "quantity": 8800,
+         "stacks": 9
+        }
+       ]
+      },
+      {
+       "name": "Refinery east",
+       "type": "Medium Ore Refinery",
+       "items": [
+        {
+         "item": "IronOre",
+         "quality": 0,
+         "quantity": 300,
+         "stacks": 1
+        },
+        {
+         "item": "IronIngot",
+         "quality": 0,
+         "quantity": 45,
+         "stacks": 1
+        }
+       ]
+      },
+      {
+       "name": "Recycler",
+       "type": "Recycler",
+       "items": [
+        {
+         "item": "ScrapMetal",
+         "quality": 0,
+         "quantity": 130,
+         "stacks": 1
+        }
+       ]
+      },
+      {
+       "name": "Fabricator",
+       "type": "Survival Fabricator",
+       "items": [
+        {
+         "item": "LasgunBattery",
+         "quality": 3,
+         "quantity": 2,
+         "stacks": 2,
+         "lowestDurabilityPercent": 40,
+         "augmentCount": 1
+        }
+       ]
+      },
+      {
+       "name": "Quantum cache",
+       "type": "Quantum Locker",
+       "items": [
+        {
+         "item": "SpiceMelange",
+         "quality": 1,
+         "quantity": 12,
+         "stacks": null
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Sietch Annex",
+     "map": "Hagga Basin",
+     "sietch": null,
+     "containers": [
+      {
+       "name": "Water spares",
+       "items": [
+        {
+         "item": "LiteralWaterBottle",
+         "quality": 0,
+         "quantity": 6,
+         "stacks": null
+        }
+       ]
+      },
+      {
+       "name": "Mystery box",
+       "items": [
+        {
+         "item": "SpiceMelange",
+         "quality": 1,
+         "quantity": 12,
+         "stacks": 1
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "name": "Outpost Nine",
+     "map": null,
+     "sietch": null,
+     "containers": []
+    }
+   ],
+   "truncated": false
   }
  },
  "_note": "INVENTED sample data. No real player, server or base."
