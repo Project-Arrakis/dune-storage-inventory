@@ -222,6 +222,8 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 .sk-pic .art-school { width: 56px; height: 56px; }
 .sk-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); margin: 0 0 var(--s-2); }
 .sk-filters .seg em { font-style: normal; color: var(--c-dim); margin-left: 4px; }
+.depth-1, .depth-2, .depth-3, .depth-4, .depth-5, .depth-6 { display: block; } /* block, so a long name keeps its indent on every line */
+.depth-1 { margin-left: 1em; } .depth-2 { margin-left: 2em; } .depth-3 { margin-left: 3em; } .depth-4 { margin-left: 4em; } .depth-5 { margin-left: 5em; } .depth-6 { margin-left: 6em; }
 .sk-count { margin-left: auto; font-size: var(--t-sm); color: var(--c-dim); }
 /* the skills of the school: one card, a row per skill */
 .sk-card { --cut: 8px; --edge: var(--c-hair); padding: var(--s-3); background: var(--c-panel); }

@@ -247,6 +247,31 @@
       { "item": "BuildingSet_Atreides", "name": "Atreides Building Set", "group": "Faction", "status": "Pending" }
     ]
   },
+  "research": {
+    "total": 150,
+    "purchased": 3,
+    "missingUnlock": 1,
+    "truncated": false,
+    "rows": [
+      { "key": "Research_Stillsuit", "name": "Stillsuit Mk1", "category": "Essentials", "group": "Stillsuits", "type": "Item", "state": "Purchased", "isNew": false, "unlocked": true },
+      { "key": "Research_Sandbike", "name": "Sandbike Engine", "category": "Vehicles", "group": "Sandbikes", "type": "Item", "state": "Purchased", "isNew": true, "unlocked": false },
+      { "key": "Research_WaterSealing", "category": "Water Discipline", "group": "Water", "type": "Technique", "state": "Unlocked", "unlocked": true }
+    ]
+  },
+  "journey": {
+    "story": { "total": 40, "complete": 2, "truncated": false, "rows": [
+      { "name": "Arrival on Arrakis", "key": "Story_Arrival", "depth": 0, "status": "Complete" },
+      { "name": "First Water", "key": "Story_FirstWater", "depth": 1, "status": "Complete", "pendingReward": true },
+      { "name": "The Deep Desert", "key": "Story_DeepDesert", "depth": 1, "status": "Revealed" }
+    ] },
+    "contract": { "total": 12, "complete": 1, "truncated": false, "rows": [
+      { "name": "Spice Delivery", "key": "Contract_Spice", "depth": 0, "status": "Complete" }
+    ] },
+    "codex": { "total": 30, "complete": 0, "truncated": false, "rows": [] },
+    "tutorial": { "total": 8, "complete": 1, "truncated": false, "rows": [
+      { "key": "Tutorial_Move", "depth": 2, "status": "Complete" }
+    ] }
+  },
   "bases": [
    {
     "name": "Windtrap Ridge",

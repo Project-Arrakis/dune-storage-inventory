@@ -146,9 +146,78 @@ class KnownTabs(unittest.TestCase):
         self.assertTrue(panel.locator("thead th", has_text="Category").is_visible())
         self.assertTrue(self.go(page, "sets").locator("thead th", has_text="Group").is_visible())
 
+    def test_research_lists_what_the_character_has_with_tau_states(self):
+        page = self.open()
+        panel = self.go(page, "research")
+        text = panel.inner_text()
+        self.assertRegex(text, r"(?i)research purchased\s*3 of 150")
+        self.assertRegex(text, r"(?i)purchased, unlock missing\s*1")
+        rows = panel.locator("tbody tr")
+        self.assertEqual(rows.count(), 3)
+        by = {rows.nth(i).locator("th").inner_text(): rows.nth(i).inner_text() for i in range(3)}
+        self.assertIn("Unlocked", by["Stillsuit Mk1"])
+        self.assertIn("Purchased, unlock missing", by["Sandbike Engine"])
+        self.assertIn("(new)", by["Sandbike Engine"])
+        self.assertIn("Water Sealing (name from the game's key)", text)
+        panel.locator(".seg button", has_text="Vehicles").click()
+        self.assertEqual(panel.locator("tbody tr").count(), 1)
+        self.assertEqual(self.problems, [])
+
+    def test_journey_lists_progressed_nodes_by_group_indented_with_reward_pending(self):
+        page = self.open()
+        panel = self.go(page, "journey")
+        text = panel.inner_text()
+        self.assertRegex(text, r"(?i)story complete\s*2 of 40")
+        self.assertRegex(text, r"(?i)codex complete\s*0 of 30")
+        self.assertEqual(panel.locator(".seg button").count(), 4)  # All, Story, Contract, Tutorial (Codex has nothing progressed)
+        self.assertEqual(panel.locator("tbody tr").count(), 5)
+        self.assertIn("Complete, reward pending", text)
+        self.assertIn("Revealed", text)
+        depth = page.eval_on_selector_all("#panel-journey tbody th > span", "els => els.map(e => e.className)")
+        self.assertIn("depth-1", depth)
+        self.assertIn("depth-2", depth)
+        panel.locator(".seg button", has_text="Story").click()
+        self.assertEqual(panel.locator("tbody tr").count(), 3)
+        self.assertEqual(panel.locator("[role=status]").inner_text(), "3 nodes in Story")
+        self.assertEqual(self.problems, [])
+
+    def test_journey_without_a_group_says_not_reported_and_a_deep_long_name_keeps_its_indent_on_a_phone(self):
+        def odd(p):
+            del p["journey"]["codex"]
+            p["journey"]["story"]["rows"].append({"name": "A very long node name that wraps over several lines on a narrow phone screen", "key": "S_Long", "depth": 6, "status": "Revealed"})
+        page = self.open(odd, width=390)
+        panel = self.go(page, "journey")
+        self.assertRegex(panel.inner_text(), r"(?i)codex complete\s*not reported")
+        self.assertFalse(page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"))
+        self.assertIn("Level 7", panel.locator("tbody th .sr", has_text="Level 7").text_content())
+        self.assertEqual(page.eval_on_selector("#panel-journey tbody th .depth-6", "e => getComputedStyle(e).display"), "block")
+        self.assertEqual(self.problems, [])
+
+    def test_a_long_journey_is_paged(self):
+        def many(p):
+            p["journey"]["story"]["rows"] = [{"name": "Node %d" % i, "key": "N%d" % i, "depth": i % 4, "status": "Complete"} for i in range(250)]
+            p["journey"]["story"]["truncated"] = True
+        page = self.open(many)
+        panel = self.go(page, "journey")
+        self.assertEqual(panel.locator("tbody tr").count(), 100)
+        self.assertIn("Story was cut at its limit", panel.inner_text())
+        panel.get_by_role("button", name="Show more").click()
+        panel.get_by_role("button", name="Show more").click()
+        self.assertEqual(panel.locator("tbody tr").count(), 252)  # 250 story nodes, the contract and tutorial ones
+        self.assertTrue(panel.get_by_role("button", name="Show more").is_hidden())
+
+    def test_a_copy_without_research_or_journey_says_it_does_not_list_them(self):
+        def strip(p):
+            p.pop("research", None)
+            p.pop("journey", None)
+        page = self.open(strip)
+        self.assertIn("does not list this character's research", self.go(page, "research").inner_text())
+        self.assertIn("does not list this character's journey", self.go(page, "journey").inner_text())
+        self.assertEqual(self.problems, [])
+
     def test_no_sideways_scroll_on_a_phone_and_no_write_control(self):
         page = self.open(width=390)
-        for tab in ("crafting", "sets"):
+        for tab in ("crafting", "sets", "research", "journey"):
             panel = self.go(page, tab)
             self.assertFalse(page.evaluate("document.documentElement.scrollWidth > document.documentElement.clientWidth"), tab)
             # a table that does not fit scrolls inside its own labelled region (which is then a tab stop), never the page

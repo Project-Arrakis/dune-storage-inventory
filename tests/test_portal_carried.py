@@ -57,7 +57,7 @@ class CarriedTabs(unittest.TestCase):
     def test_the_tabs_follow_landsraad_in_taus_order(self):
         page = self.open()
         labels = page.eval_on_selector_all("#tablist [role=tab]", "els => els.map(e => e.textContent)")
-        self.assertEqual(labels[:6], ["Landsraad", "Inventory", "Reputation", "Crafting", "Building sets", "Skills"])
+        self.assertEqual(labels[:7], ["Landsraad", "Inventory", "Reputation", "Crafting", "Research", "Building sets", "Skills"])
 
     def test_the_inventory_lists_what_is_carried_by_group_and_filters(self):
         page = self.open()
