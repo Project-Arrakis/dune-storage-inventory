@@ -585,6 +585,12 @@ class Collector:
             raise Unbuildable("NameMoved")
         try:
             feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True)
+            if found is None and not feed["player"]["bases"]:
+                # a name that other players share, and no base of this id: nothing here is provably the viewer's (the tabs are
+                # read by name, so they are skipped too). Not built; the old file, if any, stays.
+                raise Unbuildable("NoBase")
+            if not feed["player"]["bases"]:
+                self.log.emit("built-without-bases")  # the dataset holds no storage: the console lists no base of this id
             tabs = console_api.portal_player(reader, name, progress=noop) if found else None
             status = console_api.player_status(reader, name, progress=noop) if found else None
             feed = build_portal.with_console_parts(feed, tabs)

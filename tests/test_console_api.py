@@ -503,6 +503,17 @@ class SharedName(unittest.TestCase):
         with self.assertRaisesRegex(ConsoleError, r"playerId 104: 0 bases$"):
             self.fetch(bases_optional=True)  # no id: the name is shared, the choice is still shown
 
+    def test_bases_optional_with_a_shared_name_reads_nothing_of_the_namesakes(self):
+        feed = self.fetch(player_id="102", bases_optional=True)  # rank 2 on base 5, owns none of Tester's
+        self.assertEqual(feed["player"]["bases"], [])
+        self.assertEqual(self.paths("/inventory") + self.paths("/containers/"), [])
+
+    def test_bases_optional_with_bases_in_no_sietch_only_builds_without_storage(self):
+        self.fake.rosters[7] = [("105", 1)]  # the leftover base, in no Sietch
+        feed = self.fetch(player_id="105", bases_optional=True)
+        self.assertEqual(feed["player"]["bases"], [])
+        self.assertEqual(self.paths("/inventory"), [])
+
     def test_bases_optional_still_reads_the_bases_the_id_owns(self):
         feed = self.fetch(player_id=101, bases_optional=True)
         self.assertEqual([b["id"] for b in feed["player"]["bases"]], ["5"])

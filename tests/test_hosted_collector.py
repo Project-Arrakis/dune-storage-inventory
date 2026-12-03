@@ -935,6 +935,27 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertNotIn("SpiceBbb", text)  # another player's storage never appears
         self.assertNotIn("BaseBbb", text)
 
+    def test_a_shared_name_with_no_base_of_this_id_is_not_built_and_an_old_file_is_kept(self):
+        """Issue 92 review: nothing is provably the viewer's then (the tabs are read by name), so the old file stays."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.fake.players = [("101", "Aaa"), ("103", "Aaa"), ("102", "Bbb")]
+        rig.fake.platforms["103"] = {"platform_id": "76561190000000999", "platform_name": "Steam"}
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.collector.profiles.clear()
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
+
+    def test_a_dataset_built_without_bases_is_logged(self):
+        rig = Rig(self)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.ask(SID_A)
+        rig.run()
+        self.assertIn("event=built-without-bases", rig.logbuf.getvalue())
+
     def test_an_old_ask_is_not_worth_a_console_read(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
