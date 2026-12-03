@@ -806,6 +806,16 @@ class CarriedAndStanding(unittest.TestCase):
         self.assertEqual(got["codex"], {"total": 0, "complete": 0, "truncated": False, "rows": []})
         self.assertIsNone(console_api.player_journey(self.Stub(200, {"capabilities": {"journey": True}, "rows": []}), "/api/players/1"))
 
+    def test_customizations_are_left_out_when_the_console_cannot_tell_ownership_and_capped_when_long(self):
+        rows = [{"itemId": "C%d" % n, "name": "Cosmetic %d" % n, "group": "Set", "status": "Unlocked"} for n in range(console_api.MAX_CUSTOMIZATION_ROWS + 3)]
+        got = console_api.player_customizations(self.Stub(200, {"capabilities": {"customizationOwnership": True}, "rows": rows}), "/api/players/1")
+        self.assertEqual((got["total"], got["unlocked"], len(got["rows"]), got["truncated"]),
+                         (len(rows), len(rows), console_api.MAX_CUSTOMIZATION_ROWS, True))
+        self.assertEqual(got["groups"], [{"name": "Set", "total": len(rows), "unlocked": len(rows)}])
+        for data in ({"capabilities": {"customizationOwnership": False}, "rows": rows}, {"capabilities": {}, "rows": rows},
+                     {"capabilities": {"customizationOwnership": True}, "rows": "x"}):
+            self.assertIsNone(console_api.player_customizations(self.Stub(200, data), "/api/players/1"))  # unknown is not "none unlocked"
+
     def test_building_sets_are_left_out_when_the_console_cannot_tell_ownership(self):
         data = {"capabilities": {"buildingUnlockOwnership": False}, "rows": [{"itemId": "S", "name": "Set", "status": "Unknown"}]}
         self.assertIsNone(console_api.player_building_sets(self.Stub(200, data), "/api/players/1"))

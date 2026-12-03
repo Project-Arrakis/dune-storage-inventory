@@ -90,6 +90,11 @@ TAB_ROUTES = {
                                    "complete": True, "state": 2, "tags": 0},
                                   {"id": "10", "name": "Fight", "rawName": "Fight", "category": "Tutorial", "depth": 0, "parentId": "", "status": "Not Started",
                                    "complete": False, "state": None, "tags": 0}]}},
+    "customizations": {"capabilities": {"customizationOwnership": True, "customizationPending": True}, "libraryAvailable": True, "libraryCount": 3,
+        "groups": [{"id": "NOT-COPIED", "name": "Atreides", "count": 2}, {"id": "NOT-COPIED", "name": "Smuggler", "count": 1}], "rows": [
+        {"id": "NOT-COPIED", "itemId": "AtreHelmet", "name": "Atreides Helmet", "group": "Atreides", "groupId": "NOT-COPIED", "image": "/NOT-COPIED.png", "status": "Unlocked"},
+        {"id": "NOT-COPIED", "itemId": "AtreTop", "name": "Atreides Top", "group": "Atreides", "groupId": "NOT-COPIED", "status": "Available"},
+        {"id": "NOT-COPIED", "itemId": "SmugBoots", "name": "Smuggler Boots", "group": "Smuggler", "groupId": "NOT-COPIED", "status": "Pending"}]},
     "factions": {"capabilities": {"factions": True, "factionNames": True, "factionRanks": True},
                  "player": {"actorId": "NOT-COPIED", "controllerId": "NOT-COPIED"}, "rows": [
         {"faction_id": "NOT-COPIED", "faction_name": "Atreides", "reputation_amount": 4200, "estimated_rank": 3,

@@ -187,6 +187,14 @@ class Hosted(unittest.TestCase):
         player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
         self.assertEqual(player["journey"]["story"]["rows"], [{"name": "Intro", "key": "DA_MQ_Intro", "status": "Complete"}])
 
+    def test_customizations_are_kept_and_an_id_key_is_cut(self):
+        feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
+                "customizations": {"total": 66, "unlocked": 1, "pending": 0, "truncated": False, "groups": [{"name": "Atreides", "total": 14, "unlocked": 1, "groupId": "g"}],
+                                   "rows": [{"item": "AtreHelmet", "name": "Helmet", "group": "Atreides", "status": "Unlocked", "itemId": "x"}]}}}
+        player = build_hosted.hosted_dataset(feed, {}, 1, "S", None, storage=None)["player"]
+        self.assertEqual(player["customizations"]["rows"], [{"item": "AtreHelmet", "name": "Helmet", "group": "Atreides", "status": "Unlocked"}])
+        self.assertEqual(player["customizations"]["groups"], [{"name": "Atreides", "total": 14, "unlocked": 1}])
+
     def test_research_is_kept_and_an_id_key_is_cut(self):
         feed = {"observedAt": "2026-12-03T10:00:00+00:00", "player": {"overview": {"characterName": "Bbb"},
                 "research": {"total": 5, "purchased": 1, "missingUnlock": 0, "truncated": False,

@@ -43,6 +43,9 @@ ALLOW = {
     "journey": {g: {"total": True, "complete": True, "truncated": True,
                     "rows": [{"name": True, "key": True, "depth": True, "status": True, "pendingReward": True}]}
                 for g in ("story", "contract", "codex", "tutorial")},
+    "customizations": {"total": True, "unlocked": True, "pending": True, "truncated": True,
+                       "groups": [{"name": True, "total": True, "unlocked": True}],
+                       "rows": [{"item": True, "name": True, "group": True, "status": True}]},
     "research": {"total": True, "purchased": True, "missingUnlock": True, "truncated": True,
                  "rows": [{"key": True, "name": True, "category": True, "group": True, "type": True, "state": True, "isNew": True,
                            "unlocked": True}]},

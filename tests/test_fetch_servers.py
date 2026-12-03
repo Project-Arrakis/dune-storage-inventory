@@ -188,6 +188,10 @@ class CharacterTabs(Base):
             {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack"},
             {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
             {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
+        self.assertEqual(player["customizations"], {"total": 3, "unlocked": 1, "pending": 1, "truncated": False, "groups": [
+            {"name": "Atreides", "total": 2, "unlocked": 1}, {"name": "Smuggler", "total": 1, "unlocked": 0}], "rows": [
+            {"item": "AtreHelmet", "name": "Atreides Helmet", "group": "Atreides", "status": "Unlocked"},
+            {"item": "SmugBoots", "name": "Smuggler Boots", "group": "Smuggler", "status": "Pending"}]})  # no set id, image or Available row kept
         self.assertEqual(player["journey"], {
             "story": {"total": 3, "complete": 1, "truncated": False, "rows": [
                 {"name": "Intro", "key": "DA_MQ_Intro", "depth": 0, "status": "Complete", "pendingReward": True},
