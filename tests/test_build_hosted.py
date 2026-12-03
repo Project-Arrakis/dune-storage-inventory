@@ -206,6 +206,18 @@ class Hosted(unittest.TestCase):
         self.assertEqual(sum(len(c["items"]) for c in storage["bases"][0]["containers"]), 1)
         self.assertEqual([c["name"] for c in storage["bases"][0]["containers"]], ["Box One", "Box Two"])
 
+    def test_boxes_past_the_read_limit_set_truncated(self):
+        f = self.storage_feed()
+        self.assertFalse(build_hosted.storage_view(f)["truncated"])
+        with mock.patch.object(build_hosted, "MAX_BOXES", 0):  # the read limit is ten times the box cap: zero reads none
+            self.assertTrue(build_hosted.storage_view(f)["truncated"])
+
+    def test_the_row_cap_keeps_a_full_dataset_well_under_the_file_limit(self):
+        """Review: rows times the longest item name must stay far below the pilot's one-file limit, written as the collector writes it."""
+        item = {"item": "A" * 80, "quality": 5, "quantity": 99999, "stacks": 999, "lowestDurabilityPercent": 100, "augmentCount": 9}
+        text = json.dumps({"rows": [item] * build_hosted.MAX_STORAGE_ROWS}, indent=1)
+        self.assertLess(len(text), 4 << 20)
+
     def test_strange_storage_rows_are_dropped_not_copied(self):
         f = self.storage_feed()
         f["player"]["storage"]["items"] += [

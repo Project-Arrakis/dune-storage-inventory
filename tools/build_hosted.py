@@ -166,7 +166,7 @@ def count_members(feed):
 
 
 ITEM_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,80}")  # an item's template name as the page maps it to a picture and a name
-MAX_STORAGE_BASES, MAX_BOXES, MAX_BOX_ROWS, MAX_STORAGE_ROWS = 60, 400, 400, 20000  # the last is for all boxes together
+MAX_STORAGE_BASES, MAX_BOXES, MAX_BOX_ROWS, MAX_STORAGE_ROWS = 60, 400, 400, 10000  # the last is for all boxes together (kept well under the pilot's one-file size limit)
 
 
 def rename_cargo_items(player):
@@ -216,6 +216,8 @@ def storage_view(feed):
                 item[key] = row[key]
         by_box.setdefault(row["containerId"], []).append(item)
     boxes, seen = {}, set()
+    if len(storage["containers"]) > MAX_BOXES * 10:
+        cut = True  # boxes past the read limit are not looked at: say so
     for box in storage["containers"][:MAX_BOXES * 10]:
         if isinstance(box, dict) and isinstance(box.get("baseId"), str) and isinstance(box.get("id"), str) and box["id"] not in seen:
             seen.add(box["id"])  # one box id twice would merge two boxes' items under one name
