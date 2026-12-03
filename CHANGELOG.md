@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Hosted collector: the recipes the character has unlocked and the building sets it owns or has waiting are read from the console's crafting-recipes and building-unlocks routes into the hosted dataset. Only the character's own rows are kept, with the catalog's size (`total`) and a `truncated` flag past 1500 recipes or 600 sets; building sets are left out when the console cannot tell ownership. No recipe, item or player id is kept (the recipe key is `recipe`, the set key `item`).
 - Hosted collector: what the character carries (item, name, category, stacks, quality, slot, kind, durability) and its standing with each faction (reputation, rank, rank limit) are read from the console's inventory and factions routes into the hosted dataset. Carried items are capped at 600 rows with a `truncated` flag; no item, inventory, augment, faction or player id is kept. The collector's read list gains the two routes (GET only).
 
 ### Fixed

@@ -62,6 +62,14 @@ TAB_ROUTES = {
         {"id": "NOT-COPIED", "template_id": "Blade", "item_name": "", "category": "Weapons", "stack_size": 1, "quality_level": 3,
          "position_index": 0, "inventory_id": "NOT-COPIED", "inventory_type": 1, "current_durability": "87.5", "max_durability": 100},
         {"template_id": "Plan", "stack_size": 1, "inventory_type": 30}, {"template_id": "", "stack_size": 5}]},
+    "crafting-recipes": {"capabilities": {"craftingRecipes": True}, "player": {"actorId": "NOT-COPIED"}, "rows": [
+        {"recipeId": "Schematic_Buggy", "displayName": "Buggy", "category": "Vehicles", "source": "Schematics", "qualityLevel": 0, "unlocked": True},
+        {"recipeId": "Schematic_Rifle", "displayName": "Rifle", "category": "Combat", "source": "Schematics", "qualityLevel": 0, "unlocked": False},
+        {"recipeId": "Totem_Patent", "displayName": "Totem", "category": "Construction", "source": "Building Patents", "qualityLevel": 0, "unlocked": True}]},
+    "building-unlocks": {"capabilities": {"buildingUnlockOwnership": True, "buildingUnlockPending": True}, "rows": [
+        {"id": "SetA", "itemId": "SetA", "name": "Atreides Set", "category": "Buildings", "source": "x", "image": "/NOT-COPIED.png", "group": "Houses", "status": "Owned"},
+        {"id": "SetB", "itemId": "SetB", "name": "Harkonnen Set", "group": "Houses", "status": "Pending"},
+        {"id": "SetC", "itemId": "SetC", "name": "Ixian Set", "group": "Houses", "status": "Available"}]},
     "factions": {"capabilities": {"factions": True, "factionNames": True, "factionRanks": True},
                  "player": {"actorId": "NOT-COPIED", "controllerId": "NOT-COPIED"}, "rows": [
         {"faction_id": "NOT-COPIED", "faction_name": "Atreides", "reputation_amount": 4200, "estimated_rank": 3,
