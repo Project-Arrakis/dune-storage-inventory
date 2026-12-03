@@ -28,9 +28,9 @@ ALLOW = {
     "overview": {"characterName": True, "level": True, "faction": True, "guild": True, "online": True,
                  "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True},
     "wallet": {"solaris": True, "intel": True},
-    "specializations": {"unspentSkillPoints": True, "unspentPoints": True,
+    "specializations": {"unspentSkillPoints": True, "unspentPoints": True, "spentSkillPoints": True,
                         "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],
-                        "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True}]},
+                        "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True, "pointsSpent": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
     # What the character carries and its faction standing (console_api.player_inventory and player_reputation); no id of any kind.
     "inventory": {"maxSlots": True, "maxVolume": True, "truncated": True,

@@ -227,6 +227,35 @@ class Building(Folders):
         self.assertIs(data["contributionsKnown"], True)
         self.assertEqual(data["term"]["number"], "7")
 
+    def test_the_three_tabs_carry_nothing_about_other_players(self):
+        """Landsraad, Skills and Specializations are the player's own: a top-contributor list, another player's row or a name in
+        any of their sections never reaches the dataset (parity pass 2, issue 63)."""
+        rival = "Rival" + "Pilot"
+        feed = whole_feed()
+        feed["player"]["landsraad"] = {
+            "term": {"term_id": "7", "reigning_faction": "Atreides", "topContributors": [{"name": rival, "amount": 9}]},
+            "tasks": [{"task_id": "10", "board_index": 0, "display_name": "First", "goal_amount": 10, "faction_progress": 10,
+                       "topContributors": [{"name": rival}], "players": [{"name": rival}], "faction_contributors": {"Atreides": [rival]}}],
+            "rewards": [{"task_id": "10", "threshold": 250, "template_id": "A", "amount": 1}],
+            "contributions": [{"taskId": "10", "amount": 30, "player_name": rival, "player_id": "42"}],
+            "topContributors": [{"name": rival, "amount": 99}], "players": [rival]}
+        feed["player"]["specializations"]["players"] = [{"name": rival}]
+        feed["player"]["specializations"]["skills"][0]["owners"] = [rival]
+        text = json.dumps(build_portal.dataset(feed, {}, 1, "S")["player"])
+        self.assertNotIn(rival, text)
+        self.assertNotIn("player_id", text)
+        self.assertIn("First", text)
+
+    def test_skill_points_spent_are_kept_per_skill_and_in_total_and_nothing_else_of_a_module(self):
+        feed = whole_feed()
+        spec = feed["player"]["specializations"]
+        spec["spentSkillPoints"] = 6
+        spec["skills"][0].update({"pointsSpent": 6, "module_id": "Skills.Ability.Shown"})
+        out = build_portal.dataset(feed, {}, 1, "S")["player"]["specializations"]
+        self.assertEqual(out["spentSkillPoints"], 6)
+        self.assertEqual(out["skills"][0]["pointsSpent"], 6)
+        self.assertNotIn("module_id", json.dumps(out))
+
     def test_what_counts_as_your_contributions_being_known(self):
         board = {"tasks": [{"task_id": 20, "board_index": 0, "display_name": "A", "goal_amount": 5}, {"board_index": 1, "display_name": "no id"}]}
         mine = lambda contributions: [h["mine"] for h in build_portal.landsraad_view(dict(board, contributions=contributions))["houses"]]

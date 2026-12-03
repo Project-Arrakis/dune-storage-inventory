@@ -754,13 +754,22 @@ def portal_player(console, character, progress=lambda text: None):
                        "keystones": _num(t.get("keystone_count")), "keystoneTotal": _num(t.get("keystone_total"))}
                       for t in specs.get("rows") or [] if isinstance(t, dict) and _text(t.get("track_type"), 40)]
             skills = []
-            for m in specs.get("skillModules") or []:
-                label = skill_label(m.get("module_id")) if isinstance(m, dict) else None
+            modules = [m for m in specs.get("skillModules") or [] if isinstance(m, dict)]
+            spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_num(m.get("skill_points_spent")))
+            for m in modules:
+                label = skill_label(m.get("module_id"))
                 if label:
-                    skills.append({"name": label[0], "type": label[1], "rank": _num(m.get("level")), "maxRank": _num(m.get("max_level"))})
+                    skills.append({"name": label[0], "type": label[1], "rank": _num(m.get("level")), "maxRank": _num(m.get("max_level")),
+                                   "pointsSpent": spent_of(m)})
+            # Skill points spent in skills, as the console stores them per module: given only when every module gives its number
+            # (a missing one is not 0). It is not worked out from the earned and unspent points, which the game does not keep in step.
+            spent = [spent_of(m) for m in modules]
             player["specializations"] = {"unspentSkillPoints": _num(specs.get("unspentPoints")),
+                                         "spentSkillPoints": sum(spent) if modules and all(n is not None for n in spent) else None,
                                          "tracks": [{k: v for k, v in t.items() if v is not None} for t in tracks],
                                          "skills": [{k: v for k, v in s.items() if v not in (None, "")} for s in skills]}
+            if player["specializations"]["spentSkillPoints"] is None:
+                del player["specializations"]["spentSkillPoints"]
         else:
             progress("  Character tabs: skills and specializations could not be read")
 
