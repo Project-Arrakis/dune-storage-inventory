@@ -1605,7 +1605,8 @@ class ActionList(unittest.TestCase):
         rig = Rig(self)
         rig.fake.title = "Example"
         rig.fake.override["/api/server/status"] = (404, {})  # this client reads a 404 here as "the key may not read it"
-        rig.fake.override["/api/players/0"] = (404, {})  # an id that does not exist: a fair answer
+        rig.fake.override["/api/players/0"] = (500, {})  # an id that does not exist: a real console answers 400 or 500
+        rig.fake.override["/api/vehicles/0/storage"] = (400, {})
         rig.fake.override["/api/exchange/stats"] = (500, {})
         code, out, _ = self.check(rig)
         self.assertEqual(code, 1)

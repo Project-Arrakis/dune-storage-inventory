@@ -80,10 +80,11 @@ def scope_of(path):
     return None
 
 
-# One harmless GET per route class, for --check-key: (scope, path, params, 404 is a fair answer). An id of 0 answers "not found",
-# and a console without the deleted-characters route answers 404; for every other route a 404 is NOT taken as "allowed" (this
-# repository's own client reads a 404 from the server status as "the key may not read it"). The sietch route is not probed: the
-# console runs a command to answer it.
+# One harmless GET per route class, for --check-key: (scope, path, params, id 0 or an optional route). A real console answers an
+# id of 0 with 400 or 500 (seen live, 2026-12-03) and one without the deleted-characters route with 404: for those, only a 403
+# counts against the key. For every other route a 404 is NOT taken as "allowed" (this repository's own client reads a 404 from the
+# server status as "the key may not read it"). The sietch route is not probed: the console runs a command to answer it.
+NOT_FOUND_STATUSES = (200, 400, 404, 422, 500)
 PROBES = (
     ("Players", "/api/players/search", {"q": "", "page": 0, "pageSize": 1}, False),
     ("Players", "/api/players/0", None, True),
@@ -297,8 +298,10 @@ def check_key(reader, out):
             out("%-9s %-34s could not be asked (%s)" % (scope, path, "console error"))
             refused += 1
             continue
-        if status == 200 or (status == 404 and missing_ok):
+        if status == 200:
             word = "allowed"
+        elif missing_ok and status in NOT_FOUND_STATUSES:
+            word = "allowed (answered %s: the probe's id 0 or optional route does not exist; the key was not refused)" % status
         elif status == 403:
             word = "REFUSED (no Read on %s)" % scope
             refused += 1
