@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Hosted portal UI redesign (issue 63): the Live Map tab gets a map selector, buttons that turn You, Bases and Vehicles on or off, Zoom out, Fit and Zoom in (zoom in centres on the selected marker) and a same-scale button so maps can be compared; a marker outside the view is counted and stays in the table. Still a plain grid with no map picture, and only the positions the feed already carried.
 - Hosted portal UI redesign (issue 63): the Skills tab adds one card per school (skill count, rank points when every skill reports both numbers, a bar of skills with a rank) and buttons that choose which schools' lists are shown.
 - Hosted portal UI redesign (issue 63): the Bases and Vehicles tabs show one card per base and per vehicle, with water, condition and fuel bars and flag chips (Low power, Low water, Poor condition, Low fuel) that follow the same rules as the summary's alert lines; the rules are now defined once in `rules.js`, as are the names the alert lines and cards give a base or vehicle, and an empty string no longer counts as zero there.
 - Hosted portal UI redesign, slice 2 (issue 63): the Specializations tab shows a summary, one button per path (own plain glyph, level, bar, XP, keystones) and a dossier for the chosen path, built only from the fields the feed already carries; a missing number says "Not reported", never zero. `dom.js` allows `value` and `max` for the bars.
