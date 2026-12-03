@@ -121,8 +121,8 @@ class Hardening(Base):
 
     def test_tiles_in_a_row_are_as_tall_as_the_tallest(self):
         page = self.one()
-        page.click("#tab-landsraad")
-        boxes = page.eval_on_selector_all("#panel-landsraad .tiles .tile", "els => els.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })")
+        page.click("#tab-bases")
+        boxes = page.eval_on_selector_all("#panel-bases .tiles .tile", "els => els.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; })")
         rows = {}
         for top, height in boxes:
             rows.setdefault(top, set()).add(height)

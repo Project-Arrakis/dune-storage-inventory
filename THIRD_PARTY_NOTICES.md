@@ -76,12 +76,17 @@ What the console's repository states about licenses:
 ## Item pictures (`art/items/`)
 
 The small item pictures the inventory page shows are pictures of Dune: Awakening items, shrunk to 48 x 48 pixels: the item icons that the
-Dune Docker Console ships (source "B"), and a few icons taken from textures extracted from the game's files (source "C").
+Dune Docker Console ships (source "shipped"), a few taken from textures extracted from the game's files ("extracted"), and the shared
+texture the game names for an item that has no icon of its own ("generic-fallback"; one such picture can stand for many items).
 They are Dune: Awakening artwork and belong to their rights holders, including Funcom; they are included here for the
 unofficial fan tool and are not relicensed. `art/items/manifest.json` lists every picture with its item id, its source, where it
 came from, and the SHA-256 of the source file and of the file in this folder (`python tools/item_pictures.py verify` checks them).
-Whether a Console picture is the same as the game's own texture is not claimed: the manifest records, for each one, which extracted
-texture it was compared with and the largest per-channel pixel difference measured (many differ).
+The pictures are chosen from the Console's item-art manifest (`console/web/public/images/items/art-manifest.json`, version 2), and
+each file is checked against it while the set is built: its file hash and its pixel hash (over width, height and the raw RGBA pixels)
+are recomputed and must match. Whether a picture is the same as the game's own texture is claimed only where that manifest says so:
+`art/items/manifest.json` records, for each one, the game texture named, the comparison the Console's manifest gives (identical where
+the pixel hashes are equal, within 1 per channel, or differing, with the largest per-channel difference and the reason it gives), and
+that there is no game picture to compare with for a generic fallback.
 The Console's generated palette-preview swatch tiles are licensed CC BY-NC-SA 4.0 and are not used here. No picture comes from
 any third-party companion app.
 
@@ -92,4 +97,4 @@ Dune: Awakening, DUNE and related names are the property of their owners.
 
 ## Portal pictures (`portal/img/`)
 
-The portal shows small pictures of Dune: Awakening things, the five specialization paths and the vehicle types. They are taken from the Dune Docker Console's picture set; this project does not claim they are the game's own texture and does not relicense them. `portal/img/manifest.json` lists, per file, the source file and its hashes and what was measured against the extracted game texture (or that nothing was available to compare with). The Console's generated swatch tiles (CC BY-NC-SA 4.0) are not used. No picture from gaming.tools or any companion app is used.
+The portal shows small pictures of Dune: Awakening things, the five specialization paths, the vehicle types, the 25 Landsraad houses and the 15 decrees. They are taken from the Dune Docker Console's picture set; this project does not claim they are the game's own texture and does not relicense them. `portal/img/manifest.json` lists, per file, the source file and its hashes and what was measured against the extracted game texture (or that nothing was available to compare with). The Console's generated swatch tiles (CC BY-NC-SA 4.0) are not used. No picture from gaming.tools or any companion app is used.

@@ -497,6 +497,28 @@
        "item": "T6RangeFinder"
       }
      ]
+    },
+    {
+     "name": "Lindaren",
+     "board": 6,
+     "goal": 8000,
+     "progress": 3200,
+     "completed": false,
+     "winner": null,
+     "special": false,
+     "mine": 150,
+     "tiers": [
+      {
+       "threshold": 250,
+       "amount": 10,
+       "item": "SpiceMelange"
+      },
+      {
+       "threshold": 500,
+       "amount": 20,
+       "item": "SpiceMelange"
+      }
+     ]
     }
    ],
    "contributionsKnown": true

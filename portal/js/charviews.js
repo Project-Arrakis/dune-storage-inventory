@@ -1,10 +1,9 @@
 // One character's tabs: Bases, Vehicles, Skills and Specializations. Everything is text; nothing here changes anything.
 // What a dataset does not carry is said so, never shown as zero.
 import { h, replace } from "./dom.js";
-import { number, runtime, stamp, ago, dated, coordinates, NOT_REPORTED } from "./format.js";
+import { number, runtime, stamp, ago, dated, coordinates, statusTone, NOT_REPORTED } from "./format.js";
 import { table, tile, missing } from "./views.js";
 import { bases, vehicles, skills, tracks, kind, TOP_LEVEL } from "./character.js";
-import { landsraad } from "./landsraad.js";
 import { market } from "./market.js";
 import { server } from "./server.js";
 import { activity } from "./activity.js";
@@ -207,42 +206,15 @@ export function renderSpecializations(feed) {
     dossier);
 }
 
-export function renderLandsraad(feed) {
-  const l = landsraad(feed.player);
-  if (!l) return missing("Landsraad", "This copy has no Landsraad board for this server.");
-  const t = l.term, when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
-  const glance = l.known
-    ? [tile("Top tier", number(l.top)), tile("In progress", number(l.inProgress)), tile("Not started", number(l.notStarted))]
-    : [tile("Your contribution", "Not available from this server")];
-  const takenText = l.taken.map(([f, n]) => `${f} ${number(n)}`).concat(l.open ? [`${number(l.open)} still open`] : []).join(", ") || NOT_REPORTED;
-  return h("div", { class: "stack" },
-    h("section", { class: "panel cut" },
-      h("h2", { class: "eyebrow" }, t.number ? `Landsraad, term ${t.number}, at a glance` : "Landsraad, at a glance"),
-      h("div", { class: "tiles" }, ...glance, tile("Ends", when(t.endsAt)), tile("Houses taken", takenText, "wide"),
-        l.known ? tile("Tiers reached", `${number(l.tiersReached)} of ${number(l.tiersTotal)}`) : null,
-        l.known ? tile("Contributed in all", number(l.contributed)) : null),
-      l.known ? h("p", { class: "note" }, `Top tier, in progress and not started are counted over all ${number(l.houses.length)} houses, taken or open.`) : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your contribution, tiers reached and rewards waiting are not shown.")),
-    h("details", { class: "panel cut disclosure" },
-      h("summary", null, `Term and decrees${t.reigning ? `: ${t.reigning} reigning` : ""}${t.active ? `, ${t.active}` : ""}`),
-      h("div", { class: "tiles" }, tile("Term", t.number || NOT_REPORTED), tile("Starts", when(t.startsAt)), tile("Ends", when(t.endsAt)),
-        tile("Reigning faction", t.reigning || NOT_REPORTED), tile("Active decree", t.active || NOT_REPORTED), tile("Elected decree", t.elected || "None"))),
-    h("section", { class: "panel cut" },
-      table("Task board", [["House"], ...(l.known ? [["Your contribution", true]] : []), ["Tiers", true], ...(l.known ? [["Next reward", false, "phone-hide"]] : []), ["House progress", true, "phone-hide"]],
-        l.houses.map((x) => {
-          const status = x.winner ? `Taken: ${x.winner}` : x.completed ? "Completed" : "Open";
-          const top = x.tiers.length ? number(x.tiers[x.tiers.length - 1].threshold) : null;
-          const next = x.next ? `${number(x.next.threshold)}${x.next.amount !== null ? `: ${number(x.next.amount)}` : ""}${x.next.item ? ` ${x.next.item}` : ""} (${number(x.next.threshold - x.mine)} to go)` : "All reached";
-          return [[h("div", null, x.name + (x.special ? " (Sysselraad)" : ""), h("div", { class: "dim" }, status))],
-            ...(l.known ? [[x.mine === null ? NOT_REPORTED : number(x.mine), true]] : []),
-            [x.reached === null ? (x.tiers.length ? `${number(x.tiers.length)} tiers, top ${top}` : NOT_REPORTED) : `${number(x.reached)} of ${number(x.tiers.length)}`, true],
-            ...(l.known ? [[x.reached === null ? NOT_REPORTED : next, false, "phone-hide"]] : []),
-            [x.progress === null ? NOT_REPORTED : x.goal === null ? number(x.progress) : `${number(x.progress)} of ${number(x.goal)}`, true, "phone-hide"]];
-        })),
-      h("p", { class: "note" }, `Taken means a faction has won that house.${l.known ? " Tiers and the next reward are counted from your contribution against each tier's threshold." : ""}`)));
-}
-
 const quality = (q) => (q === null ? "" : ` (quality ${number(q)})`);
 const price = (v) => (v === null ? NOT_REPORTED : number(v));
+const row = (k, v) => h("div", null, h("dt", null, k), h("dd", null, v));
+// One card per listing or result (the long exchange list below stays a table).
+const listingCards = (label, list, history) => h("ul", { class: "items", role: "list", "aria-label": label }, list.map((e) => h("li", { class: "item cut" },
+  h("h3", { class: "item-name" }, e.name + quality(e.quality)),
+  history ? chips([[statusTone(e.result), e.result ? sentence(kind(e.result)) : NOT_REPORTED]]) : null,
+  h("dl", { class: "rows" }, row("Quantity", e.quantity === null ? NOT_REPORTED : number(e.quantity)), row("Price each", price(e.price)),
+    history && e.at && Number.isFinite(Date.parse(e.at)) ? row("When", dated(e.at)) : null))));
 
 export function renderMarket(feed) {
   const m = market(feed.player);
@@ -251,8 +223,6 @@ export function renderMarket(feed) {
   const listings = x ? (x.listings !== null ? x.listings : m.items.length === m.itemsTotal ? total(m.items, "listings") : null) : null;
   const glance = [tile("Listings on the exchange", count(listings)), tile("Different items listed", count(x ? x.items : null)),
     tile("From players", count(x ? x.player : null)), tile("From the market bot", count(x ? x.bot : null))];
-  const entries = (list) => list.map((e) => [[h("div", null, e.name + quality(e.quality), h("div", { class: "dim" }, [e.result || NOT_REPORTED, e.at && Number.isFinite(Date.parse(e.at)) ? stamp(e.at) : ""].filter(Boolean).join(" · ")))],
-    [e.quantity === null ? NOT_REPORTED : number(e.quantity), true], [price(e.price), true]]);
   const shown = m.items.length;
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
@@ -260,20 +230,21 @@ export function renderMarket(feed) {
       h("div", { class: "tiles" }, ...glance, m.itemsAsOf ? tile("Exchange read", stamp(m.itemsAsOf)) : null)),
     b ? h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Buyback bot"),
-      h("div", { class: "tiles" }, tile("Status", b.enabled === null ? NOT_REPORTED : b.enabled ? "On" : "Off"),
+      b.enabled === null ? null : chips([[b.enabled ? "ok" : "", b.enabled ? "On" : "Off"]]),
+      h("div", { class: "tiles" }, b.enabled === null ? tile("Status", NOT_REPORTED) : null, // the chip above says On or Off
         tile("Buys at", b.percent === null ? NOT_REPORTED : `${number(b.percent)}% of ${b.basis ? kind(b.basis) : "the price"}`, "wide"),
         tile("Most buys per run", count(b.maxBuys)), tile("Last run", b.lastRun && Number.isFinite(Date.parse(b.lastRun)) ? stamp(b.lastRun) : NOT_REPORTED),
-        tile("Last result", b.status ? kind(b.status) : NOT_REPORTED))) : null,
+        tile("Last result", b.status ? chips([[statusTone(b.status), sentence(kind(b.status))]]) : NOT_REPORTED))) : null,
     h("section", { class: "panel cut" },
       m.yours === null
         ? h("div", null, h("h2", { class: "eyebrow" }, "Your listings"), h("div", { class: "tiles" }, tile("Your listings", "Not available from this server")),
           h("p", { class: "note" }, "This server does not say which listings are yours: its exchange is listed by item, not by seller."))
         : m.yours.listings.length
-          ? h("div", null, table("Your listings", [["Item"], ["Quantity", true], ["Price each", true]], entries(m.yours.listings)),
+          ? h("div", null, h("h2", { class: "eyebrow" }, "Your listings"), listingCards("Your listings", m.yours.listings, false),
             m.yours.truncated ? h("p", { class: "note" }, "Only the first listings are shown.") : null)
           : h("div", null, h("h2", { class: "eyebrow" }, "Your listings"), h("p", { class: "dim" }, "You have nothing for sale right now."))),
     m.yours && m.yours.history.length ? h("section", { class: "panel cut" },
-      table("Recent results", [["Item"], ["Quantity", true], ["Price each", true]], entries(m.yours.history))) : null,
+      h("h2", { class: "eyebrow" }, "Recent results"), listingCards("Recent results", m.yours.history, true)) : null,
     shown ? h("details", { class: "panel cut disclosure" },
       h("summary", null, shown < m.itemsTotal ? `Items on the exchange: showing ${number(shown)} of ${number(m.itemsTotal)}` : `Items on the exchange: ${number(shown)}`),
       shown < m.itemsTotal ? h("p", { class: "note" }, `Not the full list: the first ${number(shown)} items in the console's order, out of ${number(m.itemsTotal)}. Some items have stock but no live listing.`) : null,
@@ -299,12 +270,19 @@ export function renderServer(feed) {
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Server, at a glance"),
-      h("div", { class: "tiles" }, tile("Server", v.name || NOT_REPORTED, "wide"), tile("State", v.state || NOT_REPORTED), tile("Players online", players),
+      h("div", { class: "tiles" }, tile("Server", v.name || NOT_REPORTED, "wide"),
+        tile("State", v.state ? chips([[statusTone(v.state), v.state]]) : NOT_REPORTED),
+        counted && v.capacity ? null : tile("Players online", players),
         tile("Region", v.region || NOT_REPORTED), tile("Mode", v.mode || NOT_REPORTED), tile("Version", v.version || NOT_REPORTED),
         tile("Sietches", v.sietches !== null ? number(v.sietches) : NOT_REPORTED)),
+      counted && v.capacity ? gauge("Players online", players, v.players, v.capacity) : null,
       h("p", { class: "note" }, observed)),
     v.maps.length ? h("section", { class: "panel cut" },
-      table("Maps", [["Map"], ["Status"], ["Up for", true]], v.maps.map((m) => [[m.name], [m.status || NOT_REPORTED], [m.uptime || NOT_REPORTED, true]]))) : null,
+      h("h2", { class: "eyebrow" }, "Maps"),
+      h("ul", { class: "items", role: "list", "aria-label": "Maps" }, v.maps.map((m) => h("li", { class: "item cut" },
+        h("h3", { class: "item-name" }, m.name),
+        chips([[statusTone(m.status), m.status || NOT_REPORTED]]),
+        h("dl", { class: "rows" }, row("Up for", m.uptime || NOT_REPORTED)))))) : null,
     v.motd ? h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Message of the day"),
       v.motd.title ? h("p", { class: "motd-title", "data-private": "" }, v.motd.title) : null,
@@ -326,12 +304,16 @@ export function renderActivity(feed) {
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Activity, at a glance"),
-      h("div", { class: "tiles" }, tile("At the snapshot", yesNo(a.online, "Online", "Offline")), tile("Last seen", dated(a.lastSeen), "wide"))),
+      // the chip is neutral: it is the state at the snapshot, which may be old
+      h("div", { class: "tiles" }, tile("At the snapshot", a.online === null ? NOT_REPORTED : chips([["", a.online ? "Online" : "Offline"]])), tile("Last seen", dated(a.lastSeen), "wide"))),
     care === null ? missing("Care packages", "Not available from this server: the care package history comes from the server's portal data, which this one does not have.")
       : h("section", { class: "panel cut" },
         care.history.length
-          ? table("Care packages", [["When"], ["Kit"], ["Status"]],
-            care.history.map((r) => [[dated(r.at)], [h("div", null, r.kit, r.summary ? h("div", { class: "dim" }, r.summary) : null)], [r.status ? sentence(kind(r.status)) : NOT_REPORTED]]))
+          ? h("div", null, h("h2", { class: "eyebrow" }, "Care packages"),
+            h("ul", { class: "items", role: "list", "aria-label": "Care packages" }, care.history.map((r) => h("li", { class: `item cut${statusTone(r.status) === "bad" ? " flag-bad" : ""}` },
+              h("h3", { class: "item-name" }, r.kit || "Care package"),
+              chips([[statusTone(r.status), r.status ? sentence(kind(r.status)) : NOT_REPORTED]]),
+              h("dl", { class: "rows" }, row("When", dated(r.at)), r.summary && r.summary.trim().toLowerCase() !== String(r.status || "").trim().toLowerCase() ? row("Details", r.summary) : null)))))
           : h("div", null, h("h2", { class: "eyebrow" }, "Care packages"),
             h("p", { class: "dim" }, care.enabled === false ? "Care packages are off on this server." : "You have not received a care package."))));
 }
