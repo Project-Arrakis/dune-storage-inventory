@@ -4,6 +4,9 @@ import { ago, number, stamp, NOT_REPORTED } from "./format.js";
 import { currency } from "./currency.js";
 import { guilds } from "./guilds.js";
 
+// The one empty state of the panels: a title and the reason in words ("Not reported", never an empty box or a zero).
+export const missing = (title, why) => h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, title), h("p", { class: "dim" }, why));
+
 export const tile = (label, value, cls) => h("div", { class: `tile cut${cls ? ` ${cls}` : ""}` }, h("span", { class: "tile-label" }, label), h(typeof value === "object" && value ? "div" : "span", { class: "tile-value" }, value));
 const amount = (v) => (v === null ? NOT_REPORTED : number(v));
 
@@ -55,7 +58,8 @@ export function renderCurrency(datasets) {
       h("p", { class: "note" }, "A person is the key you wrote in server.json as \"person\"; without one, characters with the same name are taken to be one person. Add \"person\" if two different characters share a name.")) : null);
 }
 
-export function renderGuilds(datasets) {
+// `single` is the one character's own Guild tab; the All characters view lists every guild of every character.
+export function renderGuilds(datasets, single = false) {
   const { cards, unguilded } = guilds(datasets);
   const cardNodes = cards.map((g, i) => {
     const facts = [
@@ -84,6 +88,7 @@ export function renderGuilds(datasets) {
         h("ul", { class: "plain" }, g.onlineNames.map((n) => h("li", null, n)))) : null);
   });
   return h("div", { class: "stack" },
-    cards.length ? cardNodes : h("section", { class: "panel cut" }, h("h2", { class: "eyebrow" }, "Guilds"), h("p", { class: "dim" }, "None of your characters is in a guild, or this copy has no guild data.")),
+    cards.length ? cardNodes : single ? missing("Guild", "This character is not in a guild, or this copy has no guild data.")
+      : missing("Guilds", "None of your characters is in a guild, or this copy has no guild data."),
     cards.length && unguilded.length ? h("p", { class: "note" }, `Not in a guild: ${unguilded.map((u) => `${u.character} (${u.server})`).join(", ")}.`) : null);
 }
