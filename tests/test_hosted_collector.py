@@ -908,7 +908,6 @@ class RefreshWhenOpened(unittest.TestCase):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
         rig.now += 3600
-        rig.start()
         rig.collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_collector.OPEN_REQUEST_MAX_AGE - 60)}]  # waited in the queue
         self.assertEqual(rig.run()["refreshed"], 0)
         self.assertEqual(self.content(path), "{}")
@@ -987,7 +986,7 @@ class RefreshWhenOpened(unittest.TestCase):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
         rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
-        collector = rig.start()
+        collector = rig.collector
         _, rows = collector.link_table()
         reader = collector.make_reader()
         result = collector.handle({"s": SID_A, "t": int(rig.now)}, reader, 0)  # no builds left in this pass
@@ -999,7 +998,6 @@ class RefreshWhenOpened(unittest.TestCase):
         row, path = self.built(rig)
         rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
         rig.fake.players = [("102", "Bbb")]  # Aaa is not on the console's list any more: the refresh cannot be made
-        rig.start()
         rig.collector.listing_at = 0
         rig.ask(SID_A)
         counts = rig.run()
