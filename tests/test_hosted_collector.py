@@ -1034,6 +1034,20 @@ class RefreshWhenOpened(unittest.TestCase):
             rig.run()
         self.assertEqual(seen, [()])
 
+    def test_player_ids_of_a_row_survive_when_another_player_is_published(self):
+        """Issue 97: the collector adds rows to the link table but never rewrites the operator's fields in the others."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [dict(row, player_ids=["999"])]}, f)
+        rig.ask(SID_B)
+        rig.run()
+        with open(rig.links, encoding="utf-8") as f:
+            rows = json.load(f)["links"]
+        self.assertEqual(len(rows), 2)
+        mine = [r for r in rows if r["steam_id"] == SID_A]
+        self.assertEqual(mine[0].get("player_ids"), ["999"])
+
     def test_only_safe_player_ids_of_a_link_row_are_used(self):
         rig = Rig(self, refresh_hours=24)
         rig.ask(SID_A)
