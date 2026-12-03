@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { storage, cargo, room, groupOf, itemRow, holds, topContents, filterBoxes, filterItems, boxMatch, sortBoxes, pageOf } from "../js/storage.js";
+import { storage, cargo, room, groupOf, itemRow, holds, sumBoxes, topContents, filterBoxes, filterItems, boxMatch, sortBoxes, pageOf } from "../js/storage.js";
 
 const it = (item, extra = {}) => ({ item, quality: 0, quantity: 5, stacks: 1, ...extra });
 
@@ -40,10 +40,22 @@ test("the local build's own key names read too: templateId, qualityLevel, stackC
 });
 
 test("a total quantity is only given when every line gives its own", () => {
-  assert.deepEqual(holds([itemRow(it("A")), itemRow(it("B", { quantity: 7 }))]), { lines: 2, quantity: 12 });
-  assert.deepEqual(holds([itemRow(it("A")), itemRow(it("B", { quantity: null }))]), { lines: 2, quantity: null });
-  assert.deepEqual(holds(null), { lines: null, quantity: null });
-  assert.deepEqual(holds([]), { lines: 0, quantity: 0 });
+  assert.deepEqual(holds([itemRow(it("A")), itemRow(it("B", { quantity: 7 }))]), { lines: 2, quantity: 12, stacks: 2 });
+  assert.deepEqual(holds([itemRow(it("A")), itemRow(it("B", { quantity: null }))]), { lines: 2, quantity: null, stacks: 2 });
+  assert.deepEqual(holds(null), { lines: null, quantity: null, stacks: null });
+  assert.deepEqual(holds([]), { lines: 0, quantity: 0, stacks: 0 });
+});
+
+test("stacks add up the same way: not given unless every row gives its own, never counted as 0; large numbers stay exact", () => {
+  const big = itemRow({ item: "Sand", quantity: 3458829, stacks: 767872 });
+  assert.equal(holds([big, itemRow({ item: "Ore", quantity: 1, stacks: 2 })]).stacks, 767874);
+  assert.equal(holds([big, itemRow({ item: "Ore", quantity: 1 })]).stacks, null);
+  const s = storage({ storage: { bases: [{ name: "A", containers: [{ type: "Chest", items: [{ item: "Sand", quantity: 3458829, stacks: 767872 }] }, { type: "Chest", items: [{ item: "X", quantity: 5, stacks: 1 }] }] },
+    { name: "B", containers: [{ type: "Chest", items: [{ item: "Y", quantity: 1 }] }] }] } });
+  assert.deepEqual([s.bases[0].lines, s.bases[0].stacks, s.bases[0].quantity], [2, 767873, 3458834]);
+  assert.equal(s.bases[1].stacks, null); // a base whose rows do not say their stacks does not say 0
+  assert.equal(sumBoxes(s.bases).stacks, null);
+  assert.equal(sumBoxes(s.bases).lines, 3);
 });
 
 test("bases keep their own containers; a base with no container list says so, a base with none is empty", () => {
@@ -80,8 +92,8 @@ test("the hold line: of, nearly full from 80 percent, full at the limit, none wi
   assert.deepEqual(room(v({ usedSlots: 10 })), { state: "full", words: "10 of 10 slots (full)" });
   assert.equal(room(v({ usedSlots: 12 })).state, "full"); // over the limit is still full, not a negative room
   assert.equal(room(v({ maxSlots: 0, usedSlots: 0, lines: 0 })).state, "none");
-  assert.deepEqual(room(v({ maxSlots: 0, usedSlots: 2, lines: 1 })), { state: "plain", words: "1 item line" }); // no slots but items: no contradiction
-  assert.deepEqual(room(v({ usedSlots: null })), { state: "plain", words: "2 item lines" });
+  assert.deepEqual(room(v({ maxSlots: 0, usedSlots: 2, lines: 1 })), { state: "plain", words: "1 item row" }); // no slots but items: no contradiction
+  assert.deepEqual(room(v({ usedSlots: null })), { state: "plain", words: "2 item rows" });
   assert.deepEqual(room(v({ maxSlots: null, usedSlots: null, lines: null })), { state: "plain", words: "Slots: Not reported" });
 });
 

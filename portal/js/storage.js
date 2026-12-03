@@ -36,10 +36,16 @@ export function itemRow(r) {
 }
 const items = (v) => { const list = rows(v); return list ? list.map(itemRow) : null; };
 
-// What a list of item rows holds: the lines, and the total quantity only when every line gives its quantity.
+// What a list of item rows holds: the rows (one item at one grade), and the stacks and the total quantity only when every row gives its own.
 export function holds(list) {
-  if (!list) return { lines: null, quantity: null };
-  return { lines: list.length, quantity: list.every((x) => x.quantity !== null) ? list.reduce((n, x) => n + x.quantity, 0) : null };
+  if (!list) return { lines: null, quantity: null, stacks: null };
+  const sum = (key) => (list.every((x) => x[key] !== null) ? list.reduce((n, x) => n + x[key], 0) : null);
+  return { lines: list.length, quantity: sum("quantity"), stacks: sum("stacks") };
+}
+// The same three figures over a list of boxes: each is null unless every box gives it.
+export function sumBoxes(boxes) {
+  const sum = (key) => (boxes.every((c) => c[key] !== null) ? boxes.reduce((n, c) => n + c[key], 0) : null);
+  return { lines: sum("lines"), quantity: sum("quantity"), stacks: sum("stacks") };
 }
 
 // The bases and their containers, or null when the dataset has no storage section (the build could not read it): never an empty list
@@ -57,8 +63,8 @@ export function storage(player) {
       return { index: i, name: shown(text(c.name)) || shown(type), type: shown(type), group: groupOf(type), items: list2, ...holds(list2) };
     }) : null;
     const known = boxes && boxes.every((c) => c.items !== null);
-    const lines = known ? boxes.reduce((n, c) => n + c.lines, 0) : null;
-    return { name: baseLabel(b), map: text(b.map), sietch: text(b.sietch), containers: boxes, lines };
+    const all = known ? sumBoxes(boxes) : { lines: null, quantity: null, stacks: null };
+    return { name: baseLabel(b), map: text(b.map), sietch: text(b.sietch), containers: boxes, lines: all.lines, quantity: all.quantity, stacks: all.stacks };
   });
   return { bases: out, truncated: s.truncated === true };
 }
@@ -84,7 +90,7 @@ export function room(c) {
   if (c.maxSlots === 0 && !stored) return { state: "none", words: "This vehicle has no cargo hold (no storage part)." };
   const used = c.usedSlots;
   // a hold with no slots that still lists items, or a hold without both figures, is given by its lines, not by a room that cannot be worked out
-  if (c.maxSlots === null || c.maxSlots === 0 || used === null) return { state: "plain", words: c.lines === null ? "Slots: Not reported" : `${c.lines} ${c.lines === 1 ? "item line" : "item lines"}` };
+  if (c.maxSlots === null || c.maxSlots === 0 || used === null) return { state: "plain", words: c.lines === null ? "Slots: Not reported" : `${c.lines} ${c.lines === 1 ? "item row" : "item rows"}` };
   if (used >= c.maxSlots) return { state: "full", words: `${used} of ${c.maxSlots} slots (full)` };
   return { state: used >= c.maxSlots * 0.8 ? "near" : "ok", words: `${used} of ${c.maxSlots} slots used` };
 }
@@ -119,7 +125,7 @@ export function boxMatch(c, q) {
 }
 export const filterBoxes = (list, q) => list.filter((c) => boxMatch(c, q).box);
 
-export const SORTS = [["items", "Most items"], ["quantity", "Most stored"], ["name", "Name"]];
+export const SORTS = [["items", "Most rows"], ["quantity", "Most stored"], ["name", "Name"]];
 // A new array. A figure the box does not carry goes last in either sort; the tie is the name, then the place in the list.
 export function sortBoxes(list, mode) {
   const by = (c) => (mode === "quantity" ? c.quantity : mode === "name" ? null : c.lines);

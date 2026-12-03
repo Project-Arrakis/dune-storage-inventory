@@ -4,7 +4,7 @@
 import { h, replace } from "./dom.js";
 import { number, NOT_REPORTED } from "./format.js";
 import { table, tile, missing } from "./views.js";
-import { GROUPS, SORTS, storage, cargo, room, topContents, filterBoxes, filterItems, boxMatch, sortBoxes, pageOf } from "./storage.js";
+import { GROUPS, SORTS, storage, cargo, room, topContents, sumBoxes, filterBoxes, filterItems, boxMatch, sortBoxes, pageOf } from "./storage.js";
 import { onGoto } from "./nav.js";
 
 // The name and its Open button share the first cell, so on a phone (where the other columns scroll sideways) the button is never out of sight.
@@ -21,7 +21,7 @@ function itemTable(caption, list) {
   return table(caption, head, rows);
 }
 
-// Big lists: a base with many containers starts folded, boxes and item lines come a page at a time, and a search covers container and item names.
+// Big lists: a base with many containers starts folded, boxes and item rows come a page at a time, and a search covers container and item names.
 const COLLAPSE_AT = 12, BOX_PAGE = 25, ITEM_PAGE = 50, FILTER_ITEMS_AT = 10;
 
 // After "Show more": focus goes to the first row that was just added, so the next Tab or arrow reads the new lines.
@@ -40,9 +40,9 @@ function itemsView(caption, list, q0) {
   function draw() {
     const rows = filterItems(list, q), pg = pageOf(rows, shown);
     const more = pg.left ? h("button", { type: "button", class: "btn cut", "data-more": "items" }, `Show ${Math.min(ITEM_PAGE, pg.left)} more (${number(pg.left)} left)`) : null;
-    if (more) more.addEventListener("click", () => { const was = shown; shown += ITEM_PAGE; draw(); focusRow(out, was); say2(`${Math.min(shown, rows.length)} of ${rows.length} item lines shown`); });
+    if (more) more.addEventListener("click", () => { const was = shown; shown += ITEM_PAGE; draw(); focusRow(out, was); say2(`${Math.min(shown, rows.length)} of ${rows.length} item rows shown`); });
     out.replaceChildren(...[rows.length ? itemTable(caption, pg.rows) : h("p", { class: "dim" }, `No item in this list matches “${q.trim()}”.`),
-      list.length > ITEM_PAGE || q.trim() ? h("p", { class: "note stor-shown" }, `Showing ${number(pg.rows.length)} of ${number(rows.length)}${q.trim() ? ` matching lines (${number(list.length)} in all)` : " item lines"}.`) : null, more].filter(Boolean));
+      list.length > ITEM_PAGE || q.trim() ? h("p", { class: "note stor-shown" }, `Showing ${number(pg.rows.length)} of ${number(rows.length)}${q.trim() ? ` matching rows (${number(list.length)} in all)` : " item rows"}.`) : null, more].filter(Boolean));
   }
   if (input) input.addEventListener("input", () => { q = input.value; shown = ITEM_PAGE; draw(); });
   root.append(...(input ? [h("label", { class: "find-wrap" }, h("span", { class: "tile-label" }, "Find item"), input)] : []), out);
@@ -60,17 +60,19 @@ export function renderStorage(feed) {
   // ---- the numbers at a glance ----------------------------------------------------------------------------------------------------------
   const cut = st && st.truncated, atLeast = (v) => (v === null ? NOT_REPORTED : cut ? `At least ${number(v)}` : number(v)); // a cut list understates every total
   const boxes = st ? st.bases.reduce((n, b) => (n === null || b.containers === null ? null : n + b.containers.length), 0) : null;
-  const itemLines = st ? (st.bases.every((b) => b.lines !== null) ? st.bases.reduce((n, b) => n + b.lines, 0) : null) : null;
+  const all = st ? sumBoxes(st.bases) : null; // rows, stacks and total quantity over every base: each is not reported unless every base gives it
   const holdCount = cg ? cg.vehicles.filter((v) => room(v).state !== "none").length : null; // a hold with no slots is not a cargo hold
   const glance = h("section", { class: "panel cut" },
     h("h2", { class: "eyebrow rule" }, "Storage"),
     h("div", { class: "tiles" },
       tile("Bases listed", st ? atLeast(st.bases.length) : NOT_REPORTED),
       tile("Containers", st ? atLeast(boxes) : NOT_REPORTED),
-      tile("Item lines in containers", st ? atLeast(itemLines) : NOT_REPORTED),
+      tile("Item rows in containers", st ? atLeast(all.lines) : NOT_REPORTED),
+      tile("Stacks in containers", st ? atLeast(all.stacks) : NOT_REPORTED),
+      tile("Total quantity", st ? atLeast(all.quantity) : NOT_REPORTED),
       tile("Vehicles with a cargo hold", cg && cg.known ? number(holdCount) : NOT_REPORTED)),
     st && st.truncated ? h("p", { class: "note" }, "The list of bases or containers was cut when this copy was made, so some boxes are not shown.") : null,
-    h("p", { class: "note" }, "Read-only: this page shows what is stored. It cannot add, remove or move an item. A stack is the game's own count; a line is one item at one grade."));
+    h("p", { class: "note" }, "Read-only: this page shows what is stored. It cannot add, remove or move an item. A row is one item at one grade in one container; a stack is one of the game's own stacks; the total quantity adds up what every row holds."));
 
   // ---- Bases -------------------------------------------------------------------------------------------------------------------------------
   const basesPanel = h("section", { class: "panel cut", "aria-labelledby": "stor-bases-h" });
@@ -84,10 +86,10 @@ export function renderStorage(feed) {
       const on = i === state.base;
       const open = on ? h("span", { class: "chip cut" }, "Open below")
         : (() => { const btn = h("button", { type: "button", class: "btn cut quiet", "aria-label": `Open the storage of ${b.name}` }, "Open"); btn.addEventListener("click", () => chooseBase(i, true)); return btn; })();
-      return [[named(b.name, open)], [b.map || NOT_REPORTED], [b.sietch || NOT_REPORTED], [b.containers === null ? NOT_REPORTED : atLeast(b.containers.length), true], [b.lines === null ? NOT_REPORTED : atLeast(b.lines), true]];
+      return [[named(b.name, open)], [b.map || NOT_REPORTED], [b.sietch || NOT_REPORTED], [b.containers === null ? NOT_REPORTED : atLeast(b.containers.length), true], [b.lines === null ? NOT_REPORTED : atLeast(b.lines), true], [b.stacks === null ? NOT_REPORTED : atLeast(b.stacks), true]];
     });
     replace(basesPanel, h("h2", { class: "eyebrow", id: "stor-bases-h" }, `Bases (${number(st.bases.length)})`),
-      table("Bases and their storage", [["Base name"], ["Map"], ["Sietch"], ["Containers", true], ["Item lines", true]], rowsOf));
+      table("Bases and their storage", [["Base name"], ["Map"], ["Sietch"], ["Containers", true], ["Item rows", true], ["Stacks", true]], rowsOf));
     drawInventory();
   }
 
@@ -123,7 +125,7 @@ export function renderStorage(feed) {
 
     // the summary: how many boxes and lines, and what the base holds most of
     const top = topContents(b.containers, 5);
-    const summary = h("p", { class: "stor-summary" }, `${plural(b.containers.length, "container", "containers")}${cut ? " or more" : ""} · ${b.lines === null ? "item lines not reported" : plural(b.lines, "item line", "item lines")}`,
+    const summary = h("p", { class: "stor-summary" }, `${plural(b.containers.length, "container", "containers")}${cut ? " or more" : ""} · ${b.lines === null ? "item rows not reported" : plural(b.lines, "item row", "item rows")} · ${b.stacks === null ? "stacks not reported" : plural(b.stacks, "stack", "stacks")} · ${b.quantity === null ? "total quantity not reported" : `total quantity ${number(b.quantity)}`}`,
       top.length ? ` · Most stored: ${top.map((x) => `${x.name} ${x.partial ? "at least " : ""}${number(x.quantity)}`).join(", ")}` : "");
 
     // the controls: search, sort, fold. Container names and item names are searched together.
@@ -171,8 +173,8 @@ export function renderStorage(feed) {
     const more = pg.left ? h("button", { type: "button", class: "btn cut", "data-more": "boxes" }, `Show ${Math.min(BOX_PAGE, pg.left)} more (${number(pg.left)} left)`) : null;
     if (more) more.addEventListener("click", () => { const was = state.shown; state.shown += BOX_PAGE; drawList(); focusRow(ui.out, was); say(`${Math.min(state.shown, matched.length)} of ${matched.length} containers shown`); });
     ui.out.replaceChildren(
-      table(typed ? `${GROUPS.find(([g]) => g === group)[1]} containers` : "Containers", [["Container"], ...(typed ? [["Type"]] : []), ["Items", true], ["Total quantity", true]],
-        pg.rows.map((c) => [[named(label(c), openBtn(c))], ...(typed ? [[c.type || NOT_REPORTED]] : []), [lineWords(c), true], [lines(c.quantity), true]])),
+      table(typed ? `${GROUPS.find(([g]) => g === group)[1]} containers` : "Containers", [["Container"], ...(typed ? [["Type"]] : []), ["Rows", true], ["Stacks", true], ["Total quantity", true]],
+        pg.rows.map((c) => [[named(label(c), openBtn(c))], ...(typed ? [[c.type || NOT_REPORTED]] : []), [lineWords(c), true], [lines(c.stacks), true], [lines(c.quantity), true]])),
       h("p", { class: "note stor-shown" }, `Showing ${number(pg.rows.length)} of ${number(matched.length)}.`), ...(more ? [more] : []));
   }
 
