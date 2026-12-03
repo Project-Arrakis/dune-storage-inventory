@@ -514,6 +514,19 @@ class SharedName(unittest.TestCase):
         self.assertEqual(feed["player"]["bases"], [])
         self.assertEqual(self.paths("/inventory"), [])
 
+    def test_an_operator_confirmed_id_counts_for_base_ownership(self):
+        """Issue 97: a replaced character keeps the player id its bases were built under; the operator names it."""
+        feed = self.fetch(player_id="999", bases_optional=True, also_ids=["101"])
+        self.assertEqual([b["id"] for b in feed["player"]["bases"]], ["5"])
+        self.assertTrue(self.paths("/inventory"))
+
+    def test_a_confirmed_id_that_owns_nothing_or_is_only_rank_two_adds_nothing(self):
+        for extra in (["102"], ["777"], ["x1"], [""], []):
+            self.fake.requests.clear()
+            feed = self.fetch(player_id="999", bases_optional=True, also_ids=extra)
+            self.assertEqual(feed["player"]["bases"], [], extra)
+            self.assertEqual(self.paths("/inventory"), [])
+
     def test_bases_optional_still_reads_the_bases_the_id_owns(self):
         feed = self.fetch(player_id=101, bases_optional=True)
         self.assertEqual([b["id"] for b in feed["player"]["bases"]], ["5"])

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Hosted collector: a link row may carry `"player_ids": ["<digits>", ...]` (up to 3, written by the operator): earlier player ids of the same person, for a character that was replaced and kept the id its bases were built under (issue 97). A base counts as the viewer's when its owner list names the character's id or one of these. An id is ignored when it is the character itself or a character the console lists today. Nothing reads the field from anywhere but the operator's link table.
+
 - Portal: the chosen theme (dark or light) is kept in the browser across reloads and restarts (issue 86). The page stores one word, `light` or `dark`, under one key, read and written only in `portal/js/theme.js`; nothing else is stored, no cookie is used, and nothing is sent anywhere. Until the button is pressed the page still follows the system. `hygiene.test.mjs` now allows storage in that one file for that one key, and `theme.test.mjs` checks the behaviour.
 
 ### Added

@@ -469,15 +469,18 @@ def vehicle_cargo(console, vehicle_id):
 
 
 def fetch(console, character, grades=True, sietch_override=None, progress=lambda text: None, player_id=None,
-          bases_optional=False):
+          bases_optional=False, also_ids=()):
     """Everything the character owns on this server, as a feed. All or nothing.
 
     player_id tells apart players who share the character name. It is not put in the feed.
     bases_optional (the hosted collector only, with a player id it has matched to the viewer's Steam id): a character that owns
     no base gets a feed with no bases and no storage, and a warning, instead of an error (issue 92). Bases are still only those
-    whose permission list names this exact player id."""
+    whose permission list names this exact player id.
+    also_ids (the hosted collector, from a link row the operator wrote): further player ids the operator has confirmed are the
+    same person (a character that was replaced keeps the player id its bases were built under); a base counts when its owner
+    list names the player id or any of these (issue 97)."""
     try:
-        return _fetch(console, character, grades, sietch_override, progress, player_id, bases_optional)
+        return _fetch(console, character, grades, sietch_override, progress, player_id, bases_optional, also_ids)
     finally:
         console.close()
 
@@ -904,14 +907,15 @@ def _guild(console, name, progress):
     return guild
 
 
-def _fetch(console, character, grades, sietch_override, progress, player_id, bases_optional=False):
+def _fetch(console, character, grades, sietch_override, progress, player_id, bases_optional=False, also_ids=()):
     warnings = []
     character = character.strip()  # the console trims its search, so compare the same way
     mine = owned_bases(console, character)
     # whose bases these are is settled here, before anything inside them is read
     if player_id is not None:
         player_id = str(int(player_id))
-        mine = [b for b in mine if player_id in base_owners(console, str(b["base_id"]))]
+        ids = {player_id} | {str(int(str(i))) for i in also_ids if is_id(i)}
+        mine = [b for b in mine if ids & base_owners(console, str(b["base_id"]))]
         if not mine and bases_optional:
             warnings.append("No base owned by this character was found, so no storage is shown.")
         elif not mine:

@@ -978,6 +978,37 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertIn("event=refresh-skipped why=NotListed", rig.logbuf.getvalue())
         self.assertEqual(self.content(path), "{}")
 
+    def test_the_operators_player_ids_in_the_link_row_reach_the_fetch(self):
+        """Issue 97: "player_ids" in a link row (written by the operator) are passed to the fetch as further ids of the viewer."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [dict(row, player_ids=["999"])]}, f)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        seen = []
+        real = hosted_collector.console_api.fetch
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("also_ids"))
+            return real(*args, **kwargs)
+        with mock.patch.object(hosted_collector.console_api, "fetch", side_effect=spy):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+        self.assertEqual(seen, [("999",)])
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())  # the base owned by that id was found
+
+    def test_only_safe_player_ids_of_a_link_row_are_used(self):
+        rig = Rig(self, refresh_hours=24)
+        rig.ask(SID_A)
+        rig.run()  # the listing is loaded
+        c = rig.collector
+        actor = "101"
+        for ids, expected in ((["999"], ("999",)), (["999", "999"], ("999", "999")), ("999", ()), ([999], ()), (["x"], ()), ([""], ()),
+                              (["101"], ()), (["102"], ()), (["1", "2", "3", "4"], ("1", "2", "3")), (["0000000000000000"], ()), (None, ())):
+            self.assertEqual(c.aliases_for({"player_ids": ids}, actor) if ids is not None else c.aliases_for({}, actor), expected, ids)
+        self.assertEqual(c.aliases_for(None, actor), ())
+
     def test_an_old_ask_is_not_worth_a_console_read(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
