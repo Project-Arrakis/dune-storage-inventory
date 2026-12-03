@@ -45,7 +45,58 @@ STEAM_ID = hosted_spool.STEAM_ID
 AGE_ARMOR = b"-----BEGIN AGE ENCRYPTED FILE-----"
 KEY_SHAPE = re.compile(r"[\x21-\x7e]{1,512}")  # one run of printable characters, as console_api.load_key requires
 CONFIG_KEYS = {"url", "pin", "allowHttp", "methods", "serverLabel"}
-API_PATH = re.compile(r"/api/[A-Za-z0-9/_.-]{1,200}")
+_ID = r"[0-9]{1,20}"
+# The collector's action list: every console route it may GET, and the Read scope the route needs (as this repository's README and
+# docs/PORTAL.md name them; Guilds, Exchange and Landsraad are named here for the key dialog and must be confirmed there). A path
+# that matches none of these is refused before any request is made, so the key only ever needs Read on the scopes listed here.
+ROUTES = (
+    ("Players", r"/api/players/search"),
+    ("Players", r"/api/players/deleted-characters"),
+    ("Players", r"/api/players/%s" % _ID),
+    ("Players", r"/api/players/%s/(?:currency|progression|vitals|intel|solaris-coin|position|specs|vehicles|bases)" % _ID),
+    ("Bases", r"/api/bases"),
+    ("Bases", r"/api/bases/permission-candidates"),
+    ("Bases", r"/api/bases/%s/(?:water|permissions|inventory)" % _ID),
+    ("Bases", r"/api/bases/%s/containers/%s" % (_ID, _ID)),
+    ("Vehicles", r"/api/vehicles/%s/storage" % _ID),
+    ("Sietches", r"/api/sietches/dimensions"),
+    ("Server", r"/api/server/status"),
+    ("Guilds", r"/api/guilds"),
+    ("Guilds", r"/api/guilds/%s/members" % _ID),
+    ("Exchange", r"/api/exchange/(?:stats|items|market)"),
+    ("Landsraad", r"/api/admin/landsraad"),
+)
+_ROUTE_RES = tuple((scope, re.compile(pattern)) for scope, pattern in ROUTES)
+SCOPES = tuple(sorted({scope for scope, _ in ROUTES}))
+
+
+def scope_of(path):
+    """The Read scope the route needs, or None when the path is not on the action list."""
+    if not isinstance(path, str) or len(path) > 200 or ".." in path:
+        return None
+    for scope, pattern in _ROUTE_RES:
+        if pattern.fullmatch(path):
+            return scope
+    return None
+
+
+# One harmless GET per route class, for --check-key: (scope, path, params, id 0 or an optional route). A real console answers an
+# id of 0 with 400 or 500 (seen live, 2026-12-03) and one without the deleted-characters route with 404: for those, only a 403
+# counts against the key. For every other route a 404 is NOT taken as "allowed" (this repository's own client reads a 404 from the
+# server status as "the key may not read it"). The sietch route is not probed: the console runs a command to answer it.
+NOT_FOUND_STATUSES = (200, 400, 404, 422, 500)
+PROBES = (
+    ("Players", "/api/players/search", {"q": "", "page": 0, "pageSize": 1}, False),
+    ("Players", "/api/players/0", None, True),
+    ("Players", "/api/players/deleted-characters", None, True),
+    ("Bases", "/api/bases", {"q": "", "page": 0, "pageSize": 1}, False),
+    ("Bases", "/api/bases/permission-candidates", {"q": "x", "limit": 1}, False),
+    ("Vehicles", "/api/vehicles/0/storage", None, True),
+    ("Server", "/api/server/status", None, False),
+    ("Guilds", "/api/guilds", {"q": "x"}, False),
+    ("Exchange", "/api/exchange/stats", None, False),
+    ("Landsraad", "/api/admin/landsraad", None, False),
+)
 STATE_FILE, LOCK_FILE = "collector-state.json", "collector.lock"
 FILE_MODE = 0o640            # datasets and the link table: the portal's user reads them through the shared group
 LIST_TTL = 300               # seconds a read of the console's player list is reused
@@ -65,7 +116,7 @@ MAX_QUEUE = 200              # requests kept waiting
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
-                 "cannot write is still the aim")
+                 "cannot write is still the aim (see --check-key)")
 MAX_REFRESH_QUEUE = 50          # refresh asks of linked players kept waiting: the rest of MAX_QUEUE is for first-time players
 OPEN_REQUEST_MAX_AGE = 900      # a refresh ask older than this is not worth a console read: the player has long since looked
 OPEN_REFRESH_MIN = 300         # a dataset the portal asks to have refreshed (the player opened the page) is rebuilt only if this old
@@ -208,7 +259,7 @@ class Reader(console_api.Console):
         self.pause, self.hard, self.used, self.failed, self.refused = pause, hard, 0, False, False
 
     def get(self, path, params=None):
-        if not isinstance(path, str) or API_PATH.fullmatch(path) is None or ".." in path:
+        if scope_of(path) is None:
             raise console_api.ConsoleError("not a path this collector reads")
         if path == "/api/sietches/dimensions":  # the console builds this answer by running a command: its argument is checked
             ok = (isinstance(params, dict) and set(params) <= {"map", "ids"} and isinstance(params.get("map"), str)
@@ -230,6 +281,35 @@ class Reader(console_api.Console):
 
 def noop(text):
     pass
+
+
+def check_key(reader, out):
+    """Ask the console, with one harmless GET per route class, whether the key may read what the collector needs. Prints one plain
+    line per probe (scope, route, allowed or refused; never a body, a name or the key) through `out`; returns how many were
+    not shown to be allowed (refused or unclear). A GET cannot show whether the key could write: that is checked in the console's own key dialog (docs, section 8.5)."""
+    refused = 0
+    for scope, path, params, missing_ok in PROBES:
+        try:
+            status, _ = reader.get(path, params)
+        except console_api.ConsoleError as e:
+            if "refused the key" in str(e):
+                out("the console refused the key itself (wrong, revoked or expired): nothing more was asked")
+                return refused + 1
+            out("%-9s %-34s could not be asked (%s)" % (scope, path, "console error"))
+            refused += 1
+            continue
+        if status == 200:
+            word = "allowed"
+        elif missing_ok and status in NOT_FOUND_STATUSES:
+            word = "allowed (answered %s: the probe's id 0 or optional route does not exist; the key was not refused)" % status
+        elif status == 403:
+            word = "REFUSED (no Read on %s)" % scope
+            refused += 1
+        else:  # a 404 where one is not expected, or anything else: it does not show that the key can read this
+            word = "UNCLEAR (answer %s: the route may be absent, or the key may lack Read on %s)" % (status, scope)
+            refused += 1
+        out("%-9s %-34s %s" % (scope, path, word))
+    return refused
 
 
 def plain_file(path, limit):
@@ -914,16 +994,42 @@ def build_collector(a, log=None, find=find_age, **kw):
     return collector
 
 
+def run_check_key(a, find=None, **kw):
+    """--check-key: decrypt the key as a start does, make the probes of check_key, print them, and exit. Returns the exit status."""
+    try:
+        config = read_config(a.config)
+        age = (find or find_age)()
+        check_age(age)
+        key = decrypt_key(age, a.identity, a.key_file)
+    except StartError as e:
+        print("collector: %s" % e, file=sys.stderr)
+        return 2
+    reader = Reader(config["url"], key, config.get("pin") or None, config.get("allowHttp", False), pause=a.pause, hard=len(PROBES) + 2, **kw)
+    try:
+        refused = check_key(reader, print)
+    except Exception:  # never a traceback: it could name paths and the console's address
+        print("collector: the check could not finish", file=sys.stderr)
+        return 2
+    finally:
+        reader.close()
+    print("Write access cannot be tested with a GET: confirm in the console's key dialog that no resource has Write or Admin, "
+          "and that only these have Read: %s (Sietches is not probed)." % ", ".join(SCOPES))
+    return 1 if refused else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The collector of the hosted Player Portal: prepares data for players who sign in.")
     ap.add_argument("--config", required=True, help='JSON: {"url": "https://<console>", "pin": "...", "allowHttp": false, "serverLabel": "..."}')
+    ap.add_argument("--check-key", action="store_true",
+                    help="only ask the console, with one harmless GET per route class, which Read scopes the key has; needs --config, "
+                         "--key-file and --identity only; exit 0 when none is refused, 1 when one is, 2 when it cannot start")
     ap.add_argument("--key-file", required=True, help="the console key, encrypted to this collector's age public key (tools/encrypt_console_key.py)")
     ap.add_argument("--identity", required=True, help="this collector's age identity file (mode 0400, in a different folder from the key file)")
-    ap.add_argument("--datasets", required=True, help="the portal's datasets folder")
-    ap.add_argument("--links", required=True, help="the portal's link table")
-    ap.add_argument("--state", required=True, help="the portal's state file (revoked list, tombstones); only read here")
-    ap.add_argument("--spool", required=True, help="the folder the portal appends requests to")
-    ap.add_argument("--workdir", required=True, help="this collector's own folder (queue, lock)")
+    ap.add_argument("--datasets", default=None, help="the portal's datasets folder")
+    ap.add_argument("--links", default=None, help="the portal's link table")
+    ap.add_argument("--state", default=None, help="the portal's state file (revoked list, tombstones); only read here")
+    ap.add_argument("--spool", default=None, help="the folder the portal appends requests to")
+    ap.add_argument("--workdir", default=None, help="this collector's own folder (queue, lock)")
     ap.add_argument("--once", action="store_true", help="one pass, then stop")
     ap.add_argument("--interval", type=int, default=60, help="seconds between passes (default 60)")
     ap.add_argument("--pause", type=float, default=0.5, help="seconds between console reads (default 0.5)")
@@ -932,6 +1038,11 @@ def main(argv=None):
     ap.add_argument("--max-players", type=int, default=500, help="Steam ids the link table may hold (default 500)")
     ap.add_argument("--refresh-hours", type=float, default=0, help="build a dataset again when it is this old (default 0: never)")
     a = ap.parse_args(argv)
+    if a.check_key:
+        return run_check_key(a)
+    for name in ("datasets", "links", "state", "spool", "workdir"):
+        if getattr(a, name) is None:
+            ap.error("--%s is required" % name)
     for name in ("interval", "max_reads", "max_builds", "max_players"):
         if getattr(a, name) < 1:
             sys.exit("--%s must be at least 1" % name.replace("_", "-"))
@@ -956,4 +1067,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
