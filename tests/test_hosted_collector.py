@@ -239,14 +239,18 @@ class Through(unittest.TestCase):
         rig.ask(SID_C)
         self.assertEqual(rig.run()["kept"], 1)  # tried again after it expires
 
-    def test_a_character_with_no_base_in_a_sietch_is_dropped_not_looped_on(self):
+    def test_a_character_with_no_base_in_a_sietch_is_built_without_storage_not_looped_on(self):
+        """Issue 92: a character without a base still has skills, currency and the rest; the dataset holds no storage."""
         rig = self.rig
         rig.fake.bases = [b for b in rig.fake.bases if b["owner_name"] != "Aaa"]
         rig.ask(SID_A)
         for _ in range(3):
             rig.run()
-        self.assertEqual(rig.rows(), [])
+        self.assertEqual(len(rig.rows()), 1)
         self.assertEqual(rig.collector.queue, [])
+        text = open(os.path.join(rig.datasets, rig.rows()[0]["dataset"]), encoding="utf-8").read()
+        self.assertNotIn("OilAaa", text)
+        self.assertNotIn("BoxAaa", text)
 
     def test_a_name_that_now_belongs_to_another_character_is_refused(self):
         rig = self.rig
@@ -903,6 +907,55 @@ class RefreshWhenOpened(unittest.TestCase):
         rig.ask(SID_A)
         self.assertEqual(rig.run()["refreshed"], 0)
         self.assertEqual(self.content(path), "{}")
+
+    def test_a_character_that_owns_no_base_is_still_refreshed_with_its_own_data(self):
+        """Issue 92: the operator's bases belong to another player id; his character must still get fresh data, with no storage."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}  # the viewer's base is owned by an id that is not in the player list
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["refreshed"], 1, rig.logbuf.getvalue())
+        text = self.content(path)
+        self.assertNotIn("OilAaa", text)  # no storage: the viewer owns no base the console can show
+        self.assertNotIn("BoxAaa", text)
+        self.assertNotIn("event=refresh-skipped", rig.logbuf.getvalue())
+        self.assertEqual(json.loads(text)["player"]["overview"]["characterName"], "Aaa")  # the rest of the character is fresh
+
+    def test_a_first_time_player_who_owns_no_base_gets_a_dataset_too(self):
+        rig = Rig(self)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 1, rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        text = self.content(os.path.join(rig.datasets, row["dataset"]))
+        self.assertNotIn("OilAaa", text)
+        self.assertNotIn("SpiceBbb", text)  # another player's storage never appears
+        self.assertNotIn("BaseBbb", text)
+
+    def test_a_shared_name_with_no_base_of_this_id_is_not_built_and_an_old_file_is_kept(self):
+        """Issue 92 review: nothing is provably the viewer's then (the tabs are read by name), so the old file stays."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.fake.players = [("101", "Aaa"), ("103", "Aaa"), ("102", "Bbb")]
+        rig.fake.platforms["103"] = {"platform_id": "76561190000000999", "platform_name": "Steam"}
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.collector.profiles.clear()
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(self.content(path), "{}")
+        self.assertIn("event=refresh-skipped why=NoBase", rig.logbuf.getvalue())
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
+
+    def test_a_dataset_built_without_bases_is_logged(self):
+        rig = Rig(self)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.ask(SID_A)
+        rig.run()
+        self.assertIn("event=built-without-bases", rig.logbuf.getvalue())
 
     def test_a_refresh_that_gives_up_says_why_in_one_word(self):
         """Issue 89: a refresh that is skipped is logged with a fixed word and nothing else, so a stale dataset can be diagnosed."""
