@@ -289,21 +289,22 @@ def read(path):
         return f.read()
 
 
-def crlf(text):
-    return text.replace("\r\n", "\n").replace("\n", "\r\n")
+def same(a, b):
+    """Two texts are the same when only their line endings differ: git stores the files with LF and a Windows checkout may turn them into CRLF."""
+    return a.replace("\r\n", "\n") == b.replace("\r\n", "\n")
 
 
 def main(argv):
     css, js, md = build()
     outputs = ((OUT_CSS, css), (OUT_JS, js), (OUT_DOC, md))
     if "--check" in argv:
-        stale = [p for p, text in outputs if not os.path.exists(p) or read(p) != crlf(text)]
+        stale = [p for p, text in outputs if not os.path.exists(p) or not same(read(p), text)]
         for p in stale:
             print("out of date: " + os.path.relpath(p, ROOT))
         return 1 if stale else 0
     for p, text in outputs:
-        with open(p, "w", encoding="utf-8", newline="") as f:
-            f.write(crlf(text))
+        with open(p, "w", encoding="utf-8", newline="\n") as f:   # LF, as git stores the files
+            f.write(text)
         print("wrote " + os.path.relpath(p, ROOT))
     return 0
 

@@ -25,7 +25,7 @@ class PortalThemes(unittest.TestCase):
     def test_the_generated_files_are_in_step_with_tools_themes_json(self):
         css, js, md = gen.build()
         for name, path, text in (("css", ("portal", "css", "themes.css"), css), ("js", ("portal", "js", "themetable.js"), js), ("doc", ("docs", "PORTAL-THEMES.md"), md)):
-            self.assertEqual(read(*path), gen.crlf(text), "%s is out of date: run python tools/build_portal_themes.py" % "/".join(path))
+            self.assertTrue(gen.same(read(*path), text), "%s is out of date: run python tools/build_portal_themes.py" % "/".join(path))
 
     def test_every_console_theme_has_a_block_a_table_entry_and_a_swatch(self):
         css, table = read("portal", "css", "themes.css"), read("portal", "js", "themetable.js")
