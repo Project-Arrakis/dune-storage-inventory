@@ -28,6 +28,8 @@ class CommittedSet(unittest.TestCase):
             self.assertEqual(len(entry["sourceSha256"]), 64)
             self.assertEqual(len(entry["sha256"]), 64)
             self.assertEqual(len(entry["sourcePixelSha256"]), 64)
+            self.assertIn(entry["comparison"].split(" (")[0], ("identical", "within 1 per channel", "differs", "size differs", "is the texture", "no extracted texture to compare with"), key)
+            self.assertEqual(entry["maxChannelDelta"] is None, entry["comparison"].startswith(("size differs", "no extracted")), key)  # a delta is there exactly when it was measured
             self.assertIn("gameTexture", entry)  # the game's icon texture for the item (empty for the few the audit could not name)
             self.assertTrue(entry["from"].startswith("console/web/public/images/items/") if entry["source"] == "B" else entry["from"].startswith("T_UI_"), key)
 
@@ -70,6 +72,8 @@ class Build(unittest.TestCase):
             self.assertEqual(items["item_one"]["source"], "B")
             self.assertEqual(items["item_two"]["from"], "T_UI_IconTwo_D")
             self.assertEqual(items["item_two"]["gameTexture"], "T_UI_IconTwo_D")
+            self.assertEqual((items["item_two"]["comparison"], items["item_two"]["maxChannelDelta"]), ("is the texture", 0))
+            self.assertEqual((items["item_one"]["comparison"], items["item_one"]["maxChannelDelta"]), ("no extracted texture to compare with", None))
             self.assertEqual(items["item_one"]["sourcePixelSha256"], items["item_game_swatch"]["sourcePixelSha256"])  # same pixels, same hash
             self.assertEqual(Image.open(os.path.join(out, "item_one.webp")).size, (item_pictures.SIZE, item_pictures.SIZE))
             self.assertEqual(item_pictures.verify(out), [])

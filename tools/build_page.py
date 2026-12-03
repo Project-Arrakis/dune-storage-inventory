@@ -228,7 +228,7 @@ def collect(root, catalog, failures=None, hide=False, problems=None, now=None, p
     for row in rows:
         row[4] = order[row[4]]
     page_items = [{k: items[i][k] for k in ("name", "label", "group", "volume")} for i in sorted(items)]
-    # The game's own icon for each item that has one, as a small picture inside the page (the page loads nothing from anywhere).
+    # A small picture of each item that has one, as a small picture inside the page (the page loads nothing from anywhere).
     # An item says which picture it uses by a running number; its id stays out of the page. An item with no picture shows a plain square.
     pics, missing = [], []
     for item, shown in zip(sorted(items), page_items):

@@ -220,7 +220,7 @@ for (const rows of grouped(ROWS, (r) => [r.s, r.sietch, r.base, r.box].join("|")
 }
 for (const item of DATA.items) item.label = item.label || item.name;
 const graded = (rows) => rows.some((r) => r.grade);
-/* The game's icon for an item, 28 px, from the pictures inside this page; an item with none gets a plain square, so rows line up.
+/* A picture of an item, 28 px, from the pictures inside this page; an item with none gets a plain square, so rows line up.
    The name is always beside it, so the picture is decoration and has empty alt text. */
 const thumb = (item) => item.pic == null ? el("span", { class: "pic none", "aria-hidden": "true" })
   : el("img", { class: "pic", src: DATA.pics[item.pic], alt: "", width: 28, height: 28 });

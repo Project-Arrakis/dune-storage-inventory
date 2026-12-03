@@ -13,7 +13,9 @@ generated swatch tile (those are CC BY-NC-SA 4.0 palette previews, not game art)
 across a hundred or more items is not used: it would show the wrong thing.
 
 `verify` checks that every file in the manifest exists and matches its hash, and that no stray file sits in the folder.
-The pictures are the game's own icons (see THIRD_PARTY_NOTICES.md). Nothing is fetched from anywhere.
+The pictures show game items (see THIRD_PARTY_NOTICES.md). That a Console picture is the game's own texture is not assumed: for
+each one the manifest records which extracted texture it was compared with and the measured largest per-channel difference.
+Nothing is fetched from anywhere.
 """
 import argparse, csv, hashlib, io, json, os, re, sys
 
@@ -27,6 +29,21 @@ GENERIC_AT = 100  # a texture shared by this many items or more is a stand-in, n
 # CC BY-NC-SA 4.0, which this repository does not take on. The Console names them in console/web/public/images/items/ATTRIBUTION.md
 # (section "Generated Swatch Tiles"); build reads that list and leaves exactly those files out. Other pictures whose id ends in
 # _Swatch are game icons and stay.
+
+
+def compared(full, source, compare_path, texture_name):
+    """How far a picture is from the extracted texture it was matched with, as measured here: the largest difference in any one
+    8-bit channel (0 = every pixel the same). A C picture is that texture, so it has nothing to be compared with."""
+    if source == "C":
+        return {"comparedTexture": texture_name, "comparison": "is the texture", "maxChannelDelta": 0}
+    if not compare_path or not os.path.isfile(compare_path):
+        return {"comparedTexture": texture_name, "comparison": "no extracted texture to compare with", "maxChannelDelta": None}
+    from PIL import Image, ImageChops
+    other = Image.open(compare_path).convert("RGBA")
+    if other.size != full.size:
+        return {"comparedTexture": texture_name, "comparison": "size differs (%dx%d against %dx%d)" % (full.width, full.height, other.width, other.height), "maxChannelDelta": None}
+    delta = max(hi for _, hi in ImageChops.difference(full, other).getextrema())
+    return {"comparedTexture": texture_name, "comparison": "identical" if delta == 0 else "within 1 per channel" if delta == 1 else "differs", "maxChannelDelta": delta}
 
 
 def pixel_hash(image):
@@ -45,7 +62,7 @@ def sha256(data):
 
 
 def pictures(map_path, b_dir, c_dir, excluded=frozenset()):
-    """[(item id, source letter, source path, origin, game texture name)] for the rows that have a usable picture; `excluded` is a set of file names not to use."""
+    """[(item id, source letter, source path, origin, game texture name, extracted texture to compare with or "")] for the rows that have a usable picture; `excluded` is a set of file names not to use."""
     out, skipped = [], {}
     with open(map_path, encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f, delimiter="\t"):
@@ -54,13 +71,14 @@ def pictures(map_path, b_dir, c_dir, excluded=frozenset()):
                 skipped[item] = "generated swatch tile, CC BY-NC-SA 4.0, not used"
                 continue
             if best == "B":
-                out.append((item, "B", os.path.join(b_dir, os.path.basename(row["console_picture"])), "console/web/public/images/items/" + os.path.basename(row["console_picture"]), row.get("rendered_texture") or row.get("icon_texture") or ""))
+                out.append((item, "B", os.path.join(b_dir, os.path.basename(row["console_picture"])), "console/web/public/images/items/" + os.path.basename(row["console_picture"]), row.get("rendered_texture") or row.get("icon_texture") or "",
+                            os.path.join(c_dir, os.path.basename(row["extracted_picture"].replace("\\", "/"))) if row.get("extracted_picture") else ""))
             elif best == "C":
                 shared = int(row.get("c_texture_shared_by_items") or 0)
                 if shared >= GENERIC_AT:
                     skipped[item] = "generic texture shared by %d items" % shared
                     continue
-                out.append((item, "C", os.path.join(c_dir, os.path.basename(row["extracted_picture"].replace("\\", "/"))), row["c_texture"], row["c_texture"]))
+                out.append((item, "C", os.path.join(c_dir, os.path.basename(row["extracted_picture"].replace("\\", "/"))), row["c_texture"], row["c_texture"], ""))
             else:
                 skipped[item] = row.get("reason") or "no picture"
     return out, skipped
@@ -84,8 +102,10 @@ def build(map_path, b_dir, c_dir, out=ART):
     os.makedirs(out, exist_ok=True)
     swatches = listed_swatches(b_dir)
     found, skipped = pictures(map_path, b_dir, c_dir, swatches)
+    with open(map_path, encoding="utf-8", newline="") as f:
+        rows_by_id = {r["template_id"]: r.get("c_texture") or "" for r in csv.DictReader(f, delimiter="\t")}
     items, seen = {}, set()
-    for item, source, path, origin, texture in found:
+    for item, source, path, origin, texture, compare in found:
         key = item.lower()
         if key in seen:
             raise SystemExit("two rows for %s once case is ignored" % item)
@@ -102,12 +122,15 @@ def build(map_path, b_dir, c_dir, out=ART):
         name = key + ".webp"
         with open(os.path.join(out, name), "wb") as f:
             f.write(buf.getvalue())
-        items[key] = {"file": name, "source": source, "from": origin, "gameTexture": texture, "sourceSha256": sha256(raw),
+        items[key] = {"file": name, "source": source, "from": origin, "gameTexture": texture, **compared(full, source, compare, rows_by_id.get(item, "")), "sourceSha256": sha256(raw),
                        "sourcePixelSha256": pixel_hash(full), "sha256": sha256(buf.getvalue())}
     manifest = {"format": "webp", "size": SIZE, "quality": QUALITY,
                 "sources": {"B": "the icon the Console ships (console/web/public/images/items)",
                             "C": "a texture extracted from the game (T_UI_Icon...)"},
                 "fields": {"gameTexture": "the icon texture the game's item table names for the item, as found by the picture audit (empty when none); for B it can differ from the shipped file",
+                           "comparedTexture": "the extracted texture (T_UI_Icon...) the picture was compared with, empty when there is none",
+                           "comparison": "what the comparison found: identical, within 1 per channel, differs, size differs, or nothing to compare with; a Console picture is not assumed to be the game's own texture",
+                           "maxChannelDelta": "the largest difference in any one 8-bit RGBA channel against that texture at the same size (null when not comparable)",
                            "sourcePixelSha256": "SHA-256 over width, height and the raw 8-bit RGBA pixels of the source picture, the same however the PNG was written"},
                 "leftOut": {"generatedSwatchTiles": len([s for s in skipped.values() if s.startswith("generated swatch")]),
                             "why": "palette previews generated from wiki data, CC BY-NC-SA 4.0 (Console ATTRIBUTION.md); not used"},
