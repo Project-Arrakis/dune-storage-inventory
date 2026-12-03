@@ -8,6 +8,8 @@ a { color: var(--c-gold); }
 .sr { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .dim { color: var(--c-dim); }
 .note { font-size: var(--t-sm); color: var(--c-dim); margin-top: var(--s-2); }
+.tile-notes { list-style: none; padding: 0; display: grid; gap: var(--s-1); }
+.tile-notes b { color: var(--c-text); }
 .link { background: none; border: 0; padding: 0; font: inherit; color: var(--c-gold); text-decoration: underline; cursor: pointer; }
 .link:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
 

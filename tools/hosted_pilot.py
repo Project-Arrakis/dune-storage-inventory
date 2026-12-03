@@ -111,6 +111,9 @@ MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more
 MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
 REFRESH_ASK_INTERVAL = 5 * 60  # seconds before the same linked player may ask for fresh data again (the collector keeps its own, equal, minimum)
 SPOOL_INTERVAL = 30 * 60     # seconds before the same Steam id may ask the collector again
+SYNC_OLD_ENOUGH = 5 * 60     # a snapshot younger than this is not rebuilt when the page opens (the collector's own minimum): nothing is "updating"
+SYNC_WINDOW = 15 * 60        # seconds after an ask that the page says "updating" (the collector drops an ask older than this), then "delayed"
+SYNC_KEEP = 60 * 60          # seconds after an ask that the page keeps saying "delayed" while the snapshot has not changed, then "current" again
 PENDING_WINDOW = 60 * 60     # seconds the page says "being prepared" after a request, then the plain "nothing yet" again
 SPOOL_WINDOW = 10 * 60       # the window and the number of requests ALL players together may add to the spool in it
 SPOOL_WINDOW_MAX = 60
@@ -418,6 +421,7 @@ class Pilot:
         self.requested, self.spool_times = {}, collections.deque()  # player -> when it asked; when requests were added (all players)
         self.refresh_times = collections.deque()  # when refresh asks were added (all players)
         self.refresh_asked = {}  # linked player -> when the portal last asked the collector to refresh their data (memory only)
+        self.sync_asked = {}  # linked player -> when an ask was made for a snapshot old enough to be rebuilt (memory only): the page's "updating"
         self.links_path, self.state_path, self.portal_dir = links, state, portal_dir
         parts = urlsplit(public_url)
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.path not in ("", "/") or parts.query or parts.fragment \
@@ -810,8 +814,54 @@ class Pilot:
                     return
                 self.spool_times.append(now)
                 self.refresh_times.append(now)
+                snapshot = self.snapshot_time(player)
+                if snapshot is not None and now - snapshot >= SYNC_OLD_ENOUGH:  # a younger snapshot is not rebuilt, so nothing is coming
+                    for old in [p for p, t in self.sync_asked.items() if now - t > SYNC_KEEP]:
+                        del self.sync_asked[old]
+                    first = self.sync_asked.get(player)
+                    # an ask while the first one is still unanswered keeps the first time: a page that keeps polling must not restart the
+                    # clock, or a refresh that never comes would say "updating" for ever instead of "delayed"
+                    if first is None or snapshot >= first:
+                        if len(self.sync_asked) < MAX_REQUESTED:
+                            self.sync_asked[player] = now
         except Exception:
             self.log.emit("spool", 500, "00000000", err="Failed")
+
+    def snapshot_time(self, player):
+        """When this player's newest dataset file was written (seconds), or None. Read from the file's own time, for this player's
+        own link rows only."""
+        newest = None
+        for token in self.dataset_tokens(player):
+            path = os.path.realpath(os.path.join(self.datasets, token))
+            if os.path.dirname(path) != self.datasets:
+                continue
+            try:
+                written = os.stat(path).st_mtime
+            except OSError:
+                continue
+            if newest is None or written > newest:
+                newest = written
+        return newest
+
+    def sync_state(self, player):
+        """What the page may say about this player's snapshot: {"state": "current" | "updating" | "delayed", "snapshotAt": ISO time or
+        None, "requestedAt": ISO time (only when not current)}. "updating" from an ask for a snapshot old enough to be rebuilt until
+        the file is newer than the ask (then "current") or SYNC_WINDOW passes (then "delayed", for SYNC_KEEP in all). It knows only
+        what this portal did and the file's own time: no id, nothing of the collector, nothing of any other player."""
+        now = self.clock()
+        iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(t))
+        with self.lock:
+            snapshot = self.snapshot_time(player)
+            out = {"state": "current", "snapshotAt": iso(snapshot) if snapshot is not None else None}
+            asked = self.sync_asked.get(player)
+            if asked is None:
+                return out
+            if (snapshot is not None and snapshot >= asked) or now - asked > SYNC_KEEP:
+                del self.sync_asked[player]
+                return out
+            out["state"] = "updating" if now - asked <= SYNC_WINDOW else "delayed"
+            out["requestedAt"] = iso(asked)
+            return out
 
     def pending(self, player):
         """True while this player's request is fresh and they still have no row at all. Rows of any kind (served, frozen,
@@ -1332,7 +1382,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if found.group(1):
             self.app.request_refresh(session["player"])  # the page was opened: ask the collector for fresh data (a reload shows it)
             body = json.dumps({"schema": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.app.clock())),
-                               "datasets": [{"id": "d%d" % n, "file": "d%d.json" % n} for n in range(1, len(mine) + 1)]}).encode("utf-8")
+                               "datasets": [{"id": "d%d" % n, "file": "d%d.json" % n} for n in range(1, len(mine) + 1)],
+                               "sync": self.app.sync_state(session["player"])}).encode("utf-8")
         else:
             body = mine[number - 1]
         self.send(200, body, "application/json")

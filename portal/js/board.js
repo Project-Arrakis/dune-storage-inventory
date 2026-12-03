@@ -6,14 +6,16 @@
 import { h } from "./dom.js";
 import { number, stamp, until, NOT_REPORTED } from "./format.js";
 import { picture } from "./art.js";
-import { landsraad, isKnown, hasGoal, hasProgress, inFilter, tierRows, scores, FILTERS, FACTION_OF, sysselraad, standing, nextTerm } from "./landsraad.js";
+import { landsraad, isKnown, hasGoal, hasProgress, inFilter, tierRows, scores, FILTERS, PLEDGE_FILTERS, inPledge, sortHouses, groupOf, GROUPS, FACTION_OF, sysselraad, standing, nextTerm } from "./landsraad.js";
 import { onGoto, goto } from "./nav.js";
-import { houseKey } from "./reference.js";
+import { houseKey, LINES } from "./reference.js";
 import { missing } from "./views.js";
 
 const TONE = { Atreides: "f-ok", Harkonnen: "f-bad" }; // the edge colour of a card pledged to a faction
 const pad = (n) => String(n).padStart(2, "0");
 const itemText = (t) => `${t.amount !== null ? `${number(t.amount)} × ` : ""}${t.item || "reward"}`;
+// Tau lists the top contributors of each faction by name. They are other players, so this page leaves them out on purpose.
+const TOP_NOTE = "Top contributors per faction are other players, so this page does not show them.";
 const plural = (n, one, many) => `${number(n)} ${n === 1 ? one : many}`;
 
 const meter = (value, max, valueText, labelledby) => h("progress", { class: "meter", value: Math.max(0, Math.min(value, max)), max, "aria-valuetext": valueText, "aria-labelledby": labelledby });
@@ -43,7 +45,8 @@ export function renderLandsraad(feed) {
   const live = document.getElementById("live");
   const say = (text) => { if (!live) return; live.textContent = ""; setTimeout(() => { live.textContent = text; }, 40); };
   const wide = matchMedia("(min-width: 1001px)");
-  let filter = "all", layout = "grid", query = "", chosen = null;
+  let filter = "all", layout = "grid", query = "", chosen = null, pledgeF = "any", sort = "position", dir = "asc", group = "none";
+  const lineF = new Set(); // the specialization lines chosen in the Filter menu; none chosen shows every house
   const cards = new Map(), rowsByNo = new Map();
 
   // ---- the Houses banner -------------------------------------------------------------------------------------------------------------
@@ -81,17 +84,23 @@ export function renderLandsraad(feed) {
       faction("harkonnen", "Harkonnen")),
     extra.length ? h("p", { class: "note" }, `Also: ${extra.join("; ")}.`) : null,
     h("p", { class: "note" }, sys.state === "unavailable"
-      ? `${sys.why}. A win is only worked out from a complete board. Top contributors per faction are not in this data.`
-      : "This data does not record the vote; the game works the winner out from the houses (a line of five, or 13 or more of the 25). Top contributors per faction are not in this data."));
+      ? `${sys.why}. A win is only worked out from a complete board. ${TOP_NOTE}`
+      : `This data does not record the vote; the game works the winner out from the houses (a line of five, or 13 or more of the 25). ${TOP_NOTE}`));
 
   // ---- Term and decrees ----------------------------------------------------------------------------------------------------------------
   const when = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? stamp(iso) : NOT_REPORTED);
   const ends = t.endsAt && Number.isFinite(Date.parse(t.endsAt)) ? until(t.endsAt).replace(/^in /, "").replace(/^ended$/, "Ended") : NOT_REPORTED;
   const nt = nextTerm(t);
   const termTile = (label, ...body) => h("div", { class: "tile cut" }, h("span", { class: "tile-label" }, label), h("div", { class: "tile-value" }, ...body));
-  const termPanel = h("section", { class: "panel cut", "aria-labelledby": "term-h" },
-    h("p", { class: "eyebrow" }, "The reigning court"),
-    h("h2", { class: "heading", id: "term-h" }, "Term and decrees"),
+  // On a phone Tau puts this panel after the board and folds it to one line (Term, reigning faction, decree) with a Show button; here too.
+  const narrow = matchMedia("(max-width: 700px)");
+  const oneLine = `Term ${t.number || NOT_REPORTED} · ${t.reigning || NOT_REPORTED}${t.active ? ` · ${t.activeInfo ? t.activeInfo.name : t.active}` : ""}`;
+  const termToggle = h("button", { type: "button", class: "btn cut term-toggle", "aria-expanded": "false", "aria-controls": "term-body" }, "Show");
+  const termSum = h("p", { class: "note term-sum" }, oneLine);
+  const termPanel = h("section", { class: "panel cut term-panel", "aria-labelledby": "term-h" },
+    h("div", { class: "term-head" }, h("div", null, h("p", { class: "eyebrow" }, "The reigning court"), h("h2", { class: "heading", id: "term-h" }, "Term and decrees")), termToggle),
+    termSum,
+    h("div", { class: "term-body", id: "term-body" },
     h("p", { class: "note" }, `Term ${t.number || NOT_REPORTED} · started ${when(t.startsAt)} · ends ${when(t.endsAt)} (your time)`),
     h("div", { class: "tiles term-tiles" },
       termTile("Ends in", h("span", { class: "big-num" }, ends)),
@@ -99,7 +108,13 @@ export function renderLandsraad(feed) {
       termTile("Active decree", t.active ? decreeBlock(t.activeId, t.active, t.activeInfo) : NOT_REPORTED),
       termTile("Next term's decree", nt.kind === "decree" ? decreeBlock(nt.id, nt.label, nt.info) : nt.text)),
     h("p", { class: "row-quiet" }, h("b", null, "Decree pool"), " ", h("span", { class: "dim" }, "Not in this copy: the data carries only the active and the elected decree.")),
-    h("p", { class: "row-quiet" }, h("b", null, "Earlier terms"), " ", h("span", { class: "dim" }, "Not in this copy: the data holds the current term only.")));
+    h("p", { class: "row-quiet" }, h("b", null, "Earlier terms"), " ", h("span", { class: "dim" }, "Not in this copy: the data holds the current term only."))));
+  const termBody = termPanel.querySelector(".term-body");
+  const foldTerm = (shut) => { termBody.hidden = shut; termSum.hidden = !shut; termToggle.setAttribute("aria-expanded", String(!shut)); termToggle.textContent = shut ? "Show" : "Hide"; };
+  termToggle.addEventListener("click", () => foldTerm(!termBody.hidden));
+  foldTerm(narrow.matches);
+  const unfold = () => { if (!termPanel.isConnected) narrow.removeEventListener("change", unfold); else foldTerm(narrow.matches); };
+  narrow.addEventListener("change", unfold);
 
   // ---- the board ----------------------------------------------------------------------------------------------------------------------
   const tierBoxes = (x) => {
@@ -126,12 +141,19 @@ export function renderLandsraad(feed) {
   };
 
   // The same houses as a table, for the List view: the house is a button that does what its card does.
+  // Tau's columns: Square, House, Pledged to, Specialization, Your progress, Tiers, Next tier. Its Location and Not collected columns, and the
+  // Choose and Actions ones, are not here: no place or collected-state in this data, and nothing on this page writes.
+  const nextWords = (x) => (x.mine === null ? NOT_REPORTED : x.tiers.length === 0 ? "No tiers" : x.state === "Top tier" ? "Top tier earned" : x.winner ? "House taken" : x.next ? `${number(x.next.threshold)} · ${number(x.next.threshold - x.mine)} more` : "None");
   const listRow = (x) => {
     const st = pledge(x);
-    const b = h("button", { type: "button", class: "linkish", "data-house": x.id }, `${pad(x.no)} House ${x.name}`);
+    const b = h("button", { type: "button", class: "linkish", "data-house": x.id }, `House ${x.name}`);
     b.addEventListener("click", () => select(x.id));
-    const tr = h("tr", { "data-house": x.id }, h("th", { scope: "row" }, b), h("td", null, x.line || NOT_REPORTED), h("td", null, st.line), h("td", { class: "num" }, earnedLine(x)),
-      h("td", { class: "num phone-hide" }, hasProgress(x) ? `${number(x.progress)} of ${number(x.goal)}` : NOT_REPORTED));
+    const tr = h("tr", { "data-house": x.id }, h("td", { class: "num" }, pad(x.no)), h("th", { scope: "row" }, b),
+      h("td", null, h("span", { class: `chip cut ${st.tone === "f-ok" ? "ok" : st.tone === "f-bad" ? "bad" : st.tone ? "warn" : ""}`.trim() }, st.word)),
+      h("td", { class: "phone-hide" }, x.line ? h("span", { class: "lane-cell" }, picture("specialization", x.line, x.line, { optional: true }), x.line) : h("span", { class: "dim" }, NOT_REPORTED)),
+      h("td", { class: "phone-hide" }, x.state === null ? h("span", { class: "dim" }, NOT_REPORTED) : x.state),
+      h("td", { class: "num" }, x.mine === null ? h("span", { class: "dim" }, NOT_REPORTED) : x.tiers.length ? `${x.reached} of ${x.tiers.length}` : "No tiers"),
+      h("td", { class: "num phone-hide" }, x.mine === null ? h("span", { class: "dim" }, NOT_REPORTED) : nextWords(x)));
     rowsByNo.set(x.id, tr);
     return tr;
   };
@@ -185,7 +207,7 @@ export function renderLandsraad(feed) {
       if (on) c.b.setAttribute("aria-current", "true"); else c.b.removeAttribute("aria-current");
       c.b.setAttribute("aria-label", cardLabel(byNo.get(n), on, winning.has(n))); // the visible "Selected" is part of the name (WCAG 2.5.3)
     }
-    for (const [n, tr] of rowsByNo) { if (n === no) tr.setAttribute("aria-current", "true"); else tr.removeAttribute("aria-current"); }
+    for (const [n, tr] of rowsByNo) { const rb = tr.querySelector("button"); if (n === no) { tr.setAttribute("aria-current", "true"); rb.setAttribute("aria-current", "true"); } else { tr.removeAttribute("aria-current"); rb.removeAttribute("aria-current"); } }
     goDetail.hidden = no === null || !wide.matches;
     const x = no === null ? null : byNo.get(no);
     slot.replaceChildren(h("p", { class: "eyebrow" }, "House intelligence"), x ? detail(x, "d") : h("p", { class: "empty-pick" }, "Choose a House on the board to see its tiers and progress."));
@@ -206,19 +228,64 @@ export function renderLandsraad(feed) {
   const unknownCount = houses.filter((x) => !isKnown(x)).length;
   const list = h("ul", { class: "houses", "aria-label": "Houses" }, houses.map(card));
   const listBody = h("tbody", null, houses.map(listRow));
+  // the sortable headers: a button in the header cell sets aria-sort; a second press on the same column reverses it
+  const sortHeads = new Map();
+  const COLS = [["position", "Square", "num"], ["house", "House"], ["status", "Pledged to"], [null, "Specialization", "phone-hide"], ["state", "Your progress", "phone-hide"], ["tiers", "Tiers", "num"], ["next", "Next tier", "num phone-hide"]];
+  const headCell = ([k, text, cls]) => {
+    if (!k) return h("th", { scope: "col", class: cls || "" }, text);
+    const b = h("button", { type: "button", class: "sort-btn" }, text, h("span", { class: "sort-arrow", "aria-hidden": "true" }));
+    const th = h("th", { scope: "col", class: cls || "", "aria-sort": "none" }, b);
+    b.addEventListener("click", () => { if (sort === k) dir = dir === "asc" ? "desc" : "asc"; else { sort = k; dir = "asc"; } place(); show(true); say(`Sorted by ${text}, ${dir === "asc" ? "ascending" : "descending"}`); });
+    sortHeads.set(k, th);
+    return th;
+  };
   const listWrap = h("div", { class: "scroll-x", role: "region", tabindex: "0", "aria-label": "Houses as a list, scroll area", hidden: true },
-    h("table", null, h("caption", { class: "cap" }, "Houses"), h("thead", null, h("tr", null,
-      h("th", { scope: "col" }, "House"), h("th", { scope: "col" }, "Line"), h("th", { scope: "col" }, "Pledge"), h("th", { scope: "col", class: "num" }, "Tiers earned"), h("th", { scope: "col", class: "num phone-hide" }, "Server progress"))), listBody));
+    h("table", null, h("caption", { class: "cap" }, "Houses"), h("thead", null, h("tr", null, COLS.map(headCell))), listBody));
+  const groupRows = new Map(); // one heading row per specialization line, built once, re-counted by show()
+  const groupRow = (g) => {
+    if (!groupRows.has(g)) {
+      const cell = h("td", { colspan: String(COLS.length) }); // a plain cell: it names a run of rows, which a header scope cannot say
+      groupRows.set(g, { tr: h("tr", { class: "group-row" }, cell), cell });
+    }
+    return groupRows.get(g);
+  };
+  // Put the rows in the chosen order, with a heading row before each specialization when the list is grouped. Only the order of the
+  // existing rows changes, so a focused or chosen row keeps its state.
+  function place() {
+    for (const [k, th] of sortHeads) th.setAttribute("aria-sort", k === sort ? (dir === "asc" ? "ascending" : "descending") : "none");
+    for (const [k, th] of sortHeads) th.querySelector(".sort-arrow").textContent = k === sort ? (dir === "asc" ? "▲" : "▼") : "";
+    const out = [];
+    let last = null;
+    for (const x of sortHouses(houses, { sort, dir, group })) {
+      const g = groupOf(x, group);
+      if (group !== "none" && g !== last) { out.push(groupRow(g).tr); last = g; }
+      out.push(rowsByNo.get(x.id));
+    }
+    listBody.replaceChildren(...out);
+  }
 
   function show(quiet = false) {
     const q = query.trim().toLowerCase();
     let n = 0;
     for (const x of houses) {
-      const ok = inFilter(x, filter) && (!q || x.name.toLowerCase().includes(q));
+      const ok = inFilter(x, filter) && inPledge(x, pledgeF) && (!lineF.size || lineF.has(x.line)) && (!q || x.name.toLowerCase().includes(q));
       cards.get(x.id).li.hidden = !ok; rowsByNo.get(x.id).hidden = !ok;
       if (ok) n++;
     }
+    if (group !== "none") {
+      const per = new Map();
+      for (const x of houses) if (!rowsByNo.get(x.id).hidden) per.set(groupOf(x, group), (per.get(groupOf(x, group)) || 0) + 1);
+      for (const [g, { tr, cell }] of groupRows) { const c = per.get(g) || 0; tr.hidden = c === 0; cell.textContent = `${g || "No specialization"} · ${c}`; }
+    }
+    for (const [k, b] of groupButtons) b.setAttribute("aria-pressed", String(k === group));
+    groupBlock.hidden = layout !== "list";
     for (const [f, b] of filterButtons) b.setAttribute("aria-pressed", String(f === filter));
+    for (const [f, b] of pledgeButtons) b.setAttribute("aria-pressed", String(f === pledgeF));
+    lineAll.setAttribute("aria-pressed", String(lineF.size === 0));
+    for (const [ln, b] of lineButtons) b.setAttribute("aria-pressed", String(lineF.has(ln)));
+    const active = (pledgeF !== "any" ? 1 : 0) + lineF.size;
+    filterCount.textContent = active ? ` (${active})` : "";
+    clearFilters.hidden = active === 0;
     list.hidden = layout !== "grid"; listWrap.hidden = layout !== "list";
     for (const [k, b] of layoutButtons) b.setAttribute("aria-pressed", String(k === layout));
     count.textContent = `${n} / ${houses.length} shown`;
@@ -227,7 +294,7 @@ export function renderLandsraad(feed) {
     empty.replaceChildren();
     if (!n) {
       const all = h("button", { type: "button", class: "btn cut" }, "Show all houses");
-      all.addEventListener("click", () => { filter = "all"; query = ""; search.value = ""; show(); filterButtons.get("all").focus(); });
+      all.addEventListener("click", () => { filter = "all"; pledgeF = "any"; lineF.clear(); query = ""; search.value = ""; show(); filterButtons.get("all").focus(); });
       empty.append(h("p", { class: "dim" }, q ? "No house matches that name." : "No house is in this group."), all);
     }
     if (chosen !== null && cards.get(chosen).li.hidden) { select(null); say(`The chosen house is hidden by this filter. ${n} of ${houses.length} houses shown`); return; }
@@ -241,6 +308,39 @@ export function renderLandsraad(feed) {
     filterButtons.set(f, b);
     return b;
   };
+  // Tau's Filter menu: House (All, Undecided, Pledged) and Specialization (one or more lines). A choice shows fewer houses; it changes nothing in the game.
+  const pledgeButtons = new Map(), lineButtons = new Map();
+  const filterCount = h("span");
+  const pledgeSeg = h("div", { class: "seg", role: "group", "aria-label": "House" }, PLEDGE_FILTERS.map(([k, text]) => {
+    const b = h("button", { type: "button", class: "btn cut", "aria-pressed": "false" }, text);
+    b.addEventListener("click", () => { pledgeF = k; show(); });
+    pledgeButtons.set(k, b);
+    return b;
+  }));
+  const lineAll = h("button", { type: "button", class: "btn cut", "aria-pressed": "true" }, "All");
+  lineAll.addEventListener("click", () => { lineF.clear(); show(); });
+  const lineSeg = h("div", { class: "seg", role: "group", "aria-label": "Specialization" }, lineAll, LINES.map((ln) => {
+    const b = h("button", { type: "button", class: "btn cut", "aria-pressed": "false" }, ln);
+    b.addEventListener("click", () => { if (lineF.has(ln)) lineF.delete(ln); else lineF.add(ln); show(); });
+    lineButtons.set(ln, b);
+    return b;
+  }));
+  const groupButtons = new Map();
+  const groupSeg = h("div", { class: "seg", role: "group", "aria-label": "Group" }, GROUPS.map(([k, text]) => {
+    const b = h("button", { type: "button", class: "btn cut", "aria-pressed": "false" }, text);
+    b.addEventListener("click", () => { group = k; place(); show(true); say(k === "none" ? "Not grouped" : "Grouped by specialization"); });
+    groupButtons.set(k, b);
+    return b;
+  }));
+  // Tau groups the List by region or by specialization. There is no region in this data, so only the specialization is offered.
+  const groupBlock = h("div", { hidden: true }, h("p", { class: "tile-label" }, "Group (List view)"), groupSeg,
+    h("p", { class: "note" }, "Grouping by region needs a map position for each house, which this data does not carry."));
+  const clearFilters = h("button", { type: "button", class: "btn cut quiet", hidden: true }, "Clear filters");
+  clearFilters.addEventListener("click", () => { pledgeF = "any"; lineF.clear(); show(); });
+  const filterMenu = h("details", { class: "filter-menu" },
+    h("summary", { class: "btn cut" }, "Filter", filterCount),
+    h("div", { class: "filter-body" }, h("p", { class: "tile-label" }, "House"), pledgeSeg, h("p", { class: "tile-label" }, "Specialization"), lineSeg,
+      h("p", { class: "note" }, "A house is in a line by a reference mapping from a public community tracker; the data holds no link between a house and a line."), groupBlock, clearFilters));
   const layoutButtons = new Map();
   const layoutButton = (k, text) => {
     const b = h("button", { type: "button", class: "btn cut", "aria-pressed": "false" }, text);
@@ -262,23 +362,32 @@ export function renderLandsraad(feed) {
       h("div", { class: "seg", role: "group", "aria-label": "Layout" }, layoutButton("grid", "Grid"), layoutButton("list", "List"))),
     h("div", { class: "controls" },
       h("div", { class: "seg", role: "group", "aria-label": "Show houses" }, h("span", { class: "seg-label" }, "Show"), FILTERS.map(filterButton)),
+      filterMenu,
       h("label", { class: "find-wrap" }, h("span", { class: "tile-label" }, "Find house"), search),
       count),
     unknownNote, goDetail,
     l.known ? null : h("p", { class: "note" }, "This server's console shows the Landsraad board for the whole world but has no way to say what your character contributed, so your tiers are not shown."),
     legend, list, listWrap, empty,
-    h("p", { class: "note" }, "Pledged is the faction that took the house. Earned tiers are your own, worked out from your contribution. A house without a picture shows its board number. Wavering and per-faction progress are not in this data."));
+    h("p", { class: "note" }, "Pledged is the faction that took the house. Earned tiers are your own, worked out from your contribution. A house without a picture shows its board number. Wavering (progress by both factions) and which tiers were collected are not in this data."));
 
-  const view = h("div", { class: "stack" }, banner, termPanel, h("div", { class: "board-layout" }, board, slot), dialog);
+  // Imperial victory analysis: the same reading as the banner's plaque, in Tau's rail above House intelligence, with the lines still possible.
+  const victory = h("section", { class: "panel cut victory", "aria-label": "Imperial victory analysis" },
+    h("p", { class: "eyebrow" }, "Imperial victory analysis"),
+    h("p", { class: "vtag" }, v.head),
+    h("p", { class: "vhead" }, v.tally),
+    sys.state === "unavailable" || sys.state === "secured" ? null : h("p", { class: "note" }, sys.lines && sys.lines.exact ? `Lines of five still possible: Atreides ${sys.lines.a} · Harkonnen ${sys.lines.h}` : `Lines of five still possible: ${NOT_REPORTED}`),
+    sys.state === "unavailable" ? h("p", { class: "note" }, `Houses read: ${number(houses.length)}`) : null);
+  const view = h("div", { class: "stack lsr" }, banner, termPanel, h("div", { class: "board-layout" }, board, h("div", { class: "board-side" }, victory, slot)), dialog);
   // a link from the Specializations tab: the houses of one line are the ones shown, the first of them chosen
   onGoto("landsraad", (name) => {
     const x = houses.find((y) => houseKey(y.name) === houseKey(name));
     if (!x) return;
-    filter = "all"; query = ""; search.value = ""; show(true);
+    filter = "all"; pledgeF = "any"; lineF.clear(); query = ""; search.value = ""; show(true);
     select(x.id, true);
     if (!dialog.open) { const b = cards.get(x.id).b; b.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); b.focus({ preventScroll: true }); }
   });
   select(null, true);
+  place();
   show(true);
   return view;
 }
