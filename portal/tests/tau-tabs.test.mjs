@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { landsraad, sysselraad, standing, nextTerm } from "../js/landsraad.js";
+import { landsraad, sysselraad, standing, nextTerm, linesLeft, inPledge, PLEDGE_FILTERS, sortHouses, groupOf } from "../js/landsraad.js";
 import { skills, tracks } from "../js/character.js";
 import { lineOfHouse, housesOfLine, decreeInfo, LINES, XP_CAP } from "../js/reference.js";
 
@@ -101,4 +101,56 @@ test("a negative rank or max rank is not a value, and houses with colliding numb
   const l = landsraad({ landsraad: { contributionsKnown: true, term: {}, houses: [{ name: "A" }, { name: "B", board: 0 }, { name: "C", board: 1.5 }] } });
   assert.equal(new Set(l.houses.map((x) => x.no)).size < 3, true); // the shown numbers do collide
   assert.deepEqual(l.houses.map((x) => x.id), [0, 1, 2]); // the key does not
+});
+
+test("lines of five still possible: neither held, nor blocked, nor unreadable; an empty line counts for both; unreadable houses give no number", () => {
+  const open = Array(25).fill("open");
+  assert.deepEqual(linesLeft(open), { a: 12, h: 12, exact: true });
+  const split = open.slice(); split[0] = "a"; split[1] = "h"; // row 0 is blocked; column 1 is Harkonnen's only
+  assert.deepEqual(linesLeft(split), { a: 10, h: 9, exact: true });
+  const held = open.slice(); for (let i = 0; i < 5; i++) held[i] = "a"; // a held line is not "still possible"
+  assert.deepEqual(linesLeft(held), { a: 11, h: 4, exact: true });
+  const bad = open.slice(); bad[3] = "x";
+  assert.equal(linesLeft(bad).exact, false);
+  assert.equal(decide("aaaa.h....h.......h").lines.exact, true); // the board's own reading carries it
+  assert.equal(sysselraad([]).lines, undefined); // no complete board, no count
+});
+
+test("the House filter: Undecided is a house nobody took and that is not completed, Pledged one a faction took", () => {
+  assert.deepEqual(PLEDGE_FILTERS.map((f) => f[1]), ["All", "Undecided", "Pledged"]);
+  const open = { winner: "", completed: false }, taken = { winner: "Atreides", completed: true }, unreadable = { winner: "", completed: true };
+  assert.deepEqual([open, taken, unreadable].map((x) => inPledge(x, "any")), [true, true, true]);
+  assert.deepEqual([open, taken, unreadable].map((x) => inPledge(x, "open")), [true, false, false]);
+  assert.deepEqual([open, taken, unreadable].map((x) => inPledge(x, "taken")), [false, true, false]);
+});
+
+test("points spent: added up per school only when every skill gives its own, never as 0 when one is missing", () => {
+  const give = (list) => skills({ specializations: { skills: list } });
+  const a = give([{ name: "A", type: "Ability", rank: 1, maxRank: 3, pointsSpent: 2, school: "Trooper" }, { name: "B", type: "Passive", rank: 0, maxRank: 3, pointsSpent: 0, school: "Trooper" }]);
+  assert.equal(a.groups[0].spent, 2);
+  const b = give([{ name: "A", type: "Ability", rank: 1, maxRank: 3, pointsSpent: 2, school: "Trooper" }, { name: "B", type: "Passive", rank: 0, maxRank: 3, school: "Trooper" }]);
+  assert.equal(b.groups[0].spent, null);
+  const c = give([{ name: "A", type: "Ability", rank: 1, maxRank: 3, pointsSpent: -4, school: "Trooper" }]);
+  assert.equal(c.groups[0].spent, null); // a negative number is a bad number, not a value
+  assert.equal(skills({ specializations: { spentSkillPoints: 24, skills: [{ name: "A" }] } }).spent, 24);
+  assert.equal(skills({ specializations: { skills: [{ name: "A" }] } }).spent, null);
+});
+
+test("sortHouses: Tau's list sorts, ties by name, a house with no figure never sorts as 0 earned, groups come first with no line last", () => {
+  const mk = (name, no, o = {}) => ({ id: no, name, no, winner: "", completed: false, state: null, reached: null, next: null, mine: null, line: "", ...o });
+  const hs = [mk("Zed", 1, { line: "Crafting", state: "Top tier", reached: 5, mine: 9 }), mk("Abe", 2, { line: "", state: "Not started", reached: 0, mine: 0, next: { threshold: 100 } }),
+    mk("Moe", 3, { line: "Combat", winner: "Harkonnen" }), mk("Kay", 4, { line: "Combat", winner: "Atreides", state: "In progress", reached: 2, mine: 50, next: { threshold: 80 } })];
+  const names = (o) => sortHouses(hs, o).map((x) => x.name);
+  assert.deepEqual(names({}), ["Zed", "Abe", "Moe", "Kay"]);
+  assert.deepEqual(names({ sort: "house" }), ["Abe", "Kay", "Moe", "Zed"]);
+  assert.deepEqual(names({ sort: "house", dir: "desc" }), ["Zed", "Moe", "Kay", "Abe"]);
+  assert.deepEqual(names({ sort: "tiers" }), ["Abe", "Kay", "Zed", "Moe"]); // no figure (Moe) is not 0 earned: it goes last
+  assert.deepEqual(names({ sort: "tiers", dir: "desc" }), ["Zed", "Kay", "Abe", "Moe"]); // and last again when reversed
+  assert.deepEqual(names({ sort: "state", dir: "desc" }), ["Zed", "Kay", "Abe", "Moe"]);
+  assert.deepEqual(names({ sort: "status" }), ["Kay", "Moe", "Abe", "Zed"]);
+  assert.deepEqual(names({ sort: "next" }), ["Abe", "Kay", "Zed", "Moe"]); // 100 more; a taken house (Kay) and a finished one (Zed) have no next tier; no figure last
+  assert.deepEqual(names({ sort: "next", dir: "desc" }), ["Kay", "Zed", "Abe", "Moe"]);
+  assert.deepEqual(names({ sort: "nonsense" }), names({}));
+  assert.deepEqual(names({ sort: "house", group: "spec" }), ["Kay", "Moe", "Zed", "Abe"]);
+  assert.equal(groupOf(hs[0], "none"), "");
 });

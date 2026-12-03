@@ -31,7 +31,9 @@ test("the page's only request is the profile and the datasets it names, from its
   const load = code("js/load.js");
   assert.equal((load.match(/fetch\s*\(/g) || []).length, 1);
   assert.match(load, /fetch\(base \+ name, \{ cache: "no-store", credentials: "omit" \}\)/);
-  assert.match(code("js/main.js"), /loadAll\(sample \? "sample\/" : "data\/"\)/);
+  assert.match(code("js/main.js"), /const base = sample \? "sample\/" : "data\/"/); // the one folder, at this page's own address
+  assert.match(code("js/main.js"), /loadAll\(base\)/);
+  assert.match(load, /export async function readSync\(base\)[\s\S]*get\(base, "profile\.json"\)/); // the update banner reads the same profile, a GET, nothing else
 });
 
 test("the theme is the only thing the page keeps in the browser: one key, one id from the closed list, read, written and removed in js/theme.js alone", () => {
@@ -101,5 +103,22 @@ test("the stylesheets hold no hard-coded colour outside tokens.css", () => {
     const src = code(f);
     // Every shade, washes and gradient stops included, is a token (a light theme needs its own value for each).
     for (const c of src.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g) || []) assert.fail(`${f} hard-codes ${c}`);
+  }
+});
+
+test("the Landsraad, Skills and Specializations tabs have no write control and name no other player", () => {
+  // read-only: the only box that takes text is a search box; no form, button of a form, select, text area, number box, check box, radio or switch
+  for (const f of ["js/board.js", "js/skillview.js", "js/charviews.js"]) {
+    const src = code(f);
+    for (const bad of [/h\(\s*["'](form|textarea|select|option|fieldset)["']/, /type\s*:\s*["'](submit|number|text|checkbox|radio|password|range|file|email|url|tel)["']/, /contenteditable/i, /role\s*:\s*["'](radio|switch|checkbox|slider|spinbutton|textbox)["']/, /\.requestSubmit|\.submit\(/]) {
+      assert.ok(!bad.test(src), `${f} uses ${bad}`);
+    }
+  }
+  // player only: these tabs read their own sections, never a list of players or a contributor
+  for (const f of ["js/board.js", "js/landsraad.js", "js/skillview.js", "js/character.js"]) {
+    const src = code(f);
+    for (const bad of [/players\s*[\]\).:=,]/, /contributors\s*[\]\).=,]/i, /members/, /player_name/, /playerId/]) {
+      assert.ok(!bad.test(src), `${f} reads ${bad}`);
+    }
   }
 });
