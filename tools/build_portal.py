@@ -37,6 +37,11 @@ ALLOW = {
                   "rows": [{"item": True, "name": True, "category": True, "stacks": True, "quality": True, "slot": True,
                             "kind": True, "durability": True, "maxDurability": True}]},
     "reputation": [{"faction": True, "reputation": True, "rank": True, "rankLimit": True}],
+    # The recipes and building sets the character has (the catalogs are only counted: total, and unlocked or owned).
+    "crafting": {"total": True, "unlocked": True, "truncated": True,
+                 "rows": [{"recipe": True, "name": True, "category": True, "source": True, "quality": True}]},
+    "buildingSets": {"total": True, "owned": True, "pending": True, "truncated": True,
+                     "rows": [{"item": True, "name": True, "group": True, "status": True}]},
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
                   "fuel_percent": True, "map": True, "x": True, "y": True,
                   "cargo": {"maxSlots": True, "usedSlots": True,

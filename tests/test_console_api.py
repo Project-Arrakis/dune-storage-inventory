@@ -816,6 +816,19 @@ class CarriedAndStanding(unittest.TestCase):
         exact = console_api.player_inventory(self.Stub(200, {"capabilities": {"inventory": True}, "rows": rows[:console_api.MAX_INVENTORY_ROWS]}), "/api/players/1")
         self.assertFalse(exact["truncated"])
 
+    def test_long_catalogs_keep_only_the_players_rows_and_say_when_cut(self):
+        recipes = [{"recipeId": "R%d" % n, "displayName": "Recipe %d" % n, "unlocked": n % 2 == 0} for n in range(2 * console_api.MAX_RECIPE_ROWS + 10)]
+        got = console_api.player_crafting(self.Stub(200, {"capabilities": {"craftingRecipes": True}, "rows": recipes}), "/api/players/1")
+        self.assertEqual((got["total"], got["unlocked"], len(got["rows"]), got["truncated"]),
+                         (len(recipes), len(recipes) // 2, console_api.MAX_RECIPE_ROWS, True))
+        sets = [{"itemId": "S%d" % n, "name": "Set %d" % n, "status": "Owned"} for n in range(console_api.MAX_BUILDING_SET_ROWS + 1)]
+        got = console_api.player_building_sets(self.Stub(200, {"capabilities": {"buildingUnlockOwnership": True}, "rows": sets}), "/api/players/1")
+        self.assertEqual((got["owned"], len(got["rows"]), got["truncated"]), (len(sets), console_api.MAX_BUILDING_SET_ROWS, True))
+
+    def test_building_sets_are_left_out_when_the_console_cannot_tell_ownership(self):
+        data = {"capabilities": {"buildingUnlockOwnership": False}, "rows": [{"itemId": "S", "name": "Set", "status": "Unknown"}]}
+        self.assertIsNone(console_api.player_building_sets(self.Stub(200, data), "/api/players/1"))
+
     def test_a_console_that_cannot_answer_leaves_them_out(self):
         for status, data in ((404, {}), (200, {"capabilities": {"inventory": False, "factions": False}}),
                              (200, {"capabilities": {"inventory": True, "factions": True}, "rows": "x"}), (200, [])):
