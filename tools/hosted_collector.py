@@ -273,6 +273,8 @@ class Collector:
         self.profiles = {}                       # actor id -> (keyed hash of its Steam id, or None, when read)
         self.negative = {}                       # keyed hash of a Steam id -> when it may be tried again
         self.queue, self.built = [], {}          # [{"s", "t"}], {token: {"actor", "at"}}; saved in workdir
+        self.dropped = set()                     # tokens a refresh forgot: never adopted again (until a restart)
+        self.adopt_skip = {}                     # keyed hash of a Steam id -> when adoption may look at it again
         self.fail_streak = 0
         self.lock_fd = None
         self.load_state()
@@ -584,26 +586,94 @@ class Collector:
         return "built"
 
     # -- refreshing --------------------------------------------------------------------------------------------
+    @staticmethod
+    def sound_row(rows, token, sid, single=False):
+        """True when the portal itself would serve this row: it is the ONLY row naming the token, it is active, and no other row of
+        the same Steam id is anything but active (such an id is frozen: the operator has not settled whose dataset is whose). With
+        single, the Steam id also has no other row at all. Rows with a malformed token or status count as non-active."""
+        named = [r for r in rows if isinstance(r, dict) and r.get("dataset") == token]
+        mine = [r for r in rows if isinstance(r, dict) and r.get("steam_id") == sid]
+        if len(named) != 1 or named[0].get("steam_id") != sid or named[0].get("status", "active") != "active":
+            return False
+        for r in mine:
+            other = r.get("dataset")
+            if r.get("status", "active") != "active" or not (isinstance(other, str) and build_hosted.TOKEN_FILE.fullmatch(other)):
+                return False
+            # the portal freezes a player when ANY dataset they claim is claimed by someone else too
+            if any(isinstance(x, dict) and x.get("dataset") == other and x is not r for x in rows):
+                return False
+        return len(mine) == 1 or not single
+
+    def adopt(self, reader):
+        """Put into the refresh list the datasets the collector did not build itself (the operator's hand-made first dataset, or one
+        built before a state reset). Only a player whose link table holds exactly ONE row in all, active, naming a dataset file that
+        exists, is not revoked or tombstoned and is named by no other row, and whose Steam id matches exactly ONE character on the
+        console: with several rows, a frozen id or several characters it cannot tell which dataset is which, so those are left alone,
+        and are not looked at again for a while (so they cost no console reads every pass). A token a refresh forgot is never adopted
+        again. The dataset's age is its file's age, so an old file is refreshed at once. The refresh runs every check again
+        (refresh_one). Returns how many were adopted."""
+        state = self.portal_state()
+        _, rows = self.link_table()
+        now = self.clock()
+        self.adopt_skip = {h: t for h, t in self.adopt_skip.items() if t > now}
+        todo = {}
+        for r in rows:
+            sid, token = (r.get("steam_id"), r.get("dataset")) if isinstance(r, dict) else (None, None)
+            if not (isinstance(sid, str) and STEAM_ID.fullmatch(sid) and isinstance(token, str) and build_hosted.TOKEN_FILE.fullmatch(token)):
+                continue
+            if (token in self.built or token in self.dropped or token in state[0] or self.tombstoned(sid, state)
+                    or self.hash_of(sid) in self.adopt_skip or not self.sound_row(rows, token, sid, single=True)
+                    or not os.path.isfile(os.path.join(self.datasets, token))):
+                continue
+            todo[sid] = token
+        if not todo:
+            return 0
+        reader.hard = self.max_reads
+        self.refresh_listing(reader)
+        if not self.read_profiles(reader):
+            return 0  # the reads ran out: the next pass tries again
+        adopted, wait = 0, now + max(self.refresh, 3600)
+        for sid, token in todo.items():
+            actors = self.actors_for(sid)
+            if len(actors) != 1:
+                self.adopt_skip[self.hash_of(sid)] = wait  # no or several characters: not looked at again for a while
+                continue
+            try:
+                at = min(int(os.stat(os.path.join(self.datasets, token)).st_mtime), int(now))
+            except OSError:
+                continue
+            self.built[token] = {"actor": actors[0], "at": at}
+            adopted += 1
+        return adopted
+
+    def forget(self, token):
+        """Drop a dataset from the refresh list for good (until a restart): the portal's files no longer support it."""
+        self.built.pop(token, None)
+        self.dropped.add(token)
+
     def refresh_one(self, token, reader):
         """Build one existing dataset again under the same file name. Skips (and forgets) anything the portal's files no longer
         support: a revoked name, a vanished row or file, a Steam id with a tombstone, a character that now belongs to someone else."""
         state = self.portal_state()
         _, rows = self.link_table()
-        row = next((r for r in rows if isinstance(r, dict) and r.get("dataset") == token and r.get("status") == "active"), None)
+        row = next((r for r in rows if isinstance(r, dict) and r.get("dataset") == token), None)
         sid = row.get("steam_id") if row else None
         path = os.path.join(self.datasets, token)
-        if (token in state[0] or sid is None or STEAM_ID.fullmatch(sid) is None or self.tombstoned(sid, state)
-                or not os.path.isfile(path)):
+        if (token in state[0] or not isinstance(sid, str) or STEAM_ID.fullmatch(sid) is None or self.tombstoned(sid, state)
+                or not self.sound_row(rows, token, sid) or not os.path.isfile(path)):
             return False
         actor = self.built[token]["actor"]
         reader.hard = self.max_reads
         self.refresh_listing(reader)
-        if actor not in self.listing or not self.read_profiles(reader) or self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
+        if actor not in self.listing or not self.read_profiles(reader):
+            return None  # not known now (a short listing, or the reads ran out): not a reason to forget it, try again later
+        if self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
             return False
         reader.hard = reader.used + MAX_BUILD_READS
         text = self.build_dataset(reader, actor)
         state = self.portal_state()  # again, just before the file is replaced
-        if token in state[0] or self.tombstoned(sid, state):
+        _, rows = self.link_table()  # and the link table: the build may have taken a long time
+        if token in state[0] or self.tombstoned(sid, state) or not self.sound_row(rows, token, sid) or not os.path.isfile(path):
             return False
         hosted_pilot.atomic_write(path, text, FILE_MODE)
         return True
@@ -618,7 +688,7 @@ class Collector:
         """One pass: take in the spool, handle waiting requests up to the build cap, then refresh old datasets up to what is left.
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
-        counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0}
+        counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0}
         now = self.clock()
         self.negative = {h: t for h, t in self.negative.items() if t > now}  # a remembered failure is forgotten when it expires
         kept, refused = self.ingest()
@@ -647,6 +717,7 @@ class Collector:
                     counts["dropped"] += 1
                     self.log.emit("dropped", why=result)
             if self.refresh:
+                counts["adopted"] = self.adopt(reader)
                 due = sorted((b["at"], t) for t, b in self.built.items() if self.clock() - b["at"] >= self.refresh)
                 for _, token in due:
                     if builds >= self.max_builds or reader.used >= self.max_reads:
@@ -657,11 +728,13 @@ class Collector:
                     except Unbuildable:
                         self.built[token]["at"] = int(self.clock())  # the old file stays; try again after another interval
                         continue
-                    if ok:
+                    if ok is None:
+                        self.built[token]["at"] = int(self.clock())  # try again after another interval
+                    elif ok:
                         self.built[token]["at"] = int(self.clock())
                         counts["refreshed"] += 1
                     else:
-                        del self.built[token]  # the portal's files no longer support it; never tried again
+                        self.forget(token)  # the portal's files no longer support it; never tried again
             self.fail_streak = 0
         except Budget:
             pass

@@ -47,7 +47,7 @@ What it does (threat model sections 5 to 12):
   * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
 """
 import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
-import socket, ssl, sys, tempfile, threading, time
+import signal, socket, ssl, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,6 +111,8 @@ SPOOL_WINDOW = 10 * 60       # the window and the number of requests ALL players
 SPOOL_WINDOW_MAX = 60
 MAX_REQUESTED = 5000         # players remembered as having asked (memory only)
 STATE_MODE = 0o640           # the state file: the owner writes it, the group may read it (the collector reads it, to honour tombstones)
+KEY_FILE, SESSIONS_FILE = "hosted-key", "hosted-sessions.json"  # beside the state file; only with --keep-sessions; owner alone (0600)
+SESSIONS_SAVE_EVERY = 60     # seconds: the least a touched session's "last seen" time is saved late (sign-in and sign-out save at once)
 MAX_NONCES = 5000
 MAX_CONNECTIONS = 64         # connections served at the same time; the next one is closed at once
 TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake (only when --tls-cert is used)
@@ -182,6 +184,32 @@ def atomic_write(path, data, mode=None):
         pass
     finally:
         os.close(dfd)
+
+
+def session_hash(sid):
+    """What the server keeps of a session id: its SHA-256. The cookie holds the id; memory and the sessions file hold only this."""
+    return hashlib.sha256(sid.encode("ascii")).hexdigest()
+
+
+def read_key(path):
+    """The server's stable key from its file (64 hex digits, owner-only), made first if the file does not exist. Raises
+    ValueError or OSError when the file is there but is not what it should be: the caller then keeps no sessions across restarts."""
+    folder = os.path.dirname(os.path.abspath(path))
+    if os.name == "posix" and os.stat(folder).st_mode & 0o022:
+        raise ValueError("state folder can be written by others")  # whoever can write it could swap the key and forge sessions
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+        with os.fdopen(fd, encoding="ascii") as f:
+            if os.name == "posix" and (os.fstat(f.fileno()).st_uid != os.geteuid() or os.fstat(f.fileno()).st_mode & 0o077):
+                raise ValueError("key file is not owner-only")
+            text = f.read(200).strip()
+    except FileNotFoundError:
+        text = secrets.token_hex(32)
+        atomic_write(path, text.encode("ascii"), 0o600)
+        return bytes.fromhex(text)
+    if not HEX64.fullmatch(text):
+        raise ValueError("key shape")
+    return bytes.fromhex(text)
 
 
 def tombstone(pepper, steam_id):
@@ -376,7 +404,7 @@ class Pilot:
     """All state of the pilot. The handler asks it; it never sees an HTTP detail."""
 
     def __init__(self, datasets, links, state, public_url, portal_dir=PORTAL_DIR, verifier=None, clock=time.time, log=None,
-                 limits=None, forwarded_header=None, trusted_proxies=(), spool=None):
+                 limits=None, forwarded_header=None, trusted_proxies=(), spool=None, keep_sessions=False):
         self.datasets = os.path.realpath(datasets)
         if spool is not None and not os.path.isdir(spool):
             raise ValueError("--spool must be an existing folder (the portal appends requests there; the collector reads them)")
@@ -399,6 +427,26 @@ class Pilot:
         # Without a forwarded header nothing is believed from anybody, so naming proxies alone is allowed and changes nothing.
         self.trusted_proxies = parse_proxies(trusted_proxies)
         self.key = secrets.token_bytes(32)
+        # --keep-sessions: a stable key (so a player's keyed reference is the same after a restart) and a file of session hashes
+        # beside the state file. Whatever is wrong with either, the portal still starts, with memory-only sessions.
+        self.sessions_path, self._sessions_dirty, self._sessions_saved = None, False, 0.0
+        self._sessions_gen, self._sessions_written, self._save_lock = 0, 0, threading.Lock()
+        if not keep_sessions:
+            try:  # a run without the feature ends sessions without writing the file: its rows must not come back at a later start
+                os.remove(os.path.join(os.path.dirname(os.path.abspath(state)), SESSIONS_FILE))
+            except OSError:
+                pass
+        if keep_sessions:
+            folder = os.path.dirname(os.path.abspath(state))
+            try:
+                self.key = read_key(os.path.join(folder, KEY_FILE))
+                self.sessions_path = os.path.join(folder, SESSIONS_FILE)
+            except (OSError, ValueError):
+                self.log.emit("sessions", 500, "00000000", err="KeyUnusable")
+                try:  # fail closed: a run without the feature must not leave rows of sessions that may be ended by then
+                    os.remove(os.path.join(folder, SESSIONS_FILE))
+                except OSError:
+                    pass
         self.limiter = Limiter(limits or DEFAULT_LIMITS, self.key, clock)
         self.lock = threading.RLock()
         self.sessions, self.states, self.nonces = {}, {}, {}
@@ -408,6 +456,7 @@ class Pilot:
         self.cookie_session = "__Host-sid" if self.secure else "sid"
         self.cookie_state = "__Host-ls" if self.secure else "ls"
         self.refresh()
+        self.load_sessions()
 
     # -- the link table ----------------------------------------------------------------------------------------
     @staticmethod
@@ -459,6 +508,10 @@ class Pilot:
             with self.lock:
                 self.refresh()
                 orphans = self.orphans()
+                self.expire_sessions(self.clock())
+                due = self._sessions_dirty and self.clock() - self._sessions_saved >= SESSIONS_SAVE_EVERY
+            if due:
+                self.save_sessions()
             if orphans:
                 self.log.emit("orphans-flag", 200, "00000000", err="Flagged")
         except Exception as e:  # a failing tick must not stop the next one
@@ -733,39 +786,154 @@ class Pilot:
             mine = sorted((v["created"], s) for s, v in self.sessions.items() if v["player"] == player)
             while len(mine) >= MAX_PLAYER_SESSIONS:  # one Steam account cannot fill the table: its own oldest goes
                 del self.sessions[mine.pop(0)[1]]
-            if len(self.sessions) >= MAX_SESSIONS:
-                return None
-            sid = secrets.token_urlsafe(32)
-            self.sessions[sid] = {"player": player, "created": now, "last": now, "csrf": secrets.token_urlsafe(32),
-                                  "ref": secrets.token_hex(4)}  # the log's opaque reference: random, per session, not derived from anything
-            return sid
+                self._sessions_dirty = True
+            sid = None
+            if len(self.sessions) < MAX_SESSIONS:
+                sid = secrets.token_urlsafe(32)
+                # keyed by the id's hash: neither memory nor the sessions file holds an id that could be put in a cookie
+                self.sessions[session_hash(sid)] = {"player": player, "created": now, "last": now,
+                                                    "ref": secrets.token_hex(4)}  # the log's opaque reference: random, per session
+                self._sessions_dirty = True
+        self.save_sessions()  # outside the table's lock: a slow disk does not hold up every request
+        return sid
+
+    def csrf_for(self, sid):
+        """The session's form token: derived from the server key and the id, so it need not be stored anywhere."""
+        return hmac.new(self.key, b"csrf|" + sid.encode("ascii"), hashlib.sha256).hexdigest()
 
     def expire_sessions(self, now):
-        for sid in [s for s, v in self.sessions.items() if now - v["last"] > IDLE_EXPIRY or now - v["created"] > ABSOLUTE_EXPIRY]:
-            del self.sessions[sid]
+        gone = [h for h, v in self.sessions.items() if now - v["last"] > IDLE_EXPIRY or now - v["created"] > ABSOLUTE_EXPIRY]
+        for h in gone:
+            del self.sessions[h]
+        if gone:
+            self._sessions_dirty = True
 
     def session(self, sid):
         if not isinstance(sid, str) or not SESSION.fullmatch(sid):
             return None
         now = self.clock()
+        h = session_hash(sid)
         with self.lock:
-            value = self.sessions.get(sid)
+            value = self.sessions.get(h)
             if value is None:
                 return None
             if now - value["last"] > IDLE_EXPIRY or now - value["created"] > ABSOLUTE_EXPIRY:
-                del self.sessions[sid]
+                del self.sessions[h]
+                self._sessions_dirty = True  # the sweep saves it; a load drops an expired row in any case
                 return None
             value["last"] = now
-            return dict(value)
+            self._sessions_dirty = True  # saved by the next sweep, not on every request
+            out = dict(value)
+            out["csrf"] = self.csrf_for(sid)
+            return out
 
     def end_session(self, sid):
         with self.lock:
-            self.sessions.pop(sid, None)
+            if isinstance(sid, str) and SESSION.fullmatch(sid):
+                self.sessions.pop(session_hash(sid), None)
+                self._sessions_dirty = True
+        self.save_sessions()
 
-    def end_player_sessions(self, player):
+    def end_player_sessions(self, player, save=True):
         with self.lock:
-            for sid in [s for s, v in self.sessions.items() if v["player"] == player]:
-                del self.sessions[sid]
+            for h in [h for h, v in self.sessions.items() if v["player"] == player]:
+                del self.sessions[h]
+                self._sessions_dirty = True
+        if save:
+            self.save_sessions()
+
+    # -- keeping sessions across a restart (--keep-sessions) ---------------------------------------------------
+    def save_sessions(self):
+        """Write the sessions file (owner only, atomic) when the feature is on and something changed. The table is copied under
+        its lock and written outside it (a slow disk does not hold up requests); a write that carries an older copy than one
+        already on disk is skipped. If the write FAILS the old file would bring back sessions that were ended, so it is removed
+        (a missing file means everybody signs in again) and the next sweep tries to write again at once. The portal carries on
+        either way: at worst the sessions live in memory only, which is the behaviour without the flag."""
+        if self.sessions_path is None:
+            return
+        with self.lock:
+            dirty = self._sessions_dirty
+            if dirty:
+                self._sessions_gen += 1
+                mine = self._sessions_gen
+                self._sessions_dirty = False
+                body = {"v": 1, "kid": self.key_id(), "sessions": [
+                    {"h": h, "p": v["player"], "c": v["created"], "l": v["last"], "r": v["ref"]} for h, v in self.sessions.items()]}
+        if not dirty:
+            with self._save_lock:  # a write that already carries this change may be in flight: do not return before it is done
+                return
+        data = json.dumps(body, separators=(",", ":")).encode("ascii")
+        stale = False
+        with self._save_lock:
+            if mine < self._sessions_written:
+                return  # a newer copy is already on disk (or was refused and the old file removed): this one is older
+            try:
+                atomic_write(self.sessions_path, data, 0o600)
+                failed = False
+            except OSError:
+                failed = True
+                try:  # still under the save lock, so no older copy can be written back after this
+                    os.remove(self.sessions_path)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    stale = True
+            self._sessions_written = mine
+        with self.lock:
+            if failed:
+                self.log.emit("sessions", 500, "00000000", err="StaleKept" if stale else "NotSaved")
+                self._sessions_dirty, self._sessions_saved = True, 0.0
+            else:
+                self._sessions_saved = self.clock()
+
+    def key_id(self):
+        return hashlib.sha256(self.key + b"|kid").hexdigest()[:16]
+
+    def load_sessions(self):
+        """Read the sessions file once, at start. Strict: a file that is not exactly the documented shape, was written under
+        another key, or has a bad row gives nobody a session (everyone signs in again). Expired rows are dropped and the
+        per-player and total caps are applied, so a file cannot hold more than a running portal would."""
+        if self.sessions_path is None:
+            return
+        try:
+            with open(self.sessions_path, encoding="ascii") as f:
+                value = json.load(f)
+        except FileNotFoundError:
+            return
+        except Exception:
+            self.log.emit("sessions", 500, "00000000", err="Unreadable")
+            return
+        try:
+            if not isinstance(value, dict) or set(value) != {"v", "kid", "sessions"} or type(value["v"]) is not int or value["v"] != 1 \
+                    or not isinstance(value["sessions"], list):
+                raise ValueError("shape")
+            if value["kid"] != self.key_id():
+                self.log.emit("sessions", 500, "00000000", err="KeyChanged")  # a new or restored key: those sessions cannot be ours
+                return
+            now, loaded = self.clock(), {}
+            for row in value["sessions"]:
+                if not isinstance(row, dict) or set(row) != {"h", "p", "c", "l", "r"}:
+                    raise ValueError("row")
+                h, p, c, l, r = row["h"], row["p"], row["c"], row["l"], row["r"]
+                numbers = all(isinstance(n, (int, float)) and not isinstance(n, bool) and n == n and abs(n) < 4e9 for n in (c, l))
+                if not (isinstance(h, str) and HEX64.fullmatch(h) and isinstance(p, str) and HEX64.fullmatch(p) and numbers
+                        and isinstance(r, str) and re.fullmatch(r"[0-9a-f]{8}", r) and h not in loaded):
+                    raise ValueError("row")
+                if c > now or l > now + 60 or l < c or now - l > IDLE_EXPIRY or now - c > ABSOLUTE_EXPIRY:
+                    continue  # expired, or a time that cannot be right: not restored
+                loaded[h] = {"player": p, "created": c, "last": l, "ref": r}
+        except (ValueError, KeyError, TypeError):
+            self.log.emit("sessions", 500, "00000000", err="Unreadable")
+            return
+        newest = sorted(loaded.items(), key=lambda kv: kv[1]["created"], reverse=True)
+        kept, per = {}, collections.Counter()
+        for h, v in newest:
+            if per[v["player"]] >= MAX_PLAYER_SESSIONS or len(kept) >= MAX_SESSIONS:
+                continue
+            per[v["player"]] += 1
+            kept[h] = v
+        with self.lock:
+            self.sessions.update(kept)
 
     # -- unlink and delete -------------------------------------------------------------------------------------
     def _steam_id_of(self, player):
@@ -783,6 +951,12 @@ class Pilot:
         return None
 
     def unlink(self, player):
+        done = self._unlink(player)
+        if done:
+            self.save_sessions()  # after the table's lock is released: a slow disk does not hold up every request
+        return done
+
+    def _unlink(self, player):
         """Delete ALL of the player's datasets, record every token as revoked and the player as a tombstone, end every session.
         The tombstone (a salted hash of the Steam id, in the state file) is what keeps the player refused when the operator's
         tools later build their data under a NEW dataset name: revoking file names alone would serve it again. Refused (False)
@@ -813,7 +987,7 @@ class Pilot:
             self._signature = None
             self.refresh()
             self.requested.pop(player, None)
-            self.end_player_sessions(player)
+            self.end_player_sessions(player, save=False)
             return True
 
 
@@ -1281,6 +1455,11 @@ class Server(http.server.ThreadingHTTPServer):
         self.stop_sweep.set()
         if self.sweeper is not None and self.sweeper is not threading.current_thread():
             self.sweeper.join(5)
+        try:
+            if self.app is not None:
+                self.app.save_sessions()  # the "last seen" times since the last sweep
+        except Exception:
+            pass
         super().server_close()
 
     def handle_error(self, request, client_address):
@@ -1370,6 +1549,10 @@ def default_paths(datasets, links=None, state=None):
             os.path.abspath(state) if state else os.path.join(base, "hosted-revoked.json"))
 
 
+def stop_on_term(*_):
+    raise KeyboardInterrupt()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Pilot server for the hosted Player Portal (Imperium): one operator, datasets pushed by hand.")
     ap.add_argument("--datasets", default=os.path.join("data", "hosted"), help="folder of <token>.json files from tools/build_hosted.py")
@@ -1388,6 +1571,8 @@ def main(argv=None):
                          "not from this computer. Only used with --forwarded-header; --host must be one address, not a wildcard")
     ap.add_argument("--spool", metavar="DIR", help="a folder the portal appends sign-in requests to for the collector "
                     "(tools/hosted_collector.py); without it a player with no data sees the plain 'nothing yet' page")
+    ap.add_argument("--keep-sessions", action="store_true", help="keep signed-in players signed in across a restart: a stable key and a file "
+                    "of session hashes (owner-only) are kept beside the state file; without it a restart signs everyone out")
     ap.add_argument("--tls-cert", help="a PEM certificate: serve https on this port instead of http (for the hop from your own tunnel "
                     "connector; the players' address stays the https public-url)")
     ap.add_argument("--tls-key", help="the PEM private key of --tls-cert (readable by the service user only)")
@@ -1398,7 +1583,7 @@ def main(argv=None):
     try:
         server = make_server(datasets, links, state, a.host, a.port, a.public_url, a.allow_network, a.init_state,
                              forwarded_header=a.forwarded_header, trusted_proxies=a.trusted_proxy,
-                             tls_cert=a.tls_cert, tls_key=a.tls_key, spool=a.spool)
+                             tls_cert=a.tls_cert, tls_key=a.tls_key, spool=a.spool, keep_sessions=a.keep_sessions)
     except ValueError as e:
         sys.exit(str(e))
     except OSError as e:
@@ -1406,6 +1591,8 @@ def main(argv=None):
     for flag in server.app.flags():
         print("FLAG:", flag, file=sys.stderr)
     print("Imperium pilot: %s/ (Ctrl+C stops it)" % server.app.origin, flush=True)
+    if hasattr(signal, "SIGTERM"):  # systemd stops the service with SIGTERM: leave through the same path as Ctrl+C, so the sessions are saved
+        signal.signal(signal.SIGTERM, stop_on_term)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
