@@ -66,6 +66,7 @@ MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
                  "cannot write is still the aim")
+OPEN_REQUEST_MAX_AGE = 900      # a refresh ask older than this is not worth a console read: the player has long since looked
 OPEN_REFRESH_MIN = 300         # a dataset the portal asks to have refreshed (the player opened the page) is rebuilt only if this old
 NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600}  # seconds a failed Steam id is not tried again
 
@@ -274,6 +275,7 @@ class Collector:
         self.profiles = {}                       # actor id -> (keyed hash of its Steam id, or None, when read)
         self.negative = {}                       # keyed hash of a Steam id -> when it may be tried again
         self.queue, self.built = [], {}          # [{"s", "t"}], {token: {"actor", "at"}}; saved in workdir
+        self.open_done = 0                       # how many datasets the last refresh-on-open request rebuilt
         self.dropped = set()                     # tokens a refresh forgot: never adopted again (until a restart)
         self.adopt_skip = {}                     # keyed hash of a Steam id -> when adoption may look at it again
         self.fail_streak = 0
@@ -557,6 +559,8 @@ class Collector:
             return self.drop(sid, "refused")
         _, rows = self.link_table()
         if self.has_row(rows, sid):
+            if not self.refresh or now - request["t"] > OPEN_REQUEST_MAX_AGE:
+                return "linked"  # refreshing is off (--refresh-hours 0), or the ask is old: the request is simply answered
             return self.refresh_for_open(sid, rows, reader)
         if self.players_in(rows) >= self.max_players:
             return "full"
@@ -608,12 +612,16 @@ class Collector:
     def refresh_for_open(self, sid, rows, reader):
         """A linked player opened the page and the portal asked for fresh data (issue 71). Rebuild that player's datasets the
         collector knows (built or adopted), each only if it is at least OPEN_REFRESH_MIN old, so one player cannot make the console
-        be read more often than that. Every refresh keeps all of refresh_one's checks. "refreshed" when at least one was rebuilt,
-        "linked" otherwise (nothing to do: the request is simply answered)."""
-        now, done = self.clock(), 0
-        tokens = [r["dataset"] for r in rows if isinstance(r, dict) and r.get("steam_id") == sid and r.get("dataset") in self.built]
+        be read more often than that, and never more than a pass may build or read (max_builds, max_reads): the rest wait for the
+        next ask. Every refresh keeps all of refresh_one's checks. Returns "refreshed" (and sets open_done to how many were rebuilt)
+        when at least one was, "linked" otherwise (nothing to do: the request is simply answered)."""
+        now, done, self.open_done = self.clock(), 0, 0
+        tokens = [t for t in dict.fromkeys(r["dataset"] for r in rows if isinstance(r, dict) and r.get("steam_id") == sid
+                                           and r.get("dataset") in self.built)]
         for token in tokens[:hosted_pilot.MAX_PLAYER_DATASETS]:
-            if now - self.built[token]["at"] < OPEN_REFRESH_MIN:
+            if done >= self.max_builds or reader.used >= self.max_reads:
+                break
+            if token not in self.built or now - self.built[token]["at"] < OPEN_REFRESH_MIN:
                 continue
             try:
                 ok = self.refresh_one(token, reader)
@@ -627,6 +635,7 @@ class Collector:
                 done += 1
             else:
                 self.forget(token)
+        self.open_done = done
         return "refreshed" if done else "linked"
 
     def adopt(self, reader):
@@ -724,7 +733,11 @@ class Collector:
             builds = 0
             if self.refresh:  # first, so a request from a player whose dataset was made by hand finds it in the refresh list
                 counts["adopted"] = self.adopt(reader)
-            for request in list(self.queue):  # a request leaves the queue the moment it is answered or dropped
+            queue = list(self.queue)
+            if queue:  # first-time players before refresh asks of players who already have data: a new player is never starved
+                _, link_rows = self.link_table()
+                queue.sort(key=lambda r: self.has_row(link_rows, r["s"]))
+            for request in queue:  # a request leaves the queue the moment it is answered or dropped
                 if builds >= self.max_builds or reader.used >= self.max_reads:
                     break
                 try:
@@ -741,8 +754,8 @@ class Collector:
                     builds += 1
                     counts["built"] += 1
                 elif result == "refreshed":
-                    builds += 1
-                    counts["refreshed"] += 1
+                    builds += max(self.open_done, 1)
+                    counts["refreshed"] += self.open_done
                 else:
                     counts["dropped"] += 1
                     self.log.emit("dropped", why=result)

@@ -2988,6 +2988,43 @@ class RefreshOnOpen(unittest.TestCase):
         self.open_page(a)
         self.assertNotIn(STEAM_A, env.logbuf.getvalue())
 
+    def test_the_refresh_asks_leave_room_for_first_time_players(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        for _ in range(hosted_pilot.REFRESH_WINDOW_MAX):
+            env.app.refresh_times.append(self.clock())
+        self.open_page(a)
+        self.assertEqual(self.asked(), [])  # the refresh share is used up
+        self.assertIn("err=Busy", env.logbuf.getvalue())
+        c = Browser(env)
+        env.sign_in(c, STEAM_C)  # a player with no data still gets a request
+        self.assertEqual(self.asked(), [STEAM_C])
+
+    def test_an_ask_that_could_not_be_made_is_not_retried_on_every_reload(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        with open(self.file, "wb") as f:
+            f.write(b"x" * (64 * 1024))  # the spool is full
+        for _ in range(5):
+            self.assertEqual(self.open_page(a), 200)
+        self.assertEqual(env.logbuf.getvalue().count("event=spool"), 1)
+
+    def test_request_refresh_writes_nothing_for_a_player_with_no_row_or_a_frozen_one(self):
+        env = self.make(links=[{"steam_id": STEAM_B, "dataset": "0" * 32 + ".json", "status": "disputed"}])
+        for steam_id in (STEAM_A, STEAM_B):  # A has no row at all, B is frozen
+            env.app.request_refresh(env.app.player_for(steam_id))
+        self.assertEqual(self.asked(), [])
+
+    def test_a_tombstoned_player_asks_for_nothing(self):
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.app.unlink(env.app.player_for(STEAM_A))
+        env.app.request_refresh(env.app.player_for(STEAM_A))
+        self.assertEqual(self.asked(), [])
+
     def test_without_a_spool_nothing_is_written_and_the_page_works(self):
         env = Env(self)
         a = Browser(env)
