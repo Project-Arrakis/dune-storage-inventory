@@ -70,7 +70,7 @@ TOKEN_FILE = build_hosted.TOKEN_FILE
 STATE = re.compile(r"[0-9a-f]{32}")
 HEX64 = re.compile(r"[0-9a-f]{64}")  # the pepper and every tombstone
 SESSION = re.compile(r"[A-Za-z0-9_-]{43}")
-STATIC = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js)")
+STATIC = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js|img/[a-z]+/[a-z0-9]+\.png)")  # img: the pictures under portal/img, by exact name
 ASSET = re.compile(r"/assets/imperium\.css")  # the one file a signed-out visitor may read: the look of the sign-in pages
 SITE = "https://mentat-link.darkdante.org"  # the site this one belongs to (home, privacy and terms pages)
 DATA = re.compile(r"/portal/data/(?:(profile)|d([1-9][0-9]?))\.json")  # d1 ... d99: a position in the session's own list
@@ -89,7 +89,7 @@ BRAND = ((b"<title>Player Portal</title>", b"<title>Imperium</title>"),
          (b'<span class="pill ro cut">Read-only view</span>', b'<a class="btn cut quiet" href="/">Imperium home</a><span class="pill ro cut">Read-only view</span>'))
 LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</li>")  # the one line that tells a visitor to run a local script
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".json": "application/json"}
+         ".json": "application/json", ".png": "image/png"}
 
 NONCE_WINDOW = 600           # seconds a sign-in assertion stays fresh; seen nonces are kept twice as long
 STATE_LIFETIME = 600         # seconds from starting a sign-in to finishing it

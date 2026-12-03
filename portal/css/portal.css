@@ -69,9 +69,9 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: .92em; color: 
 .lane-sub { margin-top: auto; font-size: var(--t-sm); color: var(--c-dim); }
 .lane .selmark { visibility: hidden; font: 700 var(--t-xs)/1 var(--t-display); letter-spacing: .1em; text-transform: uppercase; color: var(--c-spice); }
 .lane[aria-current="true"] .selmark { visibility: visible; }
-.glyph { width: 30px; height: 30px; flex: none; }
-.glyph .line { fill: none; stroke: var(--c-gold); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.glyph .solid { fill: var(--c-gold); stroke: none; }
+/* A picture from portal/img (js/art.js), or a letter in a box when there is none; the size is also set in art.js */
+.art { width: 36px; height: 36px; flex: none; object-fit: contain; box-sizing: border-box; padding: 3px; background: var(--c-art); border: 1px solid var(--c-hair); }
+.art.none { display: inline-flex; align-items: center; justify-content: center; border: 1px dashed var(--c-rule); color: var(--c-dim); font: 700 var(--t-md)/1 var(--t-display); }
 .meter-gap { height: 8px; display: block; }
 progress.meter { appearance: none; -webkit-appearance: none; width: 100%; height: 8px; border: 1px solid var(--c-rule); background: var(--c-sunken); overflow: hidden; display: block; }
 progress.meter::-webkit-progress-bar { background: var(--c-sunken); }
@@ -100,8 +100,7 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 @media (forced-colors: active) {
   .lane { border-color: CanvasText; }
   .lane[aria-current="true"] { border-color: Highlight; border-width: 3px; }
-  .glyph .line { stroke: CanvasText; }
-  .glyph .solid { fill: CanvasText; }
+  .art.none { border-color: CanvasText; color: CanvasText; }
   progress.meter { border-color: CanvasText; }
   progress.meter::-webkit-progress-value { background: Highlight; }
   progress.meter::-moz-progress-bar { background: Highlight; }

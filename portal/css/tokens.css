@@ -11,6 +11,7 @@
   --c-sunken: #0a0908;   /* an input, a bar track */
   --c-lift:   #1b1712;   /* the top of a panel's gradient */
   --c-hover:  #2b241b;   /* a hovered button */
+  --c-art:    #1d1812;   /* the tile behind a game picture: dark in both themes, the pictures are pale line art */
 
   --c-rule:   #94794a;   /* the edge of a control: etched bronze */
   --c-hair:   #4a3b28;   /* a divider, a panel edge */
@@ -61,6 +62,7 @@
   --c-sunken: #e6dac4;
   --c-lift:   #fffdf8;
   --c-hover:  #e4d6bb;
+  --c-art:    #261f16;
 
   --c-rule:   #7a5f2e;
   --c-hair:   #cdbd9f;

@@ -179,6 +179,8 @@ For the operator's own server only, a separate process (`tools/hosted_collector.
 - **A separate hosted allow-list, tested like the private one.** The leak test is extended so a feed full of marker values for **two** players produces two datasets, and a marker from player two never appears in player one's dataset, in any field, in any list, in any error text. This test is the gate for every future change to the allow-list.
 - **Collector reads only linked players, and refuses ambiguity.** No bulk read of the server. A name shared by two players is skipped and reported to the operator, never guessed.
 
+**Portal pictures (issue 63).** The portal serves a few fixed PNG files from `portal/img/<set>/<name>.png`. The hosted portal serves them by the same exact-name rule as its scripts and styles (`STATIC`: lower-case letters in the set, letters and digits in the name, `.png` only), only to a signed-in session, with `nosniff` and the strict page policy (`img-src 'self'` already). The names are chosen by a closed table in the page script; a value from the feed is only a lookup key and never becomes part of an address, so there is no path traversal, no request to another host and no per-player picture. The files are the same for everyone and carry no player data. The tests cover a signed-out request (404), the exact names (200, `image/png`), and traversal, a trailing `.bak`, upper case and odd names (404).
+
 ## 10. Sessions, CSRF, XSS, transport
 
 **Sessions**

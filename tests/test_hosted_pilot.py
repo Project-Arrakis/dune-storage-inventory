@@ -243,7 +243,7 @@ class Isolation(unittest.TestCase):
 
     def test_a_signed_out_browser_gets_no_data_and_no_app_files(self):
         nobody = Browser(self.env)
-        for path in ("/portal/data/d1.json", "/portal/data/profile.json", "/portal/js/main.js", "/portal/css/portal.css"):
+        for path in ("/portal/data/d1.json", "/portal/data/profile.json", "/portal/js/main.js", "/portal/css/portal.css", "/portal/img/specialization/combat.png"):
             self.assertEqual(nobody.get(path)[0], 404, path)
         status, headers, _ = nobody.get("/portal/")
         self.assertEqual((status, headers["location"]), (303, "/"))
@@ -254,6 +254,11 @@ class Isolation(unittest.TestCase):
         self.assertIn(b"<html", body.lower())
         self.assertEqual(self.a.get("/portal/js/main.js")[0], 200)
         self.assertEqual(self.a.get("/portal/js/nosuchfile.js")[0], 404)
+        status, headers, body = self.a.get("/portal/img/specialization/combat.png")  # a picture of the portal: the same gate, an exact name, image/png
+        self.assertEqual((status, headers["content-type"], body[:4]), (200, "image/png", bytes([137, 80, 78, 71])))
+        for path in ("/portal/img/specialization/nosuchfile.png", "/portal/img/specialization/combat.png.bak", "/portal/img/specialization/Combat.png",
+                     "/portal/img/specialization/", "/portal/img/specialization/..%2f..%2ftools%2fhosted_pilot.py", "/portal/img/specialization/../../tools/hosted_pilot.py"):
+            self.assertEqual(self.a.get(path)[0], 404, path)
 
     def test_a_session_replayed_after_sign_out_or_sign_out_everywhere_or_expiry_gets_nothing(self):
         old = self.a.sid()
