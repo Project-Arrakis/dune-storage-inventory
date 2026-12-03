@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Portal: the chosen theme (dark or light) is kept in the browser across reloads and restarts (issue 86). The page stores one word, `light` or `dark`, under one key, read and written only in `portal/js/theme.js`; nothing else is stored, no cookie is used, and nothing is sent anywhere. Until the button is pressed the page still follows the system. `hygiene.test.mjs` now allows storage in that one file for that one key, and `theme.test.mjs` checks the behaviour.
+
 ### Added
 
 - Hosted collector, least-privilege key (follow-up of issue 58): the collector's console client now refuses every route outside an explicit action list (`ROUTES`: players, bases, vehicles, Sietches, server, guilds, exchange, Landsraad, GET only), so the key needs Read on those scopes and nothing else; `hosted_collector.py --check-key` asks the console, with one harmless GET per route class, which of them the key can read and prints one plain line each (no player data, no key), exit 0/1/2. A GET cannot show that a key cannot write, so that half stays a look at the console's key dialog; the deployment page (8.4a) lists the scopes, the checklist now says to use a new Read-only key.

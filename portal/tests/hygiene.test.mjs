@@ -21,9 +21,10 @@ test("no way to run feed content: no HTML strings, eval or document.write", () =
 test("the page's only request is the profile and the datasets it names, from its own server, and it never writes", () => {
   for (const f of jsFiles) {
     const src = code(f);
-    for (const bad of [/XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /method\s*:\s*["'](?!GET)/i, /localStorage/, /sessionStorage/, /indexedDB/, /document\.cookie/]) {
+    for (const bad of [/XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /method\s*:\s*["'](?!GET)/i, /sessionStorage/, /indexedDB/, /document\.cookie/]) {
       assert.ok(!bad.test(src), `${f} uses ${bad}`);
     }
+    if (f !== "js/theme.js") assert.ok(!/localStorage/.test(src), `${f} uses localStorage`);
     const fetches = src.match(/fetch\s*\(/g) || [];
     if (f !== "js/load.js") assert.equal(fetches.length, 0, `${f} calls fetch`);
   }
@@ -31,6 +32,16 @@ test("the page's only request is the profile and the datasets it names, from its
   assert.equal((load.match(/fetch\s*\(/g) || []).length, 1);
   assert.match(load, /fetch\(base \+ name, \{ cache: "no-store", credentials: "omit" \}\)/);
   assert.match(code("js/main.js"), /loadAll\(sample \? "sample\/" : "data\/"\)/);
+});
+
+test("the theme is the only thing the page keeps in the browser: one key, one word, read and written in js/theme.js alone", () => {
+  const src = code("js/theme.js");
+  assert.equal((src.match(/localStorage/g) || []).length, 2);  // one read, one write
+  assert.deepEqual(src.match(/localStorage\.[a-zA-Z]+\(/g).sort(), ["localStorage.getItem(", "localStorage.setItem("]);
+  assert.deepEqual(src.match(/var KEY = "[^"]+"/g), ['var KEY = "imperium-theme"']);
+  assert.match(src, /getItem\(KEY\)/);
+  assert.match(src, /setItem\(KEY, name\)/);
+  assert.match(src, /keep\(light \? "light" : "dark"\)/);
 });
 
 test("no external address anywhere in the page, scripts or styles", () => {
