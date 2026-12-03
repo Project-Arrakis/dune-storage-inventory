@@ -754,7 +754,7 @@ class AdoptHandMadeDatasets(unittest.TestCase):
         self.assertEqual(rig.run()["adopted"], 0)
         self.assertEqual(rig.collector.built, {})
 
-    def test_a_link_row_removed_during_the_build_means_nothing_is_written(self):
+    def test_a_link_row_changed_during_the_build_means_nothing_is_written(self):
         rig = Rig(self, refresh_hours=1)
         row = self.hand_made(rig)
         path = os.path.join(rig.datasets, row["dataset"])
@@ -763,16 +763,51 @@ class AdoptHandMadeDatasets(unittest.TestCase):
         rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}
         real = rig.collector.build_dataset
 
-        def build_then_unlink(reader, actor):
+        def build_then_dispute(reader, actor):
             text = real(reader, actor)
-            os.remove(path)  # the operator removes the row and the file by hand while the build runs
-            with open(rig.links, "w", encoding="utf-8") as f:
-                json.dump({"links": []}, f)
+            with open(rig.links, "w", encoding="utf-8") as f:  # the file stays; only the row changes while the build runs
+                json.dump({"links": [dict(row, status="disputed")]}, f)
             return text
-        rig.collector.build_dataset = build_then_unlink
-        counts = rig.run()
-        self.assertEqual(counts["refreshed"], 0)
-        self.assertFalse(os.path.exists(path))  # not written back
+        rig.collector.build_dataset = build_then_dispute
+        self.assertEqual(rig.run()["refreshed"], 0)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{}")
+
+    def test_a_player_the_portal_freezes_because_another_id_claims_one_of_their_datasets_is_not_refreshed(self):
+        rig = Rig(self, refresh_hours=1)
+        row = self.hand_made(rig)
+        other = "2" * 32 + ".json"
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [row, {"steam_id": SID_A, "dataset": other}, {"steam_id": SID_B, "dataset": other}]}, f)
+        rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}
+        self.assertEqual(rig.run()["refreshed"], 0)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{}")
+
+    def test_a_player_with_several_active_rows_of_their_own_is_still_refreshed(self):
+        rig = Rig(self, refresh_hours=1)
+        row = self.hand_made(rig)
+        other = "3" * 32 + ".json"
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [row, {"steam_id": SID_A, "dataset": other, "status": "active"}]}, f)
+        rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}
+        self.assertEqual(rig.run()["refreshed"], 1)
+
+    def test_a_short_listing_does_not_make_the_collector_forget_a_dataset(self):
+        rig = Rig(self, refresh_hours=1)
+        row = self.hand_made(rig)
+        rig.collector.built[row["dataset"]] = {"actor": "101", "at": int(rig.now) - 5 * 3600}
+        rig.fake.players = [("102", "Bbb")]  # the listing does not show character 101 right now
+        rig.collector.listing_at = 0.0
+        rig.run()
+        self.assertIn(row["dataset"], rig.collector.built)
+        self.assertNotIn(row["dataset"], rig.collector.dropped)
 
     def test_a_player_that_cannot_be_adopted_costs_no_console_reads_on_every_pass(self):
         rig = Rig(self, refresh_hours=1)

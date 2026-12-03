@@ -599,6 +599,9 @@ class Collector:
             other = r.get("dataset")
             if r.get("status", "active") != "active" or not (isinstance(other, str) and build_hosted.TOKEN_FILE.fullmatch(other)):
                 return False
+            # the portal freezes a player when ANY dataset they claim is claimed by someone else too
+            if any(isinstance(x, dict) and x.get("dataset") == other and x is not r for x in rows):
+                return False
         return len(mine) == 1 or not single
 
     def adopt(self, reader):
@@ -662,7 +665,9 @@ class Collector:
         actor = self.built[token]["actor"]
         reader.hard = self.max_reads
         self.refresh_listing(reader)
-        if actor not in self.listing or not self.read_profiles(reader) or self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
+        if actor not in self.listing or not self.read_profiles(reader):
+            return None  # not known now (a short listing, or the reads ran out): not a reason to forget it, try again later
+        if self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
             return False
         reader.hard = reader.used + MAX_BUILD_READS
         text = self.build_dataset(reader, actor)
@@ -723,7 +728,9 @@ class Collector:
                     except Unbuildable:
                         self.built[token]["at"] = int(self.clock())  # the old file stays; try again after another interval
                         continue
-                    if ok:
+                    if ok is None:
+                        self.built[token]["at"] = int(self.clock())  # try again after another interval
+                    elif ok:
                         self.built[token]["at"] = int(self.clock())
                         counts["refreshed"] += 1
                     else:
