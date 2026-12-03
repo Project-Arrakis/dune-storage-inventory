@@ -994,6 +994,98 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertIn("event=refresh-skipped why=NotListed", rig.logbuf.getvalue())
         self.assertEqual(self.content(path), "{}")
 
+    def test_the_operators_player_ids_in_the_link_row_reach_the_fetch(self):
+        """Issue 97: "player_ids" in a link row (written by the operator) are passed to the fetch as further ids of the viewer."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [dict(row, player_ids=["999"])]}, f)
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        seen = []
+        real = hosted_collector.console_api.fetch
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("also_ids"))
+            return real(*args, **kwargs)
+        with mock.patch.object(hosted_collector.console_api, "fetch", side_effect=spy):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+        self.assertEqual(seen, [("999",)])
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())  # the base owned by that id was found
+
+    def test_the_controller_the_console_names_is_used_without_any_link_row_field(self):
+        """Issue 97: the console's specs answer ties the character to its controller; bases are owned by the controller."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        specs = dict(fake_console.TAB_ROUTES["specs"], player={"actorId": 101, "controllerId": 999})
+        rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        seen = []
+        real = hosted_collector.console_api.fetch
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("also_ids"))
+            return real(*args, **kwargs)
+        with mock.patch.dict(fake_console.TAB_ROUTES, {"specs": specs}),                 mock.patch.object(hosted_collector.console_api, "fetch", side_effect=spy):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+        self.assertEqual(seen, [("999",)])
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
+
+    def test_a_failed_specs_read_skips_the_rebuild_and_keeps_the_good_dataset(self):
+        """Issue 97 review: if the controller id cannot be asked for, the old file stays; a bases-less rebuild must not replace it."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        with mock.patch.object(hosted_collector.console_api, "controller_ids", side_effect=hosted_collector.console_api.ConsoleError("down")):
+            rig.ask(SID_A)
+            rig.run()
+        self.assertEqual(self.content(path), "{}")  # the marker the test wrote into the dataset is still there: nothing was rewritten
+        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
+
+    def test_a_controller_that_is_another_listed_character_is_not_used(self):
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        specs = dict(fake_console.TAB_ROUTES["specs"], player={"actorId": 101, "controllerId": 102})  # 102 is Bbb's own id
+        rig.fake.rosters = {5: [("102", 1)], 8: [("102", 1)]}
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        seen = []
+        real = hosted_collector.console_api.fetch
+
+        def spy(*args, **kwargs):
+            seen.append(kwargs.get("also_ids"))
+            return real(*args, **kwargs)
+        with mock.patch.dict(fake_console.TAB_ROUTES, {"specs": specs}),                 mock.patch.object(hosted_collector.console_api, "fetch", side_effect=spy):
+            rig.ask(SID_A)
+            rig.run()
+        self.assertEqual(seen, [()])
+
+    def test_player_ids_of_a_row_survive_when_another_player_is_published(self):
+        """Issue 97: the collector adds rows to the link table but never rewrites the operator's fields in the others."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": [dict(row, player_ids=["999"])]}, f)
+        rig.ask(SID_B)
+        rig.run()
+        with open(rig.links, encoding="utf-8") as f:
+            rows = json.load(f)["links"]
+        self.assertEqual(len(rows), 2)
+        mine = [r for r in rows if r["steam_id"] == SID_A]
+        self.assertEqual(mine[0].get("player_ids"), ["999"])
+
+    def test_only_safe_player_ids_of_a_link_row_are_used(self):
+        rig = Rig(self, refresh_hours=24)
+        rig.ask(SID_A)
+        rig.run()  # the listing is loaded
+        c = rig.collector
+        actor = "101"
+        for ids, expected in ((["999"], ("999",)), (["999", "999"], ("999", "999")), ("999", ()), ([999], ()), (["x"], ()), ([""], ()),
+                              (["101"], ()), (["102"], ()), (["1", "2", "3", "4"], ("1", "2", "3")), (["0000000000000000"], ()), (["0101"], ()), (["0102"], ()), (["00999"], ("999",)), (None, ())):
+            self.assertEqual(c.aliases_for({"player_ids": ids}, actor) if ids is not None else c.aliases_for({}, actor), expected, ids)
+        self.assertEqual(c.aliases_for(None, actor), ())
+
     def test_an_old_ask_is_not_worth_a_console_read(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
