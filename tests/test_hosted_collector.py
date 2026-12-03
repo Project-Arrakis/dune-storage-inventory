@@ -950,6 +950,22 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertIn("event=refresh-skipped why=NoBase", rig.logbuf.getvalue())
         self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
 
+    def test_a_built_dataset_carries_the_storage_of_the_viewers_bases_and_no_ids(self):
+        """Issue 99: bases -> storage for the hosted Storage tab, from the same reads, with no base or box id."""
+        rig = Rig(self)
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        data = json.loads(self.content(os.path.join(rig.datasets, row["dataset"])))
+        (base,) = data["player"]["storage"]["bases"]
+        self.assertEqual(base["name"], "BaseAaa")
+        (box,) = base["containers"]
+        self.assertEqual(box["name"], "BoxAaa")
+        self.assertEqual([(i["item"], i["quantity"]) for i in box["items"]], [("OilAaa", 12)])
+        text = json.dumps(data)
+        for private in ("987601", "BoxBbb", "SpiceBbb", "partitionId", "baseId", "containerId"):
+            self.assertNotIn(private, text)
+
     def test_a_dataset_built_without_bases_is_logged(self):
         rig = Rig(self)
         rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
