@@ -293,8 +293,12 @@ class PortalPage(unittest.TestCase):
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-market")
         text = page.inner_text("#panel-market")
-        for expected in ("EXCHANGE, AT A GLANCE", "BUYBACK BOT", "60% of lowest price", "YOUR LISTINGS", "Example Plasteel Plate", "Items on the exchange: 6", "Sold"):
+        for expected in ("EXCHANGE, AT A GLANCE", "BUYBACK BOT", "60% of lowest price", "YOUR LISTINGS", "Example Plasteel Plate", "Items on the exchange: 6", "SOLD"):  # a status chip is upper case
             self.assertIn(expected, text)
+        self.assertEqual(page.locator("#panel-market .items .item").count(), 3)  # two listings and one result, as cards
+        self.assertEqual(page.locator("#panel-market .items table").count(), 0)
+        self.assertEqual(page.locator("#panel-market .gauge").count(), 0)  # the players/bot split is in the tiles, not a bar
+        self.assertEqual(page.locator("#panel-market .items .chip.ok").count(), 1)  # the sold result
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-market")
         text = page.inner_text("#panel-market")
@@ -311,12 +315,18 @@ class PortalPage(unittest.TestCase):
         page.click("#switch button[data-pick=d1]")
         page.click("#tab-server")
         text = page.inner_text("#panel-server")
-        for expected in ("SERVER, AT A GLANCE", "Ready", "7 of 40", "MESSAGE OF THE DAY", "Welcome to the example server", "The worm does not care", "As of the snapshot", "Daily at 04:30, warns 15 min before", "Open to everyone", "LEAVING HERE IS FREE"):
+        for expected in ("SERVER, AT A GLANCE", "READY", "7 of 40", "MESSAGE OF THE DAY", "Welcome to the example server", "The worm does not care", "As of the snapshot", "Daily at 04:30, warns 15 min before", "Open to everyone", "LEAVING HERE IS FREE"):
             self.assertIn(expected, text)
         page.click("#tab-activity")
         text = page.inner_text("#panel-activity")
-        for expected in ("ACTIVITY, AT A GLANCE", "Online", "Example Starter Kit", "Delivered", "Backpack was full"):
+        for expected in ("ACTIVITY, AT A GLANCE", "ONLINE", "Example Starter Kit", "DELIVERED", "Backpack was full"):
             self.assertIn(expected, text)
+        self.assertEqual(page.locator("#panel-activity .items .item").count() >= 1, True)  # care packages are cards, not table rows
+        self.assertEqual(page.locator("#panel-activity table").count(), 0)
+        page.click("#tab-server")
+        self.assertEqual(page.locator("#panel-server .gauge").count(), 1)  # players against capacity
+        self.assertEqual(page.locator("#panel-server .chip.ok").count() >= 1, True)  # the state
+        page.click("#tab-activity")
         page.click("#tab-map")
         text = page.inner_text("#panel-map")
         for expected in ("LIVE MAP, LAST KNOWN POSITIONS", "not a picture of the map", "1 base has no position", "HAGGA BASIN", "Windtrap Ridge", "-98,000 / 45,000", "Grid lines every"):
@@ -365,7 +375,7 @@ class PortalPage(unittest.TestCase):
         page.click("#tab-activity")
         text = page.inner_text("#panel-activity")
         self.assertIn("Not available from this server", text)
-        self.assertIn("Offline", text)
+        self.assertIn("OFFLINE", text)  # a status chip is upper case
         page.click("#tab-map")
         self.assertEqual(page.locator("#panel-map svg.plot").count(), 1)  # one map at a time, chosen with the buttons
         self.assertEqual(page.locator("#panel-map [aria-label=Map] button").count(), 2)  # Hagga Basin and Deep Desert
@@ -384,7 +394,7 @@ class PortalPage(unittest.TestCase):
         page.click("#tab-activity")
         self.assertIn("Care packages are off on this server", page.inner_text("#panel-activity"))
         page.click("#tab-server")
-        self.assertIn("Starting", page.inner_text("#panel-server"))
+        self.assertIn("STARTING", page.inner_text("#panel-server"))  # a status chip is upper case
         self.assertIn("Closing soon", page.inner_text("#panel-server"))
         self.assertEqual(self.problems, [])
 

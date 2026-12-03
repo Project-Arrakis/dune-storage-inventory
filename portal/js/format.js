@@ -79,3 +79,10 @@ export function dated(iso) {
 
 // True when a snapshot is more than a day old.
 export const isOld = (iso, now = Date.now()) => now - new Date(iso).getTime() > 24 * 3600 * 1000;
+
+// A status word gets a colour only when its meaning is plain; any other word stays neutral. The word is always shown. One table for
+// the server, the maps, the market and the care packages. A word must start with the plain word (so "Upgrading" is not "up"), and the
+// bad words are tested first ("Unsold", "Not sold", "Incomplete", "Undelivered" are not good).
+const BAD_WORD = /^(not\b|unsold|undeliver|incomplete|fail|error|reject|cancel|expire|refus|stopped|offline|down\b)/;
+const GOOD_WORD = /^(ok\b|ready\b|running\b|online\b|up\b|sold\b|success|complete|deliver|bought\b)/;
+export const statusTone = (word) => { const w = String(word || "").trim().toLowerCase(); return BAD_WORD.test(w) ? "bad" : GOOD_WORD.test(w) ? "ok" : ""; };

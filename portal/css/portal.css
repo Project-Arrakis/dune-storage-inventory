@@ -122,6 +122,7 @@ progress.meter::-moz-progress-bar { background: linear-gradient(90deg, var(--bar
 .item .rows dt { color: var(--c-dim); }
 .item .rows dd { margin: 0; font-weight: 600; text-align: right; }
 .gauge { display: grid; gap: 6px; }
+.tiles + .gauge { margin-top: var(--s-3); }
 .gauge-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s-2); align-items: baseline; }
 .gauge-words { font-weight: 600; font-size: var(--t-md); }
 .item.flag-warn { border-top-color: var(--c-warn); border-top-width: 5px; }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { number, runtime, playtime, clock, ago, until, coordinates, NOT_REPORTED } from "../js/format.js";
+import { number, runtime, playtime, clock, ago, until, coordinates, statusTone, NOT_REPORTED } from "../js/format.js";
 
 test("number groups digits and refuses what is not a number", () => {
   assert.equal(number(1284300), "1,284,300");
@@ -72,4 +72,10 @@ test("dated shows the day with its year, for events that may be old", async () =
   assert.equal(dated(""), NOT_REPORTED);
   assert.equal(dated(null), NOT_REPORTED);
   assert.equal(dated(undefined), NOT_REPORTED);
+});
+
+test("statusTone: a plain word gets a tone, bad words win, anything else is neutral", () => {
+  for (const w of ["Sold", "Ready", "Running", "Online", "delivered", "Success", "ok", "Up"]) assert.equal(statusTone(w), "ok", w);
+  for (const w of ["Failed", "Cancelled", "Stopped", "Offline", "Unsold", "Not sold", "Incomplete", "Undelivered", "Down"]) assert.equal(statusTone(w), "bad", w);
+  for (const w of ["Upgrading", "Updating", "Starting", "Listed", "Closing soon", "", null, undefined, 7]) assert.equal(statusTone(w), "", String(w));
 });

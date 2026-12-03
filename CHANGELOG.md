@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Portal: the Market, Server and Activity tabs use the same cards, status chips and bars as the other tabs (issue 63): listings and results are cards instead of tables, state and status words are chips (the word is always shown), players against capacity is a bar when both figures are reported. A chip is coloured only for a plainly good or bad word, never for an unknown one. No new field.
 - The api source reads the cargo hold of each of your own vehicles (`GET /api/vehicles/<id>/storage`, GET only) and the wear of stored items (issue 61): a vehicle gets a `cargo` list (item, grade, quantity, stacks, lowest durability percent, augment count; the vehicle's id is only used in the request) and each storage row gets `lowestDurabilityPercent` and `augmentCount` when the console reports them. A hold or a number the console does not give is left out, never zero. The portal allow-list names the new vehicle fields; nothing else from the hold is copied.
 
 ### Changed
