@@ -123,3 +123,12 @@ test("journey: only the groups the data holds, rows in order with their group an
   assert.equal(j.dropped, 1);
   assert.deepEqual(j.rail.map((g) => g.key), ["g:Story", "g:Tutorial"]); // Codex has no rows, so it is not on the rail
 });
+
+test("the rails of Research and Crafting follow Tau's category order; an unknown category follows, no group is last", () => {
+  const mk = (cats) => research({ research: { rows: cats.map((c, i) => ({ key: `K${i}`, name: `N${i}`, category: c })) } }).groups.map((g) => g.label);
+  assert.deepEqual(mk(["Essentials", "Uniques", "Zebra", "Combat", "Augmentations", "Water Discipline", "Alpha", "Construction", "Vehicles", "Exploration", null]),
+    ["Water Discipline", "Combat", "Construction", "Exploration", "Vehicles", "Augmentations", "Uniques", "Essentials", "Zebra", "Alpha", "No group reported"]);
+  assert.deepEqual(mk(["combat", "WATER DISCIPLINE"]), ["WATER DISCIPLINE", "combat"]); // letter case does not matter
+  const craft = crafting({ crafting: { rows: [{ recipe: "A", category: "Vehicles" }, { recipe: "B", category: "Uniques" }, { recipe: "C", category: "Combat" }, { recipe: "D", category: "Essentials" }] } });
+  assert.deepEqual(craft.groups.map((g) => g.label), ["Combat", "Vehicles", "Essentials", "Uniques"]); // Tau's Crafting has no Uniques of its own: one in the data is shown after the known ones
+});

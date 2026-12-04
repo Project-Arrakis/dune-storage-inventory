@@ -34,12 +34,30 @@ const cues = new WeakMap(); // the size watcher of each tab row, so building the
 export function buildTabs(tablist, panels, list) {
   tablist.replaceChildren(...list.map((t, i) =>
     h("button", { class: "tab", type: "button", role: "tab", id: `tab-${t.id}`, "aria-controls": `panel-${t.id}`, "aria-selected": i === 0 ? "true" : "false", tabindex: i === 0 ? "0" : "-1", "data-tab": t.id }, t.label)));
-  panels.replaceChildren(...list.map((t, i) =>
-    h("section", { class: "tab-panel stack", role: "tabpanel", id: `panel-${t.id}`, "aria-labelledby": `tab-${t.id}`, tabindex: "0", hidden: i !== 0 },
-      t.render ? t.render() : h("div", { class: "panel cut" },
+  // A panel is built the first time its tab is opened, not at page load: a character with a big dataset (a thousand research rows, thousands of
+  // journey nodes and storage lines) would otherwise build every list before the first tab could be read. The first tab is built at once.
+  const built = new Set();
+  const fill = (id) => {
+    if (built.has(id)) return;
+    const t = list.find((x) => x.id === id), panel = panels.querySelector(`#panel-${id}`);
+    if (!t || !panel) return;
+    let content;
+    try {
+      content = t.render ? t.render() : h("div", { class: "panel cut" },
         h("p", { class: "eyebrow" }, "Coming soon"),
         h("h2", { class: "heading" }, t.label),
-        h("p", { class: "dim" }, "This section is not built yet. The summary above shows what is available now.")))));
+        h("p", { class: "dim" }, "This section is not built yet. The summary above shows what is available now."));
+      built.add(id);
+    } catch (e) {
+      // one tab that cannot be drawn from this copy must not leave the row half switched; it says so and is tried again the next time it is opened
+      console.error(e);
+      content = h("div", { class: "panel cut" }, h("h2", { class: "heading" }, t.label), h("p", { class: "dim" }, "This tab could not be drawn from this copy of the data."));
+    }
+    panel.replaceChildren(content);
+  };
+  panels.replaceChildren(...list.map((t, i) =>
+    h("section", { class: "tab-panel stack", role: "tabpanel", id: `panel-${t.id}`, "aria-labelledby": `tab-${t.id}`, tabindex: "0", hidden: i !== 0 })));
+  if (list.length) fill(list[0].id);
   const buttons = [...tablist.querySelectorAll("[role=tab]")];
   buttons.forEach((b, i) => {
     b.addEventListener("click", () => select(b.dataset.tab, false));
@@ -78,6 +96,7 @@ export function buildTabs(tablist, panels, list) {
       if (on && focus) b.focus();
       if (on) reveal(b);
     }
+    fill(id);
     for (const p of panels.children) p.hidden = p.id !== `panel-${id}`;
   }
   return { select };
