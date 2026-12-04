@@ -39,13 +39,21 @@ export function buildTabs(tablist, panels, list) {
   const built = new Set();
   const fill = (id) => {
     if (built.has(id)) return;
-    built.add(id);
     const t = list.find((x) => x.id === id), panel = panels.querySelector(`#panel-${id}`);
     if (!t || !panel) return;
-    panel.replaceChildren(t.render ? t.render() : h("div", { class: "panel cut" },
-      h("p", { class: "eyebrow" }, "Coming soon"),
-      h("h2", { class: "heading" }, t.label),
-      h("p", { class: "dim" }, "This section is not built yet. The summary above shows what is available now.")));
+    let content;
+    try {
+      content = t.render ? t.render() : h("div", { class: "panel cut" },
+        h("p", { class: "eyebrow" }, "Coming soon"),
+        h("h2", { class: "heading" }, t.label),
+        h("p", { class: "dim" }, "This section is not built yet. The summary above shows what is available now."));
+      built.add(id);
+    } catch (e) {
+      // one tab that cannot be drawn from this copy must not leave the row half switched; it says so and is tried again the next time it is opened
+      console.error(e);
+      content = h("div", { class: "panel cut" }, h("h2", { class: "heading" }, t.label), h("p", { class: "dim" }, "This tab could not be drawn from this copy of the data."));
+    }
+    panel.replaceChildren(content);
   };
   panels.replaceChildren(...list.map((t, i) =>
     h("section", { class: "tab-panel stack", role: "tabpanel", id: `panel-${t.id}`, "aria-labelledby": `tab-${t.id}`, tabindex: "0", hidden: i !== 0 })));

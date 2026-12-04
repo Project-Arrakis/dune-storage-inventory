@@ -648,6 +648,30 @@ class RealSize(Base):
         self.assertIn("CARGO HOLD:", page.inner_text("#stor-hold-h").upper())  # the tab was built by the link and then asked to show the hold
         self.assertEqual(self.problems, [])
 
+    def test_a_tab_that_cannot_be_drawn_says_so_and_the_row_still_switches(self):
+        page = self.open("")
+        page.wait_for_selector("#viewer:not([hidden])")
+        result = page.evaluate("""async () => {
+            const { buildTabs } = await import("./js/tabs.js");
+            const row = document.createElement("div"), panels = document.createElement("div");
+            document.body.append(row, panels);
+            let tries = 0;
+            const tabs = buildTabs(row, panels, [{ id: "a", label: "A", render: () => document.createTextNode("first") },
+              { id: "b", label: "B", render: () => { tries += 1; throw new Error("bad data"); } }]);
+            tabs.select("b", false);
+            const out = { selected: row.querySelector("#tab-b").getAttribute("aria-selected"), shownA: !panels.querySelector("#panel-a").hidden, shownB: !panels.querySelector("#panel-b").hidden,
+              text: panels.querySelector("#panel-b").textContent };
+            tabs.select("a", false); tabs.select("b", false);
+            out.tries = tries;
+            row.remove(); panels.remove();
+            return out;
+        }""")
+        self.assertEqual((result["selected"], result["shownA"], result["shownB"]), ("true", False, True))
+        self.assertIn("could not be drawn", result["text"])
+        self.assertEqual(result["tries"], 2)  # a tab that failed is tried again, not left empty for good
+        self.problems = [p for p in self.problems if "bad data" not in p]  # the one error this test makes on purpose
+        self.assertEqual(self.problems, [])
+
     def test_the_rails_of_research_and_crafting_are_in_taus_order(self):
         page = self.open("")
         page.wait_for_selector("#viewer:not([hidden])")
