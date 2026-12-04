@@ -26,7 +26,7 @@ MAX_ROWS = 2000
 # those named fields; [spec] is a list whose rows are cut the same way; [{}] keeps only how many.
 ALLOW = {
     "overview": {"characterName": True, "level": True, "faction": True, "guild": True, "online": True,
-                 "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True},
+                 "lastSeen": True, "homeSietch": {"name": True}, "map": True},
     "wallet": {"solaris": True, "intel": True},
     "specializations": {"unspentSkillPoints": True, "unspentPoints": True, "spentSkillPoints": True,
                         "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],
@@ -52,11 +52,11 @@ ALLOW = {
     "buildingSets": {"total": True, "owned": True, "pending": True, "truncated": True,
                      "rows": [{"item": True, "name": True, "group": True, "status": True}]},
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
-                  "fuel_percent": True, "map": True, "x": True, "y": True,
+                  "fuel_percent": True, "map": True,
                   "cargo": {"maxSlots": True, "usedSlots": True,
                             "items": [{"templateId": True, "qualityLevel": True, "quantity": True, "stackCount": True,
                                        "lowestDurabilityPercent": True, "augmentCount": True}]}}],
-    "bases": [{"name": True, "type": True, "ownership": True, "map": True, "x": True, "y": True, "buildingCount": True,
+    "bases": [{"name": True, "type": True, "ownership": True, "map": True, "buildingCount": True,
                "placeableCount": True, "generatorCount": True, "fuelCells": True, "generatorRuntimeSeconds": True,
                "waterContainers": [{"stored": True, "capacity": True, "percent": True}]}],
     # Other members' names, roles, levels and status are what the portal itself shows the player; nothing else
@@ -295,7 +295,7 @@ def dataset(feed, config, number, label, console=None, allow=None):
             "person": (config.get("person") or "").strip()[:40] or None,
             "observedAt": observed if isinstance(observed, str) else "",
             "playtimeSeconds": playtime if isinstance(playtime, (int, float)) and not isinstance(playtime, bool) else None,
-            "mapEnabled": top.get("mapEnabled") is not False,
+            "mapEnabled": False,  # positions are no longer kept, so there is no map to show (a page that still asks gets "no")
             "player": cut}
 
 

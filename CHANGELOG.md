@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- Hosted collector and datasets: no position is kept any more. The character's coordinates, and x and y for bases and vehicles, are no longer read or stored; the collector's read list loses the console's position route (it makes one read fewer per build). Only the name of the map stays. `mapEnabled` in a dataset is always false now, because there is no map to show.
+
 ### Added
 
 - Hosted collector: the cosmetics the character has unlocked or has waiting are read from the console's customizations route into the hosted dataset (rows, per-set totals, a `truncated` flag past 400 rows). Needs the fork console that reads the character's customization library (fork PR 1495): a console that cannot tell ownership leaves the section out, so a page never shows "none unlocked" for "unknown". Unlocked means unlocked in this character, not an account entitlement.

@@ -104,7 +104,10 @@ class Hosted(unittest.TestCase):
         self.assertEqual(build_hosted.forbidden_keys(data), [])
         self.assertIsNone(data["person"])
         self.assertNotIn("7001", text["alpha"])  # the height of the character's position
-        self.assertEqual(data["player"]["overview"]["x"], 101)  # x and y stay for the owner's own view
+        self.assertNotIn("x", data["player"]["overview"])  # no position of any kind is kept (the map is dropped)
+        self.assertNotIn("y", data["player"]["overview"])
+        self.assertEqual(data["player"]["overview"]["map"], "Hagga Basin")  # the map's name stays: where, not the coordinates
+        self.assertIs(data["mapEnabled"], False)  # a page that still asks for the map is told there is none
 
     def test_the_platform_id_and_name_never_reach_a_dataset(self):
         # the console's profile carries them (a real console, 2026-12-01); the feed should not, and if one ever does, the hosted
