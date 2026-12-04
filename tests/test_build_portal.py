@@ -331,13 +331,15 @@ class Building(Folders):
         cut = build_portal.dataset(feed, {}, 1, "S")["player"]["serverInfo"]["messageOfTheDay"]
         self.assertEqual((len(cut["message"]), cut.get("messageCut")), (200, True))  # the page can say it was cut
 
-    def test_positions_are_kept_for_bases_and_vehicles_but_not_height_or_ids(self):
+    def test_no_position_is_kept_for_bases_and_vehicles_only_the_map_name(self):
         feed = whole_feed()
         feed["player"]["vehicles"] = [{"type": "Buggy", "map": "M", "x": 1.5, "y": "2", "z": 9, "id": "NEW-V"}]
         feed["player"]["bases"] = [{"name": "B", "map": "M", "x": 3, "y": 4, "z": 8, "baseId": "NEW-B"}]
         player = build_portal.dataset(feed, {}, 1, "S")["player"]
-        self.assertEqual((player["vehicles"][0]["x"], player["vehicles"][0]["y"]), (1.5, "2"))  # the page reads numbers and numeric text alike
-        self.assertEqual((player["bases"][0]["x"], player["bases"][0]["y"]), (3, 4))
+        for row in (player["vehicles"][0], player["bases"][0]):
+            self.assertEqual(row["map"], "M")  # which map stays, the coordinates do not
+            for never in ("x", "y", "z"):
+                self.assertNotIn(never, row)
         text = json.dumps([player["vehicles"], player["bases"]])
         for never in ("NEW-V", "NEW-B", '"z"'):
             self.assertNotIn(never, text)
