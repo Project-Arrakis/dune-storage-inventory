@@ -565,5 +565,99 @@ class BigStorage(Base):
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), page.evaluate("document.documentElement.clientWidth"))
 
 
+
+def real_size():
+    """The operator's own dataset in size and shape (about 1 MB): the 981 storage rows, 998 research rows, 452 of 954 recipes, 230 of 279 building sets,
+    2,000 journey nodes in four groups and the carried items. Names are invented; the numbers are the live counts."""
+    data = big_storage()
+    player = data["player"]
+    cats = ["Water Discipline", "Combat", "Construction", "Exploration", "Vehicles", "Augmentations", "Uniques", "Essentials"]
+    states = ["Purchased", "ManuallyLocked", "NotPurchased"]
+    player["research"] = {"total": 1400, "purchased": 310, "missingUnlock": 12, "truncated": False, "rows": [
+        {"key": "Research_Item%04d" % i, "name": "Research item number %d of the tree" % i, "category": cats[i % 8], "group": "Group %d" % (i % 17), "type": "Item",
+         "state": states[i % 3], "isNew": i % 29 == 0, "unlocked": i % 3 == 0} for i in range(998)]}
+    player["crafting"] = {"total": 954, "unlocked": 452, "truncated": False, "rows": [
+        {"recipe": "Recipe_Thing%04d" % i, "name": "Crafted thing number %d" % i, "category": [c for c in cats if c not in ("Augmentations", "Uniques")][i % 6], "source": "Schematics", "quality": i % 4} for i in range(452)]}
+    player["buildingSets"] = {"total": 279, "owned": 230, "pending": 0, "truncated": False, "rows": [
+        {"item": "BuildingSet_Set%03d" % i, "name": "Building set number %d" % i, "group": "Group %d" % (i % 9), "status": "Owned"} for i in range(230)]}
+    player["inventory"] = {"maxSlots": 105, "maxVolume": 4000, "truncated": False, "rows": [
+        {"item": ITEM_POOL[i % len(ITEM_POOL)], "name": "Carried thing %d" % i, "kind": "Backpack", "slot": i, "quantity": 1 + i, "quality": i % 3} for i in range(53)]}
+    sizes = {"story": 2000, "contract": 1300, "codex": 1300, "tutorial": 200}
+    player["journey"] = {g: {"total": n + 50, "complete": n // 2, "truncated": False, "rows": [
+        {"key": "%s_%04d" % (g.title(), i), "name": "%s node number %d" % (g.title(), i), "depth": i % 4, "status": ["Complete", "Revealed", "Started"][i % 3], "pendingReward": i % 11 == 0}
+        for i in range(n)]} for g, n in sizes.items()}
+    return data
+
+
+class RealSize(Base):
+    """First paint and tab building on a dataset the size of the operator's (about 1 MB)."""
+    @classmethod
+    def setUpClass(cls):
+        cls.launch()
+        cls.folder = tempfile.mkdtemp()
+        cls.addClassCleanup(shutil.rmtree, cls.folder, True)
+        data = real_size()
+        with open(os.path.join(cls.folder, "d1.json"), "w", encoding="utf8") as f:
+            json.dump(data, f)
+        cls.size = os.path.getsize(os.path.join(cls.folder, "d1.json"))
+        with open(os.path.join(SAMPLE, "profile.json"), encoding="utf8") as f:
+            profile = json.load(f)
+        profile["datasets"] = profile["datasets"][:1]
+        with open(os.path.join(cls.folder, "profile.json"), "w", encoding="utf8") as f:
+            json.dump(profile, f)
+        cls.serve(cls.folder)
+
+    def test_the_sample_is_the_operators_size(self):
+        self.assertGreater(self.size, 900000)
+        self.assertLess(self.size, 1600000)
+
+    def test_first_paint_is_quick_and_only_the_open_tab_is_built(self):
+        started = time.perf_counter()
+        page = self.open("")
+        page.wait_for_selector("#viewer:not([hidden])", timeout=20000)
+        page.wait_for_selector("#panel-landsraad:not([hidden])")
+        opened = time.perf_counter() - started
+        built = page.eval_on_selector_all("#panels > section", "l => l.filter(e => e.childElementCount > 0).map(e => e.id)")
+        self.assertEqual(built, ["panel-landsraad"])  # the other sixteen panels are empty until their tab is opened
+        print("real-size dataset (%d KB): first paint %.2fs" % (self.size // 1024, opened))
+        self.assertLess(opened, 6.0)
+        self.assertEqual(self.problems, [])
+
+    def test_each_big_tab_builds_when_opened_and_pages_its_list(self):
+        page = self.open("")
+        page.wait_for_selector("#viewer:not([hidden])")
+        times = {}
+        for tab, rows in (("inventory", 53), ("crafting", 100), ("research", 100), ("sets", 100), ("journey", 100), ("storage", None)):
+            began = time.perf_counter()
+            page.click("#tab-" + tab)
+            page.wait_for_selector("#panel-%s:not([hidden]) table" % tab)
+            times[tab] = time.perf_counter() - began
+            if rows:
+                self.assertLessEqual(page.locator("#panel-%s tbody tr" % tab).count(), rows, tab)  # a page of a list, never every row at once
+            self.assertLess(times[tab], 2.0, "%s took %.2f s" % (tab, times[tab]))
+        print("real-size dataset: tab opens " + ", ".join("%s %.2fs" % kv for kv in times.items()))
+        self.assertEqual(self.problems, [])
+
+    def test_a_link_to_a_tab_that_is_not_built_yet_opens_it(self):
+        page = self.open("")
+        page.wait_for_selector("#viewer:not([hidden])")
+        self.assertEqual(page.eval_on_selector("#panel-storage", "e => e.childElementCount"), 0)  # not built yet
+        page.click("#tab-vehicles")
+        page.click("#panel-vehicles .item button:has-text('Open storage') >> nth=0")
+        self.assertEqual(page.get_attribute("#tab-storage", "aria-selected"), "true")
+        self.assertIn("CARGO HOLD:", page.inner_text("#stor-hold-h").upper())  # the tab was built by the link and then asked to show the hold
+        self.assertEqual(self.problems, [])
+
+    def test_the_rails_of_research_and_crafting_are_in_taus_order(self):
+        page = self.open("")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#tab-research")
+        rail = page.eval_on_selector_all("#panel-research .seg button", "l => l.map(e => e.firstChild.textContent.trim())")
+        wanted = ["All", "Water Discipline", "Combat", "Construction", "Exploration", "Vehicles", "Augmentations", "Uniques", "Essentials"]
+        self.assertEqual([x for x in rail if x in wanted], wanted)
+        page.click("#tab-crafting")
+        rail = page.eval_on_selector_all("#panel-crafting .seg button", "l => l.map(e => e.firstChild.textContent.trim())")
+        self.assertEqual([x for x in rail if x in wanted], ["All", "Water Discipline", "Combat", "Construction", "Exploration", "Vehicles", "Essentials"])
+
 if __name__ == "__main__":
     unittest.main()

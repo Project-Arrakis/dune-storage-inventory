@@ -27,7 +27,7 @@ export function crafting(player) {
   const c = player && player.crafting;
   if (!c || typeof c !== "object" || !Array.isArray(c.rows)) return null;
   const { rows, dropped } = shape(c.rows, "recipe", (r) => ({ category: text(r.category) || null, source: text(r.source), quality: count(r.quality) }), /^Recipe_/i); // "Recipe_Sandbike" is the recipe of a Sandbike
-  return { total: count(c.total), known: count(c.unlocked), truncated: c.truncated === true, dropped, rows, groups: groupsOf(rows, (r) => r.category) };
+  return { total: count(c.total), known: count(c.unlocked), truncated: c.truncated === true, dropped, rows, groups: groupsOf(rows, (r) => r.category, CRAFTING_CATEGORIES) };
 }
 
 // { total, owned, pending, truncated, dropped, rows: [{ key, name, fromKey, group, status }], groups } or null
@@ -49,7 +49,7 @@ export function research(player) {
     category: text(r.category) || null, group: text(r.group), type: text(r.type), state: text(r.state),
     isNew: r.isNew === true, unlocked: typeof r.unlocked === "boolean" ? r.unlocked : null,
   }), /^Research_/i);
-  return { total: count(r0.total), purchased: count(r0.purchased), missingUnlock: count(r0.missingUnlock), truncated: r0.truncated === true, dropped, rows, groups: groupsOf(rows, (r) => r.category) };
+  return { total: count(r0.total), purchased: count(r0.purchased), missingUnlock: count(r0.missingUnlock), truncated: r0.truncated === true, dropped, rows, groups: groupsOf(rows, (r) => r.category, RESEARCH_CATEGORIES) };
 }
 
 // The state as Tau words it: Unlocked, Purchased with the unlock missing, or the console's own word; null when the row has neither a flag nor a word.
@@ -86,11 +86,19 @@ export function journey(player) {
 export const groupKey = (label) => (label ? `g:${label}` : "none");
 
 // The groups present in the rows, in order of first appearance, with their counts. A row with no group is its own entry (label "No group reported").
-function groupsOf(rows, of) {
+function groupsOf(rows, of, order = null) {
   const seen = new Map();
   for (const r of rows) { const k = groupKey(of(r)); seen.set(k, (seen.get(k) || 0) + 1); }
-  return [...seen].map(([key, n]) => ({ key, label: key === "none" ? "No group reported" : key.slice(2), count: n }));
+  const list = [...seen].map(([key, n]) => ({ key, label: key === "none" ? "No group reported" : key.slice(2), count: n }));
+  if (!order) return list;
+  // Tau's own order for the categories it knows; one it does not know follows, in the order it first appeared; "No group reported" is last.
+  const at = (g) => (g.key === "none" ? order.length + 2 : order.findIndex((o) => o.toLowerCase() === g.label.toLowerCase()) + 1 || order.length + 1);
+  return list.map((g, i) => ({ g, i })).sort((x, y) => at(x.g) - at(y.g) || x.i - y.i).map((x) => x.g);
 }
+
+// The categories of Tau's Research page, in its order (the game's Water Discipline first); its Crafting page lists the same without Augmentations and Uniques.
+export const RESEARCH_CATEGORIES = ["Water Discipline", "Combat", "Construction", "Exploration", "Vehicles", "Augmentations", "Uniques", "Essentials"];
+export const CRAFTING_CATEGORIES = RESEARCH_CATEGORIES.filter((c) => c !== "Augmentations" && c !== "Uniques");
 
 // Rows matching a filter (the name, or the group's own text) in one rail entry ("all", "none" or a group's key).
 export function filterKnown(rows, query, key, of) {
