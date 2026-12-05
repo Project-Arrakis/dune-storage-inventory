@@ -5,17 +5,16 @@ Base = _t.PortalShell
 KEEP = {'test_look'}
 
 
+def show(tag, v):
+    print("@@ " + tag + ": " + " / ".join(str(v).split("\n"))[:1400])
+
+
 class Explore(Base):
     def test_look(self):
         page = self.open()
         page.click('[data-tab="landsraad"]')
         page.wait_for_selector(".lcc-bd-cell", timeout=10000)
         page.wait_for_load_state("networkidle")
-        one = lambda t: " | ".join(x.strip() for x in t.replace("
-", " | ").split(" | ") if x.strip())[:1400]
-        def show(tag, v):
-            print("@@ " + tag + ": " + str(v).replace("
-", " / ")[:1400])
         show("problems", self.problems)
         show("note", page.evaluate("() => { const n = document.querySelector('#portal-note'); return n ? n.parentElement.id + ' ' + n.textContent.slice(0, 60) : null; }"))
         show("cells", page.evaluate("() => document.querySelectorAll('.lcc-bd-cell').length"))
