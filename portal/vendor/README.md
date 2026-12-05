@@ -4,8 +4,8 @@ The hosted portal runs the editor's own page code (Tau, `Project-Arrakis/tabr-ta
 That code is copied here **at one pinned commit and is never edited here**. A change goes to the editor repository first; then the
 pin moves.
 
-The pin is `3869da5e7e71651e606ce05e1cb631a73b48149b`: an editor commit that has the read-only mode (editor issue 1503) and the hosted-use
-art notice. The mode is off unless `window.TAU_READ_ONLY === true`; **the shell page must set it before the first editor script runs.**
+The pin is `6a29059201d8e5c964f972567b8cc3326fe72755`: an editor commit that has the read-only mode (editor issue 1503), the hosted-use
+art notice and the read-only Research tab (editor issue 1556). The mode is off unless `window.TAU_READ_ONLY === true`; **the shell page must set it before the first editor script runs.**
 
 ## What is here
 
