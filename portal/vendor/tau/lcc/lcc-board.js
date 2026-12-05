@@ -40,7 +40,10 @@
 
   // The view state. It lives here, not in the answer, so a redraw after a write keeps the filter, the layout and the House that was looked at.
   const state = { layout: 'grid', show: 'all', hs: 'any', spec: 'all', sort: 'house', dir: 'asc', group: '', sel: null, specs: [] }; // specs: the specializations the Filter menu has on (none is all)
-  let last = null; // { container, answer, host } of the latest mount, so a change of the view can draw again without the page's help
+  let last = null; // { container, answer, host, opts } of the latest mount, so a change of the view can draw again without the page's help
+  // Read-only (#1503): set by mount(container, answer, host, { readOnly: true }) and kept for the redraws of that board. Then no control that changes the save is built: no tick box, no Fill, Complete, Reopen, faction box,
+  // Set tier or Apply tier, no tick of a House in the Filter menu; a tier box is a mark, not a button, and the place of a House is plain text that shows the quick peek on hover or focus and opens nothing.
+  let ro = false;
   let inited = false;
   // What a redraw keeps for the person (display only): where the House Intelligence panel was scrolled to (for the House it was on) and which disclosures were opened.
   const memo = { insp: null, open: new Set() };
@@ -379,6 +382,7 @@
       pledge.appendChild(b);
     }
     ph.appendChild(pledge);
+    if (!ro) {
     ph.appendChild(tipped(el('p', 'lcc-k-p5-sub', 'Houses', { id: 'lcc-bd-houses-h' }), 'Ticks the House on the board. A ticked House is chosen. It does not hide the others.', 'below start'));
     ph.appendChild(el('input', 'lcc-k-search', '', { type: 'search', 'data-lk': 'hsearch', 'data-fk': 'mn:search', 'aria-label': 'Search Houses', placeholder: 'Search Houses', autocomplete: 'off', value: ui.q }));
     ph.appendChild(el('p', 'lcc-k-p5-n', '', { role: 'status', 'data-lk': 'hn' }));
@@ -387,6 +391,7 @@
     hl.appendChild(btn('lcc-k-opt lcc-k-opt-all', 'All', { role: 'checkbox', 'aria-checked': 'false', tabindex: '-1', 'data-lk': 'hall', 'data-fk': 'hp:all' }));
     for (const h of board.houses.slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'en'))) hl.appendChild(btn('lcc-k-opt', L().houseTitle(h.name), { role: 'checkbox', 'aria-checked': 'false', tabindex: '-1', 'data-lk': 'hpick', 'data-id': h.id, 'data-fk': 'hp:' + h.id }));
     ph.appendChild(hl);
+    }
     items.appendChild(ph);
     const ps = el('div', 'lcc-k-p5-panel', '', { 'data-cat': 'spec', hidden: ui.cat === 'spec' ? null : '' });
     ps.appendChild(el('p', 'lcc-k-p5-sub', W().specialization));
@@ -464,6 +469,11 @@
     const mark = kind === 'not_reached' ? String(t.n) : TIER_MARK[kind];
     const say = 'House ' + h.name + ', tier ' + t.n + ', ' + (t.threshold !== null ? fmt(t.threshold) + ', ' : '') + TIER_LABEL[kind].toLowerCase();
     if (!ct) return el('span', cls, mark, { role: 'img', 'aria-label': say, title: 'Tier ' + t.n + ': ' + TIER_LABEL[kind] });
+    if (ro) { // a mark that keeps the reward mouse-over and says what it says, and is no button
+      const m = el('span', cls, mark, { role: 'img', 'aria-label': say + (ct.rw && ct.reward ? '. Reward: ' + ct.reward + '.' : ''), title: 'Tier ' + t.n + ': ' + TIER_LABEL[kind] });
+      if (ct.rw) { m.removeAttribute('title'); rtipSet(m, { rows: [ct.rw], note: '', title: 'Tier ' + t.n + ': ' + TIER_LABEL[kind], big: true }); }
+      return m;
+    }
     // the mouse-over is the Classic list's own text, built once by the page (ct.title, #938); the accessible name keeps the check against the save (#945)
     const b = btn(cls, mark, { 'data-lb': 'tier', 'data-id': h.id, 'data-t': t.n, 'data-fk': 'ct:' + h.id + ':' + t.n, 'aria-pressed': t.reached ? 'true' : 'false', 'aria-disabled': ct.off ? 'true' : 'false', 'aria-label': say + (ct.off ? ', off' : '. ' + ct.tip + ' ' + CHECKED) + (ct.rw && ct.reward ? ' Reward: ' + ct.reward + '.' : ''), title: ct.title || 'Tier ' + t.n + ': ' + TIER_LABEL[kind] + '. ' + ct.tip });
     if (ct.off) b.setAttribute('data-why', ct.tip);
@@ -519,8 +529,8 @@
     sel.setAttribute('aria-label', [(h.number ? W().square + ' ' + h.number + ', ' : '') + h.name + ', ' + pl.line.charAt(0).toLowerCase() + pl.line.slice(1)].concat(h.track ? [W().specialization.toLowerCase() + ' ' + trackWord(h.track)] : ['specialization not in the save'], h.takenNoTiers ? [W().pledged.toLowerCase() + ', no tier record in the save'] : h.tierCount ? [h.reached + ' of ' + h.tierCount + ' ' + W().tiersEarned, h.collected + ' collected'] : ['no tiers in the save'], notes, h.unknownDelivery ? [h.unknownDelivery + ' with no delivery record'] : [], inLine ? ['part of a line of five held by ' + FACTION_WORD[h.owner] + ': ' + listWords(lines.map(lineWord)), winSays] : [], dom ? ['one of the 13 or more Houses of ' + FACTION_WORD[major], winSays] : [], dim ? ['not in the current filter'] : []).join(', '));
     sel.setAttribute('title', 'House ' + h.name + ', ' + pl.house.charAt(0).toLowerCase() + pl.house.slice(1) + '. ' + (h.pos ? h.pos.words + '. ' : '') + (inLine ? lineSays + '. ' + winSays + ' ' : '') + (dom ? 'One of the ' + FACTION_WORD[major] + ' Houses, who hold 13 or more Houses. ' + winSays + ' ' : '') + (takenWhy(h) ? takenWhy(h) + ' ' : '') + (h.track ? trackWord(h.track) + ' specialization, ' + levelText(h) + '. ' : '') + 'Click to see its tiers and actions.');
     card.appendChild(sel);
-    const ctl = editable ? ctlOf(host, h.id) : null;
-    const tiers = el('div', 'lcc-hc-tiers', '', { role: 'group', 'aria-label': 'House ' + h.name + ' reward tiers' + (ctl && ctl.tiers ? '. ' + CHECKED : '') });
+    const ctl = editable || ro ? ctlOf(host, h.id) : null; // read-only: the same answers, for the reward mouse-over of each tier box
+    const tiers = el('div', 'lcc-hc-tiers', '', { role: 'group', 'aria-label': 'House ' + h.name + ' reward tiers' + (ctl && ctl.tiers && !ro ? '. ' + CHECKED : '') });
     h.tiers.forEach((t, i) => tiers.appendChild(tierBox(h, t, ctl && ctl.tiers ? ctl.tiers[i] : null)));
     card.appendChild(tiers);
     const count = el('div', 'lcc-hc-count');
@@ -587,7 +597,8 @@
     const said = [h.loc.area, h.loc.cell ? 'cell ' + h.loc.cell : ''].filter(Boolean).join(' · ');
     const peek = host && typeof host.peek === 'function' ? host.peek(h.id) : null; // the Classic quick peek (the map picture), shown in the mouse-over only
     const wrap = el('span', 'loc');
-    if (h.loc.map_key) wrap.appendChild(btn('lcc-bd-linkb', text, { 'data-lb': 'map', 'data-id': h.id, 'data-fk': 'lm:' + h.id, title: 'Open ' + (h.loc.area || h.loc.map) + (h.loc.cell ? ', cell ' + h.loc.cell + ',' : '') + ' in the Saved map' + (peek ? '. Hover for a quick peek.' : ''), 'aria-label': 'House ' + h.name + ': ' + said + '. Open in the Saved map' }));
+    if (h.loc.map_key && ro) wrap.appendChild(el('span', 'lcc-bd-linkb lcc-bd-placetx', text, { tabindex: '0', title: 'Hover or focus for a quick peek.', 'aria-label': 'House ' + h.name + ': ' + said + '.' })); // read-only: the place is text that shows the peek, it opens nothing
+    else if (h.loc.map_key) wrap.appendChild(btn('lcc-bd-linkb', text, { 'data-lb': 'map', 'data-id': h.id, 'data-fk': 'lm:' + h.id, title: 'Open ' + (h.loc.area || h.loc.map) + (h.loc.cell ? ', cell ' + h.loc.cell + ',' : '') + ' in the Saved map' + (peek ? '. Hover for a quick peek.' : ''), 'aria-label': 'House ' + h.name + ': ' + said + '. Open in the Saved map' }));
     else { const t = el('span', 'lcc-bd-nopic', text, { title: M().noPictureSays(h.loc).replace(/\.$/, '') }); t.appendChild(el('span', 'lcc-bd-sr', ' · no map picture')); wrap.appendChild(t); } // the words "no map picture" are for a screen reader and the mouse-over; they wrapped the cell to three lines (#1059)
     if (peek) wrap.appendChild(peek);
     td.appendChild(wrap);
@@ -818,13 +829,13 @@
   function locLine(h, host) {
     const m = host && typeof host.loc === 'function' ? host.loc(h.id) : null;
     if (!m) return el('span', 'lcc-bd-bloc lcc-bd-locline', h.loc.known ? [h.loc.area, h.loc.cell ? 'cell ' + h.loc.cell : ''].filter(Boolean).join(' · ') : 'Representative location not mapped yet');
-    const b = btn('lcc-bd-loc' + (m.onMap ? '' : ' off'), '', { 'data-lb': 'map', 'data-id': h.id, 'data-fk': 'lm:' + h.id, title: m.hint, 'aria-label': m.aria, 'aria-disabled': m.onMap ? null : 'true', 'data-why': m.onMap ? null : m.why });
+    const b = ro ? el('span', 'lcc-bd-loc' + (m.onMap ? '' : ' off'), '', { tabindex: '0', title: m.hint, 'aria-label': m.aria }) : btn('lcc-bd-loc' + (m.onMap ? '' : ' off'), '', { 'data-lb': 'map', 'data-id': h.id, 'data-fk': 'lm:' + h.id, title: m.hint, 'aria-label': m.aria, 'aria-disabled': m.onMap ? null : 'true', 'data-why': m.onMap ? null : m.why });
     b.appendChild(el('span', 'lcc-bd-loc-a', m.area));
     if (m.sub) b.appendChild(el('span', 'lcc-bd-loc-s', m.sub));
     if (m.hub) b.appendChild(el('span', 'lcc-bd-loc-s', 'no map picture'));
     const peek = typeof host.peek === 'function' ? host.peek(h.id) : null; // the Classic quick peek: the map picture is in the mouse-over only (#940)
     if (!peek) return b;
-    b.setAttribute('title', m.hint + (m.onMap ? ' Hover for a quick peek.' : ''));
+    b.setAttribute('title', m.hint + (m.onMap && !ro ? ' Hover for a quick peek.' : ''));
     const wrap = el('span', 'loc lcc-bd-locwrap');
     wrap.appendChild(b); wrap.appendChild(peek);
     return wrap;
@@ -864,15 +875,17 @@
     side.appendChild(idn);
 
     // the actions on the House come first, directly under the name: they are what the panel is for, and a short window shows them without scrolling the panel. The order of the rest is the approved design's.
-    const c = editable ? ctlOf(host, h.id) : null;
-    if (c) {
+    const c = editable || ro ? ctlOf(host, h.id) : null;
+    if (c && ro) {
+      // read-only: no Actions block and no place for a question; the ledger below is the read of the same answers
+    } else if (c) {
       side.appendChild(editor(h, c));
       // directly under the buttons: where the page draws the question about this House (it moves its own question here), so it stands next to the buttons that asked. A question waiting for an answer is
       // not a toast. The results of a click are toasts (#943): no line of them is kept in the panel.
       const pin = el('div', 'lcc-bd-pin');
       pin.appendChild(el('div', 'lcc-bd-ask', '', { 'data-lcc-slot': 'ask' }));
       side.appendChild(pin);
-    } else if (!editable) {
+    } else if (!editable && !ro) {
       side.appendChild(el('p', 'lcc-bd-warn', 'Read-only: the board could not be checked, so nothing can be written from this view.'));
     }
 
@@ -951,7 +964,11 @@
         b.appendChild(el('span', 'lcc-bd-tier-st', t.word));
         return { b, it };
       };
-      if (ct) {
+      if (ct && ro) { // read-only: a row of the ledger, not a button; the reward picture mouse-over stays
+        const { b } = mk('div');
+        if (ct.rw) rtipSet(b, { rows: [ct.rw], note: '', title: '', big: true });
+        li.appendChild(b);
+      } else if (ct) {
         const { b, it } = mk('button');
         b.setAttribute('type', 'button');
         for (const [k, v] of Object.entries({ 'data-lb': 'tier', 'data-id': h.id, 'data-t': t.n, 'data-fk': 'tc:' + h.id + ':' + t.n, 'aria-pressed': t.reached ? 'true' : 'false', 'aria-disabled': ct.off ? 'true' : 'false', title: ct.tip, 'aria-label': 'Tier ' + t.n + ', ' + fmt(t.threshold) + ', reward ' + reward + ', ' + t.word + (ct.off ? ', off' : '. ' + ct.tip) + (ct.item ? '. ' + ct.item.split('\n').join('. ') : '') })) b.setAttribute(k, v);
@@ -974,7 +991,7 @@
 
   // ---- the whole board -----------------------------------------------------------------------------------------------------------------------------------------------------------
   function build(board, host) {
-    const editable = board.ready;
+    const editable = board.ready && !ro;
     const w = el('section', 'lcc lcc-bd', '', { 'aria-labelledby': 'lcc-bd-h', 'data-ready': board.ready ? 'true' : 'false' });
     if (!board.ready) {
       const p = el('div', 'lcc-bd-problems', '', { role: 'status' });
@@ -1257,6 +1274,7 @@
       return true;
     }
     if (k === 'back') { e.preventDefault(); ui.view = 'cats'; layersSync(); focusFk('mn:cat:' + ui.cat); return true; }
+    if (ro && (k === 'hpick' || k === 'hall' || k === 'seat')) { e.preventDefault(); return true; } // read-only: nothing is chosen and no faction is acted for
     if (k === 'hpick') { // ticks the square on the board, the same tick the board gives; no chip, no scroll, nothing is hidden
       e.preventDefault();
       const cb = last.container.querySelector('.lcc-bd-pick[data-id="' + t.getAttribute('data-id') + '"]');
@@ -1325,10 +1343,11 @@
     const d = root.document, a = d && d.activeElement;
     return a && a.getAttribute ? a.getAttribute('data-fk') || '' : '';
   }
-  function mount(container, answer, host) {
+  function mount(container, answer, host, opts) {
+    ro = !!(opts && opts.readOnly);
     if (!inited) { inited = true; const v = host && host.get ? host.get('layout') : null; if (v === 'grid' || v === 'list') state.layout = v; }
     if (!last || last.container !== container) { ui.menu = false; ui.find = false; ui.fq = ''; } // a new board (a return to the tab) starts with the Filter menu and Find House closed; a redraw of the same board keeps them
-    last = { container, answer, host };
+    last = { container, answer, host, opts };
     const fk = container.contains(root.document.activeElement) ? focusKey() : '';
     if (host && host.unseat) host.unseat(); // what the page put into the board goes back to its own place before the board is drawn again
     const board = M().readBoard(answer, host && typeof host.specLevels === 'function' ? host.specLevels() : null);
@@ -1386,7 +1405,7 @@
     const k = t.getAttribute('data-key');
     if (t.open) memo.open.add(k); else memo.open.delete(k);
   }
-  function redraw() { if (last) return mount(last.container, last.answer, last.host); return null; }
+  function redraw() { if (last) return mount(last.container, last.answer, last.host, last.opts); return null; }
   // Choose a House and bring its panel into view: a click on the card's name button chooses it or, when it is the chosen one, lets it go (toggle); a tap of a tier box on a touch screen only chooses it.
   function chooseHouse(id, toggle) {
     state.sel = toggle && state.sel === id ? null : id; memo.insp = null;
@@ -1461,6 +1480,7 @@
     }
     if (k === 'settier') {
       e.preventDefault();
+      if (ro) return; // read-only: no tier is set
       // Set tier N is the click of a numbered box: a higher N presses box N; N one below the reached tier presses the highest reached box (it removes that tier); anything else changes nothing here
       const insp = t.closest('.lcc-bd-insp'), sel = insp && insp.querySelector('#lcc-bd-tierset');
       const n = sel ? Number(sel.value) : NaN, r = Number(t.getAttribute('data-r'));
@@ -1482,6 +1502,7 @@
   function onChange(e) {
     const t = e.target, k = t && t.getAttribute ? t.getAttribute('data-lcb') : '';
     if (!k) return;
+    if (ro) return; // read-only: no faction is chosen
     if (k === 'fac') { // the board's own faction box takes the choice; when it does not (it is off during a write) the panel's box goes back to the faction that is used, so it never shows one that was not applied (#882)
       const took = last && last.host && last.host.setFac ? last.host.setFac(t.value) : false;
       if (took === false) { const was = t.getAttribute('data-was'); if (was !== null) t.value = was; }

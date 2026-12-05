@@ -1,7 +1,69 @@
 // Tabr Tau UI. All HTML is built with html`...` (escaped by construction, see html.js) and written with setHTML.
 // Nothing here knows about the session: it is an HttpOnly cookie the browser sends on its own.
-const { html, setHTML, raw } = window.TabrHTML;
+const { html, raw } = window.TabrHTML;
 const $ = (s, r = document) => r.querySelector(s);
+
+// ---------- read-only mode (#1503)
+// One Tau-owned switch, read once here: a page that sets window.TAU_READ_ONLY = true (a script that runs before this file) runs the same page code as a viewer that can write nothing. Off
+// (the value is not exactly true) the editor is exactly what it was: RO is false, setHTML is the plain one, and no line below that tests RO does anything. On:
+//  - api() answers every request that is not a GET with the refusal of a server in read-only state (409, code read_only) and never calls fetch for it;
+//  - a control that is not on the lists below is not drawn: the templates leave out what only held writes (marked "RO" at each place), and every setHTML() then removes any control whose
+//    data-act, data-lb or other write attribute is not listed here, so a control that a new version of the page adds is not drawn until a person lists it, together with the cards, rows and
+//    table columns that held only it (roClean);
+//  - a box that was an editor and a display (a stack, a grade, a reputation, a rank pip, a Landsraad tier box) is drawn as plain text;
+//  - every function that writes refuses on its own (act, the skill timers, the status poll's automatic reload), so a handler reached without a button does nothing.
+// The Saved map, Config, Database and Admin tabs, Character > Overview and Care package, Bases > Land claim editor and Structures are not in the page at all.
+// web-tests/readonly-1503.test.mjs holds the classification of every key of A and fails when one is not classed.
+const RO = window.TAU_READ_ONLY === true;
+// the data-act keys that stay in read-only mode: filters, folds and views of what is shown (no request that writes, no storage but the browser's own view choices)
+const RO_ACT = new Set(['retry', 'invfilter', 'invclear', 'ctfilter', 'ctclear', 'skMode', 'skClear', 'skTog', 'skFoldAll', 'skUnfoldAll', 'rsfilter', 'rsclear', 'crfilter', 'crclear', 'jfilter', 'jclear', 'openInv']);
+// the change events that stay (a group drop-down and two switches of a list); every other change handler writes
+const RO_CHANGE = new Set(['rsGrp', 'ctgrp', 'ctexp', 'crshowall']);
+const RO_TABS = ['player', 'landsraad', 'help'];
+const RO_PTABS = ['character', 'crafting', 'research', 'buildingsets', 'customizations', 'skills', 'specialization', 'journey', 'bases', 'vehicles'];
+const RO_CHAR = ['inventory', 'reputation'];
+const RO_BASE = ['power', 'water', 'inventory'];
+const roPick = (list, v, fallback) => (list.includes(v) ? v : fallback);
+// Landsraad: no data-lb key stays (each one writes or opens the Saved map); a tier box and a place are drawn as plain text and a tick box is not drawn
+const RO_LB = new Set();
+// what api() gives for a request that is not a GET: the same Error a 409 from the editor gives (code read_only), so every caller's own failure path runs and nothing is sent
+function roRefuse() { const e = new Error('This viewer is read-only: nothing can be changed here.'); e.code = 'read_only'; e.status = 409; return Promise.reject(e); }
+const roText = (n) => { const s = document.createElement('span'); s.className = 'ro-val'; s.textContent = n.tagName === 'SELECT' ? (n.selectedIndex >= 0 ? n.options[n.selectedIndex].text : '') : n.value; return s; };
+// A card or a row that is left with nothing after a control was taken out goes with it (a heading alone is nothing), and so on up; only the kinds listed here, never a placeholder that a later draw fills by its id.
+const RO_EMPTYABLE = '.row, .tip, .card, .sk-tact, .vacts, .sk-tools, .sk-undo, .sub';
+const roHeading = (c) => /^H[1-6]$/.test(c.tagName) || c.classList.contains('d-head');
+const roHasContent = (c) => !!c.textContent.trim() || !!c.querySelector('img, svg, input, select, textarea, button, a, table, progress, canvas');
+function roEmpty(el) {
+  if (el.id || !el.matches(RO_EMPTYABLE)) return false;
+  if (el.classList.contains('tip')) return ![...el.children].some((c) => !c.classList.contains('tipbox'));
+  if (el.classList.contains('card')) return [...el.children].every((c) => roHeading(c) || !roHasContent(c));
+  return ![...el.childNodes].some((c) => (c.nodeType === 3 ? !!c.textContent.trim() : roHasContent(c)));
+}
+function roPrune(el) {
+  while (el && el.parentNode && el.parentNode.nodeType === 1 && roEmpty(el)) { const p = el.parentNode; el.remove(); el = p; }
+}
+function roClean(root) {
+  if (!root || !root.querySelectorAll) return;
+  const gone = new Set();
+  root.querySelectorAll('[data-act]').forEach((n) => { if (!RO_ACT.has(n.dataset.act)) gone.add(n); });
+  root.querySelectorAll('[data-confirm], [data-reveal], [data-export], [data-ibpick], [data-ibview], [data-ibmore], [data-gpick], [data-cell], [data-autojob], [data-vcslot], [data-vcprev], [data-vcqty], [data-kitqty], input[type="file"]').forEach((n) => gone.add(n));
+  root.querySelectorAll('[data-lb]').forEach((n) => { if (!RO_LB.has(n.dataset.lb)) gone.add(n); });
+  root.querySelectorAll('[data-lcb="settier"], [data-lcb="fac"], [data-lk="seat"], [data-lk="hall"], [data-lk="hpick"]').forEach((n) => gone.add(n));
+  const parents = [];
+  gone.forEach((n) => { if (n.isConnected || root.contains(n)) { parents.push(n.parentNode); n.remove(); } });
+  // a box that was an editor and a display: its value stays, as text
+  root.querySelectorAll('[data-item], [data-faction], .cfgv, .dbc').forEach((n) => { parents.push(n.parentNode); n.replaceWith(roText(n)); });
+  root.querySelectorAll('table').forEach((t) => { // a last column that has nothing in it any more
+    const hr = t.tHead && t.tHead.rows[0], body = t.tBodies[0];
+    if (!hr || !body || !hr.cells.length || hr.cells[hr.cells.length - 1].textContent.trim() || hr.cells[hr.cells.length - 1].querySelector('*')) return;
+    const rows = [...body.rows];
+    if (!rows.length || !rows.every((r) => r.cells.length === hr.cells.length && !r.cells[r.cells.length - 1].textContent.trim() && !r.cells[r.cells.length - 1].querySelector('*'))) return;
+    hr.cells[hr.cells.length - 1].remove(); rows.forEach((r) => r.cells[r.cells.length - 1].remove());
+  });
+  parents.forEach(roPrune);
+}
+// the shared setHTML of html.js; in read-only mode every write of the page's own HTML goes through roClean as well
+const setHTML = RO ? (el, v) => { window.TabrHTML.setHTML(el, v); roClean(el); } : window.TabrHTML.setHTML;
 
 // What the editor said about the last edit it was sent: 'written' (it is in the game's file), 'queued' (accepted, written when the file can be), or null when the
 // answer carried none (nothing changed, or the request failed). A message about an edit reads this and never guesses from an older status.
@@ -10,6 +72,7 @@ let lastOutcome = null;
 // of the message are for the person and are never matched.
 async function api(path, body) {
   const opt = { credentials: 'same-origin' };
+  if (body !== undefined && RO) return roRefuse(); // read-only mode (#1503): no request that is not a GET leaves the page; the caller gets the refusal a read-only server gives
   if (body !== undefined) {
     opt.method = 'POST';
     lastOutcome = null;
@@ -203,6 +266,7 @@ function heatColdMessage(r, queued) {
 // immediate: the change is written at once (a config file, a setting) and never waits in the queue, so it never gets the hint.
 let backingUp = false; // Back up now is on its way: a second press waits for it
 async function act(fn, okMsg, refresh = true, immediate = false, toastOpts = null) {
+  if (RO) return; // read-only mode (#1503): nothing that writes is started from here
   try {
     lastOutcome = null; // an older edit's outcome must not colour this message
     const r = await fn();
@@ -608,11 +672,13 @@ const augBlock = (prefix, fit, applied, gradeId) => html`<div class="augbox"><di
 const augPicked = (prefix, n) => Array.from({ length: n }, (_, i) => { const e = $('#' + prefix + i); return e ? e.value : ''; }).filter(Boolean);
 const augGradeSel = (id) => html`<label>Grade of added augments <select id="${id}">${[1, 2, 3, 4, 5].map((n) => html`<option ${n == 5 ? 'selected' : ''}>${n}</option>`)}</select></label>`;
 // ---------- tabs
-const TABS = { player: 'Player', livemap: 'Saved map', landsraad: 'Landsraad', config: 'Config', db: 'Database', help: 'Help' };
+// Read-only mode (#1503): the header's save name, queue chip, written mark, Discard queue and Auto-refresh box, and the bars under it (save state, automatic pass, read-only save) are not drawn.
+if (RO) for (const sel of ['#pending', '#savedmark', '#btnDiscard', '#savename', '#notlive', '#launchpass', '#rowarn', '#autorefresh']) { const n = $(sel); if (n) (sel === '#autorefresh' ? n.closest('label') || n : n).remove(); }
+const TABS = RO ? { player: 'Player', landsraad: 'Landsraad', help: 'Help' } : { player: 'Player', livemap: 'Saved map', landsraad: 'Landsraad', config: 'Config', db: 'Database', help: 'Help' };
 // The Player tab mirrors the Dune Docker console's Players > Player Name view: the same tabs in the same order (#96). Bases and
 // Vehicles used to be top-level tabs and are two of these.
 const PTABS = [['character', 'Character'], ['crafting', 'Crafting'], ['research', 'Research'], ['buildingsets', 'Building sets'], ['customizations', 'Customizations'],
-  ['skills', 'Skills'], ['specialization', 'Specialization'], ['journey', 'Journey'], ['bases', 'Bases'], ['vehicles', 'Vehicles'], ['admin', 'Admin']];
+  ['skills', 'Skills'], ['specialization', 'Specialization'], ['journey', 'Journey'], ['bases', 'Bases'], ['vehicles', 'Vehicles'], ['admin', 'Admin']].filter(([k]) => !RO || RO_PTABS.includes(k));
 // The browser's storage is a convenience (the tab last open): a browser that blocks it, or a private window, throws on the first touch, which must not stop the page from starting.
 const browserStore = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -621,9 +687,9 @@ const browserStore = {
 };
 const savedTab = browserStore.get('tab');
 let tab = Object.hasOwn(TABS, savedTab) ? savedTab : 'player';
-const sub = { player: ['bases', 'vehicles'].includes(savedTab) ? savedTab : 'character', char: 'overview', db: 'browse' };
+const sub = { player: ['bases', 'vehicles'].includes(savedTab) ? savedTab : 'character', char: RO ? 'inventory' : 'overview', db: 'browse' };
 const GROUPS = ['player', 'char', 'bases', 'db'];
-let invG = null, invQ = ''; let giveQueue = loadQueue(); let augItem = null; // augItem: the inventory item whose augments are open for editing // Character > Inventory: the chosen group (null: the first one with items) and the filter text
+let invG = null, invQ = ''; let giveQueue = RO ? [] : loadQueue(); let augItem = null; // augItem: the inventory item whose augments are open for editing // Character > Inventory: the chosen group (null: the first one with items) and the filter text
 function drawNav() {
   setHTML($('#nav'), html`${Object.entries(TABS).map(([k, v]) => html`<button data-tab="${k}" class="${k == tab ? 'on' : ''}" aria-current="${k == tab ? 'page' : 'false'}">${v}</button>`)}`);
 }
@@ -883,6 +949,7 @@ function queueLine(desc) {
 let autoBusy = false, autoAt = 0;
 const autoRefreshOn = () => { try { return localStorage.autoRefresh !== '0'; } catch (e) { return true; } };
 async function autoRefresh(o) {
+  if (RO) return;
   if (autoBusy || !autoRefreshOn() || !o.changedOnDisk || o.pending.length || o.dirty || askState || Date.now() - autoAt < 15000) return; // at most every 15 seconds
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.id !== 'autorefresh' && a.id !== 'skCharge') return; // the Pay switch holds the focus after an Undo and has nothing typed in it
@@ -907,6 +974,7 @@ function showWritten() {
 async function status() {
   const o = await api('/api/save/state');
   offline = false;
+  if (RO) { const gw = $('#gamewarn'); if (gw && gw.className !== 'hide') { gw.className = 'hide'; gwKey = ''; setHTML(gw, html``); } if (document.title !== pageTitle()) document.title = pageTitle(); return o; } // read-only mode (#1503): no save banner, no queue, no discard, and no automatic reload (autoRefresh posts a discard)
   saveBlocked = !!o.saveBlocked;
   lastDirty = !!o.dirty;
   saveBlockWhy = o.blockReason || '';
@@ -1078,8 +1146,8 @@ async function resetArea({ count, title, body, list = [], typed, ok, path, extra
 
 // ---------- the queue: an edit is written to the game's file as it is made; while the file cannot be written (the game is in a single-player session) edits wait here
 // the "N queued" chip opens the list of queued changes in the banner (#597); it is hidden when nothing is queued
-$('#pending').onclick = () => { KEEP.qlist = true; const d = $('#gamewarn .bn-list'); if (!d) return; d.open = true; d.scrollIntoView({ block: 'nearest' }); d.querySelector('summary').focus(); };
-$('#btnDiscard').onclick = async () => { if (await ask({ title: 'Discard the queued changes?', body: `${lastPending.length === 1 ? 'This change is' : lastPending.length > 1 ? `These ${lastPending.length} changes are` : 'The queued changes are'} waiting to be written to the save, which cannot be written while a world is loaded, and would be dropped. The game file is not touched.`, list: lastPending, ok: 'Discard', danger: true })) { act(async () => { const r = await api('/api/save/discard', {}); skUndoDrop(); return r; }, 'Discarded', true, true); } };
+if ($('#pending')) $('#pending').onclick = () => { KEEP.qlist = true; const d = $('#gamewarn .bn-list'); if (!d) return; d.open = true; d.scrollIntoView({ block: 'nearest' }); d.querySelector('summary').focus(); };
+if ($('#btnDiscard')) $('#btnDiscard').onclick = async () => { if (await ask({ title: 'Discard the queued changes?', body: `${lastPending.length === 1 ? 'This change is' : lastPending.length > 1 ? `These ${lastPending.length} changes are` : 'The queued changes are'} waiting to be written to the save, which cannot be written while a world is loaded, and would be dropped. The game file is not touched.`, list: lastPending, ok: 'Discard', danger: true })) { act(async () => { const r = await api('/api/save/discard', {}); skUndoDrop(); return r; }, 'Discarded', true, true); } };
 
 // ---------- clear a container (#338)
 // One row under a container's item list: a box for the currency, and a button that asks twice (the two-press rule of data-confirm, then a typed count). The count
@@ -1123,9 +1191,9 @@ function summaryBody(m) {
     ${kv('Level', m.level == null ? '-' : m.level)}${kv('XP', num(m.xp))}${kv('Skill points', sp ? `${num(sp.unspent)} unspent, ${num(sp.total)} earned` : '-')}${kv('Intel', it ? `${num(it.points)} of ${num(it.max)}` : '-')}
     ${kv('Health', v.health == null ? '-' : `${f1(v.health)} (max ${Math.ceil(Math.max(v.healthMinMax, v.health))} or more)`)}${kv('Hydration', v.hydration == null ? '-' : `${f1(v.hydration)} of ${v.maxHydration}`)}${kv('Cold', v.cold == null ? '-' : html`${f1(v.cold)}${v.coldStage ? html` <span title="${coldStageTip}">(${v.coldStage})</span>` : ''}${v.frostbiteStacks > 0 ? `, ${v.frostbiteStacks} frostbite ${v.frostbiteStacks == 1 ? 'stack' : 'stacks'}` : ''}`)}${kv('Sunstroke', sunText)}${kv('Spice addiction', v.spiceAddiction == null ? '-' : `${f1(v.spiceAddiction)} of ${v.maxSpiceAddiction}`)}
     ${(m.currency || []).map((c) => kv(c.label, num(c.balance)))}</div>
-    <details class="ids"><summary>Account and database ids</summary><div class="grid">
+    ${RO ? '' : html`<details class="ids"><summary>Account and database ids</summary><div class="grid">
     ${idKv('platformId', (id.platform || 'Platform') + ' ID', id.platformId)}${idKv('funcomId', 'Funcom ID', id.funcomId)}${idKv('flsId', 'FLS ID', id.flsId)}
-    ${kv('DB player', ids.actor)}${kv('Account', ids.account)}${kv('Player controller', ids.controller)}${kv('Player state', ids.playerState)}</div></details></div>`;
+    ${kv('DB player', ids.actor)}${kv('Account', ids.account)}${kv('Player controller', ids.controller)}${kv('Player state', ids.playerState)}</div></details>`}</div>`;
 }
 async function playerView() {
   let sm = null;
@@ -1178,7 +1246,7 @@ const SPV_HOST = { goHouse: specGoHouse };
 function specReveal() { const t = $('#lcs-root .lcc-sp-headrow'); if (t && typeof t.scrollIntoView === 'function') t.scrollIntoView({ block: 'start' }); }
 function specMount() {
   const m = $('#lcs-mount');
-  if (m && SPV.vm && window.LCCS) window.LCCS.mount(m, SPV.vm, SPV_HOST);
+  if (m && SPV.vm && window.LCCS) window.LCCS.mount(m, SPV.vm, SPV_HOST, RO ? { readOnly: true } : undefined);
 }
 // The card the Specialization tab keeps under the Command Center view: the numbers the save stores for the tracks (Advanced: specialization numbers, drawn only when a track has no number or a number assigned by hand is not the game's own). It sends the requests it always sent (spAssign, spAssignHand).
 function specAdvanced(sp) {
@@ -1311,8 +1379,8 @@ function kitImport(input) {
   }, null, true, true);
 }
 async function playerSection(s) {
-  const h = s == 'character' ? [subNav('char', [['overview', 'Overview'], ['inventory', 'Inventory'], ['reputation', 'Reputation'], ['carepackage', 'Care package']])] : [];
-  const c = s == 'character' ? sub.char || 'overview' : s;
+  const h = s == 'character' ? [subNav('char', [['overview', 'Overview'], ['inventory', 'Inventory'], ['reputation', 'Reputation'], ['carepackage', 'Care package']].filter(([k]) => !RO || RO_CHAR.includes(k)))] : [];
+  const c = s == 'character' ? sub.char || (RO ? 'inventory' : 'overview') : s;
   if (c == 'overview') {
     P = await api('/api/player');
     const a = P.actor || {}, j = P.journey || {};
@@ -1337,23 +1405,23 @@ async function playerSection(s) {
     const invCard = html`<div class="card d-panel"><h3>Inventory: ${nn(d.items.length, 'item', 'items')} carried</h3>
       <div class="sub">${G.map(([k, v]) => html`<button data-invg="${k}" class="${grp == k ? 'on' : ''}">${v} (${counts[k]})</button>`)}</div>
       <div class="row"><input id="invq" aria-label="Filter the inventory" placeholder="Filter by name, item ID, or template" size="34" value="${invQ}"><button class="b sec d-btn" data-act="invfilter">Filter</button><button class="b sec d-btn" data-act="invclear">Clear</button><span class="mut">${countText(rows.length, counts[grp], 'item', 'items', terms.length > 0)}${slots}</span>${fillTotals(d.items.filter((r) => groupOf(r) == grp)) ? html`<span class="mut" id="invfill">${fillTotals(d.items.filter((r) => groupOf(r) == grp))}</span>` : ''}</div>
-      ${cap && grp != 'schematics' ? clearRow(cap.id, G.find(([k]) => k == grp)[1], d.items.filter((r) => r.inventory_id == cap.id)) : ''}
+      ${cap && grp != 'schematics' && !RO ? clearRow(cap.id, G.find(([k]) => k == grp)[1], d.items.filter((r) => r.inventory_id == cap.id)) : ''}
       ${tbl([{ k: 'position_index', label: 'Slot' }, { k: 'template_id', label: 'Item', f: (r) => itemRowCell(r.template_id, r.cold) },
         { k: 'stack_size', label: 'Stack', f: (r) => html`<input type="number" value="${r.stack_size}" min="1" data-item="${r.id}" data-field="stack_size" data-name="${itemName(r.template_id)}" class="w90" aria-label="Stack of ${itemName(r.template_id)}">` },
         { k: 'quality_level', label: 'Grade', f: (r) => html`<select data-item="${r.id}" data-field="quality" data-name="${itemName(r.template_id)}" aria-label="Grade of ${itemName(r.template_id)}">${[0, 1, 2, 3, 4, 5].map((n) => html`<option ${n == r.quality_level ? 'selected' : ''}>${n}</option>`)}</select>` },
         { k: 'fill', label: 'Liquid', f: (r) => fillCell(r) },
         { k: 'durability', label: 'Durability', f: (r) => (r.durability == null ? '' : Number(r.durability).toFixed(1) + (r.max_durability ? ' / ' + Number(r.max_durability).toFixed(0) : '')) },
-        { k: 'augments', label: 'Augments', f: (r) => (r.augments || []).map((a) => r.aug_limit ? html`<button class="tag aug-tag" data-act="augTag" data-id="${r.id}" title="${a.name}${a.quality == null ? '' : ' (quality ' + a.quality + ')'}: edit the augments of ${itemName(r.template_id)}" aria-label="Edit the augments of ${itemName(r.template_id)}: ${itemName(a.name)}">${itemName(a.name)}</button>` : html`<span class="tag" title="${a.name}${a.quality == null ? '' : ' (quality ' + a.quality + ')'}">${itemName(a.name)}</span>`) }], rows,
+        { k: 'augments', label: 'Augments', f: (r) => (r.augments || []).map((a) => r.aug_limit && !RO ? html`<button class="tag aug-tag" data-act="augTag" data-id="${r.id}" title="${a.name}${a.quality == null ? '' : ' (quality ' + a.quality + ')'}: edit the augments of ${itemName(r.template_id)}" aria-label="Edit the augments of ${itemName(r.template_id)}: ${itemName(a.name)}">${itemName(a.name)}</button>` : html`<span class="tag" title="${a.name}${a.quality == null ? '' : ' (quality ' + a.quality + ')'}">${itemName(a.name)}</span>`) }], rows,
         { actions: (r) => html`${r.aug_limit ? html`<button class="b sec sm d-btn sm" data-act="augEdit" data-id="${r.id}">Augments</button>` : ''}<button class="b bad sm d-btn danger sm" data-act="delItem" data-id="${r.id}" data-name="${itemName(r.template_id)}">Delete</button>`, empty: terms.length ? 'No item in this group matches the filter.' : 'Nothing in this group.' })}
-      ${about('inventory.card', 'Inventory', html`<p class="mut">The fill actions (Fill hydration, Fill blood sacks, Refill Literjons, Fill all liquids) are on Character &gt; Overview. <button class="b sec sm d-btn sm" data-goto="character:overview">Go to Character</button></p>`)}</div>`;
+      ${RO ? '' : about('inventory.card', 'Inventory', html`<p class="mut">The fill actions (Fill hydration, Fill blood sacks, Refill Literjons, Fill all liquids) are on Character &gt; Overview. <button class="b sec sm d-btn sm" data-goto="character:overview">Go to Character</button></p>`)}</div>`;
     const augCard = augItem ? html`<div class="card d-panel" id="augcard"><h3>Augments: ${itemName(augItem.template_id)}</h3>
       <p class="mut">Holds up to ${augItem.limit}.</p>
       ${augBlock('au', augItem, augItem.applied.map((a) => a.id), 'augG')}
       <div class="row"><label><input type="checkbox" id="augU" checked> Also unlock the augment slots (specialization keystones)</label>
       ${tip('augtip', 'Pick what to apply; an augment already on the item keeps its grade, new ones get the grade above. Choose (none) in every slot to remove them all.', html`<button class="b d-btn primary" data-act="augApply" data-id="${augItem.item_id}" aria-describedby="augtip">Apply</button>`)}<button class="b sec d-btn" data-act="augCancel">Cancel</button></div></div>` : '';
-    h.push(augCard);
-    h.push(html`<div class="card d-panel"><h3 class="d-head">Repair</h3><div class="row">${tip('repairtip', 'Everything you wear, everything in your loadout and everything in your backpack is made as good as new: full durability, with a maximum that repairs wore down restored. Chests and the items of other characters are not touched.', html`<button class="b d-btn primary" data-act="repair" aria-describedby="repairtip">Repair all worn items, loadouts and backpack</button>`)}</div></div>`);
-    h.push(html`<div class="card d-panel"><h3 class="d-head">Give item</h3>${givePicker('gt', cat, html`<label class="ib-u">Quantity <input id="gq" aria-label="Quantity to give" type="number" value="1" min="1" class="w90"></label><label class="ib-u">Grade <select id="gg" aria-label="Grade of the item to give">${[0, 1, 2, 3, 4, 5].map((n) => html`<option>${n}</option>`)}</select></label><button class="b d-btn primary" data-act="give" title="Give the item now">Give item</button><button class="b sec d-btn" data-act="queueAdd" title="Add the item to the queue below; Give queued items gives them all">Add item</button>`, { label: 'Give item', target: 'give' })}
+    if (!RO) h.push(augCard);
+    if (!RO) h.push(html`<div class="card d-panel"><h3 class="d-head">Repair</h3><div class="row">${tip('repairtip', 'Everything you wear, everything in your loadout and everything in your backpack is made as good as new: full durability, with a maximum that repairs wore down restored. Chests and the items of other characters are not touched.', html`<button class="b d-btn primary" data-act="repair" aria-describedby="repairtip">Repair all worn items, loadouts and backpack</button>`)}</div></div>`);
+    h.push(RO ? invCard : html`<div class="card d-panel"><h3 class="d-head">Give item</h3>${givePicker('gt', cat, html`<label class="ib-u">Quantity <input id="gq" aria-label="Quantity to give" type="number" value="1" min="1" class="w90"></label><label class="ib-u">Grade <select id="gg" aria-label="Grade of the item to give">${[0, 1, 2, 3, 4, 5].map((n) => html`<option>${n}</option>`)}</select></label><button class="b d-btn primary" data-act="give" title="Give the item now">Give item</button><button class="b sec d-btn" data-act="queueAdd" title="Add the item to the queue below; Give queued items gives them all">Add item</button>`, { label: 'Give item', target: 'give' })}
     <div class="row" id="gaug"></div>
     ${giveQueue.length ? html`<div class="row"><b>Queue (${giveQueue.length})</b></div>${giveQueueTable()}<div class="row"><button class="b d-btn primary" data-act="queueGive">Give queued items</button><button class="b sec d-btn" data-act="queueClear">Clear</button></div>` : ''}
     ${about('inventory.give', 'Give item', html`<p class="mut">Pick an item by its in-game name: choose a card above, or type it in the Selected item box. Items already in your save that the catalog does not know are listed by their template id; any valid template id can also be typed.</p>`)}</div>
@@ -1372,7 +1440,7 @@ async function playerSection(s) {
       let hs = null;
       try { const ls = await api('/api/landsraad'); hs = !ls || !Array.isArray(ls.tasks) ? null : ls.tasks.map((t) => ({ id: t.id, name: lbNameOf(t), line: t.line || '' })); } catch (e) { hs = null; } // the Houses of a path come from the Landsraad read; without it (or without a task list in the answer) they are "Not in the save"
       SPV.vm = window.LCCS.readSpecs(sp, hs); SPV.lv = SPV.vm; SPV.stale = false; SPV.lvAt = ++SPV.n; // the Landsraad board shows the levels of this answer (#646)
-      h.push(html`<div id="lcs-mount"></div>`, specAdvanced(sp));
+      h.push(html`<div id="lcs-mount"></div>`, RO ? '' : specAdvanced(sp));
     }
   } else if (s == 'journey') {
     JB = await api('/api/player/journey/browse');
@@ -1455,10 +1523,10 @@ function journeyList() {
   const rows = q.length ? all.filter((r) => searchHit(searchKey(r.name + ' ' + r.id), q)) : all;
   const jn = JB.resetNodes || 0, jt = JB.resetTutorials || 0;
   setHTML($('#jhead'), html`<div class="sub">${JGROUPS.map(([k, v]) => html`<button data-jgrp="${k}" class="${jgrp == k ? 'on' : ''}">${v} (${(JB[k] || []).length})</button>`)}</div>
-    <div class="row">${(() => {
+    ${RO ? '' : html`<div class="row">${(() => {
         const b = (off) => html`<button class="b bad d-btn danger" data-act="jReset" data-n="${JB.resetCount || 0}" data-nodes="${jn}" data-tuts="${jt}" aria-describedby="jresetnote" ${off ? 'disabled' : ''}>Reset journey (${nn(jn, 'step', 'steps')}, ${nn(jt, 'tutorial', 'tutorials')})</button>`;
         return JB.resetCount ? tip('jresetnote', 'Every finished Story and Codex step goes back to not finished and every started or finished tutorial back to not started, in one edit, after you type a confirmation. Waiting rewards, tags and contracts are not touched, and the 95 steps and 4 tutorials a new character already has finished are left alone.', b(false)) : html`${b(true)}<span class="mut" id="jresetnote">Nothing to reset: no Story or Codex step is finished and no tutorial is started.</span>`;
-      })()}</div>
+      })()}</div>`}
     <div class="row"><input id="jq" aria-label="Filter the journey" placeholder="Filter by name or node id" size="34" value="${journeyQ}"><button class="b sec d-btn" data-act="jfilter">Filter</button><button class="b sec d-btn" data-act="jclear">Clear</button>
     <span class="mut">${countText(rows.length, all.length, 'node', 'nodes', q.length > 0)}${rows.length > JMAX ? `, the first ${JMAX} shown: narrow the filter to see others` : ''}.${jgrp == 'contract' ? ' Contracts are shown read-only; a contract is complete when all its tags are on the character.' : ''}</span></div>`);
   const stat = (r) => (r.status == 'Complete' ? html`<span class="ok">Complete</span>` : r.status == 'Revealed' || r.status == 'Started' ? html`<span class="warn">${r.status}</span>` : html`<span class="mut">${r.status}</span>`);
@@ -1488,6 +1556,7 @@ function skUndoDrop() { skUndo = null; skUndoFocus = false; }
 // Skill writes go out one after the other, in the order they were asked for (#1514): each starts when the one before has been answered and the page has been drawn again from the file, so it reads the ranks that are there then. A press for another skill while a request is being answered is not lost, and a second press for the rank a skill already has (a double click) finds it set and sends nothing.
 let skQueue = Promise.resolve();
 function skRun(fn) {
+  if (RO) return Promise.resolve(); // read-only mode: no skill write is started, whatever asked for it
   const p = skQueue.then(fn);
   skQueue = p.catch(() => {}); // a failed write does not stop the ones behind it (act() has already said what failed)
   return p;
@@ -1497,13 +1566,14 @@ const SK_KEY_SETTLE_MS = 400;
 let skKeyPend = null; // { id, r, charge, timer }: the rank the keys have moved to and not yet written, and the Pay for changes choice of the moment the key was pressed
 function skKeyDrop() { if (skKeyPend) { clearTimeout(skKeyPend.timer); skKeyPend = null; } }
 function skKeyArm(id, r) {
+  if (RO) return; // read-only mode: the timer that writes a rank 400 ms after a key is never set
   skKeyDrop();
   const p = { id, r, charge: skCharge, timer: 0 };
   p.timer = setTimeout(() => { if (skKeyPend !== p) return; skKeyPend = null; skRankSet(id, r, null, p.charge); }, SK_KEY_SETTLE_MS);
   skKeyPend = p;
 }
 // writes a waiting key move now; the promise it returns is done when everything asked for so far has been answered
-function skKeyFlush() { const p = skKeyPend; if (p) { skKeyDrop(); skRankSet(p.id, p.r, null, p.charge); } return skQueue; }
+function skKeyFlush() { if (RO) return skQueue; const p = skKeyPend; if (p) { skKeyDrop(); skRankSet(p.id, p.r, null, p.charge); } return skQueue; }
 // Undo puts back ranks only: a skill that holds points between two steps of its ladder would come back at the step below, so it is counted before a question and no Undo is offered for it
 const skOffLadder = (rows) => rows.filter((m) => m.known && skCost(m, m.rank) !== m.spent).length;
 const skUndoSentence = (off) => (off ? `Undo will not be offered: ${nn(off, 'skill holds', 'skills hold')} points between two ranks, so Undo could not put ${off === 1 ? 'it' : 'them'} back exactly. The backup is the way back.` : 'Undo is offered afterwards.');
@@ -1586,6 +1656,7 @@ function skillsList() {
   if (skUndoFocus) { skUndoFocus = false; const u = $('#skbal [data-act="skUndo"]'); if (u) u.focus({ preventScroll: true }); }
 }
 function skDrawBal() {
+  if (RO) { setHTML($('#skbal'), html`<div class="sk-bal" role="group" aria-label="Unspent points"><span class="sk-balnum"><span class="sk-lbl">Unspent</span><b>${SK.unspent}</b></span></div>`); return; } // read-only: no Pay for changes switch and no Undo
   setHTML($('#skbal'), html`<div class="sk-bal" role="group" aria-label="Unspent points and Pay for changes"><span class="sk-balnum"><span class="sk-lbl">Unspent</span><b>${SK.unspent}</b></span>
     <label class="sk-sw"><input type="checkbox" class="d-toggle" id="skCharge" role="switch" data-fk="skCharge" ${skCharge ? 'checked' : ''}> Pay for changes <em>${skCharge ? 'On' : 'Off'}</em></label>
     <span class="sk-bhint">${skCharge ? 'Rank changes, Max and Reset use the unspent points: going up takes them, going down gives them back.' : 'Rank changes set the skill only; the unspent points stay as they are.'}</span></div>
@@ -1598,11 +1669,11 @@ function skDrawPoints() {
   const phone = skPhone();
   setHTML($('#skpts'), html`<h3 class="d-head">Skill points</h3>
     <div class="row sk-stats"><span class="sk-stat"><b>${SK.total}</b><span>Earned in total</span></span><span class="sk-stat"><b>${SK.spent}</b><span>Spent in skills</span></span><span class="sk-stat sk-hot"><b>${SK.unspent}</b><span>Unspent</span></span></div>
-    <div class="row"><label for="skPts">Unspent points</label><input id="skPts" aria-label="Unspent skill points" type="number" min="0" max="100000" value="${typed === null ? SK.unspent : typed}" class="w90" data-fk="skPts"><button class="b d-btn" data-act="skPoints" data-fk="skPoints">Set unspent points</button></div>
+    ${RO ? '' : html`<div class="row"><label for="skPts">Unspent points</label><input id="skPts" aria-label="Unspent skill points" type="number" min="0" max="100000" value="${typed === null ? SK.unspent : typed}" class="w90" data-fk="skPts"><button class="b d-btn" data-act="skPoints" data-fk="skPoints">Set unspent points</button></div>
     <details class="sk-more" id="skmore" ${!phone || skMore ? 'open' : ''}><summary class="b sec d-btn" data-fk="skmore">More actions</summary><div class="sk-tools row">
       ${k != 'Other' ? html`<button type="button" class="b sec d-btn" data-act="skStarter" data-fk="skStarter">Restore starter skills</button>${mb('Max all ' + skLabel(k) + ' skills', needS, k)}` : ''}${mb('Max all skills of all schools', needA, 'all')}
       <span class="sk-sp"></span>
-      ${SK.resetCount ? tip('skresetnote', 'Every skill of the five schools that has points goes back to rank 0, in one edit, after you confirm. Hidden skills and skills the catalog does not know are left alone. Undo is offered afterwards, unless a skill holds points between two ranks (the question says so).', html`<button type="button" class="b bad d-btn danger" data-act="skReset" data-fk="skReset" aria-describedby="skresetnote">Reset all skills to rank 0 (${SK.resetCount})</button>`) : html`<button type="button" class="b bad d-btn danger" data-act="skReset" data-fk="skReset" aria-describedby="skresetnote" disabled>Reset all skills to rank 0 (0)</button><span class="mut" id="skresetnote">Nothing to reset: every skill of the five schools is already at rank 0.</span>`}</div></details>
+      ${SK.resetCount ? tip('skresetnote', 'Every skill of the five schools that has points goes back to rank 0, in one edit, after you confirm. Hidden skills and skills the catalog does not know are left alone. Undo is offered afterwards, unless a skill holds points between two ranks (the question says so).', html`<button type="button" class="b bad d-btn danger" data-act="skReset" data-fk="skReset" aria-describedby="skresetnote">Reset all skills to rank 0 (${SK.resetCount})</button>`) : html`<button type="button" class="b bad d-btn danger" data-act="skReset" data-fk="skReset" aria-describedby="skresetnote" disabled>Reset all skills to rank 0 (0)</button><span class="mut" id="skresetnote">Nothing to reset: every skill of the five schools is already at rank 0.</span>`}</div></details>`}
     ${about('skills.points', 'Skill points', html`<p class="mut">The save does not keep spent plus unspent equal to the total (some skills are granted free), so these three numbers are shown as stored and not worked out from each other.</p>`)}`);
 }
 function skDrawHead() {
@@ -1628,7 +1699,7 @@ function skDrawFilter() {
     <div class="sk-seg" role="group" aria-label="Show">${modes.map(([k, v]) => html`<button type="button" data-act="skMode" data-m="${k}" data-fk="mode-${k}" aria-pressed="${skMode == k ? 'true' : 'false'}">${v} <em>${n(k)}</em></button>`)}</div>
     <div class="sk-seg" role="group" aria-label="Trees"><button type="button" data-act="skUnfoldAll" data-fk="unfold">Expand all</button><button type="button" data-act="skFoldAll" data-fk="fold">Collapse all</button></div>
     <span class="sk-count" id="skcount" role="status"></span></div>
-    <p class="sk-hint mut" id="skhint">Rank: click a pip to set that rank, or 0 to clear the skill. With a skill focused, use the arrow keys, Home and End: the focus moves at once and the rank is written when you stop pressing. ${skCharge ? 'Pay for changes is on: what a click costs is in the pip\'s name, and a pip you cannot afford is dimmed. ' : ''}</p>`);
+    ${RO ? '' : html`<p class="sk-hint mut" id="skhint">Rank: click a pip to set that rank, or 0 to clear the skill. With a skill focused, use the arrow keys, Home and End: the focus moves at once and the rank is written when you stop pressing. ${skCharge ? 'Pay for changes is on: what a click costs is in the pip\'s name, and a pip you cannot afford is dimmed. ' : ''}</p>`}`);
   skCount();
 }
 // typing in the box redraws the counts and the trees, never the box itself (it keeps its focus, its caret and an input method's composition)
@@ -1654,12 +1725,13 @@ function skRowHtml(m, top) {
     if (!cur && skCharge) lab += d > 0 ? `, costs ${skPts(d)}` : d < 0 ? `, gives back ${skPts(-d)}` : '';
     if (dis) lab += `, needs ${skPts(d - SK.unspent)} more`;
     if (cur) lab += ', current rank';
+    if (RO) return html`<span class="sk-pip${r == 0 ? ' z' : ''}${r > 0 && r <= m.rank ? ' on' : ''}${cur ? ' cur' : ''}" aria-hidden="true"></span>`; // read-only: the rank is shown, a pip is not a button (no radio, no key, no focus)
     return html`<button type="button" role="radio" class="sk-pip${r == 0 ? ' z' : ''}${r > 0 && r <= m.rank ? ' on' : ''}" data-act="skRank" data-id="${m.id}" data-r="${r}" data-fk="rk-${m.id}-${r}" aria-checked="${cur ? 'true' : 'false'}" tabindex="${cur ? 0 : -1}" ${dis ? html`aria-disabled="true"` : ''} aria-label="${lab}" title="${lab.slice(m.name.length + 2)}"></button>`;
   });
   const next = m.rank < m.max ? skDelta(m, m.rank + 1) : 0;
   const tp = skType(m);
   return html`<li class="sk-row${top ? ' sk-top' : ''}">${skPic(m)}<div class="sk-main"><div class="sk-nm">${m.name}</div><div class="sk-meta"><span class="sk-chip ${skTypeClass(tp)}">${tp}</span>${top ? html`<span class="sk-chip k-top">Top skill</span>` : ''}${skCharge ? html`<span class="sk-cst">${m.rank < m.max ? 'Next ' + skPts(next) : 'Highest rank'}</span>` : ''}</div></div>
-    <span class="sk-ctl"><span class="sk-pips" role="radiogroup" aria-label="Rank of ${m.name}" aria-describedby="skhint">${radios}</span><span class="sk-rk${m.rank == m.max ? ' full' : ''}" aria-hidden="true">${m.rank}/${m.max}</span></span></li>`;
+    <span class="sk-ctl"><span class="sk-pips" ${RO ? html`role="img" aria-label="Rank of ${m.name}: ${m.rank} of ${m.max}"` : html`role="radiogroup" aria-label="Rank of ${m.name}" aria-describedby="skhint"`}>${radios}</span><span class="sk-rk${m.rank == m.max ? ' full' : ''}" aria-hidden="true">${m.rank}/${m.max}</span></span></li>`;
 }
 function skDrawTrees() {
   const k = skSchool, groups = skShownGroups(k), filt = skFilterOn();
@@ -1679,7 +1751,7 @@ function skDrawTrees() {
     const tl = 'sktl-' + gi, nm = g.name;
     return html`<article class="sk-card"><div class="sk-chead"><div class="sk-ctt"><h4 class="sk-th"><button type="button" class="sk-tog" data-act="skTog" data-k="${skFoldKey(k, g)}" data-fk="tog-${skFoldKey(k, g)}" aria-expanded="${folded ? 'false' : 'true'}" aria-controls="${tl}">${SKI.chev}<span>${nm}</span></button></h4>
       <span class="sk-sub">${st.learned} of ${st.n} learned · ${skPts(st.spent)} spent${k == 'Other' ? '' : ' · ' + skPts(st.toMax) + ' to max'}${filt ? ' · ' + shown.length + ' match' : ''}</span></div>
-      ${acts ? html`<div class="sk-tact"><button type="button" class="b sec d-btn sm" data-act="skTMax" data-t="${g.idx}" data-fk="tmax-${g.idx}" ${short ? html`aria-disabled="true"` : ''} aria-label="Max ${nm}${skCharge ? ', costs ' + skPts(st.toMax) : ''}${short ? ', needs ' + skPts(st.toMax - SK.unspent) + ' more' : ''}">Max</button><button type="button" class="b bad d-btn danger sm" data-act="skTReset" data-confirm="Yes, reset" data-t="${g.idx}" data-fk="treset-${g.idx}" aria-label="Reset ${nm}">Reset</button></div>` : ''}</div>
+      ${acts && !RO ? html`<div class="sk-tact"><button type="button" class="b sec d-btn sm" data-act="skTMax" data-t="${g.idx}" data-fk="tmax-${g.idx}" ${short ? html`aria-disabled="true"` : ''} aria-label="Max ${nm}${skCharge ? ', costs ' + skPts(st.toMax) : ''}${short ? ', needs ' + skPts(st.toMax - SK.unspent) + ' more' : ''}">Max</button><button type="button" class="b bad d-btn danger sm" data-act="skTReset" data-confirm="Yes, reset" data-t="${g.idx}" data-fk="treset-${g.idx}" aria-label="Reset ${nm}">Reset</button></div>` : ''}</div>
       ${g.keys ? html`<p class="sk-note mut">Keys the game uses to gate this school's skills and the top skill of each tree. Max all sets them too.</p>` : ''}
       <progress class="sk-meter" max="100" value="${st.pct}" aria-label="${st.pct} percent of the ranks in ${nm}"></progress>
       <ul class="sk-list" id="${tl}" ${folded ? 'hidden' : ''}>${shown.map((m) => skRowHtml(m, !g.keys && g.idx >= 0 && m.top))}</ul></article>`;
@@ -2056,7 +2128,7 @@ function researchList() {
     <div class="row">${rsCat && !tabView ? html`<select id="rsGrp"><option value="">All product groups</option>${groups.map((g) => html`<option ${g == rsGroup ? 'selected' : ''}>${g}</option>`)}</select>` : ''}
     <input id="rsq" aria-label="${tabView ? 'Filter the cards' : 'Filter the research'}" placeholder="${tabView ? 'Filter the cards by name' : 'Filter by name, key, type or group'}" size="34" value="${rsQ}"><button class="b sec d-btn" data-act="rsfilter">Filter</button><button class="b sec d-btn" data-act="rsclear">Clear</button>
     <span class="mut">${tabView ? html`${countText(cardsShown.length, cards.length, 'card', 'cards', rsFiltered)}; ${cards.filter((c) => c.learned).length} of ${cards.length} purchased${fixed ? `, ${fixed} of them missing a recipe or set` : ''}.${hiddenSections ? ` ${nn(hiddenSections, 'section', 'sections')} hidden by the filter.` : ''}` : html`${countText(rows.length, inCat.length, 'entry', 'entries', rsFiltered)}${rows.length > LISTMAX ? `, the first ${LISTMAX} shown` : ''}; ${done} of ${RS.length} entries unlocked in all.`}</span></div>
-    <div class="row">${RSRESET.entries ? tip('rsresetnote', `Puts the research back to what a new character has: every bought entry except the four a new character starts with goes back to not bought, and the ${nn(RSRESET.recipes, 'recipe', 'recipes')} and ${nn(RSRESET.sets, 'building set', 'building sets')} they gave are taken out again. After a typed confirmation, in one edit. Intel is not given back.`, html`<button class="b bad d-btn danger" data-act="rsReset" aria-describedby="rsresetnote">Reset research (${nn(RSRESET.entries, 'entry', 'entries')})</button>`) : html`<button class="b bad d-btn danger" data-act="rsReset" aria-describedby="rsresetnote" disabled>Reset research (${nn(RSRESET.entries, 'entry', 'entries')})</button><span class="mut" id="rsresetnote">Nothing to reset: no entry beyond the four a new character starts with is bought.</span>`}</div>`);
+    ${RO ? '' : html`<div class="row">${RSRESET.entries ? tip('rsresetnote', `Puts the research back to what a new character has: every bought entry except the four a new character starts with goes back to not bought, and the ${nn(RSRESET.recipes, 'recipe', 'recipes')} and ${nn(RSRESET.sets, 'building set', 'building sets')} they gave are taken out again. After a typed confirmation, in one edit. Intel is not given back.`, html`<button class="b bad d-btn danger" data-act="rsReset" aria-describedby="rsresetnote">Reset research (${nn(RSRESET.entries, 'entry', 'entries')})</button>`) : html`<button class="b bad d-btn danger" data-act="rsReset" aria-describedby="rsresetnote" disabled>Reset research (${nn(RSRESET.entries, 'entry', 'entries')})</button><span class="mut" id="rsresetnote">Nothing to reset: no entry beyond the four a new character starts with is bought.</span>`}</div>`}`);
   if (tabView) { setHTML($('#rsout'), rsTabSections(cards, words, rsQ)); return; }
   const state = (r) => (r.unlocked ? html`<span class="ok">Unlocked</span>` : r.purchased ? html`<span class="warn">Purchased, ${r.unlockKind} missing</span>` : html`<span class="mut">${r.locked ? (r.state == 'ManuallyLocked' ? 'Locked by the game' : 'Locked or unknown state') : 'Not purchased'}</span>`);
   const act = (r) => (r.locked ? html`<button class="b sec sm d-btn sm" disabled aria-describedby="rsl${String(r.itemKey).replace(/[^A-Za-z0-9_-]/g, '_')}" title="${r.state == 'ManuallyLocked' ? 'The game keeps this entry locked' : 'The editor does not unlock an entry in a state it does not know'}">${r.state == 'ManuallyLocked' ? 'Locked' : 'Locked or unknown state'}</button> <span class="mut" id="rsl${String(r.itemKey).replace(/[^A-Za-z0-9_-]/g, '_')}">${r.state == 'ManuallyLocked' ? 'The game keeps this entry locked.' : 'The editor leaves an entry in this state alone.'}</span>` : !r.actionable ? html`<button class="b sec sm d-btn sm" disabled aria-describedby="rsg${String(r.itemKey).replace(/[^A-Za-z0-9_-]/g, '_')}" title="A group marker; unlock its individual entries">Group</button> <span class="mut" id="rsg${String(r.itemKey).replace(/[^A-Za-z0-9_-]/g, '_')}">A group marker; unlock its entries.</span>` : r.unlocked ? '' :
@@ -2110,7 +2182,7 @@ function catalogList() {
   const rows = visible.filter((r) => (ctFilter == 'all' || (ctFilter == 'have' ? have(r) : !have(r))) && (!ctGroup || (bs ? r.group == ctGroup : r.groupId == ctGroup))
     && searchHit(searchKey(r.name + ' ' + r.id + ' ' + r.group), searchWords(ctQ)));
   const nHave = visible.filter(have).length;
-  const listable = !bs && CT.libraryAvailable && ctFilter == 'missing' ? rows.slice(0, LISTMAX).filter((r) => r.unlockable && !r.unlocked) : [];
+  const listable = !bs && !RO && CT.libraryAvailable && ctFilter == 'missing' ? rows.slice(0, LISTMAX).filter((r) => r.unlockable && !r.unlocked) : [];
   ctListed = listable.map((r) => r.id); ctListedEnt = listable.filter((r) => r.entitlement).length;
   // Building sets: the word "learned" counts only the sets the save lists as learned; a set held only in an inventory is not learned until it is used in the game.
   const nLearned = bs ? visible.filter((r) => r.learned).length : 0, nOnlyInv = bs ? nHave - nLearned : 0;
@@ -2119,7 +2191,7 @@ function catalogList() {
   const setOwned = (g) => CT.rows.filter((r) => r.groupId == g.id && have(r)).length;
   const setDone = (g) => g.count > 0 && setOwned(g) >= g.count && !CT.rows.some((r) => r.groupId == g.id && r.unlockable && !r.unlocked && !r.entitlement);
   const cards = bs ? '' : html`<div class="row">${CT.groups.map((g) => html`<div class="card d-panel setcard ${ctGroup == g.id ? 'on' : ''}"><button class="b sec sm d-btn sm" data-ctg="${g.id}">${g.name}</button>
-      <div class="mut" data-setcount="${g.id}">${setOwned(g)} of ${g.count} ${CT.libraryAvailable ? 'unlocked' : 'in inventory'}${g.requirement ? ' · ' + g.requirement : ''}</div>${CT.libraryAvailable ? (setDone(g) ? html`<button class="b sm d-btn primary sm" data-setdone="${g.id}" aria-describedby="ctdone-${g.id}" disabled>Unlock set</button> <span class="mut" id="ctdone-${g.id}">Nothing left to unlock.</span> ` : html`<button class="b sm d-btn primary sm" data-act="ctUnlockSet" data-id="${g.id}" data-name="${g.name}">Unlock set</button> `) : ''}<button class="b sec sm d-btn sm" data-act="ctGrantSet" data-id="${g.id}" data-name="${g.name}">Give as items</button></div>`)}</div>`;
+      <div class="mut" data-setcount="${g.id}">${setOwned(g)} of ${g.count} ${CT.libraryAvailable ? 'unlocked' : 'in inventory'}${g.requirement ? ' · ' + g.requirement : ''}</div>${CT.libraryAvailable && !RO ? (setDone(g) ? html`<button class="b sm d-btn primary sm" data-setdone="${g.id}" aria-describedby="ctdone-${g.id}" disabled>Unlock set</button> <span class="mut" id="ctdone-${g.id}">Nothing left to unlock.</span> ` : html`<button class="b sm d-btn primary sm" data-act="ctUnlockSet" data-id="${g.id}" data-name="${g.name}">Unlock set</button> `) : ''}${RO ? '' : html`<button class="b sec sm d-btn sm" data-act="ctGrantSet" data-id="${g.id}" data-name="${g.name}">Give as items</button>`}</div>`)}</div>`;
   setHTML($('#cthead'), html`${cards}<div class="sub">${[['all', 'All', visible.length], ['have', bs ? 'Learned or in inventory' : 'Unlocked or in inventory', nHave], ['missing', 'Not owned', visible.length - nHave]].map(([k, v, n]) => html`<button data-ctf="${k}" class="${ctFilter == k ? 'on' : ''}">${v} (${n})</button>`)}</div>
     ${ctListed.length ? html`<div class="row">${tip('ctlistedtip', 'Adds the cosmetics listed here that can be unlocked to the customization library of your character in one edit, the store and DLC ones too. The game may remove the ones your account does not own the next time it loads the save.', html`<button class="b d-btn primary" data-act="ctUnlockListed" aria-describedby="ctlistedtip">Unlock all listed (${ctListed.length.toLocaleString()})</button>`)}${ctListedEnt ? html`<span class="mut">${nn(ctListedEnt, 'of them needs', 'of them need')} an account entitlement.</span>` : ''}</div>` : ''}
     <div class="row"><input id="ctq" aria-label="Filter the list" placeholder="Filter by name, item id or group" size="34" value="${ctQ}"><button class="b sec d-btn" data-act="ctfilter">Filter</button><button class="b sec d-btn" data-act="ctclear">Clear</button>
@@ -2428,30 +2500,30 @@ async function basesView() {
   const list = await api('/api/bases/list');
   // the storage boxes DD-1, DD-2 ... the Reserve would move into (#1214): what the editor finds in the save, in plain words; a refusal reads the same way
   let boxesLine = '';
-  try { boxesLine = (await api('/api/bases/move-reserve-boxes')).text || ''; } catch (e) { boxesLine = ''; }
+  if (!RO) try { boxesLine = (await api('/api/bases/move-reserve-boxes')).text || ''; } catch (e) { boxesLine = ''; }
   const id = list.some((x) => x.base_id == bsOpen) ? bsOpen : (list[0] ? list[0].base_id : null);
   const base = list.find((x) => x.base_id == id);
   const h = [html`<div class="card d-panel"><h3>Bases (${list.length})</h3>${tbl([{ k: 'name', label: 'Base name', f: (r) => html`<span title="Base number ${r.base_id}">${r.name}</span>${r.picked_up ? html` <span class="tag" title="Picked up with the game's base tool: its buildings are still in the save, but nobody has claimed it.">Picked up</span>` : ''}` }, { k: 'base_type', label: 'Base type' }, { k: 'owner', label: 'Owner' }, { k: 'map', label: 'Map' },
-    { k: 'generators', label: 'Generators' }, { k: 'pieces', label: 'Building pieces' }, { k: 'placeables', label: 'Placeables' }, { k: 'x', label: 'Coordinates', f: (r) => html`${fix(r.x)}, ${fix(r.y)}, ${fix(r.z)}${r.place ? html` <span class="mut">${r.place}</span>` : r.region ? html` <span class="mut">near ${r.region}</span>` : ''}` }], list,
-    { actions: (r) => html`${r.base_id == id ? html`<span class="tag">Open below</span>` : html`<button class="b sec sm d-btn sm" data-bsopen="${r.base_id}">Open</button>`}${r.picked_up ? '' : tip('bcetip' + r.base_id, "Saves this base, with what is stored in it, as a Dune console base backup file, for your own self-hosted server only. Reads the save and changes nothing.", html`<button class="b sec sm d-btn sm" data-act="baseConsoleExport" data-kind="base" data-id="${r.base_id}" data-name="${r.name}" data-pieces="${r.pieces}" data-placeables="${r.placeables}" aria-describedby="bcetip${r.base_id}">Export for console</button>`)}${r.picked_up ? '' : isDeepDesertBase(r.map) ? tip('bcrtip' + r.base_id, BASE_REMOVE_DD_NOTE, html`<button class="b sec sm d-btn sm" disabled data-id="${r.base_id}" aria-describedby="bcrtip${r.base_id}">Back up and remove</button>`) : tip('bcrtip' + r.base_id, "Backs this base up the way the game's own base tool does, and takes it out of the world. It becomes a base backup you can place again with the in-game tool. Items stored in it stay with the backup.", html`<button class="b sec sm d-btn sm" data-act="baseRemove" data-id="${r.base_id}" data-name="${r.name}" aria-describedby="bcrtip${r.base_id}">Back up and remove</button>`)}${tip('bcytip' + r.base_id, r.picked_up ? BASE_RECYCLE_PICKED_NOTE : "Recycles this base: the base is deleted, and everything stored in it and everything it cost to build goes to your character's Reserve. No base backup is made. Your Reserve must be empty first: use Move the Reserve into storage below, then recycle. It cannot be undone except by restoring a backup of the save.", html`<button class="b sec sm d-btn sm" data-act="baseRecycle" data-id="${r.base_id}" data-name="${r.name}" aria-describedby="bcytip${r.base_id}">Recycle base</button>`)}`, empty: 'No bases yet: build one in the game, then reload.' })}
-    <div class="row">${tip('rcsolidotip', "When a base is recycled, the editor first makes the game's own Solido of it (a copy that can rebuild it) in the same edit. It goes into a blank Solido device in your inventory; with none, a new device is made in your backpack (in your loadout only when the backpack is full). A Solido that is already filled is never changed. The claim totem and the doors are left out, as the game leaves them. Not yet tried in the game: keep your save backup until you have placed it.", html`<label><input type="checkbox" id="rcSolido" aria-describedby="rcsolidotip" ${recycleSolido ? 'checked' : ''}> Make a Solido of the base first when I recycle it</label>`)}</div>
-    <div class="row">${tip('mrtip', "Moves every stack of your character's Reserve into the Developer storage boxes you named in the game (the ones you named DD-1, DD-2, DD-3 ... up to DD-6 in the game, as many as run in a row from DD-1; names are matched exactly, capitals included), whole and unchanged: only the place of each stack changes. Asks first. Not yet tried in the game: keep your save backup.", html`<button class="b sec sm d-btn sm" data-act="reserveMove" aria-describedby="mrtip">Move the Reserve into storage</button>`)}<span class="mut" id="mrBoxes">${boxesLine}</span></div></div>`];
+    { k: 'generators', label: 'Generators' }, { k: 'pieces', label: 'Building pieces' }, { k: 'placeables', label: 'Placeables' }, RO ? { k: 'region', label: 'Region', f: (r) => r.region || '' } : { k: 'x', label: 'Coordinates', f: (r) => html`${fix(r.x)}, ${fix(r.y)}, ${fix(r.z)}${r.place ? html` <span class="mut">${r.place}</span>` : r.region ? html` <span class="mut">near ${r.region}</span>` : ''}` }], list,
+    { actions: (r) => html`${r.base_id == id ? html`<span class="tag">Open below</span>` : html`<button class="b sec sm d-btn sm" data-bsopen="${r.base_id}">Open</button>`}${RO ? '' : html`${r.picked_up ? '' : tip('bcetip' + r.base_id, "Saves this base, with what is stored in it, as a Dune console base backup file, for your own self-hosted server only. Reads the save and changes nothing.", html`<button class="b sec sm d-btn sm" data-act="baseConsoleExport" data-kind="base" data-id="${r.base_id}" data-name="${r.name}" data-pieces="${r.pieces}" data-placeables="${r.placeables}" aria-describedby="bcetip${r.base_id}">Export for console</button>`)}${r.picked_up ? '' : isDeepDesertBase(r.map) ? tip('bcrtip' + r.base_id, BASE_REMOVE_DD_NOTE, html`<button class="b sec sm d-btn sm" disabled data-id="${r.base_id}" aria-describedby="bcrtip${r.base_id}">Back up and remove</button>`) : tip('bcrtip' + r.base_id, "Backs this base up the way the game's own base tool does, and takes it out of the world. It becomes a base backup you can place again with the in-game tool. Items stored in it stay with the backup.", html`<button class="b sec sm d-btn sm" data-act="baseRemove" data-id="${r.base_id}" data-name="${r.name}" aria-describedby="bcrtip${r.base_id}">Back up and remove</button>`)}${tip('bcytip' + r.base_id, r.picked_up ? BASE_RECYCLE_PICKED_NOTE : "Recycles this base: the base is deleted, and everything stored in it and everything it cost to build goes to your character's Reserve. No base backup is made. Your Reserve must be empty first: use Move the Reserve into storage below, then recycle. It cannot be undone except by restoring a backup of the save.", html`<button class="b sec sm d-btn sm" data-act="baseRecycle" data-id="${r.base_id}" data-name="${r.name}" aria-describedby="bcytip${r.base_id}">Recycle base</button>`)}`}`, empty: 'No bases yet: build one in the game, then reload.' })}
+    ${RO ? '' : html`<div class="row">${tip('rcsolidotip', "When a base is recycled, the editor first makes the game's own Solido of it (a copy that can rebuild it) in the same edit. It goes into a blank Solido device in your inventory; with none, a new device is made in your backpack (in your loadout only when the backpack is full). A Solido that is already filled is never changed. The claim totem and the doors are left out, as the game leaves them. Not yet tried in the game: keep your save backup until you have placed it.", html`<label><input type="checkbox" id="rcSolido" aria-describedby="rcsolidotip" ${recycleSolido ? 'checked' : ''}> Make a Solido of the base first when I recycle it</label>`)}</div>
+    <div class="row">${tip('mrtip', "Moves every stack of your character's Reserve into the Developer storage boxes you named in the game (the ones you named DD-1, DD-2, DD-3 ... up to DD-6 in the game, as many as run in a row from DD-1; names are matched exactly, capitals included), whole and unchanged: only the place of each stack changes. Asks first. Not yet tried in the game: keep your save backup.", html`<button class="b sec sm d-btn sm" data-act="reserveMove" aria-describedby="mrtip">Move the Reserve into storage</button>`)}<span class="mut" id="mrBoxes">${boxesLine}</span></div>`}</div>`];
   if (base) {
-    const tabs = [['power', 'Power'], ['water', 'Water'], ['inventory', 'Inventory'], ['claim', 'Land claim editor'], ['structures', 'Structures']];
+    const tabs = [['power', 'Power'], ['water', 'Water'], ['inventory', 'Inventory'], ['claim', 'Land claim editor'], ['structures', 'Structures']].filter(([k]) => !RO || RO_BASE.includes(k));
     h.push(html`<div class="card d-panel"><h3 title="Base number ${base.base_id}">${base.name}</h3><div class="sub">${tabs.map(([k, v]) => html`<button data-bstab="${k}" class="${bsTab == k ? 'on' : ''}">${v}</button>`)}</div></div>`);
     if (bsTab == 'power') {
       const pw = await api('/api/bases/power?base=' + id);
-      const prefs = await api('/api/settings');
+      const prefs = RO ? null : await api('/api/settings');
       h.push(html`<div class="card d-panel"><h3 class="d-head">Power</h3>${pw.types.length ? tbl([{ k: 'name', label: 'Building' }, { k: 'devices', label: 'Built' },
         { k: 'queued', label: 'Holds', f: (r) => Number(r.queued).toLocaleString() + (r.fuel ? ' ' + itemName(r.fuel) : '') }, { k: 'capacity', label: 'Full', f: (r) => (r.capacity ? Number(r.capacity).toLocaleString() : '-') }, { k: 'empty', label: 'Empty' }], pw.types) : html`<p class="mut">No generators, wind turbines or windtraps built at this base.</p>`}
         <div class="row">${tip('gentip', 'Tops up Fuel-Powered and Spice-Powered Generators (499), Omnidirectional Wind Turbines (Low-grade Lubricant) and Directional Wind Turbines (Industrial-grade Lubricant), five stacks of 100 and 499 in all, and Windtraps and Large Windtraps (5 filters, always the best filter for the machine). Buildings that are only placeholders are left alone.', html`<button class="b d-btn primary" data-act="refillGen" aria-describedby="gentip">Refill power (every base)</button>`)}</div></div>
-    ${autoRefillCard(prefs)}`);
+    ${RO ? '' : autoRefillCard(prefs)}`);
     } else if (bsTab == 'water') {
       const w = await api('/api/bases/water?base=' + id);
       h.push(html`<div class="card d-panel"><h3 class="d-head">Water</h3>${w.types.length ? tbl([{ k: 'name', label: 'Building' }, { k: 'devices', label: 'Built' }, { k: 'stored', label: 'Water stored', f: (r) => Number(r.stored).toLocaleString() },
         { k: 'capacity', label: 'Capacity', f: (r) => (r.capacity ? Number(r.capacity).toLocaleString() : '-') }, { k: 'fillPercent', label: 'Fill', f: (r) => (r.fillPercent == null ? '-' : Math.round(r.fillPercent) + '%') }], w.types) : html`<p class="mut">No water storage at this base.</p>`}
         <div class="row">${tip('watertip', 'Fills every Water Cistern, Medium Water Cistern, Large Water Cistern, Windtrap, Large Windtrap and Blood Purifier to its capacity. The blood in a Blood Purifier is not touched, and a building that is only a placeholder is left alone.', html`<button class="b d-btn primary" data-act="refillWater" aria-describedby="watertip">Refill base water (every base)</button>`)}</div></div>
-    ${autoRefillCard(await api('/api/settings'))}`);
+    ${RO ? '' : autoRefillCard(await api('/api/settings'))}`);
     } else if (bsTab == 'inventory') {
       const inv = await api('/api/bases/inventory?base=' + id);
       const grp = inv.groups.some((g) => g.id == bsGroup && g.count) ? bsGroup : (inv.groups.find((g) => g.count) || inv.groups[0]).id;
@@ -2504,7 +2576,7 @@ async function basesView() {
       if (!claims.length) h.push(html`<p class="mut">This base has no land claim data in the save.</p>`);
     }
   }
-  h.push(await baseBackupsCard());
+  if (!RO) h.push(await baseBackupsCard()); // read-only: the backups card is a local-save feature
   setHTML(host(), html`${h}`);
   if (bsTab == 'claim') claimEditorDraw();
 }
@@ -2750,8 +2822,8 @@ function vehicleRow(r, on) {
     <td class="vtype"><span class="vtap" data-vhtap="${r.id}">${r.type}</span></td>
     ${cell('Durability (weakest part)', pctCell(r.condition))}
     ${cell('Fuel', r.fuel == null ? '-' : r.fuelMax ? html`${Number(r.fuel).toFixed(1)} of ${Number(r.fuelMax).toLocaleString()} <span class="mut">(${Math.round(r.fuelPercent)}%)</span>` : Number(r.fuel).toFixed(1))}
-    ${cell('Location', html`${fix(r.x)}, ${fix(r.y)}${r.place ? html` <span class="mut">${r.place}</span>` : r.region ? html` <span class="mut">near ${r.region}</span>` : ''}`)}
-    <td class="vactcell"><div class="vacts"><button class="b sm d-btn primary sm" data-act="repairOne" data-id="${r.id}" aria-describedby="${named}">Repair</button><button class="b sm d-btn primary sm" data-act="bring" data-id="${r.id}" aria-describedby="${offBy}" ${off} title="${why}">Bring to me</button><button class="b sec sm d-btn sm" data-act="dupV" data-id="${r.id}" data-name="${name}" aria-label="Duplicate ${name} ${r.id}" aria-describedby="${offBy}" ${off} title="${why}">Duplicate</button></div></td></tr>`;
+    ${cell('Location', RO ? (r.region || '') : html`${fix(r.x)}, ${fix(r.y)}${r.place ? html` <span class="mut">${r.place}</span>` : r.region ? html` <span class="mut">near ${r.region}</span>` : ''}`)}
+    ${RO ? '' : html`<td class="vactcell"><div class="vacts"><button class="b sm d-btn primary sm" data-act="repairOne" data-id="${r.id}" aria-describedby="${named}">Repair</button><button class="b sm d-btn primary sm" data-act="bring" data-id="${r.id}" aria-describedby="${offBy}" ${off} title="${why}">Bring to me</button><button class="b sec sm d-btn sm" data-act="dupV" data-id="${r.id}" data-name="${name}" aria-label="Duplicate ${name} ${r.id}" aria-describedby="${offBy}" ${off} title="${why}">Duplicate</button></div></td>`}</tr>`;
 }
 // The cargo hold line (#1231): slots and volume on one line. A limit is bold once 80 % of it is used; a full one takes the warning colour and says (full), and the word "used" is
 // then left out. A limit that is not recorded is not shown. "at least": some units have no known volume and count as none, as in a give.
@@ -2784,13 +2856,13 @@ function vehicleDetail(open, cat) {
     <div class="vpane"><h4>Cargo hold</h4>${cargo ? html`<p class="vcargo" id="cargoroom">${cargoRoom(cargo)}</p>${n ? tbl([{ k: 'position_index', label: 'Slot' },
       { k: 'template_id', label: 'Item', f: (r) => itemRowCell(r.template_id) }, { k: 'stack_size', label: 'Quantity', f: (r) => html`<input type="number" min="1" value="${r.stack_size}" data-item="${r.id}" data-field="stack_size" data-name="${itemName(r.template_id)}" class="w90" aria-label="Quantity of ${itemName(r.template_id)}">` },
       { k: 'quality_level', label: 'Grade' }], cargo.items, { actions: (r) => html`<button class="b bad sm d-btn danger sm" data-act="delItem" data-id="${r.id}" data-name="${itemName(r.template_id)}">Delete</button>` }) : noHold ? '' : html`<p class="mut">The cargo hold is empty.</p>`}
-      ${noHold ? '' : givePicker('bt', cat, html`<label class="ib-u">Quantity <input id="bq" aria-label="Quantity to add" type="number" value="1" min="1" class="w90"></label><button class="b d-btn primary" data-act="giveCargo" data-id="${cargo.inventory_id}">Add item</button>`, { label: 'Add item to cargo hold', target: 'cargo:' + cargo.inventory_id })}${noHold && !n ? '' : clearRow(cargo.inventory_id, hold, cargo.items)}${!noHold && Number(cargo.volume) > 0 && cargo.volumeUnknown > 0 ? about('vehicles.cargo', 'Cargo hold', html`<p class="mut">"At least": the editor has no volume for some items here, so they count as none.</p>`) : ''}` : html`<p class="mut">This vehicle has no cargo hold.</p>`}</div>`;
+      ${noHold || RO ? '' : givePicker('bt', cat, html`<label class="ib-u">Quantity <input id="bq" aria-label="Quantity to add" type="number" value="1" min="1" class="w90"></label><button class="b d-btn primary" data-act="giveCargo" data-id="${cargo.inventory_id}">Add item</button>`, { label: 'Add item to cargo hold', target: 'cargo:' + cargo.inventory_id })}${noHold && !n ? '' : clearRow(cargo.inventory_id, hold, cargo.items)}${!noHold && Number(cargo.volume) > 0 && cargo.volumeUnknown > 0 ? about('vehicles.cargo', 'Cargo hold', html`<p class="mut">"At least": the editor has no volume for some items here, so they count as none.</p>`) : ''}` : html`<p class="mut">This vehicle has no cargo hold.</p>`}</div>`;
 }
 // One list of the character's vehicles, a stored one too (#1230). Each row has its details row under it, filled only for the open one.
 function vehicleList(list, open, cat) {
   if (!list.length) return html`<p class="mut">You have no vehicles in this save yet.</p>`;
-  return html`<div class="scroll vlist"><table><thead><tr><th>Vehicle</th><th>Type</th><th>Durability <br class="vbreak">(weakest part)</th><th>Fuel</th><th>Location</th><th></th></tr></thead><tbody>${
-    list.map((r) => html`${vehicleRow(r, r === open)}<tr class="vdetail" id="vdetail${r.id}" ${r === open ? '' : 'hidden'}><td colspan="6">${r === open ? vehicleDetail(r, cat) : ''}</td></tr>`)}</tbody></table></div>`;
+  return html`<div class="scroll vlist"><table><thead><tr><th>Vehicle</th><th>Type</th><th>Durability <br class="vbreak">(weakest part)</th><th>Fuel</th><th>Location</th>${RO ? '' : html`<th></th>`}</tr></thead><tbody>${
+    list.map((r) => html`${vehicleRow(r, r === open)}<tr class="vdetail" id="vdetail${r.id}" ${r === open ? '' : 'hidden'}><td colspan="${RO ? 5 : 6}">${r === open ? vehicleDetail(r, cat) : ''}</td></tr>`)}</tbody></table></div>`;
 }
 // Every stored vehicle that is not in the list above, whatever its kind: none is hidden (#1230). Most wait to be recovered; one of another kind says the server's label under its
 // name (the one label function, as the list uses, #528), and the title then says so too. The card is drawn only when there is such a vehicle.
@@ -2816,12 +2888,12 @@ function vhToggle(el, e) {
 async function vehiclesView() {
   const v = await api('/api/vehicles');
   let fuel = null;
-  try { fuel = await api('/api/vehicles/fuel'); } catch (e) { fuel = null; }
+  if (!RO) try { fuel = await api('/api/vehicles/fuel'); } catch (e) { fuel = null; }
   const open = v.vehicles.find((r) => r.id == vhOpen);
   const cat = (open && open.cargo) || vcDraft ? await loadCatalog(open && open.cargo ? open.cargo.items.map((i) => i.template_id) : []) : null;
   const h = [html`<div class="card d-panel"><h3>Your vehicles (${v.vehicles.length})</h3>${vehicleList(v.vehicles, open, cat)}
-    <div class="row">${tip('repairvtip', 'Makes every module as good as new: full durability, and the maximum that repairs at a workbench wore down is restored too. 100 repairs every module that is not already as good as new; a lower number repairs only the modules below that share, and says when there were none. A module whose full durability is not known is raised to the maximum it records, or skipped when it records none.', html`<button class="b d-btn primary" data-act="repairV" aria-describedby="repairvtip">Repair all my vehicles</button>`)}<label>Only modules below <input id="rvPct" type="number" min="1" max="100" value="100" class="w70"> % of their full durability</label></div>
-    ${v.hidden ? about('vehicles.list', 'Your vehicles', html`<p class="mut">${v.hidden} other vehicle${v.hidden == 1 ? '' : 's'} in the world (not yours) ${v.hidden == 1 ? 'is' : 'are'} not shown.</p>`) : ''}</div>`, recoveryCard(v.stored, v.vehicles), refuelCard(fuel), vehicleCreateCard(cat)];
+    ${RO ? '' : html`<div class="row">${tip('repairvtip', 'Makes every module as good as new: full durability, and the maximum that repairs at a workbench wore down is restored too. 100 repairs every module that is not already as good as new; a lower number repairs only the modules below that share, and says when there were none. A module whose full durability is not known is raised to the maximum it records, or skipped when it records none.', html`<button class="b d-btn primary" data-act="repairV" aria-describedby="repairvtip">Repair all my vehicles</button>`)}<label>Only modules below <input id="rvPct" type="number" min="1" max="100" value="100" class="w70"> % of their full durability</label></div>`}
+    ${v.hidden ? about('vehicles.list', 'Your vehicles', html`<p class="mut">${v.hidden} other vehicle${v.hidden == 1 ? '' : 's'} in the world (not yours) ${v.hidden == 1 ? 'is' : 'are'} not shown.</p>`) : ''}</div>`, recoveryCard(v.stored, v.vehicles), ...(RO ? [] : [refuelCard(fuel), vehicleCreateCard(cat)])];
   setHTML(host(), html`${h}`);
 }
 
@@ -2999,7 +3071,7 @@ const lbNoPic = (h) => (LB_PIC_LABELS.includes(h.loc.map) ? (h.loc.area && h.loc
 const lbNoMark = 'This house is not mapped yet: the save holds no map marker for its representative and the editor has no fixed place for it.';
 const lbLocWhy = (h) => (!h.loc.known ? lbNoMark : lbHub(h) ? lbNoPic(h) : '');
 // what a click on the place does, in words: used by the peek and the name card
-const lbLocHint = (h) => (lbOnMap(h) ? 'Click the place to open the Saved map.' : lbLocWhy(h));
+const lbLocHint = (h) => (RO ? (lbOnMap(h) ? 'Hover or focus the place for a quick peek.' : h.loc.known ? '' : lbNoMark) : lbOnMap(h) ? 'Click the place to open the Saved map.' : lbLocWhy(h));
 // the second line of the Location column: the Deep Desert's grid cell, a named place, and the map when the first line is an area of it
 const lbSub = (h) => (h.loc.known ? [h.loc.cell ? 'Grid cell ' + h.loc.cell : '', h.loc.place, h.loc.area === h.loc.map ? '' : h.loc.map].filter(Boolean).join(' · ') : '');
 function lbAreaFull(h) { return !h.loc.known ? 'not mapped yet' : h.loc.area === h.loc.map ? h.loc.area : h.loc.area + ' (' + h.loc.map + ')'; }
@@ -3090,6 +3162,7 @@ function lbPlaceLine(h) {
   if (!h.loc.known) return 'not mapped yet';
   const text = lbAreaFull(h) + (h.loc.cell ? ' · grid cell ' + h.loc.cell : '') + (h.loc.place ? ' · ' + h.loc.place : '') + (h.loc.unconfirmed ? ' (from public guides, not confirmed in the game)' : '');
   const on = lbOnMap(h);
+  if (RO) return html`<span class="loc"><span class="hcard-place" tabindex="0" aria-label="${lbLocAria(h)}">${text}</span>${lbPeek(h)}</span>`; // read-only: the place is text, with the same quick peek on hover or focus
   return html`<span class="loc"><button type="button" class="hcard-place${on ? '' : ' off'}" data-lb="map" data-id="${h.id}" data-fk="hp:${h.id}" ${on ? '' : html`aria-disabled="true" data-why="${lbLocWhy(h)}"`} aria-label="${lbLocAria(h)}" title="${lbLocHint(h)}">${text}</button>${on ? '' : html`<span class="lnote" role="status"></span>`}${lbPeek(h)}</span>`;
 }
 // The head of the House hover card (#1069): the large House symbol (the game's picture at 128 px, from the Command Center's art, shown at 64) beside the House name and its region. The path comes from the board's own lookup
@@ -3150,14 +3223,14 @@ const LB_FROM_YOU_WHY = 'Your character is on another map, or has no saved posit
 const lbFromYou = (h) => (h.loc.from_you_cm == null ? html`<span class="mut" title="${LB_FROM_YOU_WHY}">${lbFromYouText(h)}</span>` : lbFromYouText(h));
 // The place line of a house as the board says it in its List and in House Intelligence, one builder (#939): the words of the link, its accessible name and its mouse-over. hint is the mouse-over:
 // "Click the place to open the Saved map." or the reason the place cannot be opened.
-const lbLocAria = (h) => 'House ' + h.name + ': ' + (h.loc.known ? lbAreaFull(h) + (lbSub(h) ? ', ' + lbSub(h) : '') + '. ' + (lbOnMap(h) ? 'Open in the Saved map' : lbLocWhy(h)) : 'not mapped yet. ' + lbNoMark);
+const lbLocAria = (h) => 'House ' + h.name + ': ' + (h.loc.known ? lbAreaFull(h) + (lbSub(h) ? ', ' + lbSub(h) : '') + '. ' + (RO ? '' : lbOnMap(h) ? 'Open in the Saved map' : lbLocWhy(h)) : 'not mapped yet. ' + (RO ? '' : lbNoMark)).trim();
 function lbLocModel(h) {
   if (!h.loc.known) return { known: false, onMap: false, area: 'Representative place not mapped yet', sub: '', hub: false, hint: lbNoMark, why: lbNoMark, aria: lbLocAria(h), from: '' };
-  return { known: true, onMap: lbOnMap(h), area: h.loc.area, sub: lbSub(h), hub: lbHub(h), hint: lbLocHint(h), why: lbLocWhy(h), aria: lbLocAria(h), from: lbHub(h) ? '' : lbFromYouText(h), fromWhy: !lbHub(h) && h.loc.from_you_cm == null ? LB_FROM_YOU_WHY : '' };
+  return { known: true, onMap: lbOnMap(h), area: h.loc.area, sub: lbSub(h), hub: lbHub(h), hint: lbLocHint(h), why: lbLocWhy(h), aria: lbLocAria(h), from: lbHub(h) || RO ? '' : lbFromYouText(h), fromWhy: !lbHub(h) && !RO && h.loc.from_you_cm == null ? LB_FROM_YOU_WHY : '' };
 }
 function lbPlaceDetails(h) {
   if (!h.loc.known) return html`<p class="cap">This house is not mapped yet: the save holds no map marker for its representative and the editor has no fixed place for it. Nothing to fix: the editor does not guess a place.</p>`;
-  return html`${lbMiniMap(h)}<dl><dt>Location</dt><dd>${lbAreaFull(h)}${h.loc.place ? ' · ' + h.loc.place : ''}</dd>${h.loc.cell ? html`<dt>Grid cell</dt><dd>${h.loc.cell}</dd>` : ''}${lbHub(h) ? '' : html`<dt>From you</dt><dd>${lbFromYou(h)}</dd>`}</dl>${h.loc.unconfirmed ? html`<p class="pnote">This place is from public guides and is not confirmed in the game.</p>` : ''}${lbHub(h) ? html`<p class="pnote">${lbHubNote(h)} There is no pin or map link for this house.</p>` : ''}`;
+  return html`${lbMiniMap(h)}<dl><dt>Location</dt><dd>${lbAreaFull(h)}${h.loc.place ? ' · ' + h.loc.place : ''}</dd>${h.loc.cell ? html`<dt>Grid cell</dt><dd>${h.loc.cell}</dd>` : ''}${lbHub(h) || RO ? '' : html`<dt>From you</dt><dd>${lbFromYou(h)}</dd>`}</dl>${h.loc.unconfirmed ? html`<p class="pnote">This place is from public guides and is not confirmed in the game.</p>` : ''}${lbHub(h) ? html`<p class="pnote">${RO ? 'This place has no pin.' : lbHubNote(h) + ' There is no pin or map link for this house.'}</p>` : ''}`;
 }
 // What the quick actions of one house say, and which are off, for the faction chosen. The Inspector and the quick actions of a row of the Command Center board all draw from this,
 // so the two views cannot tell two stories about one click.
@@ -3366,7 +3439,7 @@ function lbInner(l) {
   return html`<section class="card d-panel" aria-labelledby="lsb-board-h" id="lsb-board"><h2 class="d-head" id="lsb-board-h" tabindex="-1">Houses <span class="cnt">${nn(hs.length, 'house', 'houses')}</span></h2>
   ${who ? html`<p class="line1">${who}</p>` : ''}
   <div id="lsb-lcc"></div>
-  ${hs.length && ready ? lbActbar(hs, l, true) : ''}</section>${lbTermOn() ? html`<div id="lsb-lcc-term"></div>` : html`${lbTerm(l)}${lbHistory(l)}`}`; // with the Command Center scripts the term section is seated in the board under the plaque (lbSeat), drawn once (#923)
+  ${hs.length && ready && !RO ? lbActbar(hs, l, true) : ''}</section>${lbTermOn() ? html`<div id="lsb-lcc-term"></div>` : html`${lbTerm(l)}${lbHistory(l)}`}`; // with the Command Center scripts the term section is seated in the board under the plaque (lbSeat), drawn once (#923)
 }
 // What the page says when the Command Center scripts did not load: there is no other view of the Houses, so this says so and how to get the board back. Nothing can be written from here.
 const lbBoardMissing = () => html`<section class="card d-panel" aria-labelledby="lsb-board-h" id="lsb-board"><h2 class="d-head" id="lsb-board-h" tabindex="-1">Houses</h2><p class="nodata" role="alert">The Landsraad board could not be loaded, so the Houses cannot be shown. Reload the page (Ctrl+F5). If this stays, close the editor and start it again.</p></section>`;
@@ -3441,6 +3514,7 @@ function lbRunning(on, b) {
   root.querySelectorAll('#lsb-fac, #lcc-bd-fac, #lcc-bd-tierset, #lsb-tad, #lsb-trf').forEach((x) => { x.disabled = on; });
 }
 async function lbRun(b, call, say, focusFk) {
+  if (RO) return false;
   const inToast = (say === lbSay && lbBoardOn()) || say === lbTSay; // the results of the board are toasts, not a line on the page (#943), and so are the term panel's (#1120)
   if (LP.busy) { say('A write is still running. Wait for it to finish, then click again.'); return false; }
   LP.busy = true;
@@ -3502,6 +3576,7 @@ function lbXpLeft(r, queued) {
 }
 // One request to /api/landsraad/apply for one house or several (one edit, one backup, all or none). hs: the houses as they were shown, by id.
 async function lbSend(b, items, label, hs, focusFk) {
+  if (RO) return false;
   const l = LD;
   if (!l.term) { const t = 'This save has no Landsraad term, so there is no board to change.'; if (lbBoardOn()) lbSay(t, true); else { lbSay(t); toast(t, true); } return false; }
   LP.confirm = null;
@@ -3640,6 +3715,7 @@ function lbFocusFk(fk) { let n = $('#lsb [data-fk="' + fk + '"]'); if (n && n.cl
 // One click, or a bulk button: write it, or ask first. Several houses always ask; one house asks when its click would write LB_ASK_MISSIONS missions or more. The question is drawn in the
 // action bar; the answer sends the request again, worked out from the board as it is then.
 function lbGo(b, act_, items, hs, F, i, label, backFk, one) {
+  if (RO) return;
   const q = lbAskOf(act_, items, hs, F, i, one);
   // on the board a click that takes a win from another faction asks first too (it is asked, never written at once)
   // (a bulk button with several houses chosen always asks, even when only one of them would change: the question says the others are left alone, #879)
@@ -3665,6 +3741,7 @@ function lbDropHidden() {
   return n;
 }
 function lbBulk(b, act_) {
+  if (RO) return;
   const F = lbFacId(LD), off = lbBulkOff(act_, LD, F);
   if (off) { lbSay(off); return; }
   const gone = lbDropHidden(), ids = new Set(LP.pick);
@@ -3678,7 +3755,7 @@ function lbBulk(b, act_) {
 }
 function lbConfirmYes() {
   const c = LP.confirm;
-  if (!c) return;
+  if (RO || !c) return;
   // a bulk question writes only houses that are chosen now: a filter or a jump unticks the rows it hides, and a house shown as not chosen is not written (#818). A click on one house names itself.
   if (!c.one) lbDropHidden(); // a house the page does not show is not written, even when the choice still holds it (#881)
   const ids = c.one ? c.ids : c.ids.filter((id) => LP.pick.has(id));
@@ -3752,10 +3829,10 @@ function lbReveal(res) { if (res) intoView(res); }
 // houses chosen, the decree, where the layout is remembered); they write nothing themselves.
 function lbMountBoard() {
   const m = $('#lsb-lcc');
-  if (m && LD && window.LCCB) window.LCCB.mount(m, LD, window.LCC_HOST);
+  if (m && LD && window.LCCB) window.LCCB.mount(m, LD, window.LCC_HOST, RO ? { readOnly: true } : undefined);
   if (m) lbBarSync();
   const tm = $('#lsb-lcc-term');
-  if (tm && LD && window.LCCT) window.LCCT.mount(tm, lbTermModel(LD));
+  if (tm && LD && window.LCCT) window.LCCT.mount(tm, lbTermModel(LD), RO ? { readOnly: true } : undefined);
 }
 // A link that opened the Landsraad tab for one House (askReveal): the House's card on the board (the grid or the list of the board) is brought into view and given the focus,
 // the way Jump to house does. Runs once, after the page is drawn. The board's own Inspector already shows the House; this is the part that moves the page to it.
@@ -3832,7 +3909,7 @@ function lbLocSay(b, t) {
 }
 // a click on a place the Saved map has a picture of opens the Saved map centred on the house
 function lbShowOnMap(h, b) {
-  if (!h || !lbOnMap(h)) return;
+  if (RO || !h || !lbOnMap(h)) return;
   if (!window.liveMapShow) { lbLocSay(b, 'The Saved map is not ready yet.'); return; }
   window.liveMapShow(h.loc.map_key, Number(h.loc.x), Number(h.loc.y), h.name, h.id);
   tab = 'livemap'; browserStore.set('tab', tab); render();
@@ -3854,6 +3931,7 @@ function lbClick(e) {
   if (!b) return;
   if (b.classList.contains('hn')) { e.preventDefault(); const hw = b.closest('.hw'), was = hw.classList.contains('open'); lbCloseCards(); if (!was) { hw.removeAttribute('data-esc'); hw.classList.add('open'); b.setAttribute('aria-expanded', 'true'); } return; }
   if (b.classList.contains('hcl')) { e.preventDefault(); const hb = b.closest('.hw').querySelector('.hn'); lbCloseCards(); if (hb) hb.focus(); return; }
+  if (RO) { e.preventDefault(); return; } // read-only: nothing below is reachable (every data-lb key writes or opens the Saved map)
   const k = b.dataset.lb;
   if (k === 'tier' || k === 'qa') {
     e.preventDefault(); // a button inside the row's label must not open or close the row
@@ -3898,6 +3976,7 @@ function lbClick(e) {
   }
 }
 function lbChange(e) {
+  if (RO) return;
   const t = e.target, k = t.dataset ? t.dataset.lb : '';
   if (k === 'pick') { const id = +t.dataset.id; lbCancelConfirm(); if (t.checked) { const shown = lbShownIds(); if (t.disabled || (shown && !shown.has(id))) { t.checked = false; LP.pick.delete(id); lbApply(); lbSay('That House is not in the current filter, so it cannot be chosen.'); return; } } if (t.checked) LP.pick.add(id); else LP.pick.delete(id); lbApply(); return; }
   if (k === 'fac') { lbCancelConfirm(); LP.fac = +t.value; lbRedraw(); return; }
@@ -4213,7 +4292,15 @@ let shownTab = null; // the tab the page was last drawn for
 // It asks with askReveal(fn) before it calls render(); render() runs fn once, after the page is drawn and the view is put back, so the scroll to the part is the last scroll and nothing undoes it (#1041, #1072).
 let revealOnce = null;
 const askReveal = (fn) => { revealOnce = fn; };
+// Read-only mode: whatever put a tab or a sub-tab there (the saved tab, the saved view, a link, a script) it is one of the listed ones when the page is drawn, or the page opens on its first.
+function roClamp() {
+  tab = roPick(RO_TABS, tab, 'player');
+  sub.player = roPick(RO_PTABS, sub.player, 'character');
+  sub.char = roPick(RO_CHAR, sub.char, 'inventory');
+  bsTab = roPick(RO_BASE, bsTab, 'power');
+}
 async function render(keepPlace, auto, from, reset) {
+  if (RO) roClamp();
   const keep = focusSpec(document.activeElement);
   const place = keepPlace === true || keepPlace === 'scroll' || keepPlace === 'rows' ? viewSnapshot() : reloaded;
   if (place && keepPlace === 'rows') place.boxes = heldBoxes(place.boxes, from || document.activeElement, reset); // other rows in the table boxes: they start at their top, except the box that holds the control just pressed (#824)
@@ -4252,7 +4339,7 @@ async function baseInvCard(d) {
   const it = await api('/api/bases/storage/items?inventory=' + encodeURIComponent(d.id));
   const cat = await loadCatalog(it.map((r) => r.template_id));
   return html`<div class="card d-panel"><h3 title="Inventory number ${d.id}">${d.name ? 'Inventory: ' + d.name : 'Inventory'}</h3>${tbl([{ k: 'position_index', label: 'Slot' }, { k: 'template_id', label: 'Item', f: (r) => itemRowCell(r.template_id) }, { k: 'stack_size', label: 'Stack', f: (r) => html`<input type="number" min="1" value="${r.stack_size}" data-item="${r.id}" data-field="stack_size" data-name="${itemName(r.template_id)}" class="w90" aria-label="Stack of ${itemName(r.template_id)}">` }, { k: 'fill', label: 'Liquid', f: (r) => fillCell(r) }], it, { empty: 'This container is empty.', actions: (r) => html`<button class="b bad sm d-btn danger sm" data-act="delItem" data-id="${r.id}" data-name="${itemName(r.template_id)}" aria-label="Delete ${itemName(r.template_id)}">Delete</button>` })}
-    ${givePicker('bt', cat, html`<label class="ib-u">Quantity <input id="bq" aria-label="Quantity to add" type="number" value="1" min="1" class="w90"></label><button class="b d-btn primary" data-act="giveInv" data-id="${d.id}" data-name="${d.name || ''}">Add item</button>`, { label: 'Add item to container', target: 'container:' + d.id })}${clearRow(d.id, d.name || 'this container', it)}</div>`;
+    ${RO ? '' : html`${givePicker('bt', cat, html`<label class="ib-u">Quantity <input id="bq" aria-label="Quantity to add" type="number" value="1" min="1" class="w90"></label><button class="b d-btn primary" data-act="giveInv" data-id="${d.id}" data-name="${d.name || ''}">Add item</button>`, { label: 'Add item to container', target: 'container:' + d.id })}${clearRow(d.id, d.name || 'this container', it)}`}</div>`;
 }
 
 // the one request of Add XP; the handler spAddCC checks the number first (#1032). Not a handler of the table: a button reaches it only through spAddCC.
@@ -4827,6 +4914,7 @@ document.addEventListener('click', (e) => {
   if (t) { if (Object.hasOwn(TABS, t.dataset.tab)) { tab = t.dataset.tab; browserStore.set('tab', tab); render(); } return; }
   const rv = e.target.closest('[data-reveal]');
   if (rv) {
+    if (RO) return; // read-only mode: no account id is drawn, so there is nothing to show
     const k = rv.dataset.reveal;
     if (SECRET_IDS.includes(k) && $('#sumcard')) { if (SHOWN.has(k)) SHOWN.delete(k); else SHOWN.add(k); setHTML($('#sumcard'), summaryBody(SUMMARY)); }
     return;
@@ -4836,7 +4924,7 @@ document.addEventListener('click', (e) => {
   const cg = e.target.closest('[data-ctg]');
   if (cg) { ctGroup = cg.dataset.ctg; catalogList(); return; }
   const lcc = e.target.closest('[data-cell]');
-  if (lcc && LC) { lcCellClick(lcc.getAttribute('data-cell')); claimEditorDraw(); return; }
+  if (lcc && LC && !RO) { lcCellClick(lcc.getAttribute('data-cell')); claimEditorDraw(); return; }
   const cf = e.target.closest('[data-ctf]');
   if (cf) { ctFilter = cf.dataset.ctf; catalogList(); return; }
   const rc = e.target.closest('[data-rscat]');
@@ -4860,9 +4948,9 @@ document.addEventListener('click', (e) => {
   const s = e.target.closest('[data-sub]');
   if (s) { const [g, k] = s.dataset.sub.split(':'); if (GROUPS.includes(g)) { sub[g] = k; render(); } return; }
   const a = D(e);
-  if (a) { e.preventDefault(); lastPress = { act: a.dataset.act, id: a.dataset.id }; if (Object.hasOwn(A, a.dataset.act)) Promise.resolve().then(() => A[a.dataset.act](a.dataset)).catch((err) => toast(err.message, true)); }
+  if (a) { e.preventDefault(); lastPress = { act: a.dataset.act, id: a.dataset.id }; if (Object.hasOwn(A, a.dataset.act) && (!RO || RO_ACT.has(a.dataset.act))) Promise.resolve().then(() => A[a.dataset.act](a.dataset)).catch((err) => toast(err.message, true)); }
   const x = e.target.closest('[data-export]');
-  if (x) {
+  if (x && !RO) {
     e.preventDefault();
     // An error answer is JSON with the reason; it is shown, not saved as the table's file (register 2026-10-07, UX-6).
     fetch(x.href, { credentials: 'same-origin' }).then(async (r) => {
@@ -4873,6 +4961,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const t = e.target;
+  if (RO && !RO_CHANGE.has(t.id)) return; // read-only mode: every other change handler of this page writes (or fills a form of one)
   goKeep(t);
   if (t.dataset && t.dataset.ibcat) { const st = ibState(t.dataset.ibcat); st.cat = t.value; st.shown = st.max; ibDraw(t.dataset.ibcat); return; } // the category of the item browser (#1390)
   const gp = t.closest && t.closest('[data-gpick]');
@@ -4917,8 +5006,10 @@ const warnBars = ['#gamewarn', '#launchpass'].map((s) => $(s)).filter(Boolean);
 const setWarnH = () => { const h = warnBars.reduce((n, b) => n + (b.classList.contains('warn') || b.classList.contains('info') ? b.offsetHeight : 0), 0); document.documentElement.style.setProperty('--warn-h', (h || 76) + 'px'); };
 if (warnBars.length) { setWarnH(); if (window.ResizeObserver) { const ro = new ResizeObserver(setWarnH); warnBars.forEach((b) => ro.observe(b)); } else window.addEventListener('resize', setWarnH); }
 const autoBox = $('#autorefresh');
-autoBox.checked = autoRefreshOn();
-autoBox.addEventListener('change', () => { try { localStorage.autoRefresh = autoBox.checked ? '1' : '0'; } catch (e) { /* the choice lasts until the page is closed */ } status(); });
+if (autoBox) {
+  autoBox.checked = autoRefreshOn();
+  autoBox.addEventListener('change', () => { try { localStorage.autoRefresh = autoBox.checked ? '1' : '0'; } catch (e) { /* the choice lasts until the page is closed */ } status(); });
+}
 // The countdown before the automatic pass at launch (#460). The pass does not start until the page has shown this bar, and the bar has Skip and a way to turn the switch off. The seconds
 // are counted down here and checked with the editor every few seconds, and again when they run out; the bar goes when the editor says no pass is counting or working.
 let launchMode = '', launchLeft = 0, launchTicker = null, launchTicks = 0, launchBusy = false;
@@ -4994,6 +5085,7 @@ async function openAbout() {
 $('#verlabel').onclick = openAbout;
 loadAbout();
 status().then(render).then(async () => {
+  if (RO) return; // the automatic pass at launch and its note belong to the editor
   try { const r = await api('/api/startup'); if (r.note) startupToast(r); } catch (e) { /* the note is optional */ }
   launchPoll();
 }).catch((e) => { // the editor did not answer: "Loading the save..." would stay for ever
@@ -5009,7 +5101,8 @@ setInterval(async () => {
     const gw = $('#gamewarn');
     gw.className = 'warn';
     gwKey = '';
-    setHTML(gw, html`<b>Lost contact with the editor.</b> Changes are not written until it answers again. If you closed the editor, nothing more will be written.`);
+    if (RO) setHTML(gw, html`<b>Lost contact with the data.</b> What is shown may be out of date. It is tried again every few seconds.`);
+    else setHTML(gw, html`<b>Lost contact with the editor.</b> Changes are not written until it answers again. If you closed the editor, nothing more will be written.`);
   } finally { pollBusy = false; }
 }, 5000);
 document.addEventListener('focusout', (e) => { if (armed && e.target === armed.btn) disarm(); });
@@ -5022,7 +5115,7 @@ async function runFilter(id) {
 }
 document.addEventListener('keydown', (e) => {
   if (armed && e.key === 'Escape') disarm();
-  if (e.key === 'Enter' && !e.isComposing && !askState && e.target && Object.hasOwn(FILTER_ENTER, e.target.id)) { e.preventDefault(); runFilter(e.target.id); return; }
+  if (e.key === 'Enter' && !e.isComposing && !askState && e.target && Object.hasOwn(FILTER_ENTER, e.target.id) && (!RO || RO_ACT.has(FILTER_ENTER[e.target.id]))) { e.preventDefault(); runFilter(e.target.id); return; }
   if ((e.key === 'Enter' || e.key === ' ') && !askState && e.target && e.target.matches && e.target.matches('thead th[tabindex]')) { e.preventDefault(); headerClick(e.target); return; }
   // a cell of the land claim grid is a button: Enter and Space press it, as a click does, and the focus stays on it
   if ((e.key === 'Enter' || e.key === ' ') && !askState && LC && e.target && e.target.matches && e.target.matches('[data-cell]')) { e.preventDefault(); const k = e.target.getAttribute('data-cell'); lcCellClick(k); claimEditorDraw(k); return; }

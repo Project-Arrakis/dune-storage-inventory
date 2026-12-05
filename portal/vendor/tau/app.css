@@ -1113,6 +1113,7 @@ ul.sk-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .sk-pip.z[aria-checked=true]::before{border-style:solid;border-color:var(--c-dim);color:var(--fg)}
 .sk-pip:hover:not([aria-disabled=true])::before{border-color:var(--acc)}
 .sk-pip[aria-disabled=true]::before{border-color:var(--dis-edge)}
+span.sk-pip{cursor:default}span.sk-pip.cur:not(.z)::before{outline:2px solid var(--c-dim);outline-offset:1px}span.sk-pip.z.cur::before{border-style:solid;border-color:var(--c-dim);color:var(--fg)} /* read-only mode: a rank pip drawn as a mark, not a button */
 .sk-rk{font:600 var(--t-xs) var(--t-display);color:var(--mut);font-variant-numeric:tabular-nums;min-width:26px;text-align:right}
 .sk-rk.full{color:var(--ok)}
 @media (min-width:1001px){.sk-tabs.sk-n5{grid-template-columns:repeat(5,minmax(0,1fr))}}

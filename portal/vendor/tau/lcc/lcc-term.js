@@ -16,6 +16,9 @@
   const NOT_IN_SAVE = 'Not in the save';
   const NEXT = 'Next term\'s decree'; // the decree elected during a term, which takes effect in the next term (#980)
   const TIERS_EARNED = () => (root.LCCM && root.LCCM.WORDS ? root.LCCM.WORDS.tiersEarned : 'tiers earned'); // the one pair of words, earned and collected, is in WORDS (lcc-model.js, #962)
+  // Read-only (#1503): set by mount(container, vm, { readOnly: true }) and by build(vm, { readOnly: true }). Then no select, Apply, Make active, Set flag or pool-flag switch is built: the term's facts, the decree pool
+  // (each decree with its state as text) and the earlier terms are shown as text, and nothing carries a data-lb attribute.
+  let ro = false;
   const FLAG_TIP = 'Whether the save lists the decree as disabled, shown as stored. It does not say whether a decree is in effect.';
 
   // The picture of a decree: from the fixed list of the helpers (matched to the decree's id, never to a name), or the neutral picture. The name and the effect are always text beside it, so a picture
@@ -118,8 +121,9 @@
     li.appendChild(body);
     const side = el('div', 'lcc-tm-rside');
     if (d.makeOn) side.appendChild(el('span', 'lcc-tm-mkon', '✓ Active', { title: d.makeTip }));
-    else side.appendChild(btn('lcc-tm-btn is-make', d.makeLabel, { 'data-lb': 'tmk', 'data-id': d.id, 'data-fk': 'tm:' + d.id, 'aria-disabled': d.makeOff ? 'true' : 'false', 'aria-label': d.makeLabel + ': ' + d.name, title: d.makeTip }));
+    else if (!ro) side.appendChild(btn('lcc-tm-btn is-make', d.makeLabel, { 'data-lb': 'tmk', 'data-id': d.id, 'data-fk': 'tm:' + d.id, 'aria-disabled': d.makeOff ? 'true' : 'false', 'aria-label': d.makeLabel + ': ' + d.name, title: d.makeTip }));
     li.appendChild(side);
+    if (ro) return li; // read-only: the pool flag and its button are not drawn
     // The save's pool flag of this decree and its Set flag button: behind the one "Advanced: pool flags" switch of the pool, hidden until it is pressed (#1054). The state is kept over a redraw (vm.flags).
     const fb = el('div', 'lcc-tm-flagbox', '', { 'data-flagbox': true, hidden: !flags });
     const fl = el('div', 'lcc-tm-flag');
@@ -150,7 +154,7 @@
     const inner = el('div', 'lcc-tm-disc-in');
     if (!vm.pool.length) inner.appendChild(el('p', 'lcc-tm-none', 'This save has no decrees.'));
     const ul = el('ul', 'lcc-tm-rows', '', { role: 'list', 'aria-label': 'Decree pool', id: 'lcc-tm-rows' });
-    if (vm.pool.length) { // the one switch for the pool flags of every row (#1054): the page's click handler (data-lb="tflags") shows or hides them
+    if (vm.pool.length && !ro) { // the one switch for the pool flags of every row (#1054): the page's click handler (data-lb="tflags") shows or hides them
       const adv = el('p', 'lcc-tm-advrow');
       adv.appendChild(btn('lcc-tm-btn', vm.flags ? 'Advanced: hide pool flags' : 'Advanced: show pool flags', { 'data-lb': 'tflags', 'data-fk': 'tflags', 'aria-expanded': vm.flags ? 'true' : 'false' }));
       inner.appendChild(adv);
@@ -233,14 +237,15 @@
     const t = vm.term || {}, a = vm.active;
     return 'Term ' + t.id + ' · ' + (t.reigning || 'no reigning faction') + ' · ' + (a ? a.name : 'no active decree');
   }
-  function build(vm) {
+  function build(vm, opts) {
+    ro = !!(opts && opts.readOnly);
     const w = el('section', 'lcc lcc-tm', '', { id: 'lcc-term', 'aria-labelledby': 'lcc-tm-h' });
     const surf = el('div', 'lcc-tm-surface');
     const head = el('div', 'lcc-tm-head');
     const t = el('div');
     t.appendChild(el('p', 'lcc-tm-eyebrow', 'THE REIGNING COURT'));
     t.appendChild(el('h3', 'lcc-tm-h', 'Term and Decrees', { id: 'lcc-tm-h', tabindex: '-1' }));
-    if (vm.none) t.appendChild(el('p', 'lcc-tm-lead', 'This save has no Landsraad term, so there is no decree to show or change.')); // the intro line of a save that has a term is gone (#985): the Help tab says what this section is
+    if (vm.none) t.appendChild(el('p', 'lcc-tm-lead', ro ? 'This save has no Landsraad term, so there is no decree to show.' : 'This save has no Landsraad term, so there is no decree to show or change.')); // the intro line of a save that has a term is gone (#985): the Help tab says what this section is
     head.appendChild(t);
     surf.appendChild(head);
     if (vm.none) { w.appendChild(surf); return w; }
@@ -250,7 +255,7 @@
     all.addEventListener('toggle', () => { if (phone()) kept = all.open; });
     const allIn = el('div', 'lcc-tm-all-in');
     allIn.appendChild(facts(vm));
-    allIn.appendChild(controls(vm));
+    if (!ro) allIn.appendChild(controls(vm)); // read-only: no Active decree or Reigning faction box and no Apply
     allIn.appendChild(pool(vm));
     allIn.appendChild(history(vm));
     all.appendChild(allIn);
@@ -259,10 +264,10 @@
     w.appendChild(surf);
     return w;
   }
-  function mount(container, vm) {
+  function mount(container, vm, opts) {
     if (!container) return null;
     container.textContent = '';
-    const n = build(vm);
+    const n = build(vm, opts);
     container.appendChild(n);
     return n;
   }

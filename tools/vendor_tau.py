@@ -268,7 +268,7 @@ def hosted_use_entries(notice_text):
     if NOTICE_SECTION not in notice_text:
         return None
     section = notice_text.split(NOTICE_SECTION, 1)[1]
-    section = re.split(r"\n## ", section, 1)[0]
+    section = re.split(r"\n## ", section, maxsplit=1)[0]
     entries = []
     for line in section.splitlines():
         m = ENTRY.match(line)

@@ -4,9 +4,8 @@ The hosted portal runs the editor's own page code (Tau, `Project-Arrakis/tabr-ta
 That code is copied here **at one pinned commit and is never edited here**. A change goes to the editor repository first; then the
 pin moves.
 
-> **The current pin is a PLACEHOLDER.** It is the commit the spike ran on. It does not yet contain the editor's read-only mode
-> (editor issue 1503) or its hosted-use art notice. `MANIFEST.json` says `"placeholder": true`. Before anything is served, re-pin to
-> the commit that has both (one command, below).
+The pin is `3869da5e7e71651e606ce05e1cb631a73b48149b`: an editor commit that has the read-only mode (editor issue 1503) and the hosted-use
+art notice. The mode is off unless `window.TAU_READ_ONLY === true`; **the shell page must set it before the first editor script runs.**
 
 ## What is here
 
@@ -24,8 +23,7 @@ off line-ending conversion for this folder.
 
 ## Pictures
 
-A picture is vendored only where the editor's own art notice offers it for the read-only hosted use. At the placeholder pin that notice
-section does not exist yet, so the rules follow what the editor's current notice offers: the item, row, skill and research pictures, the
+A picture is vendored only where the editor's own art notice offers it for the read-only hosted use. The rules offer the item, row, skill and research pictures, the
 category glyph, the house symbols, the Command Center art (not `items/`, not `standards/`) and **two map pictures: `arrakeen.png` and
 `harko-village.png`**. When the pinned notice has a "Read-only hosted use" section, `check` fails if any vendored picture is not offered
 there, and a pin that is not marked as a placeholder must have that section.
@@ -57,6 +55,6 @@ python tools/vendor_tau.py vendor --tau <editor checkout> --pin <full 40-charact
 
 The command reads the files from the editor's git objects at the pin (never from a working tree), refuses a file no rule in `vendor.json`
 names, refuses a design folder that differs from its tag, rebuilds `tau/`, `design/` and `notices/` from nothing and rewrites `PIN` and
-`MANIFEST.json`. Commit all of it together. Add `--placeholder` only for a pin that lacks the read-only mode.
+`MANIFEST.json`. Commit all of it together. Add `--placeholder` only for a pin that lacks the read-only mode (the manifest then says so, and the notice check is relaxed).
 
 The serving step (a later issue) must serve only the paths in `MANIFEST.json`, and not everything under `notices/`.

@@ -75,6 +75,7 @@
 
 /* ---- dossier and operations ---- */
 .lcc-sp-two { display: grid; grid-template-columns: minmax(0, 1.56fr) minmax(318px, .88fr); gap: 18px; align-items: start; }
+.lcc-sp-two.lcc-sp-one { grid-template-columns: minmax(0, 1fr); } /* read-only (#1503): no Operations panel beside the dossier */
 .lcc-sp-dossier { padding: 24px 26px 22px; }
 .lcc-sp-dtitle { display: flex; align-items: center; gap: 20px; padding-bottom: 17px; border-bottom: 1px solid var(--lcc-stroke-faint); }
 .lcc-sp-dheading { min-width: 0; flex: 1; }

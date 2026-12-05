@@ -360,9 +360,12 @@
     return add(el('section', 'lcc-sp-surface lcc-sp-empty', '', { role: 'status' }), el('h2', 'lcc-sp-h2s', 'Specializations'), el('p', 'lcc-sp-note lcc-sp-note-warn', msg));
   }
 
-  // mount(container, vm, host): draws the view into the container. host.goHouse(id) opens a House on the Landsraad board (it only moves between pages and writes nothing).
-  function mount(container, vm, host) {
+  // mount(container, vm, host, opts): draws the view into the container. host.goHouse(id) opens a House on the Landsraad board (it only moves between pages and writes nothing).
+  // opts.readOnly (#1503): the Specialization Operations panel (Add XP and its box, Grant LV 100, Reset XP, Grant and Reset All Keystones, Reset XP of All Known Specializations) is not built, so the view
+  // holds no control that writes; the lanes, the dossier and the Houses stay. Without opts the view is what it was.
+  function mount(container, vm, host, opts) {
     if (!container) return null;
+    const readOnly = !!(opts && opts.readOnly);
     container.textContent = '';
     const rootEl = el('div', 'lcc lcc-sp', '', { id: 'lcs-root', 'aria-label': 'Specializations Command Center' });
     container.appendChild(rootEl);
@@ -376,8 +379,8 @@
     const lanes = el('div', 'lcc-sp-lanes', '', { role: 'group', 'aria-label': 'Five specialization lanes' });
     for (const x of vm.rows) lanes.appendChild(laneOf(vm, x));
     add(rootEl, lanes);
-    const two = el('div', 'lcc-sp-two');
-    add(two, dossierOf(vm, r), opsOf(vm, r));
+    const two = el('div', 'lcc-sp-two' + (readOnly ? ' lcc-sp-one' : ''));
+    add(two, dossierOf(vm, r), readOnly ? null : opsOf(vm, r));
     add(rootEl, two, housesOf(vm, r), unknownRowOf(vm));
     rootEl.addEventListener('input', (e) => {
       const t = e.target;
@@ -392,7 +395,7 @@
     rootEl.addEventListener('click', (e) => {
       const t = e.target && e.target.closest ? e.target : null;
       const lane = t && t.closest('[data-lcs-lane]');
-      if (lane) { state.sel = lane.getAttribute('data-lcs-lane'); mount(container, vm, host); const n = container.querySelector('[data-lcs-lane="' + state.sel + '"]'); if (n && n.focus) n.focus({ preventScroll: true }); return; }
+      if (lane) { state.sel = lane.getAttribute('data-lcs-lane'); mount(container, vm, host, opts); const n = container.querySelector('[data-lcs-lane="' + state.sel + '"]'); if (n && n.focus) n.focus({ preventScroll: true }); return; }
       const go = t && t.closest('[data-lcs-go]');
       if (go && host && typeof host.goHouse === 'function') host.goHouse(Number(go.getAttribute('data-lcs-go')));
     });
