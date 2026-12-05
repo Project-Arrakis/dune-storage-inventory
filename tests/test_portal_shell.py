@@ -333,11 +333,6 @@ class PortalShell(unittest.TestCase):
         self.assert_rail_shows_names(page, "#crhead")
         self.assert_clean()
 
-    # KNOWN, NOT OURS: at the pinned editor commit the Research tab draws nothing in read-only mode. The editor's read-only clean-up (roEmpty) takes out a card that holds only a
-    # heading, a control row and two empty places that are filled after the draw (the list and its rail); the Research card has no other text, so the whole card goes before the list
-    # is put in it. The Building sets, Crafting and Journey cards each hold a line of help text and survive. The fix belongs to the editor; then the pin moves and this test passes
-    # (it then fails as an unexpected success: remove the decorator). Until then the line above the tab still shows, the answer is checked in portal/tests/adapter-group-a.test.mjs.
-    @unittest.expectedFailure
     def test_research_draws_the_entries_the_character_has_and_says_what_it_leaves_out(self):
         page = self.open()
         sample = read_json("sample", "d1.json")["player"]["research"]
@@ -350,6 +345,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(by["Research_Stillsuit"][4], "Unlocked")
         self.assertIn("Purchased", by["Research_Sandbike"][4])
         self.assertIn("%d entries" % len(sample["rows"]), page.inner_text("#rshead"))
+        self.assert_rail_shows_names(page, "#rshead")
         self.assertEqual(page.locator("#rsout button, #rshead [data-act=rsAll], #main [data-act=rsUnlock]").count(), 0)
         self.assertIn("(%d of %d)" % (len(sample["rows"]), sample["total"]), page.inner_text("#portal-note"))
         self.assert_clean()
@@ -403,10 +399,8 @@ class PortalShell(unittest.TestCase):
 
     def test_no_answer_of_any_tab_carries_an_id_or_a_position(self):
         page = self.open()
-        for key, ready in (("crafting", "#crout tbody tr"), ("research", None), ("buildingsets", "#ctout tbody tr"), ("journey", "#jout tbody tr")):
+        for key, ready in (("crafting", "#crout tbody tr"), ("research", "#rsout tbody tr"), ("buildingsets", "#ctout tbody tr"), ("journey", "#jout tbody tr")):
             self.open_player_tab(page, key, ready)
-            if ready is None:  # the Research tab draws nothing (see above), so wait for the page's own request for it
-                page.wait_for_function("() => PortalStandin.stats().paths.includes('/api/player/research')", timeout=10000)
         stats = page.evaluate("PortalStandin.stats()")
         for path in ("/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags", "/api/portal/notes"):
             self.assertIn(path, stats["paths"])
