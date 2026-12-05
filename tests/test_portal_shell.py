@@ -388,7 +388,7 @@ class PortalShell(unittest.TestCase):
         for key, ready in (("crafting", "#crout tbody tr"), ("research", None), ("buildingsets", "#ctout tbody tr"), ("journey", "#jout tbody tr")):
             self.open_player_tab(page, key, ready)
             if ready is None:  # the Research tab draws nothing (see above), so wait for the page's own request for it
-                page.wait_for_function("PortalStandin.stats().paths.includes('/api/player/research')", timeout=10000)
+                page.wait_for_function("() => PortalStandin.stats().paths.includes('/api/player/research')", timeout=10000)
         stats = page.evaluate("PortalStandin.stats()")
         for path in ("/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags", "/api/portal/notes"):
             self.assertIn(path, stats["paths"])
