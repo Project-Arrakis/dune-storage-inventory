@@ -889,11 +889,6 @@ def portal_player(console, character, progress=lambda text: None):
             overview["online"] = online == "online"
         if _iso(row.get("last_seen")):
             overview["lastSeen"] = _iso(row.get("last_seen"))
-        position = _read_capable(console, base + "/position", "position")
-        spot = position.get("position") if position else None
-        if isinstance(spot, dict):
-            overview.update({k: _num(spot.get(k)) for k in ("x", "y")})  # height is not read: no tab uses it
-            overview["map"] = _text(spot.get("map")) or overview.get("map")
         overview = {k: v for k, v in overview.items() if v is not None or k == "faction"}
         player["overview"] = overview
 
@@ -941,8 +936,7 @@ def portal_player(console, character, progress=lambda text: None):
             player["vehicles"] = [{"type": _text(v.get("type")) or "Vehicle", "name": _text(v.get("name")) or "", "ownership": "Owned",
                                    "condition_percent": _num(v.get("condition_percent")),
                                    "condition_estimated": v.get("condition_estimated") is True,
-                                   "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map")),
-                                   "x": _num(v.get("x")), "y": _num(v.get("y"))}
+                                   "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map"))}
                                   for v in mine]
             blind = 0
             for shown, v in zip(player["vehicles"], mine):  # one read per own vehicle; a failure leaves only that cargo out
@@ -980,7 +974,6 @@ def portal_player(console, character, progress=lambda text: None):
             player["bases"] = [{"name": "Unnamed base %d" % unnamed[str(b["base_id"])] if str(b["base_id"]) in unnamed
                                 else _text(b.get("name"), 120),
                                 "type": _text(b.get("base_type")), "ownership": "Owned", "map": _text(b.get("map")),
-                                "x": _num(b.get("x")), "y": _num(b.get("y")),
                                 "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
                                 "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
                                 "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds")),

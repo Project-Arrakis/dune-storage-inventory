@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- Hosted collector and datasets: no position is kept any more. The character's coordinates, and x and y for bases and vehicles, are no longer read or stored; the collector's read list loses the console's position route (it makes one read fewer per build). Only the name of the map stays. `mapEnabled` in a dataset is always false now, because there is no map to show.
+
 ### Added
 
 - Portal: the editor's page code and design module are vendored under `portal/vendor/` at one pinned commit, with a manifest of every file (size, SHA-256, source path), and `tools/vendor_tau.py` copies them (one command to re-pin) and checks them. The check fails when a vendored file differs from the manifest, when the pin and the manifest disagree, when a picture is not one the editor's art notice offers for hosted use, and, in pull requests, when a vendored file changed without the pin moving; it runs in CI as its own job and in the tests, and a planted one-byte edit is tested to fail. Only the pictures the notice offers are copied (of the maps, only `arrakeen.png` and `harko-village.png`; `hagga-basin.png` and `deep-desert.png` are held back), and the folder and its manifest are named in `THIRD_PARTY_NOTICES.md`. The pin is an editor commit that has the read-only mode (off unless `window.TAU_READ_ONLY === true`) and the hosted-use art notice; nothing serves these files yet (issue 130).
