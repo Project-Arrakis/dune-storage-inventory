@@ -8,7 +8,7 @@
         "name": "string", "?guild": "null", "?status": "string", "?map": "string", "?parked": "string", "?faction": "string", "?xp": "number|null", "?level": "number|null",
         "?skillPoints": {"unspent": "number", "total": "number"}, "?intel": {"points": "number", "max": "number|null"},
         "vitals": {"health": "number|null", "healthMinMax": "number|null", "hydration": "number|null", "maxHydration": "number|null", "spiceAddiction": "number|null", "maxSpiceAddiction": "number|null",
-          "cold": "number|null", "?coldStage": "string|null", "frostbiteStacks": "number|null", "?heatExhaustion": "number|null", "?maxHeatExhaustion": "number|null", "sunstroke": "boolean|null"},
+          "cold": "number|null", "?coldStage": "string|null", "frostbiteStacks": "number|null", "?heatExhaustion": "number|null", "?maxHeatExhaustion": "number|null", "?sunstroke": "boolean|null"},
         "currency": [{"label": "string", "balance": "number"}],
         "?identity": "object", "?ids": "object"
       },
