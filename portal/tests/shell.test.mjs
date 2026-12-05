@@ -114,10 +114,10 @@ test("nothing is written to or read from cookies or browser storage", async () =
   }
 });
 
-test("the adapter answers the start-up reads and the Reputation tab from the portal's data, with no position and no id", () => {
+test("the adapter answers the start-up reads, the Reputation tab and the Inventory tab from the portal's data, with no position and no id", () => {
   const { win } = make();
   const routes = plain(win.PortalAdapter.build(sample));
-  assert.deepEqual(Object.keys(routes).sort(), ["/api/about", "/api/autopass/launch", "/api/player", "/api/player/blood-sacks", "/api/player/factions", "/api/player/liquids", "/api/player/summary", "/api/save/state"]);
+  assert.deepEqual(Object.keys(routes).sort(), ["/api/about", "/api/autopass/launch", "/api/catalog/items", "/api/player", "/api/player/blood-sacks", "/api/player/factions", "/api/player/inventory", "/api/player/liquids", "/api/player/summary", "/api/save/state"]);
   assert.deepEqual(routes["/api/player/factions"], [
     { name: "Atreides", reputation: 8450 }, { name: "Harkonnen", reputation: 120 }, { name: "Smugglers", reputation: null }, { name: "Fremen", reputation: 0 }]);
   const s = routes["/api/player/summary"];
@@ -146,4 +146,27 @@ test("a dataset that holds little still builds: a value the snapshot lacks is ab
   assert.deepEqual(s.currency, []);
   assert.equal(s.vitals.health, null);
   assert.equal(win.PortalAdapter.build({})["/api/player/factions"].length, 0);
+});
+
+test("the adapter files each inventory row under the editor's type, names an item from the snapshot, and uses no database number", () => {
+  const { win } = make();
+  const routes = plain(win.PortalAdapter.build(sample));
+  const inv = routes["/api/player/inventory"];
+  assert.deepEqual(inv.inventories, [{ id: 1, inventory_type: 0, max_item_count: 40 }]);
+  assert.deepEqual(inv.items.map((r) => [r.template_id, r.inventory_type, r.stack_size, r.position_index]), [
+    ["Literjon", 0, 3, 0], ["ProcessedIce", 0, 4210, 1], ["SandbikeEngine", 0, 1, 2], ["StillsuitBody", 1, 1, 0], ["Maula", 1, 1, 1], ["JourneyUniqueSchematic", 30, 1, 0]]);
+  assert.deepEqual(inv.items[3], { id: 4, template_id: "StillsuitBody", inventory_id: 2, inventory_type: 1, stack_size: 1, position_index: 0, quality_level: 3, durability: 410, max_durability: 500 });
+  assert.equal(inv.items[0].quality_level, undefined, "a grade the snapshot lacks is absent");
+  const names = Object.fromEntries(routes["/api/catalog/items"].map((e) => [e.id, [e.name, e.category]]));
+  assert.deepEqual(names.ProcessedIce, ["Processed Ice", "resources"]);
+  assert.deepEqual(names.SandbikeEngine, ["SandbikeEngine", "vehicle parts"], "a row with no name is named by its id");
+  assert.equal(names.JourneyUniqueSchematic[1], "schematics");
+  assert.equal(routes["/api/catalog/items"].length, 6);
+});
+
+test("an inventory row of a kind the page has no group for is left out, not guessed", () => {
+  const { win } = make();
+  const inv = plain(win.PortalAdapter.build({ player: { inventory: { rows: [{ item: "A", kind: "Other" }, { item: "B", kind: "Backpack" }, { kind: "Backpack" }] } } }))["/api/player/inventory"];
+  assert.deepEqual(inv.items.map((r) => r.template_id), ["B"]);
+  assert.deepEqual(inv.inventories, []);
 });

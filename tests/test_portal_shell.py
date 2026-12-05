@@ -233,6 +233,25 @@ class PortalShell(unittest.TestCase):
             for c in coords:
                 self.assertNotIn(c, text, path)
 
+    # ---- the real tabs
+
+    def test_the_page_opens_on_inventory_and_draws_the_portal_rows(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        self.assertIn("Inventory: %d items carried" % len(sample["inventory"]["rows"]), page.inner_text("#main"))
+        def table():
+            return page.eval_on_selector_all("#main table tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        names = {r["item"]: r.get("name") or r["item"] for r in sample["inventory"]["rows"]}
+        backpack = [r for r in sample["inventory"]["rows"] if r["kind"] == "Backpack"]
+        self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in backpack])
+        self.assertEqual([row[2] for row in table()], [str(r["stacks"]) for r in backpack])  # a plain number, not a box to type in
+        self.assertEqual(page.locator("#main input:not([type=checkbox]), #main select, #main textarea").count(), 1)  # the filter box only
+        page.click('button[data-invg="character"]')
+        gear = [r for r in sample["inventory"]["rows"] if r["kind"] == "Gear"]
+        self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in gear])
+        self.assertIn("410.0 / 500", " ".join(table()[0]))
+        self.assertEqual(self.problems, [])
+
     # ---- the first real tab
 
     def test_reputation_draws_the_values_of_the_portal_data(self):

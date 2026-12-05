@@ -7,8 +7,9 @@
 //   - nothing that says where a thing stands is put in: no x, y or z, ever. A map is a name only;
 //   - a value the snapshot does not hold is absent or null, never made up as zero (a null shows as a dash on the page).
 //
-// Done so far (issue 133, group a, first part): the player summary and the chrome the page reads at start-up, and the Reputation tab.
-// Not yet: Inventory (the page names an item by the editor's item catalogue, which is a later group), and every other tab.
+// Done so far (issue 133, first part): the player summary and the chrome the page reads at start-up, the Reputation tab and the Inventory tab (read-only mode opens on
+// Inventory, so the page needs it to draw anything). Not yet: every other tab, and the item catalogue from the editor's game data (group f of issue 133): until then the
+// catalogue answer holds only the items of this snapshot, named as the snapshot names them.
 (function (win) {
   'use strict';
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -61,6 +62,34 @@
     return (Array.isArray(player.reputation) ? player.reputation : []).map((r) => ({ name: str(obj(r).faction), reputation: num(obj(r).reputation) }));
   }
 
+  // Inventory: the snapshot's rows in the editor's shape. The editor files an item by the type of the inventory it is in: 0 the backpack, 1 the character's worn gear and loadout
+  // (the snapshot keeps them as one group, "Gear"), 30 the unique schematics. The numbers that join an item to its inventory and one item to another are positions in this
+  // answer (1, 2, 3 ...), never a number of the game's database. The capacity is the backpack's only, because that is all the snapshot holds.
+  const TYPE = { Backpack: 0, Gear: 1, Schematics: 30 };
+  function inventory(player) {
+    const inv = obj(player.inventory);
+    const rows = (Array.isArray(inv.rows) ? inv.rows : []).filter((r) => r && typeof r === 'object' && typeof r.item === 'string' && Object.prototype.hasOwnProperty.call(TYPE, r.kind));
+    const groupId = (kind) => Object.keys(TYPE).indexOf(kind) + 1;
+    const items = rows.map((r, i) => {
+      const o = { id: i + 1, template_id: r.item, inventory_id: groupId(r.kind), inventory_type: TYPE[r.kind], stack_size: num(r.stacks) !== null ? r.stacks : 1, position_index: num(r.slot) !== null ? r.slot : 0 };
+      if (num(r.quality) !== null) o.quality_level = r.quality;
+      if (num(r.durability) !== null) o.durability = r.durability;
+      if (num(r.maxDurability) !== null) o.max_durability = r.maxDurability;
+      return o;
+    });
+    const inventories = num(inv.maxSlots) !== null ? [{ id: groupId('Backpack'), inventory_type: TYPE.Backpack, max_item_count: inv.maxSlots }] : [];
+    return { items, inventories, templates: [] };
+  }
+  // The item catalogue: the page names an item from it. Here it is the items of this snapshot only, named as the snapshot names them (the whole catalogue is a later group).
+  function catalog(player) {
+    const seen = new Map();
+    for (const r of Array.isArray(obj(player.inventory).rows) ? player.inventory.rows : []) {
+      if (!r || typeof r.item !== 'string' || seen.has(r.item)) continue;
+      seen.set(r.item, { id: r.item, name: str(r.name) || r.item, category: str(r.category).toLowerCase(), group: '' });
+    }
+    return [...seen.values()];
+  }
+
   // The start-up answers that are chrome, not data: the editor's save state (here: nothing is queued, nothing can be written), the launch pass and the about line.
   const SAVE_STATE = () => ({ autoRefill: { waiting: false, why: '' }, blockDetail: '', blockReason: '', changedOnDisk: false, dirty: false, gameCheckError: '', gameMode: 'none', gameProcesses: null,
     held: null, journalOff: '', lastWrite: null, live: true, locationUnconfirmed: false, notesDropped: false, notesProblem: '', path: '', pending: [], readOnly: '', recordNotice: '',
@@ -81,6 +110,8 @@
       '/api/player/liquids': { bloodSacks: COUNTS(), vehicles: COUNTS(), water: COUNTS() },
       '/api/player/blood-sacks': COUNTS(),
       '/api/player/factions': factions(player),
+      '/api/player/inventory': inventory(player),
+      '/api/catalog/items': catalog(player),
     };
   }
   win.PortalAdapter = Object.freeze({ build });
