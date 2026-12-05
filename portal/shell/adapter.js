@@ -479,7 +479,7 @@
       return { landsraad: [
         'The houses, goals, tiers and the places of the houses are shown; the places are fixed game facts and not read from the save.',
         ...(L.contributionsKnown === true ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it and the filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
-        'Each faction\'s own progress, whether a reward was collected, earlier terms and the decree rotation are not in the portal\'s data yet: a taken house shows its winner\'s progress only, an open house shows none, an earned tier reads as having no delivery recorded, and the decree list holds only the decrees the term names.',
+        'Each faction\'s own progress, whether a reward was collected, earlier terms and the decree rotation are not in the portal\'s data yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded, and the decree list holds only the decrees the term names.',
         'Ends in is the time left as of the data, not from now.',
         'The map pictures of the Hagga Basin and the Deep Desert are not shown: those places are text only.',
       ].join(' ') };
