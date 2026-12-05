@@ -8,7 +8,7 @@ REAL = os.path.join(ROOT, "portal", "vendor")
 
 
 def run_git(cwd, *args):
-    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", "-C", cwd] + list(args),
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=", "-c", "core.autocrlf=false", "-C", cwd] + list(args),
                    check=True, capture_output=True)
 
 
