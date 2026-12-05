@@ -129,7 +129,7 @@ class PortalShell(unittest.TestCase):
 
     def open_reputation(self, page):
         page.click('button[data-sub="char:reputation"]')
-        page.wait_for_selector("#main :text('Faction reputation')", timeout=10000)
+        page.wait_for_selector("#main :text-is('Faction reputation')", timeout=10000)
         page.wait_for_load_state("networkidle")
 
     def answer(self, page, path, **init):
@@ -174,7 +174,7 @@ class PortalShell(unittest.TestCase):
         # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
         page.evaluate("document.body.insertAdjacentHTML('beforeend', '<i id=ctl style=\"color:red\">c</i>')")
         page.wait_for_timeout(300)
-        self.assertEqual(len(page.evaluate("window.__violations")), 1)
+        self.assertTrue(page.evaluate("window.__violations"))  # one or two events, by directive; not none
 
     def test_nothing_is_written_to_cookies_or_browser_storage(self):
         page = self.open()
@@ -238,7 +238,7 @@ class PortalShell(unittest.TestCase):
     def test_the_page_opens_on_inventory_and_draws_the_portal_rows(self):
         page = self.open()
         sample = read_json("sample", "d1.json")["player"]
-        self.assertIn("Inventory: %d items carried" % len(sample["inventory"]["rows"]), page.inner_text("#main"))
+        self.assertIn("inventory: %d items carried" % len(sample["inventory"]["rows"]), page.inner_text("#main").lower())
         def table():
             return page.eval_on_selector_all("#main table tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
         names = {r["item"]: r.get("name") or r["item"] for r in sample["inventory"]["rows"]}
@@ -268,7 +268,7 @@ class PortalShell(unittest.TestCase):
         for row, rep in zip(names, sample["reputation"]):
             if rep.get("reputation") is not None:
                 self.assertEqual(row[1].replace(",", ""), str(rep["reputation"]), row)
-        self.assertIn("Faction reputation", text)
+        self.assertIn("faction reputation", text.lower())  # the heading is set in capitals by the style, not in the text
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
         # the page asked the stand-in for exactly this and the portal's data: one profile, one dataset
