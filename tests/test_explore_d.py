@@ -15,10 +15,9 @@ class Explore(Base):
         page.click('[data-tab="landsraad"]')
         page.wait_for_selector(".lcc-bd-cell", timeout=10000)
         page.wait_for_load_state("networkidle")
-        show("problems", self.problems)
         show("note", page.evaluate("() => { const n = document.querySelector('#portal-note'); return n ? n.parentElement.id + ' ' + n.textContent.slice(0, 60) : null; }"))
         show("cells", page.evaluate("() => document.querySelectorAll('.lcc-bd-cell').length"))
-        show("header", page.evaluate("() => (document.querySelector('.lcc-bd-headlines') || document.body).innerText"))
+        show("hdr", page.evaluate("() => (document.querySelector('.lcc-bd-headlines') || document.body).innerText"))
         show("term", page.evaluate("() => { const t = document.querySelector('.lcc-bd-termslot'); return t ? t.innerText : 'no term slot'; }"))
         show("cell12", page.evaluate("() => document.querySelectorAll('.lcc-bd-cell')[12].innerText"))
         show("buttons", page.evaluate("() => [...document.querySelectorAll('#main button')].map(b => (b.getAttribute('data-lcb') || '') + ':' + b.textContent.trim().slice(0, 18)).slice(0, 40).join(' ; ')"))
@@ -31,7 +30,7 @@ class Explore(Base):
         show("left", page.evaluate("() => document.querySelectorAll('.lcc-bd-cell:not([hidden]):not(.dim)').length + ' of ' + document.querySelectorAll('.lcc-bd-cell').length"))
         show("viol", page.evaluate("window.__violations"))
         show("requests", [r.split("/", 3)[-1] for r in self.requests if "maps" in r])
-        show("problems2", self.problems)
+        show("404", sorted(set(e[1] for e in _t.Handler.log if e[2] >= 400)))
 
 
 for _n in dir(Base):
