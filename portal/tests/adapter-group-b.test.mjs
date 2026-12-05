@@ -277,7 +277,8 @@ test("no answer holds a position, or a key that names an account or a row of the
       const bare = k.toLowerCase().replace(/[_-]/g, "");
       if (ID_KEY.test(bare)) assert.ok(JOIN_KEYS.has(bare) || NAME_KEYS.has(bare), `${key}${path}: an id key the editor's answers do not have for these routes`);
       assert.ok(!/^(platform|funcom|fls|account|controller|pawn|playerstate|db|actor|partition|vehicleid|entity|totem)/.test(bare) || bare === "platform", `${key}${path}: an account or database key`);
-      if (JOIN_KEYS.has(bare)) assert.ok(Number.isInteger(v) && v >= 1 && v < 1000, `${key}${path}: a join number is a position (1, 2, 3 ...), got ${JSON.stringify(v)}`);
+      // the id of a group is its own name ("storage"), the editor's key for it; every other join key is a position
+      if (JOIN_KEYS.has(bare) && !path.includes(".groups[")) assert.ok(Number.isInteger(v) && v >= 1 && v < 1000, `${key}${path}: a join number is a position (1, 2, 3 ...), got ${JSON.stringify(v)}`);
       if (NAME_KEYS.has(bare)) assert.equal(typeof v, "string", `${key}${path}`);
     });
     const text = JSON.stringify(answer);
