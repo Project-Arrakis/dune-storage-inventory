@@ -60,7 +60,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = f.read()
         self.log.append((self.command, path, status))
         self.send_response(status)
-        self.send_header("Content-Type", TYPES.get(os.path.splitext(path)[1], "application/octet-stream") if status == 200 else "text/plain")
+        self.send_header("Content-Type", TYPES.get(os.path.splitext(target)[1], "application/octet-stream") if status == 200 else "text/plain")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
