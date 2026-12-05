@@ -1,0 +1,281 @@
+"""The shell page and the stand-in fetch for the editor's vendored page, run in headless Chromium.
+
+The test server below does what the hosted server will do for this page, in the small: it serves the shell at / and its own scripts under /shell/, the editor's files at the root
+(only the paths the vendor manifest lists), the design files under /design/, and the portal's sample data under /portal/data/, with the content security policy on every answer.
+It answers nothing under /api/: the page's /api/ calls never reach a server, the stand-in answers them in the page.
+
+Skipped when playwright or its browser is missing, unless REQUIRE_PAGE_TESTS is set: then it fails. CHROMIUM_NO_SANDBOX=1 starts the browser without its own sandbox (a box where it runs as nobody).
+"""
+import http.server, json, os, re, sys, threading, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PORTAL = os.path.join(ROOT, "portal")
+
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+       "font-src 'self'; base-uri 'none'; form-action 'none'")
+SHELL_FILES = {"readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js"}
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+         ".json": "application/json", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".woff2": "font/woff2",
+         ".woff": "font/woff", ".ttf": "font/ttf"}
+DATA = re.compile(r"/portal/data/(profile|d[1-9][0-9]?)\.json")
+
+
+def vendored_routes():
+    """URL path -> file, for exactly the files the vendor manifest lists: the editor's files at the root, the design module's assets under /design/."""
+    with open(os.path.join(PORTAL, "vendor", "MANIFEST.json"), encoding="utf-8") as f:
+        files = json.load(f)["files"]
+    routes = {}
+    for entry in files:
+        p = entry["path"]
+        if p.startswith("tau/"):
+            routes["/" + p[len("tau/"):]] = os.path.join(PORTAL, "vendor", p)
+        elif p.startswith("design/assets/"):
+            routes["/design/" + p[len("design/assets/"):]] = os.path.join(PORTAL, "vendor", p)
+    return routes
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    routes = {}
+    log = []
+
+    def file_for(self, path):
+        if path in ("/", "/index.html"):
+            return os.path.join(PORTAL, "shell", "index.html")
+        if path.startswith("/shell/") and path[len("/shell/"):] in SHELL_FILES:
+            return os.path.join(PORTAL, "shell", path[len("/shell/"):])
+        m = DATA.fullmatch(path)
+        if m:
+            return os.path.join(PORTAL, "sample", m.group(1) + ".json")
+        return self.routes.get(path)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        target = self.file_for(path)
+        status = 200
+        if target is None or not os.path.isfile(target):
+            status, body = 404, b"not found"
+        else:
+            with open(target, "rb") as f:
+                body = f.read()
+        self.log.append((self.command, path, status))
+        self.send_response(status)
+        self.send_header("Content-Type", TYPES.get(os.path.splitext(target)[1], "application/octet-stream") if status == 200 else "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_other(self):
+        self.log.append((self.command, self.path, 405))
+        self.send_response(405)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_other
+
+    def log_message(self, *args):
+        pass
+
+
+def read_json(*parts):
+    with open(os.path.join(PORTAL, *parts), encoding="utf-8") as f:
+        return json.load(f)
+
+
+class PortalShell(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+            playwright = sync_playwright().start()
+            cls.addClassCleanup(playwright.stop)
+            args = ["--no-sandbox"] if os.environ.get("CHROMIUM_NO_SANDBOX") else []
+            cls.browser = playwright.chromium.launch(timeout=60000, args=args)
+        except Exception as e:  # not installed, or no browser for it
+            if os.environ.get("REQUIRE_PAGE_TESTS"):
+                raise
+            raise unittest.SkipTest("no headless browser: %s" % str(e).strip().split("\n")[0])
+        cls.addClassCleanup(cls.browser.close)
+        Handler.routes = vendored_routes()
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        cls.origin = "http://127.0.0.1:%d" % server.server_port
+
+    def open(self):
+        """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes."""
+        self.context = self.browser.new_context(viewport={"width": 1400, "height": 1000})
+        self.addCleanup(self.context.close)
+        page = self.context.new_page()
+        self.problems, self.requests = [], []
+        Handler.log.clear()
+        page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        page.on("request", lambda r: self.requests.append(r.url))
+        page.add_init_script("window.__violations = []; document.addEventListener('securitypolicyviolation', e => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI));")
+        page.goto(self.origin + "/", wait_until="networkidle")
+        try:
+            page.wait_for_selector("#sumcard", timeout=10000)
+        except Exception:  # say what the page did, not only that it did not draw
+            self.fail("the page did not draw the summary. problems: %s; failed requests: %s; main: %r; stand-in: %s" % (
+                self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#main")[:300], page.evaluate("PortalStandin.stats()")))
+        return page
+
+    def open_reputation(self, page):
+        page.click('button[data-sub="char:reputation"]')
+        page.wait_for_selector("#main :text-is('Faction reputation')", timeout=10000)
+        page.wait_for_load_state("networkidle")
+
+    def answer(self, page, path, **init):
+        return page.evaluate("async ([p, i]) => { const r = await fetch(p, i); return { status: r.status, text: await r.text() }; }", [path, init])
+
+    # ---- the markup
+
+    def test_the_shell_markup_is_policy_clean_and_sets_the_switch_first(self):
+        with open(os.path.join(PORTAL, "shell", "index.html"), encoding="utf-8") as f:
+            page = re.sub(r"<!--.*?-->", "", f.read(), flags=re.S)
+        scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", page, flags=re.S)
+        self.assertTrue(scripts)
+        for attrs, body in scripts:  # no inline script: every one is a file of this server
+            self.assertEqual(body, "")
+            self.assertRegex(attrs, r'src="/[^"]+"')
+        self.assertNotRegex(page, r"\sstyle\s*=")  # no inline style attribute
+        self.assertNotRegex(page, r"<style\b")
+        self.assertNotRegex(page, r"\son[a-z]+\s*=")  # no inline handler
+        self.assertNotRegex(page, r'(?:src|href)="(?:https?:)?//')  # nothing from another address
+        order = [re.search(r'src="([^"]+)"', a).group(1) for a, _ in scripts]
+        self.assertEqual(order[0], "/shell/readonly.js")  # the read-only switch comes before every other script
+        self.assertLess(order.index("/shell/standin.js"), order.index("/html.js"))
+        self.assertLess(order.index("/shell/source.js"), order.index("/app.js"))
+        self.assertEqual([s for s in order if s.startswith("/shell/")], ["/shell/" + n for n in
+                         ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js")])
+        with open(os.path.join(PORTAL, "shell", "readonly.js"), encoding="utf-8") as f:
+            self.assertIn("window.TAU_READ_ONLY = true;", f.read())
+        for ident in ("main", "nav", "loading", "ask", "toast", "sr", "gamewarn", "verlabel", "theme-host"):
+            self.assertIn('id="%s"' % ident, page)
+
+    # ---- the boot
+
+    def test_it_boots_with_no_console_error_no_violation_and_no_outside_request(self):
+        page = self.open()
+        self.assertEqual(self.problems, [])
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        self.assertTrue(self.requests)
+        for url in self.requests:
+            self.assertTrue(url.startswith(self.origin + "/") or url.startswith("data:"), url)
+        self.assertTrue(all(status < 400 for _, _, status in Handler.log), [e for e in Handler.log if e[2] >= 400])
+        self.assertEqual(page.evaluate("window.TAU_READ_ONLY"), True)
+        # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
+        page.evaluate("document.body.insertAdjacentHTML('beforeend', '<i id=ctl style=\"color:red\">c</i>')")
+        page.wait_for_timeout(300)
+        self.assertTrue(page.evaluate("window.__violations"))  # one or two events, by directive; not none
+
+    def test_nothing_is_written_to_cookies_or_browser_storage(self):
+        page = self.open()
+        self.open_reputation(page)
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [[], [], ""])
+        self.assertEqual(self.context.cookies(), [])
+
+    def test_no_editor_control_that_writes_is_drawn_on_the_first_tab(self):
+        page = self.open()
+        self.open_reputation(page)
+        self.assertEqual(page.locator("#main input:not([type=checkbox]), #main select, #main textarea, #main [data-faction]").count(), 0)
+        self.assertEqual(page.locator("#pending, #btnDiscard, #autorefresh, #savename").count(), 0)
+        self.assertNotIn("Account and database ids", page.inner_text("body"))
+
+    # ---- the stand-in, in the real browser
+
+    def test_a_planted_write_is_refused_as_read_only_and_counted(self):
+        page = self.open()
+        before = page.evaluate("PortalStandin.stats().refused")
+        for method in ("POST", "PUT", "DELETE", "PATCH"):
+            got = self.answer(page, "/api/player/factions", method=method, body="{}")
+            self.assertEqual(got["status"], 409, method)
+            self.assertEqual(json.loads(got["text"])["code"], "read_only")
+        got = self.answer(page, "/somewhere/else", method="POST", body="x")  # a write to any path is refused, not only /api/
+        self.assertEqual(got["status"], 409)
+        stats = page.evaluate("PortalStandin.stats()")
+        self.assertEqual(stats["refused"] - before, 5)
+        self.assertIn("POST /api/player/factions", stats["refusedPaths"])
+        self.assertFalse([e for e in Handler.log if e[0] != "GET"])  # nothing but GETs reached the server
+        self.assertEqual(page.evaluate("PortalStandin.stats().get"), len(page.evaluate("PortalStandin.stats().paths")))
+
+    def test_an_unknown_path_answers_200_with_an_empty_object(self):
+        page = self.open()
+        got = self.answer(page, "/api/this/does/not/exist?x=1")
+        self.assertEqual((got["status"], json.loads(got["text"])), (200, {}))
+        self.assertIn("/api/this/does/not/exist", page.evaluate("PortalStandin.stats().unknown"))
+        self.assertFalse([e for e in Handler.log if e[1].startswith("/api/")])  # it never reached the server
+
+    def test_a_request_to_another_origin_is_refused_before_the_network(self):
+        page = self.open()
+        n = len(self.requests)
+        self.assertEqual(page.evaluate("fetch('https://example.org/x').then(() => 'answered', e => e.name)"), "TypeError")
+        self.assertEqual(self.requests[n:], [])
+        self.assertIn("https://example.org/x", page.evaluate("PortalStandin.stats().blocked"))
+
+    def test_no_answer_carries_an_identity_id_or_a_position(self):
+        page = self.open()
+        paths = page.evaluate("PortalStandin.stats().paths")
+        self.assertIn("/api/player/summary", paths)
+        sample = read_json("sample", "d1.json")["player"]
+        coords = {str(sample["overview"]["x"]), str(sample["overview"]["y"])}
+        for path in sorted(set(paths)):
+            text = self.answer(page, path)["text"]
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|\"ids\"|\"identity\"", path)
+            self.assertNotRegex(text, r'"[xyz]":', path)
+            for c in coords:
+                self.assertNotIn(c, text, path)
+
+    # ---- the real tabs
+
+    def test_the_page_opens_on_inventory_and_draws_the_portal_rows(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        self.assertIn("inventory: %d items carried" % len(sample["inventory"]["rows"]), page.inner_text("#main").lower())
+        def table():
+            return page.eval_on_selector_all("#main table tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        names = {r["item"]: r.get("name") or r["item"] for r in sample["inventory"]["rows"]}
+        backpack = [r for r in sample["inventory"]["rows"] if r["kind"] == "Backpack"]
+        self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in backpack])
+        self.assertEqual([row[2] for row in table()], [str(r["stacks"]) for r in backpack])  # a plain number, not a box to type in
+        self.assertEqual(page.locator("#main input:not([type=checkbox]), #main select, #main textarea").count(), 1)  # the filter box only
+        page.click('button[data-invg="character"]')
+        page.wait_for_selector('button[data-invg="character"].on', timeout=10000)  # the view is drawn again after the click
+        gear = [r for r in sample["inventory"]["rows"] if r["kind"] == "Gear"]
+        self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in gear])
+        self.assertIn("410.0 / 500", " ".join(table()[0]))
+        self.assertEqual(self.problems, [])
+
+    # ---- the first real tab
+
+    def test_reputation_draws_the_values_of_the_portal_data(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        summary = page.inner_text("#sumcard")
+        self.assertIn(sample["overview"]["characterName"], summary)
+        self.assertIn(sample["overview"]["faction"], summary)
+        self.assertIn("{:,}".format(sample["console"]["solarisBackpack"]), summary)
+        self.open_reputation(page)
+        text = page.inner_text("#main")
+        names = page.eval_on_selector_all("#main table tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        self.assertEqual([r[0] for r in names], [r["faction"] for r in sample["reputation"]])  # Tau's rows, in the snapshot's order
+        for row, rep in zip(names, sample["reputation"]):
+            if rep.get("reputation") is not None:
+                self.assertEqual(row[1].replace(",", ""), str(rep["reputation"]), row)
+        self.assertIn("faction reputation", text.lower())  # the heading is set in capitals by the style, not in the text
+        self.assertEqual(self.problems, [])
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        # the page asked the stand-in for exactly this and the portal's data: one profile, one dataset
+        self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), ["/portal/data/d1.json", "/portal/data/profile.json"])
+        self.assertIn("/api/player/factions", page.evaluate("PortalStandin.stats().paths"))
+
+
+if __name__ == "__main__":
+    unittest.main()
