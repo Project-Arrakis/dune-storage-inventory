@@ -1,6 +1,6 @@
 {
   "about": "The answer shapes of the editor's own server for the routes of issue 145 (group (b) of issue 133: bases, base containers, vehicles), and example answers taken from the editor's own tests. Same notation as tau-answers.json: a key starting with ? may be left out; a type is string, number, boolean, object or array, with |null where the editor sends null (or where the adapter sends null for a value the data lacks: a blank cell, never a zero). Examples are the editor's own test rows, values unchanged except where a line says otherwise.",
-  "pin": "3869da5e7e71651e606ce05e1cb631a73b48149b",
+  "pin": "6a29059201d8e5c964f972567b8cc3326fe72755",
   "routes": {
     "/api/bases/list": {
       "from": "internal/ops/baseview.go (BaseList, baseListRows); read by basesView in app.js",
