@@ -1,6 +1,7 @@
 // The portal's data source for the stand-in: reads the portal's own data from this same server (the profile, then the first dataset it names) with the browser's fetch
 // as it was before the stand-in took its place, shapes it with the adapter, and answers the page's reads from that. These are the only requests the shell makes beyond
-// its own files. The folder is named by <meta name="portal-data"> in the page (a plain path under this server); a profile entry is taken only if it is a plain file name.
+// its own files. After the stand-in is installed it also asks it once for /api/portal/notes (the adapter's own answer, not a route of the editor's page) and shows, above each tab
+// that lists only what the character has, one line saying what that tab does not show. The folder is named by <meta name="portal-data"> in the page (a plain path under this server); a profile entry is taken only if it is a plain file name.
 (function (win) {
   'use strict';
   const real = win.fetch.bind(win);
@@ -26,4 +27,30 @@
       return Object.prototype.hasOwnProperty.call(routes, pathname) ? routes[pathname] : undefined;
     },
   });
+
+  // One line above a tab (the first thing in the tab's body), set as text. The page draws the tab again whenever it reads its data, so the line is put back each time.
+  function showNotes() {
+    const main = win.document.getElementById('main');
+    if (!main || typeof win.MutationObserver !== 'function') return;
+    let notes = null;
+    const draw = () => {
+      if (!notes) return;
+      const on = main.querySelector('button[data-sub^="player:"].on');
+      const key = on ? String(on.getAttribute('data-sub')).slice('player:'.length) : '';
+      const text = Object.prototype.hasOwnProperty.call(notes, key) && typeof notes[key] === 'string' ? notes[key] : '';
+      let line = main.querySelector('#portal-note');
+      const body = main.querySelector('#pbody');
+      if (!text) { if (line) line.remove(); return; }
+      if (!body) return;
+      if (line && line.textContent === text && line.parentNode === body && body.firstChild === line) return;
+      if (!line) { line = win.document.createElement('p'); line.id = 'portal-note'; line.className = 'mut'; line.setAttribute('role', 'note'); }
+      line.textContent = text;
+      body.insertBefore(line, body.firstChild);
+    };
+    new win.MutationObserver(draw).observe(main, { childList: true, subtree: true });
+    win.fetch('/api/portal/notes').then((r) => r.json()).then((n) => { notes = n && typeof n === 'object' ? n : null; draw(); }, () => {});
+  }
+  // the page's body does not exist yet while this script runs in the head
+  if (win.document.readyState === 'loading') win.document.addEventListener('DOMContentLoaded', showNotes, { once: true });
+  else showNotes();
 })(window);
