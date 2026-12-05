@@ -63,8 +63,8 @@ test("every request that is not a GET is refused as read_only (409), counted, an
 test("a request to another origin is refused and never reaches the browser", async () => {
   const { win, reached } = make();
   win.PortalStandin.install({ get: async () => ({}) });
-  await assert.rejects(win.fetch("https://elsewhere.test/api/x"), TypeError);
-  await assert.rejects(win.fetch("//elsewhere.test/a.js"), TypeError);
+  await assert.rejects(win.fetch("https://elsewhere.test/api/x"), { name: "TypeError" });
+  await assert.rejects(win.fetch("//elsewhere.test/a.js"), { name: "TypeError" });
   assert.deepEqual(reached, []);
   assert.equal(win.PortalStandin.stats().blocked.length, 2);
 });
@@ -96,7 +96,7 @@ test("the identity ids are removed from every answer, at every depth, in every s
 
 test("the stand-in is installed once, and needs a source", () => {
   const { win } = make();
-  assert.throws(() => win.PortalStandin.install({}), TypeError);
+  assert.throws(() => win.PortalStandin.install({}), { name: "TypeError" });
   win.PortalStandin.install({ get: async () => ({}) });
   assert.throws(() => win.PortalStandin.install({ get: async () => ({}) }), /already/);
 });
