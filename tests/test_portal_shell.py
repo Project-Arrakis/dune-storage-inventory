@@ -247,6 +247,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual([row[2] for row in table()], [str(r["stacks"]) for r in backpack])  # a plain number, not a box to type in
         self.assertEqual(page.locator("#main input:not([type=checkbox]), #main select, #main textarea").count(), 1)  # the filter box only
         page.click('button[data-invg="character"]')
+        page.wait_for_selector('button[data-invg="character"].on', timeout=10000)  # the view is drawn again after the click
         gear = [r for r in sample["inventory"]["rows"] if r["kind"] == "Gear"]
         self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in gear])
         self.assertIn("410.0 / 500", " ".join(table()[0]))
