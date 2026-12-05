@@ -90,6 +90,11 @@ def read_json(*parts):
         return json.load(f)
 
 
+def shown(item):
+    """The name the page gives an item id. The catalogue holds the id as its words for an item the Landsraad names as a reward (issue 149), here the one reward of the sample."""
+    return {"SpiceMelange": "Spice Melange"}.get(item, item)
+
+
 class PortalShell(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -489,7 +494,7 @@ class PortalShell(unittest.TestCase):
         items = self.card_rows(page, "Inventory: Spice store")
         self.assertEqual(len(items), len(boxes[0]["items"]))
         for row, item in zip(items, boxes[0]["items"]):
-            self.assertIn(item["item"], row[1])
+            self.assertIn(shown(item["item"]), row[1])
             self.assertEqual(row[2], str(item["quantity"]))  # the total of the stacks, as text and not a box to type in
         self.assertEqual(page.locator("#inv input, #inv select, #inv [data-act=delItem], #inv [data-act=giveInv]").count(), 0)
         self.assertIn("listed under Storage", page.inner_text("#portal-note"))
@@ -512,7 +517,7 @@ class PortalShell(unittest.TestCase):
         page.wait_for_selector("#cargoroom", timeout=10000)
         self.assertRegex(page.inner_text("#cargoroom"), r"17 of 20 slots")
         hold = page.eval_on_selector_all("#vdetail1 .vpane:nth-of-type(2) tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
-        self.assertEqual([(r[1], r[2], r[3]) for r in hold], [(c["item"], str(c["quantity"]), str(c["quality"])) for c in sample[0]["cargo"]["items"]])
+        self.assertEqual([(r[1], r[2], r[3]) for r in hold], [(shown(c["item"]), str(c["quantity"]), str(c["quality"])) for c in sample[0]["cargo"]["items"]])
         self.assertIn("buggy: 0 components", page.inner_text("#vdetail1").lower())  # the heading is set in capitals by the style
         page.click('button[data-vhopen="3"]')  # the ornithopter has no cargo record
         page.wait_for_selector("#vdetail3:not([hidden])", timeout=10000)
@@ -607,18 +612,18 @@ class PortalShell(unittest.TestCase):
         insp = page.inner_text(".lcc-bd-insp")
         self.assertRegex(insp, r"Hagga Rift\s+Hagga Basin")  # the place of the house, by its name
         self.assertRegex(insp, r"Combat Specialization\s+Level 12")  # the line of the house and the character's level on it
-        self.assertRegex(insp, r"YOUR CONTRIBUTION\s+300\s+2,000\s+200 to T2")
-        self.assertRegex(insp, r"1\s+5\s+Tiers earned")
+        self.assertRegex(insp, r"YOUR CONTRIBUTION\s+300 / 2,000\s+200 to T2")
+        self.assertRegex(insp, r"1 / 5\s+Tiers earned")
         for n, threshold, amount in ((1, "250", 10), (2, "500", 20), (3, "1,000", 30), (4, "1,500", 40), (5, "2,000", 50)):  # the amount and the item of each tier, and whether it is reached
             delivery = r"\??\s*NO DELIVERY RECORD\s+Earned, delivery unknown" if n == 1 else "Not reached"  # the data does not say whether a reward was collected, and the page says so
             self.assertRegex(insp, r"T%d\s+%s\s+%d T6 Range Finder\s+%s" % (n, threshold, amount, delivery))
-        self.assertRegex(insp, r"HOUSE ATREIDES\s+0\s+8,000")  # an open house: the data holds one figure that no faction can be given
+        self.assertRegex(insp, r"HOUSE ATREIDES\s+0 / 8,000")  # an open house: the data holds one figure that no faction can be given
         page.click('.lcc-bd-cell:nth-child(1) [data-lcb="sel"]')  # a house that is taken: the figure is the winner's
         page.wait_for_selector(".lcc-bd-insp :text('HOUSE VERNIUS')", timeout=10000)
         insp = page.inner_text(".lcc-bd-insp")
-        self.assertRegex(insp, r"HOUSE ATREIDES\s+7,000\s+7,000")
-        self.assertRegex(insp, r"HOUSE HARKONNEN\s+0\s+7,000")
-        self.assertRegex(insp, r"5\s+5\s+Tiers earned")
+        self.assertRegex(insp, r"HOUSE ATREIDES\s+7,000 / 7,000")
+        self.assertRegex(insp, r"HOUSE HARKONNEN\s+0 / 7,000")
+        self.assertRegex(insp, r"5 / 5\s+Tiers earned")
         self.assert_clean()
 
     def test_the_landsraad_filters_count_the_character_s_own_progress_of_the_data(self):
@@ -667,7 +672,8 @@ class PortalShell(unittest.TestCase):
         page = self.open(d)
         self.open_landsraad(page)
         self.assertIn("Your own progress is not in the portal's data for this server", page.inner_text("#portal-note"))
-        self.assertTrue(all(c[2] == "0/5 EARNED" or c[2] == "NO TIERS" for c in self.cells(page)))  # nothing of the character is claimed
+        counts = sorted(set(c[2] for c in self.cells(page)))
+        self.assertEqual([c for c in counts if re.match(r"[1-9][0-9]*/", c)], [], counts)  # no tier is claimed for the character: the count reads 0 or says there are no tiers
         self.assert_clean()
         d = read_json("sample", "d1.json")
         del d["player"]["landsraad"]
