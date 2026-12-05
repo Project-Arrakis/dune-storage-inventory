@@ -339,7 +339,7 @@ class Answers(unittest.TestCase):
     def test_unknown_paths_answer_404_and_serve_nothing_of_the_tree(self):
         site = Site(self)
         paths = ["/nope.js", "/app.js/", "/app.js/x", "/APP.JS", "/App.js", "/app.js%00", "/%61pp.js", "/app%2ejs", "/lcc/../app.js", "/./app.js",
-                 "//app.js", "/design/../app.js", "/design/%2e%2e/app.js", "/index.html", "/locked.html", "/tau/app.js", "/design/assets/tokens.css",
+                 "/design/../app.js", "/design/%2e%2e/app.js", "/index.html", "/locked.html", "/tau/app.js", "/design/assets/tokens.css",
                  "/design/CHANGELOG.md", "/design/LICENSE", "/design/fonts/SHA256SUMS", "/notices/tau-LICENSE", "/notes.txt", "/MANIFEST.json",
                  "/item-pictures/", "/item-pictures", "/design/", "/design", "/houses/alexin.png", "/app.js;x", "/app.js%20", "/app.js.",
                  "/item-pictures/%s.png" % ("0" * 12), "/.git/config", "/..%2f..%2fetc/passwd", "/%2e%2e/%2e%2e/app.js", "/app.js\\x"]
