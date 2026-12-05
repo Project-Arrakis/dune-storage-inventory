@@ -8,7 +8,7 @@
         "name": "string", "?guild": "null", "?status": "string", "?map": "string", "?parked": "string", "?faction": "string", "?xp": "number|null", "?level": "number|null",
         "?skillPoints": {"unspent": "number", "total": "number"}, "?intel": {"points": "number", "max": "number|null"},
         "vitals": {"health": "number|null", "healthMinMax": "number|null", "hydration": "number|null", "maxHydration": "number|null", "spiceAddiction": "number|null", "maxSpiceAddiction": "number|null",
-          "cold": "number|null", "?coldStage": "string|null", "frostbiteStacks": "number|null", "heatExhaustion": "number|null", "maxHeatExhaustion": "number|null", "sunstroke": "boolean|null"},
+          "cold": "number|null", "?coldStage": "string|null", "frostbiteStacks": "number|null", "?heatExhaustion": "number|null", "?maxHeatExhaustion": "number|null", "sunstroke": "boolean|null"},
         "currency": [{"label": "string", "balance": "number"}],
         "?identity": "object", "?ids": "object"
       },
@@ -16,7 +16,8 @@
       "example": {"name": "Tester", "status": "Alive", "map": "PolarCap_1", "faction": "", "level": 3, "xp": 100, "skillPoints": null, "intel": null,
         "vitals": {"health": 100, "healthMinMax": 100, "hydration": 52.5, "maxHydration": 100, "spiceAddiction": 0, "maxSpiceAddiction": 10, "cold": 17.468349, "frostbiteStacks": 2},
         "identity": {}, "ids": {}, "currency": []},
-      "exampleFrom": "web-tests/cold.test.mjs (SUMMARY, VITALS)"
+      "exampleFrom": "web-tests/cold.test.mjs (SUMMARY, VITALS)",
+      "optionalNote": "the sunstroke bar fields are always sent by the editor today; its older example answers (this one) have no such fields, so they are optional here"
     },
     "/api/player/crafting": {
       "from": "internal/ops/research.go (CraftingRow, Crafting); read by craftingList in app.js",

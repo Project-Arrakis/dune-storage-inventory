@@ -105,9 +105,10 @@ test("research: one row per entry the character has, with what the editor derive
 
 test("research: a recipe or building entry is judged by its state, a locked state by the game is locked, and a purchase with no flag is not shown as broken", () => {
   const mk = (rows) => build({ player: { research: { rows } } })["/api/player/research"].rows;
-  const [a, b, c, d, e] = mk([
+  const by = Object.fromEntries(mk([
     { key: "RCP_A", state: "NotPurchased" }, { key: "RCP_B", state: "Purchased", unlocked: false }, { key: "BLD_C_Patent", state: "ManuallyLocked" },
-    { key: "RCP_D", state: "Purchased" }, { key: "DA_GRP_E", state: "NotPurchased", type: "Group" }]);
+    { key: "RCP_D", state: "Purchased" }, { key: "DA_GRP_E", state: "NotPurchased", type: "Group" }]).map((r) => [r.itemKey, r]));
+  const [a, b, c, d, e] = ["RCP_A", "RCP_B", "BLD_C_Patent", "RCP_D", "DA_GRP_E"].map((k) => by[k]);
   assert.deepEqual([a.unlockKind, a.actionable, a.locked, a.purchased], ["recipe", true, false, false]);
   assert.deepEqual([b.purchased, b.unlocked, b.needsRepair], [true, false, true]);
   assert.deepEqual([c.unlockKind, c.locked, c.actionable], ["building", true, false]);
@@ -184,7 +185,9 @@ test("no answer holds a position, or a key that names an account or a database r
   Object.assign(dirty.player.overview, { platformId: "76561198000000001", id: 12345 });
   Object.assign(dirty.player.console, { platformId: "76561198000000001", accountId: 424242 });
   const routes = build(dirty);
-  for (const [route, answer] of Object.entries(routes)) {
+  // the answers of this group (the other tabs' answers have their own tests)
+  for (const route of [...ROUTES, "/api/portal/notes"]) {
+    const answer = routes[route];
     walk(answer, (k, v, path) => {
       if (k !== null) {
         assert.ok(!/^(x|y|z|position|location|coords?)$/i.test(k), `${route}${path}: a position`);
