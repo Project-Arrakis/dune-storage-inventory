@@ -276,6 +276,133 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), ["/portal/data/d1.json", "/portal/data/profile.json"])
         self.assertIn("/api/player/factions", page.evaluate("PortalStandin.stats().paths"))
 
+    # ---- group (a) of issue 133 (issue 139): crafting, research, building sets and journey
+
+    def open_player_tab(self, page, key, ready):
+        """Opens one tab of the Player view, waits for its list and for the line the shell puts above it; says what the page did if it does not draw."""
+        page.click('button[data-sub="player:%s"]' % key)
+        try:
+            if ready:
+                page.wait_for_selector(ready, timeout=10000)
+            page.wait_for_selector("#portal-note", timeout=10000)
+        except Exception:
+            self.fail("the %s tab did not draw. problems: %s; failed requests: %s; main: %r" % (key, self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#pbody")[:700]))
+        page.wait_for_load_state("networkidle")
+
+    def assert_clean(self):
+        """No console error and no failed request, except one thing that is known and named: the category icons of the Research and Crafting rails are not vendored (the editor's
+        notice does not offer them yet), so the hosted layer answers 404 for them and the page falls back to the category's name."""
+        failed = [e for e in Handler.log if e[2] >= 400]
+        self.assertEqual([e for e in failed if not e[1].startswith("/categories/")], [])
+        not_found = "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
+        self.assertEqual([p for p in self.problems if p != not_found], [])
+        self.assertLessEqual(len(self.problems), len(failed))
+
+    def table(self, page, selector):
+        return page.eval_on_selector_all(selector + " tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+
+    def test_crafting_draws_the_recipes_the_character_knows_and_says_what_it_leaves_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["crafting"]
+        self.open_player_tab(page, "crafting", "#crout tbody tr")
+        rows = sorted(sample["rows"], key=lambda r: (r.get("name") or r["recipe"], r["recipe"]))
+        got = self.table(page, "#crout")
+        self.assertEqual([r[1] for r in got], [r["recipe"] for r in rows])
+        self.assertEqual([r[3] for r in got], [r["source"] for r in rows])
+        self.assertEqual({r[4] for r in got}, {"Known"})
+        self.assertIn(rows[0]["name"], got[0][0])
+        note = page.inner_text("#portal-note")
+        self.assertIn("recipes this character knows", note)
+        self.assertIn("(%d of %d)" % (len(rows), sample["total"]), note)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assert_clean()
+
+    # KNOWN, NOT OURS: at the pinned editor commit the Research tab draws nothing in read-only mode. The editor's read-only clean-up (roEmpty) takes out a card that holds only a
+    # heading, a control row and two empty places that are filled after the draw (the list and its rail); the Research card has no other text, so the whole card goes before the list
+    # is put in it. The Building sets, Crafting and Journey cards each hold a line of help text and survive. The fix belongs to the editor; then the pin moves and this test passes
+    # (it then fails as an unexpected success: remove the decorator). Until then the line above the tab still shows, the answer is checked in portal/tests/adapter-group-a.test.mjs.
+    @unittest.expectedFailure
+    def test_research_draws_the_entries_the_character_has_and_says_what_it_leaves_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["research"]
+        self.open_player_tab(page, "research", "#rsout tbody tr")
+        got = self.table(page, "#rsout")
+        keys = sorted(r["key"] for r in sample["rows"])
+        self.assertEqual([r[1] for r in got], keys)
+        by = {r[1]: r for r in got}
+        self.assertIn("Stillsuit Mk1", by["Research_Stillsuit"][0])
+        self.assertEqual(by["Research_Stillsuit"][4], "Unlocked")
+        self.assertIn("Purchased", by["Research_Sandbike"][4])
+        self.assertIn("%d entries" % len(sample["rows"]), page.inner_text("#rshead"))
+        self.assertEqual(page.locator("#rsout button, #rshead [data-act=rsAll], #main [data-act=rsUnlock]").count(), 0)
+        self.assertIn("(%d of %d)" % (len(sample["rows"]), sample["total"]), page.inner_text("#portal-note"))
+        self.assert_clean()
+
+    def test_building_sets_draw_the_sets_the_character_owns_or_has_waiting(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["buildingSets"]
+        self.open_player_tab(page, "buildingsets", "#ctout tbody tr")
+        got = self.table(page, "#ctout")
+        expect = sorted(sample["rows"], key=lambda r: (r.get("group", ""), r.get("name") or r["item"]))
+        self.assertEqual([r[1] for r in got], [r["item"] for r in expect])
+        self.assertEqual([r[4] for r in got], ["In inventory" if r["status"] == "Pending" else "Learned" for r in expect])
+        self.assertIn("(%d of %d)" % (len(sample["rows"]), sample["total"]), page.inner_text("#portal-note"))
+        self.assertEqual(page.locator("#ctout button").count(), 0)  # no Give, no Unlock: the page cannot write
+        self.assert_clean()
+
+    def test_journey_draws_the_steps_the_character_has_begun_and_no_tags(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["journey"]
+        self.open_player_tab(page, "journey", "#jout tbody tr")
+        got = self.table(page, "#jout")
+        self.assertEqual(len(got), len(sample["story"]["rows"]))
+        for row, expected in zip(got, sample["story"]["rows"]):
+            self.assertTrue(row[0].startswith(expected["name"]), row)
+        self.assertEqual([r[1] for r in got], [r["status"] for r in sample["story"]["rows"]])
+        self.assertIn("reward pending", got[1][0])
+        self.assertIn("Story (%d)" % len(sample["story"]["rows"]), page.inner_text("#jhead"))
+        page.click('button[data-jgrp="contract"]')
+        page.wait_for_selector('button[data-jgrp="contract"].on', timeout=10000)
+        self.assertEqual([r[0] for r in self.table(page, "#jout")], [r["name"] for r in sample["contract"]["rows"]])
+        self.assertRegex(page.inner_text("#main").lower(), r"player tags\s*none")  # the tags are not in the portal's data: the page says none, the line above says why
+        self.assertEqual(page.locator("#jout button").count(), 0)
+        self.assertIn("player tags", page.inner_text("#portal-note"))
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_the_line_above_a_tab_is_text_and_comes_back_when_the_tab_is_drawn_again(self):
+        page = self.open()
+        self.open_player_tab(page, "crafting", "#crout tbody tr")
+        self.assertEqual(page.eval_on_selector("#portal-note", "n => [n.tagName, n.children.length, n.parentElement.id]"), ["P", 0, "pbody"])
+        page.click('button[data-sub="player:journey"]')
+        page.wait_for_selector("#jout tbody tr", timeout=10000)
+        page.wait_for_function("document.querySelector('#portal-note') && /steps this character has started/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        page.click('button[data-sub="player:character"]')  # a tab with nothing to say has no line
+        page.wait_for_selector('button[data-sub="char:reputation"]', timeout=10000)
+        page.wait_for_function("!document.querySelector('#portal-note')", timeout=10000)
+        self.assert_clean()
+
+    def test_no_answer_of_any_tab_carries_an_id_or_a_position(self):
+        page = self.open()
+        for key, ready in (("crafting", "#crout tbody tr"), ("research", None), ("buildingsets", "#ctout tbody tr"), ("journey", "#jout tbody tr")):
+            self.open_player_tab(page, key, ready)
+            if ready is None:  # the Research tab draws nothing (see above), so wait for the page's own request for it
+                page.wait_for_function("() => PortalStandin.stats().paths.includes('/api/player/research')", timeout=10000)
+        stats = page.evaluate("PortalStandin.stats()")
+        for path in ("/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags", "/api/portal/notes"):
+            self.assertIn(path, stats["paths"])
+            self.assertNotIn(path, stats["unknown"])
+        sample = read_json("sample", "d1.json")["player"]
+        coords = {str(sample["overview"]["x"]), str(sample["overview"]["y"])} | {str(v[k]) for v in sample["vehicles"] + sample["bases"] for k in ("x", "y") if abs(v.get(k) or 0) >= 10000}
+        for path in sorted(set(stats["paths"])):
+            text = self.answer(page, path)["text"]
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|\"ids\"|\"identity\"", path)
+            self.assertNotRegex(text, r'"[xyz]":', path)
+            for c in coords:
+                self.assertNotIn(c, text, path)
+        self.assert_clean()
+
 
 if __name__ == "__main__":
     unittest.main()

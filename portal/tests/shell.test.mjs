@@ -114,10 +114,11 @@ test("nothing is written to or read from cookies or browser storage", async () =
   }
 });
 
-test("the adapter answers the start-up reads, the Reputation tab and the Inventory tab from the portal's data, with no position and no id", () => {
+test("the adapter answers the start-up reads and the tabs it has so far from the portal's data, with no position and no id", () => {
   const { win } = make();
   const routes = plain(win.PortalAdapter.build(sample));
-  assert.deepEqual(Object.keys(routes).sort(), ["/api/about", "/api/autopass/launch", "/api/catalog/items", "/api/player", "/api/player/blood-sacks", "/api/player/factions", "/api/player/inventory", "/api/player/liquids", "/api/player/summary", "/api/save/state"]);
+  assert.deepEqual(Object.keys(routes).sort(), ["/api/about", "/api/autopass/launch", "/api/catalog/items", "/api/player", "/api/player/blood-sacks", "/api/player/building-sets", "/api/player/crafting", "/api/player/factions",
+    "/api/player/inventory", "/api/player/journey/browse", "/api/player/liquids", "/api/player/research", "/api/player/summary", "/api/player/tags", "/api/portal/notes", "/api/save/state"]);
   assert.deepEqual(routes["/api/player/factions"], [
     { name: "Atreides", reputation: 8450 }, { name: "Harkonnen", reputation: 120 }, { name: "Smugglers", reputation: null }, { name: "Fremen", reputation: 0 }]);
   const s = routes["/api/player/summary"];
