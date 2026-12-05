@@ -380,9 +380,9 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("#portal-note").count(), 1)
         page.click('button[data-sub="player:character"]')  # the Character tab says what its Inventory leaves out (issue 145)
         page.wait_for_selector('button[data-sub="char:reputation"]', timeout=10000)
-        page.wait_for_function("document.querySelector('#portal-note') && /one group/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        page.wait_for_function("() => document.querySelector('#portal-note') && /one group/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
         page.click('[data-tab="help"]')  # a page with nothing to say has no line
-        page.wait_for_function("!document.querySelector('#portal-note')", timeout=10000)
+        page.wait_for_function("() => !document.querySelector('#portal-note')", timeout=10000)
         self.assert_clean()
 
     def test_no_answer_of_any_tab_carries_an_id_or_a_position(self):
@@ -429,7 +429,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual([r[6] for r in rows], [str(b["placeableCount"]) if "placeableCount" in b else "" for b in sample["bases"]])  # a count the data lacks is an empty cell, not a 0
         self.assertEqual([r[7] for r in rows], ["", ""])  # no region in the data: blank
         self.assertEqual(page.locator("#main th", has_text="Coordinates").count(), 0)
-        self.assertEqual(page.locator("button[data-bstab]").all_inner_texts(), ["Power", "Water", "Inventory"])  # no Land claim editor, no Structures
+        self.assertEqual(page.locator("button[data-bstab]").evaluate_all("els => els.map(e => e.textContent.trim())"), ["Power", "Water", "Inventory"])  # no Land claim editor, no Structures
         self.assertEqual(page.locator("#main [data-act]:not([data-act=openInv])").count(), 0)  # no button that writes
         note = page.inner_text("#portal-note")
         self.assertIn("Only the bases this character owns are listed.", note)
@@ -445,7 +445,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "2", "2,400", "6,000", "40%"]])
         page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page has no row to draw
         page.wait_for_selector('#main h3:text-is("Water")', timeout=10000)
-        page.wait_for_function("[...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
+        page.wait_for_function("() => [...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
         self.open_base_tab(page, "power", "Power")
         self.assertIn("No generators, wind turbines or windtraps built at this base.", page.inner_text("#main"))
@@ -458,7 +458,7 @@ class PortalShell(unittest.TestCase):
         boxes = sample["storage"]["bases"][0]["containers"]
         self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
         self.open_base_tab(page, "inventory", "Inventory")
-        self.assertEqual(page.locator("button[data-bsgrp]").all_inner_texts(), ["Storage (4)", "Refining (1)", "Crafting (1)", "Other (1)"])
+        self.assertEqual(page.locator("button[data-bsgrp]").evaluate_all("els => els.map(e => e.textContent.trim())"), ["Storage (4)", "Refining (1)", "Crafting (1)", "Other (1)"])
         rows = self.card_rows(page, "Inventory")
         self.assertEqual([r[:2] for r in rows], [[b["name"], b["type"]] for b in boxes if b["type"] in ("Storage Container", "Chest", "Mineral Vault", "Quantum Locker")])
         self.assertEqual(rows[0][2:4], ["12", "12 of not recorded"])  # the slots the rows use, and a capacity the data does not have said in words
@@ -490,7 +490,7 @@ class PortalShell(unittest.TestCase):
             self.assertTrue(row[0].startswith(v.get("name") or v["type"]), row)
             self.assertEqual(row[1:4], [v["type"], "%d%%" % v["condition_percent"], "-"])  # the fuel is a dash: the data has the percentage only
             self.assertEqual(row[4], "")  # no region in the data
-        self.assertIn("Your vehicles (%d)" % len(sample), page.inner_text("#main"))
+        self.assertIn("your vehicles (%d)" % len(sample), page.inner_text("#main").lower())  # the heading is set in capitals by the style
         self.assertEqual(page.locator("#main th", has_text="Location").count(), 1)
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Repair, no Bring to me, no Duplicate
         page.click('button[data-vhopen="1"]')
