@@ -123,8 +123,8 @@ class PortalShell(unittest.TestCase):
         try:
             page.wait_for_selector("#sumcard", timeout=10000)
         except Exception:  # say what the page did, not only that it did not draw
-            self.fail("the page did not draw the summary. problems: %s; failed requests: %s; main: %r" % (
-                self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#main")[:300]))
+            self.fail("the page did not draw the summary. problems: %s; failed requests: %s; main: %r; stand-in: %s" % (
+                self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#main")[:300], page.evaluate("PortalStandin.stats()")))
         return page
 
     def open_reputation(self, page):
