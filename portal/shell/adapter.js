@@ -10,6 +10,9 @@
 // Done so far (issue 133): the player summary and the chrome the page reads at start-up, the Reputation tab and the Inventory tab (read-only mode opens on Inventory, so the
 // page needs it to draw anything); group (a), issue 139: Crafting, Research, Building sets and Journey. Not yet: the other tabs, and the item catalogue from the editor's game
 // data (group f of issue 133): until then the catalogue answer holds only the items of this snapshot, named as the snapshot names them.
+// Group (b), issue 145: Bases (the list, and the Power, Water and Inventory sub-tabs the read-only page keeps), Vehicles, and the contents of a base container. The numbers that
+// join a row to its list (a base, a container, a vehicle) are positions in the answer, never a number of the game's database. Four routes take one number in their query
+// (the base or the container): build() holds one answer per number, under the key routeKey() gives for the path and the query.
 //
 // What the snapshot does not hold stays out of the answer (never made up), and notes() says so in words for the page to show on the tab. The snapshot keeps only the rows the
 // character has (its recipes, its research entries, the sets it owns, the steps it has started); the editor's own tables fill the rest of its lists (group f), so until then a
@@ -159,6 +162,133 @@
     return out;
   }
 
+  // ---- group (b), issue 145: bases, base containers and vehicles. The answer shapes are the editor's own (tests/fixtures/tau-answers.json).
+  const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const list = (v) => (Array.isArray(v) ? v : []).filter(isObj);
+  // Only what the character owns is listed. A row that says it is someone else's (the console lists shared bases too) is left out; a row that says nothing is taken as the character's own.
+  const mine = (v) => list(v).filter((r) => r.ownership === undefined || (typeof r.ownership === 'string' && r.ownership.trim().toLowerCase() === 'owned'));
+  // Where a thing stands is a name: its map, and its region where the data carries one. The Deep Desert is "Deep Desert" and nothing finer. A region text with digits in a run is not a name
+  // (it could be a position), so it is dropped.
+  const DEEP = /deep[\s_-]*desert/i;
+  function where(r) {
+    const map = str(r.map).slice(0, 80), region = str(r.region).slice(0, 80);
+    if (DEEP.test(map) || DEEP.test(region)) return { map: 'Deep Desert', region: 'Deep Desert' };
+    return { map, region: /[0-9]{3}/.test(region) ? '' : region };
+  }
+
+  // The editor files a base container by the kind of building (its own table, internal/ops/storage.go, containerGroups): the kind's name shown on the page decides the group.
+  const GROUPS = [['storage', 'Storage'], ['refining', 'Refining'], ['crafting', 'Crafting'], ['other', 'Other']];
+  const KINDS = {
+    storage: ['Storage Container', 'Medium Storage Container', 'Developer Storage Container', 'Chest', 'Small Storage Container', 'Ammunition Chest', 'Salvage Locker', 'Medical Storage Bin', 'Mineral Vault', 'Sand Silo', 'Schematic Archive'],
+    refining: ['Small Ore Refinery', 'Medium Ore Refinery', 'Large Ore Refinery', 'Small Chemical Refinery', 'Medium Chemical Refinery', 'Spice Refinery', 'Medium Spice Refinery', 'Large Spice Refinery'],
+    crafting: ['Fabricator', 'Survival Fabricator', 'Vehicles Fabricator', 'Weapons Fabricator', 'Garment Fabricator', 'Advanced Survival Fabricator', 'Advanced Vehicles Fabricator', 'Advanced Weapons Fabricator', 'Advanced Garment Fabricator'],
+    other: ['Recycler', 'Repair Station', 'Sub-Fief Console', 'Advanced Sub-Fief'],
+  };
+  const GROUP_OF = new Map(Object.entries(KINDS).flatMap(([g, names]) => names.map((n) => [n.toLowerCase(), g])));
+  // The group of one container row: the data's own group when it names one of the four, else the kind's group, else Storage (and the tab says so: groupsKnown()).
+  const groupOf = (c) => {
+    const own = str(c.group).toLowerCase();
+    if (GROUPS.some(([g]) => g === own)) return own;
+    return GROUP_OF.get(str(c.type).trim().toLowerCase()) || 'storage';
+  };
+  const groupKnown = (c) => GROUPS.some(([g]) => g === str(c.group).toLowerCase()) || GROUP_OF.has(str(c.type).trim().toLowerCase());
+  const NOT_RECORDED = 'not recorded'; // the page writes a container's capacity into a sentence ("3 of 20"): a capacity the data lacks is said in words, never a number made up
+
+  // The character's own bases in the answer's order, each with the containers the storage section holds for it (matched by name, and by map where both give one). Every base and
+  // every container gets its position in the answer as its number: 1, 2, 3 ... across all bases for the containers.
+  function basesModel(player) {
+    const stored = list(obj(player.storage).bases), taken = new Set();
+    let box = 0;
+    return mine(player.bases).map((b, i) => {
+      const at = stored.findIndex((s, j) => !taken.has(j) && str(s.name) === str(b.name) && (!str(s.map) || !str(b.map) || s.map === b.map));
+      if (at >= 0) taken.add(at);
+      return { id: i + 1, src: b, stored: at >= 0, boxes: at >= 0 ? list(stored[at].containers).map((c) => ({ id: ++box, src: c })) : [] };
+    });
+  }
+  function rowsOfItems(items, counter) {
+    return list(items).filter((r) => typeof r.item === 'string' && r.item).map((r) => {
+      const o = { id: ++counter.n, template_id: r.item, stack_size: num(r.quantity), quality_level: num(r.quality), position_index: null };
+      return o;
+    });
+  }
+  // How many slots a container's rows use: a row says how many stacks it is, and a row that does not says at least one.
+  const slotsUsed = (items) => list(items).reduce((n, r) => n + (num(r.stacks) !== null && r.stacks > 0 ? r.stacks : 1), 0);
+
+  function basesList(player) {
+    const owner = str(obj(player.overview).characterName);
+    return basesModel(player).map((m) => {
+      const r = m.src, w = where(r);
+      return { base_id: m.id, name: str(r.name) || str(r.type), base_type: str(r.type), owner, map: w.map, region: w.region, generators: num(r.generatorCount), pieces: num(r.buildingCount), placeables: num(r.placeableCount) };
+    });
+  }
+  // Power: the portal's data holds the totals of a base (how many generators, the fuel cells they hold), not the table by kind. One row of totals, drawn only where the data has
+  // both; the page cannot draw a "Holds" it does not know. The runtime is the console's own figure (the shortest reserve of the generators that hold fuel).
+  function hours(seconds) {
+    const m = Math.floor(seconds / 60), h = Math.floor(m / 60);
+    return h ? h + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
+  }
+  function basePower(m) {
+    const r = m.src, n = num(r.generatorCount), cells = num(r.fuelCells), run = num(r.generatorRuntimeSeconds);
+    if (n === null || n <= 0 || cells === null) return { types: [] };
+    const name = 'Generators' + (run !== null && run >= 60 ? ' (fuel for at least ' + hours(run) + ')' : '');
+    return { types: [{ kind: 'generators', name, fuel: '', devices: n, queued: cells, capacity: 0, refillable: false }] };
+  }
+  // Water: the data holds one entry per water container (stored, capacity, percent), without the kind of building, so the tab has one row for all of them. A container with no
+  // number for either is not counted into the sums.
+  function baseWater(m) {
+    const tanks = list(m.src.waterContainers).filter((t) => num(t.stored) !== null && num(t.capacity) !== null);
+    if (!tanks.length) return { types: [] };
+    const stored = tanks.reduce((a, t) => a + t.stored, 0), capacity = tanks.reduce((a, t) => a + t.capacity, 0);
+    const row = { kind: 'water', name: 'Water containers', devices: tanks.length, stored, capacity, known: capacity > 0 };
+    if (capacity > 0) row.fillPercent = (stored * 100) / capacity;
+    return { types: [row] };
+  }
+  function baseInventory(m) {
+    const count = Object.fromEntries(GROUPS.map(([g]) => [g, 0]));
+    const containers = m.boxes.map((b) => {
+      const c = b.src, g = groupOf(c);
+      count[g]++;
+      const slots = num(c.maxSlots);
+      return { base_id: m.id, inventory_id: b.id, group: g, type: str(c.type), name: str(c.name) || str(c.type) || 'Container', items: slotsUsed(c.items), max_item_count: slots !== null ? slots : NOT_RECORDED };
+    });
+    return { groups: GROUPS.map(([id, label]) => ({ id, label, count: count[id] })), containers };
+  }
+
+  // One map of answers keyed by route and number. numberedKey is the one place that says which routes take a number and which query name carries it; routeKey reads it from a query.
+  const NUMBERED = { '/api/bases/power': 'base', '/api/bases/water': 'base', '/api/bases/inventory': 'base', '/api/bases/storage/items': 'inventory' };
+  const numberedKey = (pathname, n) => pathname + '?' + NUMBERED[pathname] + '=' + n;
+  function routeKey(pathname, params) {
+    if (!Object.prototype.hasOwnProperty.call(NUMBERED, pathname)) return pathname;
+    const v = params && typeof params.get === 'function' ? params.get(NUMBERED[pathname]) : null;
+    return numberedKey(pathname, typeof v === 'string' && /^[0-9]{1,6}$/.test(v) ? String(Number(v)) : 0);
+  }
+  function basesRoutes(player) {
+    const out = { '/api/bases/list': basesList(player) }, counter = { n: 0 };
+    for (const m of basesModel(player)) {
+      out[numberedKey('/api/bases/power', m.id)] = basePower(m);
+      out[numberedKey('/api/bases/water', m.id)] = baseWater(m);
+      out[numberedKey('/api/bases/inventory', m.id)] = baseInventory(m);
+      for (const b of m.boxes) out[numberedKey('/api/bases/storage/items', b.id)] = rowsOfItems(b.src.items, counter);
+    }
+    return out;
+  }
+
+  // Vehicles: the character's own, in the snapshot's order. The fuel is a dash: the data holds the percentage only, and the page's column wants the amount and the tank size. The parts
+  // and the stored and waiting vehicles are not in the data. The cargo hold has the slots the data holds and its items, one row to an item and grade: its quantity is the total
+  // of its stacks, and the slot of an item is not known.
+  function vehicles(player) {
+    const hold = { n: 0 }, items = { n: 0 };
+    const rows = mine(player.vehicles).map((r, i) => {
+      const w = where(r), row = { id: i + 1, name: str(r.name) || str(r.type), type: str(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: null, components: [], cargo: null };
+      if (isObj(r.cargo)) {
+        const slots = num(r.cargo.maxSlots);
+        row.cargo = { inventory_id: ++hold.n, slots, used: num(r.cargo.usedSlots), noHold: slots === 0, items: rowsOfItems(r.cargo.items, items) };
+      }
+      return row;
+    });
+    return { vehicles: rows, stored: [] };
+  }
+
   // What each of these tabs does not show, in words for the page (shown above the tab by the shell). Counts come from the snapshot where it has them.
   const count = (v) => (num(v) !== null ? v : null);
   const of = (n, total) => (count(total) !== null && n <= total ? ' of ' + total.toLocaleString('en-US') : '');
@@ -172,6 +302,37 @@
       research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the portal\'s data yet.' + cut(rs),
       buildingsets: 'Only the building sets this character owns or has waiting are listed' + (nBs ? ' (' + nBs.toLocaleString('en-US') + of(nBs, bs.total) + ')' : '') + '. The sets it does not have, which sets are experimental and the new buildable pieces are not in the portal\'s data yet.' + cut(bs),
       journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
+      ...notesB(player),
+    };
+  }
+
+  // Group (b): what the Character (inventory), Bases and Vehicles tabs leave out, said once above each tab.
+  function notesB(player) {
+    const sayIf = (cond, text) => (cond ? [text] : []);
+    const bases = basesModel(player), cars = mine(player.vehicles);
+    const boxes = bases.flatMap((m) => m.boxes.map((b) => b.src));
+    const hasGen = bases.filter((m) => (num(m.src.generatorCount) || 0) > 0);
+    const noRegion = (r) => !where(r).region;
+    return {
+      character: 'Inventory: the worn gear and the loadout are one group in the portal\'s data and are listed under Character, and the room (slots) is known for the backpack only. Liquid levels and augments are not in the portal\'s data yet.',
+      bases: [
+        'Only the bases this character owns are listed.',
+        ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
+        'Power shows the totals the portal has (the generators and the fuel cells they hold), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and no row where the fuel cells are not in the data.' : '.'),
+        'Water shows all the water containers of a base as one row; their kinds are not in the portal\'s data yet.',
+        ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
+          ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
+          ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'The capacity of a container is "' + NOT_RECORDED + '".'),
+          'Slots used counts stacks; the slot of an item is not in the data, and its quantity is the total of its stacks.']),
+      ].join(' '),
+      vehicles: [
+        'Only the vehicles this character owns are listed.',
+        'Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.',
+        'The parts of a vehicle, and the vehicles that are stored or waiting for recovery, are not in the portal\'s data yet.',
+        'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank and the volume is not in the data.',
+        ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
+        ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
+      ].join(' '),
     };
   }
 
@@ -201,8 +362,10 @@
       '/api/player/building-sets': buildingSets(player),
       '/api/player/journey/browse': journey(player),
       '/api/player/tags': [],
+      ...basesRoutes(player),
+      '/api/vehicles': vehicles(player),
       '/api/portal/notes': notes(player),
     };
   }
-  win.PortalAdapter = Object.freeze({ build });
+  win.PortalAdapter = Object.freeze({ build, routeKey });
 })(typeof window !== 'undefined' ? window : globalThis);
