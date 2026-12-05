@@ -1,0 +1,727 @@
+{
+  "about": "The answer shape of the editor's own server for the Landsraad route of issue 149 (group (d) of issue 133), and an example answer taken from the editor's own synthetic fixture (docs/design/landsraad-command-center/fixtures/api-landsraad.synthetic.json at the pinned commit), cut to four houses and four decrees, values unchanged. Same notation as tau-answers.json: a key starting with ? may be left out; a type is string, number, boolean, object or array, with |null where the editor sends null (or where the adapter sends null for a value the data lacks); {\"$nullable\": spec} is that spec or null.",
+  "pin": "3869da5e7e71651e606ce05e1cb631a73b48149b",
+  "routes": {
+    "/api/landsraad": {
+      "from": "internal/ops/landsraad.go (Landsraad) and internal/web/server.go (the grant and specialization_levels keys); read by landsraadView, lbHouse and the Command Center scripts (lcc-model.js readBoard) in the page",
+      "shape": {
+        "term": {
+          "$nullable": {
+            "term_id": "number|null",
+            "reigning_faction_id": "number|null",
+            "active_decree_id": "number|null",
+            "elected_decree_id": "number|null",
+            "?end_time": "number|null",
+            "?start_time": "number|null",
+            "?decree_reroll_attempts": "number|null",
+            "?last_processed_reveal_day": "number|null",
+            "?test_term": "number|null",
+            "?winning_faction_id": "number|null"
+          }
+        },
+        "tasks": [
+          {
+            "id": "number",
+            "board_index": "number|null",
+            "house_name": "string",
+            "goal_amount": "number|null",
+            "completed": "number|null",
+            "winning_faction_id": "number|null",
+            "contributions": {
+              "$nullable": [
+                {
+                  "faction_id": "number",
+                  "amount": "number"
+                }
+              ]
+            },
+            "my_contribution": "number",
+            "my_recorded": "boolean",
+            "rewards": {
+              "$nullable": [
+                {
+                  "threshold": "number",
+                  "amount": "number",
+                  "template_id": "string",
+                  "shown_amount": "number",
+                  "shown_template_id": "string",
+                  "swatch": "boolean",
+                  "reached": "boolean",
+                  "reward_state": "string",
+                  "?delivered": "boolean",
+                  "?takeback": "string",
+                  "?takeback_why": "string",
+                  "?task_id": "number"
+                }
+              ]
+            },
+            "location": {
+              "known": "boolean",
+              "?area": "string",
+              "?cell": "string",
+              "?map": "string",
+              "?map_key": "string",
+              "?place": "string",
+              "?unconfirmed": "boolean",
+              "?from_you_cm": "number",
+              "?x": "number",
+              "?y": "number"
+            },
+            "line": "string",
+            "?completion_time": "number|null",
+            "?my_elsewhere": "number",
+            "?my_events": "number",
+            "?my_paid": "number",
+            "?my_paid_rows": "number",
+            "?player_contributions": {
+              "$nullable": [
+                {
+                  "player_id": "number",
+                  "faction_id": "number|null",
+                  "amount": "number",
+                  "mine": "boolean",
+                  "?guild": "string"
+                }
+              ]
+            },
+            "?swatch_held": "boolean",
+            "?swatch_template_id": "string",
+            "?sysselraad": "number|null",
+            "?unfill": "object"
+          }
+        ],
+        "decrees": [
+          {
+            "id": "number",
+            "decree_name": "string",
+            "active": "boolean",
+            "elected": "boolean",
+            "in_rotation": "boolean",
+            "?disabled": "number|null",
+            "?weight": "number|null",
+            "?display_name": "string",
+            "?effect": "string",
+            "?name_known": "boolean",
+            "?variant": "string"
+          }
+        ],
+        "rotation": [
+          {
+            "decree_id": "number"
+          }
+        ],
+        "factions": [
+          {
+            "id": "number",
+            "name": "string"
+          }
+        ],
+        "character": {
+          "$nullable": {
+            "name": "string",
+            "faction_id": "number|null",
+            "?player_id": "number"
+          }
+        },
+        "?terms": "array",
+        "?earlier_terms": "array",
+        "?locations_from_markers": "boolean",
+        "?clock": {
+          "play_seconds": "number",
+          "saved_at": "number"
+        },
+        "?grant": "object",
+        "?specialization_levels": "object"
+      },
+      "never": [
+        "player_contributions",
+        "player_id",
+        "grant",
+        "from_you_cm",
+        "terms",
+        "earlier_terms",
+        "locations_from_markers"
+      ],
+      "differs": "the editor reads its tasks from the save and sends every field; the adapter sends the fields the page reads in read-only mode and no more. What other players gave (player_contributions) and the character's own id are never sent. The term's start, the decree pool flag and weight, the writes' grounds (my_paid, my_events, unfill) and the grant are not sent. The editor's x and y are the pin of a house's representative as a fraction of its map picture: the adapter sends them only where the portal vendors the picture (Arrakeen, Harko Village).",
+      "example": {
+        "character": {
+          "faction_id": 1,
+          "name": "SYNTHETIC_CHARACTER",
+          "player_id": 1
+        },
+        "clock": {
+          "play_seconds": 1100000,
+          "saved_at": 1770000000
+        },
+        "decrees": [
+          {
+            "active": false,
+            "decree_name": "ExperienceRateIncrease",
+            "disabled": 0,
+            "display_name": "Scholarly Collaboration",
+            "effect": "Experience gain is increased by 50%",
+            "elected": false,
+            "id": 1,
+            "in_rotation": false,
+            "name_known": true,
+            "variant": "",
+            "weight": 1
+          },
+          {
+            "active": false,
+            "decree_name": "RangedDamageIncreased",
+            "disabled": 0,
+            "display_name": "In Honor of the Fallen (Ranged)",
+            "effect": "Ranged weapon damage increased by 33%",
+            "elected": true,
+            "id": 2,
+            "in_rotation": true,
+            "name_known": true,
+            "variant": "Ranged",
+            "weight": 1
+          },
+          {
+            "active": false,
+            "decree_name": "MeleeDamageIncreased",
+            "disabled": 0,
+            "display_name": "In Honor of the Fallen (Melee)",
+            "effect": "Melee weapon damage increased by 33%",
+            "elected": false,
+            "id": 3,
+            "in_rotation": true,
+            "name_known": true,
+            "variant": "Melee",
+            "weight": 1
+          },
+          {
+            "active": false,
+            "decree_name": "SpecialVendorActive",
+            "disabled": 0,
+            "display_name": "Special Vendor",
+            "effect": "",
+            "elected": false,
+            "id": 11,
+            "in_rotation": false,
+            "name_known": false,
+            "variant": "",
+            "weight": 1
+          }
+        ],
+        "earlier_terms": [
+          {
+            "end_time": 1000000,
+            "houses": [
+              {
+                "completed": 1,
+                "house_name": "DA_HouseAlexin",
+                "my_contribution": 2500,
+                "paid_in_term": true,
+                "tier_count": 5,
+                "tiers_reached": 2,
+                "winning_faction_id": 1
+              },
+              {
+                "completed": 0,
+                "house_name": "DA_HouseEcaz",
+                "my_contribution": 6500,
+                "paid_in_term": false,
+                "tier_count": 5,
+                "tiers_reached": 5,
+                "winning_faction_id": null
+              }
+            ],
+            "start_time": 395200,
+            "term_id": 6
+          }
+        ],
+        "factions": [
+          {
+            "id": 1,
+            "name": "Atreides"
+          },
+          {
+            "id": 2,
+            "name": "Harkonnen"
+          }
+        ],
+        "grant": {
+          "max_missions": 1000,
+          "problem": "",
+          "room": {
+            "Combat": 182,
+            "Crafting": 44182,
+            "Exploration": 44182,
+            "Gathering": 44182,
+            "Sabotage": 0
+          },
+          "scrip": 1000,
+          "solari": 6000,
+          "step": 1000,
+          "track_problem": "",
+          "xp": 1500
+        },
+        "locations_from_markers": true,
+        "rotation": [
+          {
+            "decree_id": 2
+          },
+          {
+            "decree_id": 3
+          },
+          {
+            "decree_id": 7
+          }
+        ],
+        "tasks": [
+          {
+            "board_index": 0,
+            "completed": 1,
+            "completion_time": 1100000,
+            "contributions": [
+              {
+                "amount": 4000,
+                "faction_id": 2
+              },
+              {
+                "amount": 500,
+                "faction_id": 1
+              }
+            ],
+            "goal_amount": 4000,
+            "house_name": "DA_HouseVernius",
+            "id": 9001,
+            "line": "Sabotage",
+            "location": {
+              "known": false
+            },
+            "my_contribution": 0,
+            "my_elsewhere": 0,
+            "my_events": 0,
+            "my_paid": 0,
+            "my_paid_rows": 0,
+            "my_recorded": false,
+            "player_contributions": [
+              {
+                "amount": 1000,
+                "faction_id": 2,
+                "mine": false,
+                "player_id": 50
+              }
+            ],
+            "rewards": [
+              {
+                "amount": 10000,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 10000,
+                "shown_template_id": "SolarisCoin",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9001,
+                "template_id": "SolarisCoin",
+                "threshold": 1200
+              },
+              {
+                "amount": 1,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SCHEMATIC_1",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9001,
+                "template_id": "SYNTH_SCHEMATIC_1",
+                "threshold": 2400
+              },
+              {
+                "amount": 50,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 50,
+                "shown_template_id": "SYNTH_PART_1",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9001,
+                "template_id": "SYNTH_PART_1",
+                "threshold": 3600
+              },
+              {
+                "amount": 1,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SCHEMATIC_2",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9001,
+                "template_id": "SYNTH_SCHEMATIC_2",
+                "threshold": 4800
+              },
+              {
+                "amount": 75,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SWATCH_VERNIUS",
+                "swatch": true,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9001,
+                "template_id": "SYNTH_OWN_TOP",
+                "threshold": 6000
+              }
+            ],
+            "swatch_held": false,
+            "swatch_template_id": "SYNTH_SWATCH_VERNIUS",
+            "sysselraad": 0,
+            "unfill": {
+              "collected": 0,
+              "earned": 0,
+              "rows": [],
+              "swatches": 0,
+              "take": 0,
+              "tiers": 0,
+              "unsure": 0
+            },
+            "winning_faction_id": 2
+          },
+          {
+            "board_index": 3,
+            "completed": 1,
+            "completion_time": 1103000,
+            "contributions": [
+              {
+                "amount": 4000,
+                "faction_id": 1
+              },
+              {
+                "amount": 900,
+                "faction_id": 2
+              }
+            ],
+            "goal_amount": 4000,
+            "house_name": "DA_HouseAlexin",
+            "id": 9004,
+            "line": "Crafting",
+            "location": {
+              "area": "Arrakeen",
+              "cell": "",
+              "known": true,
+              "map": "Arrakeen",
+              "map_key": "",
+              "place": "",
+              "unconfirmed": false
+            },
+            "my_contribution": 2500,
+            "my_elsewhere": 0,
+            "my_events": 2500,
+            "my_paid": 0,
+            "my_paid_rows": 0,
+            "my_recorded": true,
+            "player_contributions": [
+              {
+                "amount": 2500,
+                "faction_id": 1,
+                "mine": true,
+                "player_id": 1
+              },
+              {
+                "amount": 1000,
+                "faction_id": 2,
+                "mine": false,
+                "player_id": 50
+              }
+            ],
+            "rewards": [
+              {
+                "amount": 10000,
+                "delivered": true,
+                "reached": true,
+                "reward_state": "delivered",
+                "shown_amount": 10000,
+                "shown_template_id": "SolarisCoin",
+                "swatch": false,
+                "takeback": "collected",
+                "takeback_why": "",
+                "task_id": 9004,
+                "template_id": "SolarisCoin",
+                "threshold": 1200
+              },
+              {
+                "amount": 1,
+                "delivered": true,
+                "reached": true,
+                "reward_state": "waiting",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SCHEMATIC_1",
+                "swatch": false,
+                "takeback": "take",
+                "takeback_why": "",
+                "task_id": 9004,
+                "template_id": "SYNTH_SCHEMATIC_1",
+                "threshold": 2400
+              },
+              {
+                "amount": 50,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 50,
+                "shown_template_id": "SYNTH_PART_1",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9004,
+                "template_id": "SYNTH_PART_1",
+                "threshold": 3600
+              },
+              {
+                "amount": 1,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SCHEMATIC_2",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9004,
+                "template_id": "SYNTH_SCHEMATIC_2",
+                "threshold": 4800
+              },
+              {
+                "amount": 75,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SWATCH_ALEXIN",
+                "swatch": true,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9004,
+                "template_id": "SYNTH_OWN_TOP",
+                "threshold": 6000
+              }
+            ],
+            "swatch_held": false,
+            "swatch_template_id": "SYNTH_SWATCH_ALEXIN",
+            "sysselraad": 0,
+            "unfill": {
+              "collected": 1,
+              "earned": 0,
+              "rows": [
+                {
+                  "amount": 10000,
+                  "outcome": "collected",
+                  "swatch": false,
+                  "template_id": "SolarisCoin",
+                  "why": ""
+                },
+                {
+                  "amount": 1,
+                  "outcome": "take",
+                  "swatch": false,
+                  "template_id": "SYNTH_SCHEMATIC_1",
+                  "why": ""
+                }
+              ],
+              "swatches": 0,
+              "take": 1,
+              "tiers": 2,
+              "unsure": 0
+            },
+            "winning_faction_id": 1
+          },
+          {
+            "board_index": 12,
+            "completed": 1,
+            "completion_time": 1112000,
+            "contributions": null,
+            "goal_amount": 4000,
+            "house_name": "DA_HouseMutelli",
+            "id": 9013,
+            "line": "Sabotage",
+            "location": {
+              "known": false
+            },
+            "my_contribution": 0,
+            "my_elsewhere": 0,
+            "my_events": 0,
+            "my_paid": 0,
+            "my_paid_rows": 0,
+            "my_recorded": false,
+            "player_contributions": null,
+            "rewards": [
+              {
+                "amount": 10000,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 10000,
+                "shown_template_id": "SolarisCoin",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9013,
+                "template_id": "SolarisCoin",
+                "threshold": 1200
+              },
+              {
+                "amount": 1,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SCHEMATIC_1",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9013,
+                "template_id": "SYNTH_SCHEMATIC_1",
+                "threshold": 2400
+              },
+              {
+                "amount": 50,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 50,
+                "shown_template_id": "SYNTH_PART_1",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9013,
+                "template_id": "SYNTH_PART_1",
+                "threshold": 3600
+              },
+              {
+                "amount": 1,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SCHEMATIC_2",
+                "swatch": false,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9013,
+                "template_id": "SYNTH_SCHEMATIC_2",
+                "threshold": 4800
+              },
+              {
+                "amount": 75,
+                "delivered": false,
+                "reached": false,
+                "reward_state": "not_reached",
+                "shown_amount": 1,
+                "shown_template_id": "SYNTH_SWATCH_MUTELLI",
+                "swatch": true,
+                "takeback": "",
+                "takeback_why": "",
+                "task_id": 9013,
+                "template_id": "SYNTH_OWN_TOP",
+                "threshold": 6000
+              }
+            ],
+            "swatch_held": false,
+            "swatch_template_id": "SYNTH_SWATCH_MUTELLI",
+            "sysselraad": 0,
+            "unfill": {
+              "collected": 0,
+              "earned": 0,
+              "rows": [],
+              "swatches": 0,
+              "take": 0,
+              "tiers": 0,
+              "unsure": 0
+            },
+            "winning_faction_id": 1
+          },
+          {
+            "board_index": 24,
+            "completed": 0,
+            "completion_time": null,
+            "contributions": [
+              {
+                "amount": 3300,
+                "faction_id": 1
+              },
+              {
+                "amount": 1800,
+                "faction_id": 2
+              }
+            ],
+            "goal_amount": 4000,
+            "house_name": "DA_HouseEcaz",
+            "id": 9025,
+            "line": "Crafting",
+            "location": {
+              "known": false
+            },
+            "my_contribution": 0,
+            "my_elsewhere": 0,
+            "my_events": 0,
+            "my_paid": 0,
+            "my_paid_rows": 0,
+            "my_recorded": false,
+            "player_contributions": null,
+            "rewards": null,
+            "swatch_held": false,
+            "sysselraad": 0,
+            "unfill": {
+              "collected": 0,
+              "earned": 0,
+              "rows": [],
+              "swatches": 0,
+              "take": 0,
+              "tiers": 0,
+              "unsure": 0
+            },
+            "winning_faction_id": null
+          }
+        ],
+        "term": {
+          "active_decree_id": 7,
+          "decree_reroll_attempts": 0,
+          "elected_decree_id": 2,
+          "end_time": 1604800,
+          "last_processed_reveal_day": 0,
+          "reigning_faction_id": 1,
+          "start_time": 1000000,
+          "term_id": 7,
+          "test_term": 0,
+          "winning_faction_id": null
+        },
+        "terms": [
+          {
+            "active_decree_id": 7,
+            "elected_decree_id": 2,
+            "end_time": 1604800,
+            "reigning_faction_id": 1,
+            "start_time": 1000000,
+            "term_id": 7
+          },
+          {
+            "active_decree_id": 3,
+            "elected_decree_id": null,
+            "end_time": 1000000,
+            "reigning_faction_id": 2,
+            "start_time": 395200,
+            "term_id": 6
+          }
+        ]
+      },
+      "exampleFrom": "docs/design/landsraad-command-center/fixtures/api-landsraad.synthetic.json (synthetic: ids, names, times and amounts are made up by the editor's authors)"
+    }
+  }
+}

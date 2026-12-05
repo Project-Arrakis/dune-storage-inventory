@@ -219,7 +219,7 @@ test("every field the page cannot do without is on every row", () => {
 
 test("the notes say what each of these tabs leaves out, and only what is true of the data", () => {
   const n = build(sample)["/api/portal/notes"];
-  assert.deepEqual(Object.keys(n).sort(), ["bases", "buildingsets", "character", "crafting", "journey", "research", "vehicles"]);
+  assert.deepEqual(Object.keys(n).sort(), ["bases", "buildingsets", "character", "crafting", "journey", "landsraad", "research", "vehicles"]);
   assert.match(n.character, /one group/);
   assert.match(n.bases, /^Only the bases this character owns are listed\./);
   assert.match(n.bases, /region of a base is not in the portal's data yet/);
