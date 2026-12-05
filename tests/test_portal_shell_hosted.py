@@ -197,8 +197,8 @@ class Hosted(unittest.TestCase):
         self.assertEqual([s for u, s, _ in self.responses if u == self.origin + "/new/"], [404])
         self.assertEqual([u for u, _, _ in self.responses if "/shell/" in u or "/portal/data/" in u], [])  # it never got far enough to ask
         for path in ("/shell/adapter.js", "/portal/data/profile.json", "/portal/data/d1.json"):
-            got = page.evaluate("async p => { const r = await fetch(p, {credentials: 'same-origin'}); return [r.status, (await r.text()).length < 400]; }", path)
-            self.assertEqual(got, [404, True], path)
+            got = page.evaluate("async p => { const r = await fetch(p, {credentials: 'same-origin'}); const t = await r.text(); return [r.status, /Char|TAU_READ_ONLY|PortalStandin|PortalAdapter/.test(t)]; }", path)
+            self.assertEqual(got, [404, False], path)
         self.assertNotIn("CharAaa", page.content())
 
     def test_with_the_switch_off_the_page_is_not_served_even_to_a_signed_in_reader(self):
