@@ -155,7 +155,7 @@ test("journey: the four lists hold the steps the character has begun, named by t
 
 test("the notes say what each tab leaves out, with the snapshot's own counts", () => {
   const n = build(sample)["/api/portal/notes"];
-  assert.deepEqual(Object.keys(n).sort(), ["bases", "buildingsets", "character", "crafting", "journey", "research", "vehicles"]); // the last three are group (b)'s (adapter-group-b.test.mjs)
+  assert.deepEqual(Object.keys(n).sort(), ["bases", "buildingsets", "character", "crafting", "journey", "research", "skills", "specialization", "vehicles"]); // bases, character and vehicles are group (b)'s (adapter-group-b.test.mjs), skills and specialization group (c)'s
   assert.match(n.crafting, /^Only the recipes this character knows are listed \(4 of 412\)\./);
   assert.match(n.research, /\(3 of 150\)/);
   assert.match(n.buildingsets, /\(3 of 38\)/);

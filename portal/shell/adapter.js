@@ -303,6 +303,7 @@
       buildingsets: 'Only the building sets this character owns or has waiting are listed' + (nBs ? ' (' + nBs.toLocaleString('en-US') + of(nBs, bs.total) + ')' : '') + '. The sets it does not have, which sets are experimental and the new buildable pieces are not in the portal\'s data yet.' + cut(bs),
       journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
       ...notesB(player),
+      ...notesC(player),
     };
   }
 
@@ -336,6 +337,90 @@
     };
   }
 
+  // ---- group (c), issue 148: Skills and Specialization. Both read the snapshot's `specializations` part (the five tracks, the skills) and the point totals. The answer shapes are the
+  // editor's own (tests/fixtures/tau-answers-group-c.json). What the snapshot lacks stays out: no skill the character has not learned (the editor's catalogue, group f), no tree, no
+  // cost of a rank, no keystone list; the page then shows no picture where the data has no module tag, "Rank unknown" where it has no rank, and counts only (never a list) of keystones.
+  // The five schools and their labels are the editor's own list (internal/skills, Schools); the rail shows a school only where the data has a skill of it.
+  const SKILL_SCHOOLS = [['Trooper', 'Trooper'], ['Mentat', 'Mentat'], ['Planetologist', 'Planetologist'], ['BeneGesserit', 'Bene Gesserit'], ['Swordmaster', 'Swordmaster']];
+  const SKILL_UNPLACED = 'Unplaced'; // the rail's last tab: the skills the data gives no school for (the page lists only the schools it is told of)
+  // The word of the type chip for the kind in the game's tag (Skills.<kind>.<name>): the editor's own table (internal/skills, TypeOf). A word the table does not hold is shown as it is.
+  const SKILL_CHIP = { Ability: 'Ability', Attribute: 'Passive', Science: 'Passive', Perk: 'Technique', Spice: 'Spice effect', Key: 'Key', Passive: 'Passive', Technique: 'Technique', 'Spice effect': 'Spice effect' };
+  const SKILL_TAG = /^Skills\.[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/;
+  const SPEC_MAX_XP = 44182; // the XP of the last specialization level: the editor's own table (internal/ops, maxSpecXP; the same last entry as LEVEL_XP in the page's lcc-spec.js)
+  const whole = (v) => typeof v === 'number' && Number.isInteger(v);
+
+  // The skills of the snapshot as rows of the page, in the snapshot's order (the page sorts them). A row with no name is dropped. The game's key rows and its hidden skills are left out
+  // (the page hides them too) and counted. A row is "known" (the page draws its pips) only where the data has the rank and the highest rank; otherwise the page's row for an unknown
+  // rank is used. The module tag, where the data has one, is the skill's id (the page looks its picture up by it); without one the id is a position (skill-1 ...) and has no picture.
+  function skillModel(player) {
+    const m = { rows: [], keys: 0, hidden: 0, noSchool: 0, noTag: 0, noRank: 0 };
+    for (const r of list(obj(player.specializations).skills)) {
+      const name = str(r.name).trim().slice(0, 120);
+      if (!name) continue;
+      const tag = typeof r.module === 'string' && r.module.length <= 100 && SKILL_TAG.test(r.module) ? r.module : '';
+      const kind = tag ? tag.split('.')[1] : str(r.type).trim().slice(0, 40);
+      if (kind === 'Key') { m.keys++; continue; }
+      if (str(r.school) === 'Hidden') { m.hidden++; continue; }
+      const school = SKILL_SCHOOLS.some(([k]) => k === r.school) ? r.school : SKILL_UNPLACED;
+      const rank = num(r.rank), max = num(r.maxRank), spent = num(r.pointsSpent) !== null && r.pointsSpent >= 0 ? r.pointsSpent : null;
+      const known = whole(rank) && whole(max) && max >= 1 && rank >= 0 && rank <= max;
+      if (school === SKILL_UNPLACED) m.noSchool++;
+      if (!tag) m.noTag++;
+      if (!known) m.noRank++;
+      m.rows.push({ id: tag || 'skill-' + (m.rows.length + 1), name, school, kind, type: SKILL_CHIP[kind] || '', rank: known ? rank : num(rank), max: known ? max : null, spent, ladder: [], known, tree: -1 });
+    }
+    return m;
+  }
+  // The point totals: earned from the character's level record, unspent from the specializations part (or the level record), spent as the collector sums it (only where every skill gives
+  // its number). A total the data lacks is null: a blank on the page, never 0.
+  function skillsAnswer(player) {
+    const spec = obj(player.specializations), c = obj(player.console), model = skillModel(player);
+    const placed = SKILL_SCHOOLS.filter(([k]) => model.rows.some((r) => r.school === k));
+    const schools = (placed.length ? placed : model.rows.length ? [] : SKILL_SCHOOLS).map(([key, label]) => ({ key, label }));
+    if (model.rows.some((r) => r.school === SKILL_UNPLACED)) schools.push({ key: SKILL_UNPLACED, label: 'School not reported' });
+    const trees = {};
+    for (const s of schools) trees[s.key] = [];
+    return { total: num(c.totalSkillPoints), unspent: num(spec.unspentSkillPoints) !== null ? spec.unspentSkillPoints : num(c.unspentSkillPoints), spent: num(spec.spentSkillPoints),
+      modules: model.rows, schools, trees, resetCount: 0 };
+  }
+
+  // Specialization: the five tracks as the data names them, in the data's order (the page puts them in the design's order). The XP, the level and the counts of the keystones are the
+  // data's, null where it has none. `number` is the editor's own number for a track (the save's); here it is the track's position in the answer, never a number of the game's database,
+  // and the page does not show it. The keystone list is a Console change (field gaps, issue 129): `keystones` is left out of every row, so the page draws no list and the counts only.
+  function specsAnswer(player) {
+    const rows = [], seen = new Set();
+    for (const t of list(obj(player.specializations).tracks)) {
+      const name = str(t.name).trim().slice(0, 40), key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      const xp = num(t.xp) !== null && t.xp >= 0 ? t.xp : null, owned = whole(t.keystones) && t.keystones >= 0 ? t.keystones : null, total = whole(t.keystoneTotal) && t.keystoneTotal > 0 ? t.keystoneTotal : null;
+      rows.push({ track: name, number: rows.length + 1, xp, level: num(t.level), keystoneOwned: owned, keystoneTotal: total });
+    }
+    return { rows, unassigned: [], maxXp: SPEC_MAX_XP, resetCount: 0 };
+  }
+
+  // What these two tabs leave out, said once above each tab.
+  function notesC(player) {
+    const m = skillModel(player), spec = obj(player.specializations), c = obj(player.console), n = m.rows.length;
+    const sayIf = (cond, text) => (cond ? [text] : []);
+    const tracks = specsAnswer(player).rows.length;
+    return {
+      skills: [
+        'Only the skills the portal\'s data holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the portal\'s data yet, so "to max" counts show 0 pts.',
+        ...sayIf(m.noSchool > 0, m.noSchool + (m.noSchool === 1 ? ' skill has' : ' skills have') + ' no school in the data and ' + (m.noSchool === 1 ? 'is' : 'are') + ' listed under "School not reported".'),
+        ...sayIf(m.noTag > 0, 'A skill has no picture until the data carries its module tag.'),
+        ...sayIf(m.noRank > 0, m.noRank + (m.noRank === 1 ? ' skill has' : ' skills have') + ' no rank or highest rank in the data and show "Rank unknown"; the words "Not in the catalog" on such a row mean the portal lacks the rank, not that the game does not know the skill.'),
+        ...sayIf(m.keys + m.hidden > 0, (m.keys + m.hidden) + ' of the game\'s key rows and hidden skills are left out, as the editor hides them.'),
+        ...sayIf(num(spec.spentSkillPoints) === null || num(c.totalSkillPoints) === null || (num(spec.unspentSkillPoints) === null && num(c.unspentSkillPoints) === null),
+          'A point total that is blank is not in the data' + (num(spec.spentSkillPoints) === null && n ? ' (the points spent are given only when every skill gives its own)' : '') + '.'),
+      ].join(' '),
+      specialization: [
+        'The keystone list (the name of each keystone and which are earned) is not in the portal\'s data yet: only how many are earned of how many is drawn.',
+        ...sayIf(tracks < 5, tracks === 0 ? 'The data has no specialization.' : 'The data has ' + tracks + ' of the five specializations; the others are left out.'),
+      ].join(' '),
+    };
+  }
+
   const SAVE_STATE = () => ({ autoRefill: { waiting: false, why: '' }, blockDetail: '', blockReason: '', changedOnDisk: false, dirty: false, gameCheckError: '', gameMode: 'none', gameProcesses: null,
     held: null, journalOff: '', lastWrite: null, live: true, locationUnconfirmed: false, notesDropped: false, notesProblem: '', path: '', pending: [], readOnly: '', recordNotice: '',
     restored: null, saveBlocked: false, schemaNote: '', writeLogProblem: '' });
@@ -364,6 +449,8 @@
       '/api/player/tags': [],
       ...basesRoutes(player),
       '/api/vehicles': vehicles(player),
+      '/api/player/skills': skillsAnswer(player),
+      '/api/player/specs': specsAnswer(player),
       '/api/portal/notes': notes(player),
     };
   }
