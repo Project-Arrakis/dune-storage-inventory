@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "files": [
+    {
+      "path": "adapter.js",
+      "size": 8062,
+      "sha256": "846db46915be536f51920ec8952c8baf41d7f4285fb0d3735b503a1c1357a9e0"
+    },
+    {
+      "path": "index.html",
+      "size": 3220,
+      "sha256": "d1bdb9183c5fb735e13fbbe76985231612ec09ca14aeb004f9badae0a033b13c"
+    },
+    {
+      "path": "livemap-stub.js",
+      "size": 552,
+      "sha256": "d38cd1365bb4013ad9eb804a17eae9382d7bd0eedec92aac2c83a689b0713e9b"
+    },
+    {
+      "path": "readonly.js",
+      "size": 426,
+      "sha256": "276f82ddb304050289e6f714548a55f2bcd4bbb012d6451e53873774aeddb2e7"
+    },
+    {
+      "path": "source.js",
+      "size": 1722,
+      "sha256": "756adc76b8db2032d4b26d22edd13ca583337f2e1c4c2649923324aa4287cd30"
+    },
+    {
+      "path": "standin.js",
+      "size": 4419,
+      "sha256": "85fc35631bd5444c312523000e91e79737b0b50c11427bbbd7a57e6dd8c0afb7"
+    }
+  ]
+}

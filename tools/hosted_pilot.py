@@ -47,7 +47,8 @@ What it does (threat model sections 5 to 12):
   * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
   * the vendored page's files (tools/hosted_static.py, from portal/vendor/MANIFEST.json) are served only while the switch file says "on": exactly
     the manifest's addresses, to a signed-in player only, `private` with an ETag (a picture named by its own hash may be cached for a year),
-    in static buckets of their own, never charging the data route's. The classic pages are also kept at /classic/ (the same pages and data
+    in static buckets of their own, never charging the data route's. The shell page (/new/) and its five scripts (/shell/<name>) are in the same
+    table, pinned by portal/shell/MANIFEST.json, and behind the same switch. The classic pages are also kept at /classic/ (the same pages and data
     routes as /portal/). Threat model section 11a.
 """
 import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
@@ -424,7 +425,7 @@ class Pilot:
 
     def __init__(self, datasets, links, state, public_url, portal_dir=PORTAL_DIR, verifier=None, clock=time.time, log=None,
                  limits=None, forwarded_header=None, trusted_proxies=(), spool=None, keep_sessions=False,
-                 vendor_dir=hosted_static.VENDOR_DIR, switch_file=None):
+                 vendor_dir=hosted_static.VENDOR_DIR, switch_file=None, shell_dir=hosted_static.SHELL_DIR):
         self.datasets = os.path.realpath(datasets)
         if spool is not None and not os.path.isdir(spool):
             raise ValueError("--spool must be an existing folder (the portal appends requests there; the collector reads them)")
@@ -481,6 +482,7 @@ class Pilot:
         # The vendored page's files (tools/hosted_static.py) are served only while the switch file says "on". The table is built when the
         # switch goes on, never before, and it is only ever replaced whole: self.vendored is the table or None.
         self.vendor_dir = vendor_dir
+        self.shell_dir = shell_dir
         self.switch_path = switch_file or os.path.join(os.path.dirname(os.path.abspath(state)), SWITCH_FILE)
         self.vendored, self._switch_signature, self._switch_lock = None, "unread", threading.Lock()
         self.static_active, self.static_cap, self._static_lock = 0, STATIC_MAX_ACTIVE, threading.Lock()
@@ -520,7 +522,7 @@ class Pilot:
             table, failure = None, None
             if signature is not None and self._switch_is_on():
                 try:
-                    table = hosted_static.Table.load(self.vendor_dir)
+                    table = hosted_static.Table.load(self.vendor_dir, shell_dir=self.shell_dir)
                 except ValueError as e:
                     failure = e
             self._switch_signature, self.vendored = signature, table

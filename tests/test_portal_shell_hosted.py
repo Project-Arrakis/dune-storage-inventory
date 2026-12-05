@@ -1,0 +1,228 @@
+"""The shell page, in headless Chromium, against the REAL hosted server (tools/hosted_pilot.py), signed in, with the switch on.
+
+tests/test_portal_shell.py runs the shell against a small server of its own. This file runs it the way a reader gets it: the pilot server over a real socket,
+a session cookie from the sign-in (Steam's answer is a stub), the page at /new/, its scripts at /shell/, the vendored files and the reader's own data from the
+data route. Two readers have different data, so "drawn from the reader's own data" is a comparison, not a coincidence.
+
+Skipped when playwright or its browser is missing, unless REQUIRE_PAGE_TESTS is set: then it fails. CHROMIUM_NO_SANDBOX=1 starts the browser without its own sandbox.
+"""
+import json, os, re, sys, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
+
+import build_hosted, hosted_pilot, hosted_static  # noqa: E402
+from test_build_hosted import feed  # noqa: E402
+from test_hosted_pilot import Browser, Env, STEAM_A, STEAM_B  # noqa: E402
+from test_hosted_static import REAL, switch  # noqa: E402
+
+
+def dataset(tag, n):
+    """A hosted dataset (cut by the same allow-list the collector uses) with inventory, reputation and the console's numbers, all of it marked by `tag`."""
+    f = feed(tag, n)
+    f["player"]["inventory"] = {"maxSlots": 40, "maxVolume": 300, "truncated": False, "rows": [
+        {"item": "Literjon", "name": "Literjon " + tag, "category": "Water", "stacks": 3 + n, "slot": 0, "kind": "Backpack"},
+        {"item": "ProcessedIce", "name": "Ice " + tag, "category": "Resources", "stacks": 4000 + n, "slot": 1, "kind": "Backpack"},
+        {"item": "StillsuitBody", "name": "Suit " + tag, "category": "Armor", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear",
+         "durability": 400 + n, "maxDurability": 500}]}
+    f["player"]["reputation"] = [{"faction": "Atreides", "reputation": 8000 + n, "rank": 4, "rankLimit": 10000},
+                                 {"faction": "Harkonnen", "reputation": 100 + n, "rank": 1, "rankLimit": 1000}]
+    console = {"level": 60 + n, "xp": 148000 + n, "solarisBackpack": 5000 + n, "health": 250, "maxHealth": 260}
+    return build_hosted.hosted_dataset(f, {}, n, "S%d" % n, console=console)
+
+
+class Hosted(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+            playwright = sync_playwright().start()
+            cls.addClassCleanup(playwright.stop)
+            args = ["--no-sandbox"] if os.environ.get("CHROMIUM_NO_SANDBOX") else []
+            cls.browser = playwright.chromium.launch(timeout=60000, args=args)
+        except Exception as e:  # not installed, or no browser for it
+            if os.environ.get("REQUIRE_PAGE_TESTS"):
+                raise
+            raise unittest.SkipTest("no headless browser: %s" % str(e).strip().split("\n")[0])
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.env = Env(self, app_kw=dict(vendor_dir=REAL))
+        self.data = {}
+        for tag, n in (("Aaa", 1), ("Bbb", 2)):
+            self.data[tag] = dataset(tag, n)
+            with open(os.path.join(self.env.datasets, self.env.tokens[tag]), "w", encoding="utf-8") as f:
+                json.dump(self.data[tag], f)
+        self.origin = "http://127.0.0.1:%d" % self.env.port
+        self.assertEqual(self.env.app.host, "127.0.0.1:%d" % self.env.port)
+        switch(self.env, "on\n")
+
+    def reader(self, steam_id):
+        """A browser context that holds the session cookie of a reader who signed in through the real sign-in flow."""
+        jar = Browser(self.env)
+        self.env.sign_in(jar, steam_id)
+        self.assertTrue(jar.sid())
+        context = self.browser.new_context(viewport={"width": 1400, "height": 1000})
+        self.addCleanup(context.close)
+        context.add_cookies([{"name": self.env.app.cookie_session, "value": jar.sid(), "url": self.origin, "httpOnly": True}])
+        return context
+
+    def open(self, context, path="/new/", draws=True):
+        page = context.new_page()
+        self.problems, self.responses, self.requests, self.bodies = [], [], [], {}
+        page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        page.on("request", lambda r: self.requests.append(r.url))
+
+        def seen(r):
+            self.responses.append((r.url, r.status, {k.lower(): v for k, v in r.headers.items()}))
+            if "/portal/data/" in r.url:
+                try:
+                    self.bodies[r.url] = r.text()
+                except Exception:
+                    pass
+        page.on("response", seen)
+        page.add_init_script("window.__violations = []; document.addEventListener('securitypolicyviolation', e => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI));")
+        page.goto(self.origin + path, wait_until="networkidle")
+        if draws:
+            try:
+                page.wait_for_selector("#sumcard", timeout=10000)
+            except Exception:
+                self.fail("the page did not draw the summary. problems: %s; failed: %s; main: %r" % (
+                    self.problems, [(u.replace(self.origin, ""), s) for u, s, _ in self.responses if s >= 400], page.inner_text("#main")[:300]))
+        return page
+
+    def table(self, page):
+        return page.eval_on_selector_all("#main table tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+
+    def draws_inventory_and_reputation_of(self, page, tag, n):
+        mine = self.data[tag]["player"]
+        text = page.inner_text("body").lower()
+        self.assertIn(mine["overview"]["characterName"].lower(), text)
+        self.assertIn("inventory: %d items carried" % len(mine["inventory"]["rows"]), page.inner_text("#main").lower())
+        self.assertIn("{:,}".format(5000 + n), page.inner_text("#sumcard"))  # the console number of this reader
+        backpack = [r for r in mine["inventory"]["rows"] if r["kind"] == "Backpack"]
+        self.assertEqual([row[1] for row in self.table(page)], [r["name"] for r in backpack])
+        self.assertEqual([row[2] for row in self.table(page)], [str(r["stacks"]) for r in backpack])
+        page.click('button[data-invg="character"]')
+        page.wait_for_selector('button[data-invg="character"].on', timeout=10000)
+        gear = [r for r in mine["inventory"]["rows"] if r["kind"] == "Gear"]
+        self.assertEqual([row[1] for row in self.table(page)], [r["name"] for r in gear])
+        page.click('button[data-sub="char:reputation"]')
+        page.wait_for_selector("#main :text-is('Faction reputation')", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        rows = self.table(page)
+        self.assertEqual([r[0] for r in rows], [r["faction"] for r in mine["reputation"]])
+        for row, rep in zip(rows, mine["reputation"]):
+            self.assertEqual(row[1].replace(",", ""), str(rep["reputation"]), row)
+
+    # ---- the done-when of the issue
+
+    def test_a_signed_in_reader_sees_inventory_and_reputation_from_their_own_data_with_no_error_and_no_violation(self):
+        page = self.open(self.reader(STEAM_A))
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+        self.assertEqual(self.problems, [])
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
+        page.evaluate("document.body.insertAdjacentHTML('beforeend', '<i id=ctl style=\"color:red\">c</i>')")
+        page.wait_for_timeout(300)
+        self.assertTrue(page.evaluate("window.__violations"))
+        # the other reader's values are nowhere in the page, in what it asked for, or in what the server sent it
+        everything = page.content() + "\n".join(self.bodies.values()) + "\n".join(self.requests)
+        for word in ("CharBbb", "GuildBbb", "Literjon Bbb", "Ice Bbb", "Suit Bbb", "MateABbb", "BaseBbb", "VehBbb"):
+            self.assertNotIn(word, everything, word)
+        shown = page.inner_text("body") + "
+".join(self.bodies.values())
+        for number in ("8002", "8,002", "5002", "5,002"):  # the other reader's numbers, in what is drawn and what was sent
+            self.assertNotIn(number, shown, number)
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage)]"), [[], []])
+
+    def test_every_request_goes_to_this_server_and_the_data_read_is_the_profile_and_the_first_dataset_only(self):
+        page = self.open(self.reader(STEAM_A))
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+        self.assertTrue(self.requests)
+        for url in self.requests:
+            self.assertTrue(url.startswith(self.origin + "/") or url.startswith("data:"), url)
+        paths = [u[len(self.origin):] for u, _, _ in self.responses if u.startswith(self.origin)]
+        self.assertEqual(sorted(p for p in paths if p.startswith("/portal/")), ["/portal/data/d1.json", "/portal/data/profile.json"])
+        self.assertEqual([p for p in paths if p.startswith("/api/")], [])  # the stand-in answers these in the page; none reaches the server
+        self.assertEqual(sorted(p for p in paths if p.startswith("/shell/")),
+                         sorted("/shell/" + n for n in ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js")))
+        self.assertIn("/new/", paths)
+        self.assertTrue(all(status < 400 for _, status, _ in self.responses), [(u, s) for u, s, _ in self.responses if s >= 400])
+        log = self.env.logbuf.getvalue()
+        self.assertEqual(re.findall(r"status=(?:4|5)\d\d", log), [], log)  # the server logged no refusal, limit or error for the whole boot
+        for line in log.strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+        self.assertEqual(self.problems, [])
+
+    def test_every_answer_to_the_page_carries_the_policy_and_nosniff(self):
+        self.open(self.reader(STEAM_A))
+        self.assertGreater(len(self.responses), 30)  # a boot is dozens of files
+        for url, status, headers in self.responses:
+            if not url.startswith(self.origin):
+                continue
+            where = url[len(self.origin):]
+            self.assertEqual(headers.get("x-content-type-options"), "nosniff", where)
+            policy = headers.get("content-security-policy", "")
+            self.assertIn("default-src 'none'", policy, where)
+            self.assertIn("frame-ancestors 'none'", policy, where)
+            self.assertNotIn("unsafe", policy, where)
+            if where.startswith("/portal/data/"):
+                self.assertEqual(headers.get("cache-control"), "no-store", where)
+            else:
+                self.assertEqual(policy, hosted_static.STATIC_POLICY, where)
+                self.assertIn("private", headers.get("cache-control", ""), where)
+                self.assertNotIn("public", headers.get("cache-control", ""), where)
+                self.assertEqual(headers.get("vary"), "Cookie", where)
+            if where in ("/new/",) or where.startswith("/shell/"):
+                self.assertEqual(headers.get("cache-control"), "private, no-cache", where)
+                self.assertRegex(headers.get("etag", ""), r'^"[0-9a-f]{64}"$', where)
+
+    def test_a_second_reader_sees_their_own_data_and_not_the_first_readers(self):
+        a = self.open(self.reader(STEAM_A))
+        self.draws_inventory_and_reputation_of(a, "Aaa", 1)
+        b = self.open(self.reader(STEAM_B))
+        self.draws_inventory_and_reputation_of(b, "Bbb", 2)
+        everything = b.content() + "\n".join(self.bodies.values())
+        for word in ("CharAaa", "GuildAaa", "Literjon Aaa", "Ice Aaa", "Suit Aaa", "MateAAaa", "BaseAaa", "VehAaa"):
+            self.assertNotIn(word, everything, word)
+        self.assertEqual(self.problems, [])
+
+    def test_a_signed_out_browser_gets_neither_the_page_nor_the_data(self):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        page = self.open(context, draws=False)
+        self.assertEqual(page.locator("#sumcard, #main table, #nav button").count(), 0)
+        self.assertEqual([s for u, s, _ in self.responses if u == self.origin + "/new/"], [404])
+        self.assertEqual([u for u, _, _ in self.responses if "/shell/" in u or "/portal/data/" in u], [])  # it never got far enough to ask
+        for path in ("/shell/adapter.js", "/portal/data/profile.json", "/portal/data/d1.json"):
+            got = page.evaluate("async p => { const r = await fetch(p, {credentials: 'same-origin'}); return [r.status, (await r.text()).length < 400]; }", path)
+            self.assertEqual(got, [404, True], path)
+        self.assertNotIn("CharAaa", page.content())
+
+    def test_with_the_switch_off_the_page_is_not_served_even_to_a_signed_in_reader(self):
+        context = self.reader(STEAM_A)
+        switch(self.env, "off\n")
+        page = self.open(context, draws=False)
+        self.assertEqual([s for u, s, _ in self.responses if u == self.origin + "/new/"], [404])
+        self.assertEqual(page.locator("#sumcard").count(), 0)
+        for path in ("/shell/adapter.js", "/shell/readonly.js", "/app.js"):
+            self.assertEqual(page.evaluate("p => fetch(p).then(r => r.status)", path), 404, path)
+        self.assertEqual(page.evaluate("fetch('/portal/data/d1.json').then(r => r.status)"), 200)  # the old data route is not behind the switch
+        switch(self.env, "on\n")
+        page = self.open(context)  # and back on, the same session draws it
+        self.assertEqual(self.problems, [])
+
+    def test_a_planted_write_from_the_page_is_refused_in_the_page_and_never_reaches_the_server(self):
+        page = self.open(self.reader(STEAM_A))
+        before = self.env.logbuf.getvalue()
+        got = page.evaluate("async () => { const r = await fetch('/unlink', {method: 'POST', body: 'confirm=delete'}); return [r.status, (await r.json()).code]; }")
+        self.assertEqual(got, [409, "read_only"])
+        self.assertEqual(self.env.logbuf.getvalue(), before)  # the stand-in refused it before the network
+        self.assertEqual(self.problems, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
