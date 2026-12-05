@@ -132,8 +132,7 @@ class Hosted(unittest.TestCase):
         everything = page.content() + "\n".join(self.bodies.values()) + "\n".join(self.requests)
         for word in ("CharBbb", "GuildBbb", "Literjon Bbb", "Ice Bbb", "Suit Bbb", "MateABbb", "BaseBbb", "VehBbb"):
             self.assertNotIn(word, everything, word)
-        shown = page.inner_text("body") + "
-".join(self.bodies.values())
+        shown = page.inner_text("body") + chr(10).join(self.bodies.values())
         for number in ("8002", "8,002", "5002", "5,002"):  # the other reader's numbers, in what is drawn and what was sent
             self.assertNotIn(number, shown, number)
         self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage)]"), [[], []])
