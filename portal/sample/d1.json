@@ -353,7 +353,9 @@
     "type": "Permanent base",
     "ownership": "Owned",
     "buildingCount": 612,
+    "placeableCount": 96,
     "generatorCount": 4,
+    "fuelCells": 1996,
     "generatorRuntimeSeconds": 20400,
     "waterContainers": [
      {

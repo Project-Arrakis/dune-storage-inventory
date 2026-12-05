@@ -378,8 +378,10 @@ class PortalShell(unittest.TestCase):
         page.wait_for_selector("#jout tbody tr", timeout=10000)
         page.wait_for_function("document.querySelector('#portal-note') && /steps this character has started/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
         self.assertEqual(page.locator("#portal-note").count(), 1)
-        page.click('button[data-sub="player:character"]')  # a tab with nothing to say has no line
+        page.click('button[data-sub="player:character"]')  # the Character tab says what its Inventory leaves out (issue 145)
         page.wait_for_selector('button[data-sub="char:reputation"]', timeout=10000)
+        page.wait_for_function("document.querySelector('#portal-note') && /one group/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        page.click('[data-tab="help"]')  # a page with nothing to say has no line
         page.wait_for_function("!document.querySelector('#portal-note')", timeout=10000)
         self.assert_clean()
 
@@ -401,6 +403,137 @@ class PortalShell(unittest.TestCase):
             self.assertNotRegex(text, r'"[xyz]":', path)
             for c in coords:
                 self.assertNotIn(c, text, path)
+        self.assert_clean()
+
+
+    # ---- group (b) of issue 133 (issue 145): bases, the containers of a base, and vehicles
+
+    def card_rows(self, page, heading):
+        """The rows of the table in the card whose heading starts with the text, as the cells' texts; None when there is no such card."""
+        return page.evaluate("""h => { const c = [...document.querySelectorAll('#main .card')].find(c => { const t = c.querySelector('h3'); return t && t.textContent.trim().startsWith(h); });
+            return c ? [...c.querySelectorAll('tbody tr')].map(r => [...r.children].map(x => x.innerText.trim())) : null; }""", heading)
+
+    def open_base_tab(self, page, tab, heading):
+        page.click('button[data-bstab="%s"]' % tab)
+        page.wait_for_selector('#main h3:text-is("%s")' % heading, timeout=10000)
+        page.wait_for_load_state("networkidle")
+
+    def test_bases_draw_the_list_with_the_counts_of_the_data_and_say_what_is_left_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        rows = self.card_rows(page, "Bases (")
+        self.assertEqual(len(rows), len(sample["bases"]))
+        for row, b in zip(rows, sample["bases"]):
+            self.assertEqual(row[:6], [b["name"], b["type"], sample["overview"]["characterName"], b["map"], str(b["generatorCount"]), str(b["buildingCount"])])
+        self.assertEqual([r[6] for r in rows], [str(b["placeableCount"]) if "placeableCount" in b else "" for b in sample["bases"]])  # a count the data lacks is an empty cell, not a 0
+        self.assertEqual([r[7] for r in rows], ["", ""])  # no region in the data: blank
+        self.assertEqual(page.locator("#main th", has_text="Coordinates").count(), 0)
+        self.assertEqual(page.locator("button[data-bstab]").all_inner_texts(), ["Power", "Water", "Inventory"])  # no Land claim editor, no Structures
+        self.assertEqual(page.locator("#main [data-act]:not([data-act=openInv])").count(), 0)  # no button that writes
+        note = page.inner_text("#portal-note")
+        self.assertIn("Only the bases this character owns are listed.", note)
+        self.assertIn("not in the portal's data yet", note)
+        self.assert_clean()
+
+    def test_the_power_and_water_tabs_of_a_base_draw_the_totals_of_the_data(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.assertEqual(self.card_rows(page, "Power"), [["Generators (fuel for at least 5 h 40 min)", "4", "1,996", "-", ""]])
+        self.open_base_tab(page, "water", "Water")
+        self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "2", "2,400", "6,000", "40%"]])
+        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page has no row to draw
+        page.wait_for_selector('#main h3:text-is("Water")', timeout=10000)
+        page.wait_for_function("[...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
+        self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
+        self.open_base_tab(page, "power", "Power")
+        self.assertIn("No generators, wind turbines or windtraps built at this base.", page.inner_text("#main"))
+        self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Refill power, no Refill water
+        self.assert_clean()
+
+    def test_the_inventory_tab_of_a_base_lists_its_containers_by_group_and_opens_one(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        boxes = sample["storage"]["bases"][0]["containers"]
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.open_base_tab(page, "inventory", "Inventory")
+        self.assertEqual(page.locator("button[data-bsgrp]").all_inner_texts(), ["Storage (4)", "Refining (1)", "Crafting (1)", "Other (1)"])
+        rows = self.card_rows(page, "Inventory")
+        self.assertEqual([r[:2] for r in rows], [[b["name"], b["type"]] for b in boxes if b["type"] in ("Storage Container", "Chest", "Mineral Vault", "Quantum Locker")])
+        self.assertEqual(rows[0][2:4], ["12", "12 of not recorded"])  # the slots the rows use, and a capacity the data does not have said in words
+        self.assertEqual(rows[1][2:4], ["0", "0 of not recorded"])
+        page.click('button[data-bsgrp="refining"]')
+        page.wait_for_selector('button[data-bsgrp="refining"].on', timeout=10000)
+        self.assertEqual([r[:2] for r in self.card_rows(page, "Inventory")], [["Refinery east", "Medium Ore Refinery"]])
+        page.click('button[data-bsgrp="storage"]')
+        page.wait_for_selector('button[data-bsgrp="storage"].on', timeout=10000)
+        page.click('button[data-act="openInv"]')
+        page.wait_for_selector('#inv h3:text-is("Inventory: Spice store")', timeout=10000)
+        page.wait_for_load_state("networkidle")
+        items = self.card_rows(page, "Inventory: Spice store")
+        self.assertEqual(len(items), len(boxes[0]["items"]))
+        for row, item in zip(items, boxes[0]["items"]):
+            self.assertIn(item["item"], row[1])
+            self.assertEqual(row[2], str(item["quantity"]))  # the total of the stacks, as text and not a box to type in
+        self.assertEqual(page.locator("#inv input, #inv select, #inv [data-act=delItem], #inv [data-act=giveInv]").count(), 0)
+        self.assertIn("listed under Storage", page.inner_text("#portal-note"))
+        self.assert_clean()
+
+    def test_vehicles_draw_the_durability_and_the_cargo_hold_of_the_data(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["vehicles"]
+        self.open_player_tab(page, "vehicles", "#main tr.vrow")
+        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        self.assertEqual(len(rows), len(sample))
+        for row, v in zip(rows, sample):
+            self.assertTrue(row[0].startswith(v.get("name") or v["type"]), row)
+            self.assertEqual(row[1:4], [v["type"], "%d%%" % v["condition_percent"], "-"])  # the fuel is a dash: the data has the percentage only
+            self.assertEqual(row[4], "")  # no region in the data
+        self.assertIn("Your vehicles (%d)" % len(sample), page.inner_text("#main"))
+        self.assertEqual(page.locator("#main th", has_text="Location").count(), 1)
+        self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Repair, no Bring to me, no Duplicate
+        page.click('button[data-vhopen="1"]')
+        page.wait_for_selector("#cargoroom", timeout=10000)
+        self.assertRegex(page.inner_text("#cargoroom"), r"17 of 20 slots")
+        hold = page.eval_on_selector_all("#vdetail1 .vpane:nth-of-type(2) tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        self.assertEqual([(r[1], r[2], r[3]) for r in hold], [(c["item"], str(c["quantity"]), str(c["quality"])) for c in sample[0]["cargo"]["items"]])
+        self.assertIn("Buggy: 0 components", page.inner_text("#vdetail1"))
+        page.click('button[data-vhopen="3"]')  # the ornithopter has no cargo record
+        page.wait_for_selector("#vdetail3:not([hidden])", timeout=10000)
+        self.assertIn("This vehicle has no cargo hold.", page.inner_text("#vdetail3"))
+        page.click('button[data-vhopen="5"]')  # a hold with no slots: a vehicle with no storage part
+        page.wait_for_selector("#vdetail5:not([hidden])", timeout=10000)
+        self.assertIn("no cargo hold (no storage part)", page.inner_text("#vdetail5"))
+        note = page.inner_text("#portal-note")
+        self.assertIn("Fuel shows a dash", note)
+        self.assert_clean()
+
+    def test_no_answer_of_the_bases_and_vehicles_tabs_carries_an_id_or_a_position(self):
+        page = self.open()
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.open_base_tab(page, "water", "Water")
+        self.open_base_tab(page, "inventory", "Inventory")
+        page.click('button[data-act="openInv"]')
+        page.wait_for_selector('#inv h3:text-is("Inventory: Spice store")', timeout=10000)
+        self.open_player_tab(page, "vehicles", "#main tr.vrow")
+        stats = page.evaluate("PortalStandin.stats()")
+        for path in ("/api/bases/list", "/api/bases/power", "/api/bases/water", "/api/bases/inventory", "/api/bases/storage/items", "/api/vehicles"):
+            self.assertIn(path, stats["paths"])
+            self.assertNotIn(path, stats["unknown"], path)  # every number the page asked for has an answer
+        sample = read_json("sample", "d1.json")["player"]
+        urls = ["/api/bases/list", "/api/vehicles"] + ["/api/bases/%s?base=%d" % (t, n) for t in ("power", "water", "inventory") for n in (1, 2)] + ["/api/bases/storage/items?inventory=%d" % n for n in range(1, 10)]
+        for url in urls:
+            text = self.answer(page, url)["text"]
+            self.assertNotEqual(text, "{}", url)
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|actor_?id|partition_?id|\"ids\"|\"identity\"", url)
+            self.assertNotRegex(text, r'"(x|y|z|place|position|location)":', url)
+        for url in ("/api/bases/power?base=99", "/api/bases/storage/items?inventory=-1", "/api/bases/water"):  # a number that is no base's answers an empty object, never another's data
+            self.assertEqual(json.loads(self.answer(page, url)["text"]), {}, url)
+        listed = json.loads(self.answer(page, "/api/bases/list")["text"]) + json.loads(self.answer(page, "/api/vehicles")["text"])["vehicles"]
+        for row in listed:  # the numbers that join rows are positions
+            self.assertIn(row.get("base_id", row.get("id")), range(1, 100))
+        self.assertEqual(len(sample["bases"]), len(json.loads(self.answer(page, "/api/bases/list")["text"])))
         self.assert_clean()
 
 

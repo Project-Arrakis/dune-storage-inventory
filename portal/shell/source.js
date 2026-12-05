@@ -1,6 +1,7 @@
 // The portal's data source for the stand-in: reads the portal's own data from this same server (the profile, then the first dataset it names) with the browser's fetch
 // as it was before the stand-in took its place, shapes it with the adapter, and answers the page's reads from that. These are the only requests the shell makes beyond
-// its own files. After the stand-in is installed it also asks it once for /api/portal/notes (the adapter's own answer, not a route of the editor's page) and shows, above each tab
+// its own files. A route that takes a number in its query (/api/bases/power?base=2) is answered from the adapter's answer for that number.
+// After the stand-in is installed it also asks it once for /api/portal/notes (the adapter's own answer, not a route of the editor's page) and shows, above each tab
 // that lists only what the character has, one line saying what that tab does not show. The folder is named by <meta name="portal-data"> in the page (a plain path under this server); a profile entry is taken only if it is a plain file name.
 (function (win) {
   'use strict';
@@ -21,10 +22,10 @@
     return win.PortalAdapter.build(await read(entry.file));
   }
   win.PortalStandin.install({
-    async get(pathname) {
+    async get(pathname, params) {
       if (!pending) pending = load().catch((e) => { pending = null; throw e; }); // a failed read is tried again at the next call
-      const routes = await pending;
-      return Object.prototype.hasOwnProperty.call(routes, pathname) ? routes[pathname] : undefined;
+      const routes = await pending, key = win.PortalAdapter.routeKey(pathname, params); // four routes take one number in their query (the base, the container)
+      return Object.prototype.hasOwnProperty.call(routes, key) ? routes[key] : undefined;
     },
   });
 
