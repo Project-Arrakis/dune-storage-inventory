@@ -256,7 +256,7 @@ test("the item catalogue names the reward items (as the words of their ids, unti
 
 test("the note says what the tab leaves out and is the only note this group adds", () => {
   const n = build(sample)["/api/portal/notes"];
-  assert.match(n.landsraad, /places of the houses are fixed game facts/);
+  assert.match(n.landsraad, /the places are fixed game facts/);
   assert.match(n.landsraad, /earlier terms and the decree rotation are not in the portal's data yet/);
   assert.match(n.landsraad, /Ends in is the time left as of the data/);
   assert.match(n.landsraad, /Hagga Basin and the Deep Desert are not shown/);
