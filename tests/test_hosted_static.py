@@ -379,6 +379,79 @@ class Answers(unittest.TestCase):
         site.a.post("/logout")
         self.assertEqual(site.a.get("/app.js")[0], 404)
 
+    # ---- the category pictures (issue 142): 28 fixed addresses, each an empty 200 and no file behind it
+
+    def test_the_category_addresses_are_the_ones_the_vendored_page_asks_for_and_no_others(self):
+        with open(os.path.join(REAL, "tau", "app.js"), encoding="utf-8") as f:
+            source = f.read()
+        block = re.search(r"const CATICONS = \{(.*?)\n\};", source, re.S).group(1)
+        asked = {"/categories/" + name for name in re.findall(r"'([a-z_]+\.png)'", block)}
+        self.assertEqual(len(asked), 28)
+        self.assertEqual(set(hosted_static.NEUTRAL), asked)  # a re-pin that adds or renames a picture fails here, not in a reader's console
+        self.assertEqual(len(hosted_static.NEUTRAL), len(set(hosted_static.NEUTRAL)))
+        table = hosted_static.Table.load(REAL)
+        self.assertEqual(sorted(table.neutral), sorted(asked))
+        self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
+        self.assertFalse(any(u.startswith("/categories/") for u in table.entries))
+        for url in ("/categories/", "/categories", "/categories/combat_icon.PNG", "/categories/Combat_icon.png", "/categories/combat_icon.png/",
+                    "/categories/combat_icon.png%2e", "/categories/../app.js", "/categories/extra_icon.png", "/categories/combat_icon.webp",
+                    "/categories//combat_icon.png", "/categories/combat_icon.png.png", "/category/combat_icon.png"):
+            self.assertIsNone(table.get(url), url)
+        for url in asked:
+            entry = table.get(url)
+            self.assertEqual((entry.body, entry.content_type, entry.kind, entry.cache), (b"", "image/png", "neutral", REVALIDATE), url)
+
+    def test_a_category_address_is_an_empty_200_with_every_header_of_a_static_answer_and_a_304_on_repeat(self):
+        site = Site(self, vendor=REAL)
+        for url in hosted_static.NEUTRAL:
+            status, headers, body = site.a.get(url)
+            self.assertEqual((status, body), (200, b""), url)
+            self.assertEqual(headers["content-type"], "image/png", url)
+            self.assertEqual(headers["content-length"], "0", url)
+            self.assertEqual(headers["cache-control"], REVALIDATE, url)
+            self.assertEqual(headers["etag"], '"%s"' % digest(b""), url)
+            self.check_security(headers, url)
+        status, headers, body = site.a.get(hosted_static.NEUTRAL[0], headers={"If-None-Match": '"%s"' % digest(b"")})
+        self.assertEqual((status, body), (304, b""))
+        self.check_security(headers, "304")
+        for url in ("/categories/", "/categories/other.png", "/categories/combat_icon.PNG", "/categories/combat_icon.png/", "/categories/%63ombat_icon.png",
+                    "/categories/combat%5Ficon.png"):
+            status, headers, body = site.a.get(url)
+            self.assertEqual(status, 404, url)
+            self.assertEqual(headers["cache-control"], "no-store", url)
+
+    def test_a_visitor_without_a_session_or_with_the_switch_off_gets_the_404_of_any_unknown_path_for_a_category_address(self):
+        site = Site(self, vendor=REAL)
+        visitor = Browser(site.env)
+        nothing = visitor.get("/not-in-the-table.png")
+        for url in hosted_static.NEUTRAL[:3]:
+            status, headers, body = visitor.get(url)
+            self.assertEqual((status, body), (404, nothing[2]), url)
+            self.assertEqual(headers["cache-control"], "no-store", url)
+            status, _, _ = visitor.get(url, headers={"If-None-Match": "*"})
+            self.assertEqual(status, 404, url)
+        switch(site.env, "off\n")
+        self.assertEqual(site.a.get(hosted_static.NEUTRAL[0])[0], 404)
+        switch(site.env, "on\n")
+        self.assertEqual(site.a.get(hosted_static.NEUTRAL[0])[0], 200)
+
+    def test_neutral_answers_cannot_be_added_by_another_name_or_by_a_vendored_file(self):
+        t = hosted_static.Table()
+        for url in ("/categories/x.png", "/categories/", "/other/combat_icon.png"):
+            with self.assertRaises(ValueError, msg=url):
+                t.add_neutral(url)
+        for url in ("/categories/x.png", "/categories/combat_icon.png"):
+            with self.assertRaises(ValueError, msg=url):
+                t.add(url, b"x", ".png")  # a vendored file may not take an address under /categories/
+        t.add_neutral(hosted_static.NEUTRAL[0])
+        with self.assertRaises(ValueError):
+            t.add_neutral(hosted_static.NEUTRAL[0])
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        write_tree(folder, dict(SYNTHETIC, **{"tau/categories/combat_icon.png": PIC}))
+        with self.assertRaises(ValueError):
+            hosted_static.Table.load(folder)  # a manifest that names a picture there builds no table at all
+
     def test_a_signed_out_request_gets_no_player_data_from_any_route(self):
         env = Env(self, app_kw=dict(vendor_dir=REAL))
         a = Browser(env)
