@@ -1,0 +1,2 @@
+# Vendored files are the editor's bytes, never converted (no line-ending change, no text filter): the manifest hashes them.
+portal/vendor/** -text linguist-vendored

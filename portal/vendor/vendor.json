@@ -1,0 +1,50 @@
+{
+  "comment": "Which files of the editor repository are vendored. Hand-maintained; it is not itself vendored. The first rule that matches a file decides it; a file that no rule names stops tools/vendor_tau.py, so a new upstream file is always a decision. A picture is vendored only where the editor's own art notice offers it for the read-only hosted use (see tau-art-notice.md under notices/); tools/vendor_tau.py check enforces that against the copy of the notice.",
+  "trees": {
+    "tau": {
+      "folder": "internal/web/static",
+      "rules": [
+        {"action": "exclude", "path": "maps/hagga-basin.png", "why": "map picture held back by the editor's art notice (a copy of a console picture; not offered until replaced by a render of game data)"},
+        {"action": "exclude", "path": "maps/deep-desert.png", "why": "map picture held back by the editor's art notice (a copy of a console picture; not offered until replaced by a render of game data)"},
+        {"action": "exclude", "path": "maps/sink-basin.png", "why": "map picture with no entry in the hosted-use notice (the editor's Saved map only)"},
+        {"action": "exclude", "prefix": "maps/icons/", "why": "marker pictures for the editor's Saved map; the hosted-use notice offers no marker picture"},
+        {"action": "include", "path": "maps/arrakeen.png"},
+        {"action": "include", "path": "maps/harko-village.png"},
+        {"action": "exclude", "prefix": "categories/", "why": "category icons: not offered by the hosted-use notice until the rights are confirmed in writing"},
+        {"action": "exclude", "prefix": "lcc/art/items/", "why": "reward item pictures: not offered by the hosted-use notice until confirmed in writing"},
+        {"action": "exclude", "prefix": "lcc/art/standards/", "why": "contributor-cloth artwork: not offered by the hosted-use notice until its author and terms are recorded"},
+        {"action": "include", "prefix": "lcc/art/"},
+        {"action": "include", "dir": "lcc/"},
+        {"action": "include", "prefix": "item-pictures/"},
+        {"action": "include", "prefix": "row-pictures/"},
+        {"action": "include", "prefix": "skill-pictures/"},
+        {"action": "include", "prefix": "research/"},
+        {"action": "include", "prefix": "category-glyphs/"},
+        {"action": "include", "prefix": "houses/"},
+        {"action": "include", "dir": ""}
+      ]
+    },
+    "design": {
+      "folder": "design",
+      "rules": [
+        {"action": "include", "prefix": "assets/"},
+        {"action": "include", "path": "LICENSE"},
+        {"action": "include", "path": "NOTICE"},
+        {"action": "include", "path": "PROVENANCE.md"},
+        {"action": "include", "path": "VERSION"},
+        {"action": "include", "path": "CHANGELOG.md"},
+        {"action": "exclude", "path": "README.md", "why": "documentation of the module's Go package; the page does not load it"},
+        {"action": "exclude", "path": "go.mod", "why": "the module's Go package file; the page does not load it"},
+        {"action": "exclude", "glob": "*.go", "why": "the module's Go code and its tests; the page does not load them"},
+        {"action": "exclude", "prefix": "kitchen-sink/", "why": "the module's demonstration page; the page does not load it"}
+      ]
+    },
+    "notices": {
+      "files": [
+        {"from": "LICENSE", "as": "tau-LICENSE"},
+        {"from": "docs/art-notice.md", "as": "tau-art-notice.md"},
+        {"from": "internal/notices/HOSTED-NOTICES.txt", "as": "tau-HOSTED-NOTICES.txt", "optional": true}
+      ]
+    }
+  }
+}

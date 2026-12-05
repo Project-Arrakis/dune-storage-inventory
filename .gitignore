@@ -28,3 +28,6 @@ storage_inventory.csv
 !tools/page_template.html
 !portal/index.html
 *.key
+
+# The editor's page code is vendored under portal/vendor/ byte for byte (see portal/vendor/README.md): its pages are tracked
+!portal/vendor/**/*.html

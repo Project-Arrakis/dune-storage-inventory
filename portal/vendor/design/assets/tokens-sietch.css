@@ -1,0 +1,144 @@
+/* Tabr design tokens, version 0.2.0: the Sietch look (the look the tokens of version 0.1.0 started from). Dark and Dayside (light).
+   Rules: colour, type, spacing, radius, elevation and motion are defined HERE and nowhere else. An app adds layout, never a colour.
+   Every text token is 4.5:1 or better on ground, panel, raised and sunken in both themes; --c-rule is 3:1 or better on panel and raised (a test checks it). */
+
+:root {
+  color-scheme: dark;
+
+  /* surfaces: the dark theme is the default ("Sietch night") */
+  --c-ground: #0f0c0a;   /* the page behind everything */
+  --c-panel:  #17120e;   /* a panel, the side panel, the header */
+  --c-raised: #211a14;   /* a row on hover, a popover, a card inside a panel */
+  --c-sunken: #0a0807;   /* an input, the map's own backdrop */
+  --c-scrim:  rgba(8, 6, 4, .72);
+
+  /* lines: a control's boundary must be 3:1; a decorative divider need not be */
+  --c-rule: #7a6853;     /* the boundary of a control (input, button, switch) */
+  --c-hair: #3a2f24;     /* a divider, a panel edge */
+
+  /* text */
+  --c-text:    #efe6d8;
+  --c-dim:     #a89a86;  /* quiet text: counts, units, captions */
+  --c-on-spice: #1a0e03; /* the label on a spice-coloured button */
+
+  /* accents: spice marks the one primary thing and the active state, gold marks headings and the wordmark, sky is information only */
+  --c-spice: #e8873a;
+  --c-gold:  #e0b95f;
+  --c-sky:   #5cc8ff;
+
+  /* status: always paired with an icon or a word, never colour alone */
+  --c-ok:   #6fbf8a;
+  --c-warn: #e8b64a;
+  --c-bad:  #e5694f;
+
+  --c-focus: #f0b45a;
+  /* what a switch that is on is made of (the palette menu clamps them: fill 3:1 against the off track, knob 3:1 against the fill); defaults are the look's own accent fill and label */
+  --c-switch: var(--c-spice);
+  --c-on-switch: var(--c-on-spice);
+  --k-boost: 1;          /* multiplier of the accent tints (selected segment, current tab, pressed button, hovered row); 1 = the look's own, a palette may raise it so its accent shows */
+
+  /* map semantics: the same in both themes, because the map picture is the same in both (they keep the meaning they have today) */
+  --m-ink:     #14161a;  /* the dark under-stroke of every glyph */
+  --m-halo:    #ffffff;
+  --m-player:  #ffd24a;
+  --m-worm:    #e8743b;
+  --m-giant:   #ff3b30;
+  --m-vehicle: #4aa3ff;
+  --m-storm:   #d9b25a;
+  --m-live:    #3ddc5a;  /* the live dot and the infected ring */
+  --m-spice:   #b58cff;
+  --m-ore:     #5fbf8f;
+
+  /* type: the display face is for headings and the wordmark only. The stack works with no font file; a bundled face is a separate decision (research note, D2) */
+  --t-display: "Michroma", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --t-body:    "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --t-mono:    "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --t-xs: 11px; --t-sm: 12px; --t-md: 13px; --t-lg: 15px; --t-xl: 18px; --t-2xl: 24px;
+  --t-track-caps: .16em;  /* letter-spacing of the small-caps headings */
+  --t-heading: "Dune Rise", var(--t-display);  /* headings and caps labels; html[data-heading-font="system"] puts the plain display stack back */
+  --t-track-heading: .02em; /* letter-spacing of the headings in Dune Rise, which is wide */
+
+  /* spacing: a 4 px grid */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px;
+
+  /* shape */
+  --r-1: 2px;   /* chips, rows */
+  --r-2: 4px;   /* controls */
+  --r-3: 6px;   /* panels, popovers */
+  --r-pill: 999px;
+  --hit: 32px;       /* the least a pointer has to hit */
+  --hit-dense: 28px; /* a dense list row (WCAG 2.2 asks 24) */
+
+  /* elevation */
+  --e-1: 0 1px 0 rgba(255, 255, 255, .03) inset;
+  --e-2: 0 6px 18px rgba(0, 0, 0, .5), 0 0 0 1px var(--c-hair);
+  --e-3: 0 18px 48px rgba(0, 0, 0, .6), 0 0 0 1px var(--c-hair);
+
+  /* motion: it says that something changed, it never decorates. Switched by html[data-motion] (Full, Calm, Off; dune/motion.css) and by prefers-reduced-motion. Every duration comes from a token below. */
+  --mo-fast: 120ms; --mo-base: 200ms; --mo-slow: 320ms;
+  --mo-ease: cubic-bezier(.2, .7, .2, 1);
+  --mo-ease-io: cubic-bezier(.65, 0, .35, 1);                 /* a camera flight */
+  --mo-fill: 400ms;                                           /* a bar filling */
+  --mo-tick: 400ms;                                           /* a number counting up (read by the page's script) */
+  --mo-flash: 1000ms;                                         /* a row highlight fading */
+  --mo-water: 1200ms;                                         /* the drop in the water toast filling */
+  --mo-attn: 1200ms;                                          /* one cycle of the new-alert border pulse (runs twice, then still) */
+  --mo-ping-once: 900ms;                                      /* the one ping ring of a thing that appears, or arrives */
+  --mo-delay: 250ms;                                          /* tooltip delay */
+  --mo-fly-min: 450ms; --mo-fly-max: 900ms; --mo-fly-calm: 200ms; /* a camera flight: short to long, and in Calm */
+  --mo-shift: 8px;                                            /* how far an entry slides; 0 in Calm */
+  --mo-breathe: 2.4s; --mo-spin: 700ms; --mo-ping-player: 2.4s; --mo-ping-giant: 1.6s; --mo-drift: 140s; --mo-shimmer: 1.4s; --mo-low: 3.6s; /* the periods of the loops (Full only) */
+  /* names of version 0.1.0 that this look does not need itself, kept so that a program written against that version can link this file instead of tokens.css */
+  --t-base: 14px;
+  --r-4: var(--r-3);
+}
+
+/* the light theme ("Dayside"): by the system setting, or forced with data-theme="light" */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --c-ground: #f4efe6; --c-panel: #fffaf1; --c-raised: #f0e8da; --c-sunken: #ffffff;
+    --c-scrim: rgba(40, 30, 16, .5);
+    --c-rule: #857559; --c-hair: #d8ccb2;
+    --c-text: #2a2118; --c-dim: #665a49; --c-on-spice: #ffffff;
+    --c-spice: #a8501a; --c-gold: #7a5a12; --c-sky: #0b6397;
+    --c-ok: #2a7448; --c-warn: #7f5700; --c-bad: #b03a28;
+    --c-focus: #8c5208;
+    --e-1: 0 1px 0 rgba(255, 255, 255, .6) inset;
+    --e-2: 0 6px 18px rgba(60, 40, 10, .22), 0 0 0 1px var(--c-hair);
+    --e-3: 0 18px 48px rgba(60, 40, 10, .3), 0 0 0 1px var(--c-hair);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --c-ground: #f4efe6; --c-panel: #fffaf1; --c-raised: #f0e8da; --c-sunken: #ffffff;
+  --c-scrim: rgba(40, 30, 16, .5);
+  --c-rule: #857559; --c-hair: #d8ccb2;
+  --c-text: #2a2118; --c-dim: #665a49; --c-on-spice: #ffffff;
+  --c-spice: #a8501a; --c-gold: #7a5a12; --c-sky: #0b6397;
+  --c-ok: #2a7448; --c-warn: #7f5700; --c-bad: #b03a28;
+  --c-focus: #8c5208;
+  --e-1: 0 1px 0 rgba(255, 255, 255, .6) inset;
+  --e-2: 0 6px 18px rgba(60, 40, 10, .22), 0 0 0 1px var(--c-hair);
+  --e-3: 0 18px 48px rgba(60, 40, 10, .3), 0 0 0 1px var(--c-hair);
+}
+
+/* prefers-reduced-motion and the Motion setting: motion.css */
+
+/* added for the map page's "Dust edge" (both looks): the colours of the dust field outside the picture and of the haze that melts the picture's edge into it */
+:root { --c-dust-1: #2b2119; --c-dust-2: #46372a; --c-dust-3: #6b5640; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --c-dust-1: #d9c9a6; --c-dust-2: #e6d8b9; --c-dust-3: #f1e7cf; } }
+:root[data-theme="light"] { --c-dust-1: #d9c9a6; --c-dust-2: #e6d8b9; --c-dust-3: #f1e7cf; }
+
+/* Headings: Dune Rise by Fontswan, SIL Open Font License 1.1 (fonts/DuneRise-OFL.txt travels with the file; the file is used as it is: no subsetting, no conversion).
+   One weight, capitals-height letters, wide; it has no percent sign, middle dot, dash, arrow or accent, and any glyph it lacks falls to the next family of --t-heading one glyph at a time.
+   It is used for headings and caps labels on fixed strings only (the list is at the end of components-sietch.css), never for body text, numbers, buttons, inputs or names that come from a save or a user.
+   It is on by default; html[data-heading-font="system"] turns it off. The file is fetched only when a heading asks for it. */
+@font-face {
+  font-family: "Dune Rise";
+  src: url('fonts/DuneRise.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+html[data-heading-font="system"] { --t-heading: var(--t-display); }

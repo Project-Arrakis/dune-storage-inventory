@@ -101,6 +101,24 @@ that there is no game picture to compare with for a generic fallback.
 The Console's generated palette-preview swatch tiles are licensed CC BY-NC-SA 4.0 and are not used here. No picture comes from
 any third-party companion app.
 
+## The editor's page code and design module (`portal/vendor/tau`, `portal/vendor/design`)
+
+The hosted portal runs the page code of the editor (Tau, https://github.com/Project-Arrakis/tabr-tau, MIT licence, copyright (c) 2026
+Project Arrakis contributors) read-only. The files are copied unchanged, at one pinned commit, into `portal/vendor/tau` (the editor's
+`internal/web/static/`), `portal/vendor/design` (its design module, which has its own notice for the Dune Rise typeface, under the SIL
+Open Font License 1.1, and for the colour values it follows, under the MIT licence) and `portal/vendor/notices` (the editor's licence
+and art notice). `portal/vendor/MANIFEST.json` lists every vendored file with its size, SHA-256 and source path, the pinned commit and
+the design tag; `portal/vendor/README.md` says how the copy is made and checked (`python tools/vendor_tau.py check`, run in CI). The
+vendored files are never edited here.
+
+The vendored pictures are Dune: Awakening artwork that belongs to Funcom. They are not covered by the MIT licence and this project does
+not license them; they are used only where the editor's art notice offers them for a read-only viewer: the item, row, skill, research
+and house pictures, the Water Discipline glyph, the Landsraad and Specialization art (not its reward item pictures and not its two
+contributor-cloth pictures), and two map pictures, `arrakeen.png` and `harko-village.png`, which are the editor's own renders of game
+data. Not copied: `hagga-basin.png` and `deep-desert.png` (the editor holds them back from hosted use until they are replaced by renders
+of game data), the other map picture and the map marker pictures, and the category icons. The editor's art notice is copied as
+`portal/vendor/notices/tau-art-notice.md`; its entry for each picture folder is the one that applies, and a picture is removed on request. This project is unofficial and not affiliated with or endorsed by Funcom.
+
 ## Dune: Awakening
 
 This is an unofficial fan tool. It is not affiliated with or endorsed by Funcom or Legendary.
