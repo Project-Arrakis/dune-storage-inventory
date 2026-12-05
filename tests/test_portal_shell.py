@@ -120,12 +120,19 @@ class PortalShell(unittest.TestCase):
         page.on("request", lambda r: self.requests.append(r.url))
         page.add_init_script("window.__violations = []; document.addEventListener('securitypolicyviolation', e => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI));")
         page.goto(self.origin + "/", wait_until="networkidle")
-        page.wait_for_selector("#sumcard", timeout=20000)
+        try:
+            page.wait_for_selector("#sumcard", timeout=10000)
+        except Exception:  # say what the page did, not only that it did not draw
+            self.fail("the page did not draw the summary.
+problems: %s
+requests that failed: %s
+main: %r" % (
+                self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#main")[:300]))
         return page
 
     def open_reputation(self, page):
         page.click('button[data-sub="char:reputation"]')
-        page.wait_for_selector("#main :text('Faction reputation')", timeout=20000)
+        page.wait_for_selector("#main :text('Faction reputation')", timeout=10000)
         page.wait_for_load_state("networkidle")
 
     def answer(self, page, path, **init):
