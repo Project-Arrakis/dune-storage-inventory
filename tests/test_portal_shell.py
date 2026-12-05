@@ -392,7 +392,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.eval_on_selector("#portal-note", "n => [n.tagName, n.children.length, n.parentElement.id]"), ["P", 0, "pbody"])
         page.click('button[data-sub="player:journey"]')
         page.wait_for_selector("#jout tbody tr", timeout=10000)
-        page.wait_for_function("document.querySelector('#portal-note') && /steps this character has started/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        page.wait_for_function("() => document.querySelector('#portal-note') && /steps this character has started/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
         self.assertEqual(page.locator("#portal-note").count(), 1)
         page.click('button[data-sub="player:character"]')  # the Character tab says what its Inventory leaves out (issue 145)
         page.wait_for_selector('button[data-sub="char:reputation"]', timeout=10000)

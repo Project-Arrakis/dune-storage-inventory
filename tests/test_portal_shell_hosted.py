@@ -223,7 +223,7 @@ class Hosted(unittest.TestCase):
         page = self.open(self.reader(STEAM_A))
         page.click('button[data-sub="player:crafting"]')
         page.wait_for_selector("#crout tbody tr", timeout=10000)
-        page.wait_for_function("document.querySelectorAll('#crhead .catbtn').length > 0 && document.querySelectorAll('#crhead img.catic').length === 0", timeout=10000)
+        page.wait_for_function("() => document.querySelectorAll('#crhead .catbtn').length > 0 && document.querySelectorAll('#crhead img.catic').length === 0", timeout=10000)  # an arrow function: the page's policy forbids evaluating a string
         page.wait_for_load_state("networkidle")
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
