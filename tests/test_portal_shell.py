@@ -11,6 +11,9 @@ import http.server, json, os, re, sys, threading, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PORTAL = os.path.join(ROOT, "portal")
+sys.path[:0] = [os.path.join(ROOT, "tools")]
+
+import hosted_static  # noqa: E402  (only for NEUTRAL: the category pictures' addresses, which the real server answers with an empty 200, issue 142)
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
@@ -53,14 +56,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         target = self.file_for(path)
         status = 200
-        if target is None or not os.path.isfile(target):
+        if path in hosted_static.NEUTRAL:  # what the hosted server does for the category pictures: an empty 200 (no picture is vendored)
+            target, body = "neutral.png", b""
+        elif target is None or not os.path.isfile(target):
             status, body = 404, b"not found"
         else:
             with open(target, "rb") as f:
                 body = f.read()
         self.log.append((self.command, path, status))
         self.send_response(status)
-        self.send_header("Content-Type", TYPES.get(os.path.splitext(target)[1], "application/octet-stream") if status == 200 else "text/plain")
+        self.send_header("Content-Type", TYPES.get(os.path.splitext(target or "")[1], "application/octet-stream") if status == 200 else "text/plain")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -290,13 +295,23 @@ class PortalShell(unittest.TestCase):
         page.wait_for_load_state("networkidle")
 
     def assert_clean(self):
-        """No console error and no failed request, except one thing that is known and named: the category icons of the Research and Crafting rails are not vendored (the editor's
-        notice does not offer them yet), so the hosted layer answers 404 for them and the page falls back to the category's name."""
-        failed = [e for e in Handler.log if e[2] >= 400]
-        self.assertEqual([e for e in failed if not e[1].startswith("/categories/")], [])
-        not_found = "error: Failed to load resource: the server responded with a status of 404 (Not Found)"
-        self.assertEqual([p for p in self.problems if p != not_found], [])
-        self.assertLessEqual(len(self.problems), len(failed))
+        """No console message at all and no failed request. The category icons of the Research and Crafting rails are not vendored (the editor's notice does not offer them),
+        and the hosted layer answers their 28 fixed addresses with an empty 200, so the page falls back to the category's name and the browser writes nothing (issue 142)."""
+        self.assertEqual([e for e in Handler.log if e[2] >= 400], [])
+        self.assertEqual(self.problems, [])
+
+    def assert_rail_shows_names(self, page, head):
+        """The category rail of Research or Crafting is drawn with the category's name on every button (the pictures are not served, the page's own fallback), and every
+        picture it asked for was one of the 28 fixed addresses and was answered with an empty 200."""
+        page.wait_for_function("sel => document.querySelectorAll(sel + ' .catbtn').length > 0 && document.querySelectorAll(sel + ' img.catic').length === 0", arg=head, timeout=10000)
+        rail = page.eval_on_selector_all(head + " .catbtn", "bs => bs.map(b => [b.classList.contains('cattext'), b.querySelectorAll('img').length, b.innerText.trim()])")
+        self.assertGreaterEqual(len(rail), 3)
+        for has_text_class, pictures, name in rail:
+            self.assertEqual((has_text_class, pictures), (True, 0))
+            self.assertTrue(name)
+        asked = [e for e in Handler.log if e[1].startswith("/categories/")]
+        self.assertTrue(asked)
+        self.assertEqual([e for e in asked if e[1] not in hosted_static.NEUTRAL or e[2] != 200], [])
 
     def table(self, page, selector):
         return page.eval_on_selector_all(selector + " tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
@@ -315,6 +330,7 @@ class PortalShell(unittest.TestCase):
         self.assertIn("recipes this character knows", note)
         self.assertIn("(%d of %d)" % (len(rows), sample["total"]), note)
         self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assert_rail_shows_names(page, "#crhead")
         self.assert_clean()
 
     # KNOWN, NOT OURS: at the pinned editor commit the Research tab draws nothing in read-only mode. The editor's read-only clean-up (roEmpty) takes out a card that holds only a
