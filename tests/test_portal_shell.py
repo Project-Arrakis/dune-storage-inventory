@@ -498,7 +498,7 @@ class PortalShell(unittest.TestCase):
         self.assertRegex(page.inner_text("#cargoroom"), r"17 of 20 slots")
         hold = page.eval_on_selector_all("#vdetail1 .vpane:nth-of-type(2) tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
         self.assertEqual([(r[1], r[2], r[3]) for r in hold], [(c["item"], str(c["quantity"]), str(c["quality"])) for c in sample[0]["cargo"]["items"]])
-        self.assertIn("Buggy: 0 components", page.inner_text("#vdetail1"))
+        self.assertIn("buggy: 0 components", page.inner_text("#vdetail1").lower())  # the heading is set in capitals by the style
         page.click('button[data-vhopen="3"]')  # the ornithopter has no cargo record
         page.wait_for_selector("#vdetail3:not([hidden])", timeout=10000)
         self.assertIn("This vehicle has no cargo hold.", page.inner_text("#vdetail3"))
