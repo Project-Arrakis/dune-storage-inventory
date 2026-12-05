@@ -1,0 +1,170 @@
+/* The Skin studio dialog (#1472, slice 1; skin-studio.js). Every colour, size, radius and shadow here is a token of the look (nothing is hard-coded, so an applied skin recolours the studio too), and every
+   class begins with ss- so that it cannot touch another page. The text floor of the editor holds: names 12 px, small print 11 px (--t-sm, --t-xs). */
+.ss-dlg{padding:0;border:1px solid var(--c-rule);border-radius:var(--r-3);background:var(--c-panel);color:var(--c-text);width:min(1040px,calc(100vw - 32px));max-height:min(92dvh,900px);box-shadow:var(--e-3);overflow:hidden}
+.ss-dlg[open]{display:flex;flex-direction:column}
+.ss-dlg::backdrop{background:var(--c-scrim)}
+.ss-dlg [hidden]{display:none !important}
+.ss-head{display:flex;align-items:flex-start;gap:var(--s-2);padding:var(--s-3) var(--s-4) var(--s-2)}
+.ss-head h2{margin:0;flex:1;font:700 var(--t-xl)/1.2 var(--t-heading);color:var(--c-gold)}
+.ss-head p{margin:2px 0 0;font-size:var(--t-sm);color:var(--c-dim)}
+.ss-meta{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:flex-end;padding:0 var(--s-4) var(--s-2)}
+.ss-fld{display:flex;flex-direction:column;gap:2px;font-size:var(--t-sm);color:var(--c-dim);min-width:0;flex:1 1 180px}
+.ss-fld .d-input{width:100%}
+.ss-acts{display:flex;flex-wrap:wrap;gap:6px;padding:0 var(--s-4) var(--s-2)}
+.ss-state{display:flex;flex-direction:column;gap:4px;margin:0 var(--s-4) var(--s-2);padding:var(--s-2) var(--s-3);border:1px solid var(--c-hair);border-radius:var(--r-3);background:var(--c-raised);font-size:var(--t-sm)}
+.ss-state p{margin:0}
+.ss-state .ss-why{color:var(--c-warn);font-weight:600}
+.ss-state .ss-ok{color:var(--c-ok);font-weight:600}
+.ss-state .ss-info{color:var(--c-dim)}
+.ss-ask{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2) var(--s-3);margin:0 var(--s-4) var(--s-2);padding:var(--s-2) var(--s-3);border:1px solid var(--c-warn);border-radius:var(--r-3);background:var(--c-raised);font-size:var(--t-sm)}
+.ss-ask p{margin:0;flex:1 1 240px;font-weight:600}
+.ss-ask .ss-row,.ss-jx .ss-row{display:flex;flex-wrap:wrap;gap:6px}
+.ss-tabs{display:flex;gap:2px;padding:0 var(--s-3);border-bottom:1px solid var(--c-hair);overflow-x:auto;scrollbar-width:thin}
+.ss-tabs [role="tab"]{display:inline-flex;align-items:center;gap:6px;min-height:var(--hit);padding:0 var(--s-3);background:none;border:0;border-bottom:2px solid transparent;color:var(--c-dim);font:600 var(--t-sm)/1 var(--t-body);cursor:pointer;white-space:nowrap}
+.ss-tabs [role="tab"]:hover{color:var(--c-text)}
+.ss-tabs [role="tab"][aria-selected="true"]{color:var(--c-text);border-bottom-color:var(--c-spice)}
+.ss-tabs [role="tab"]:focus-visible{outline:2px solid var(--c-focus);outline-offset:-2px}
+.ss-tabs .ss-later{font-size:var(--t-xs);font-weight:600;padding:1px 6px;border:1px solid var(--c-rule);border-radius:var(--r-1);color:var(--c-dim)}
+.ss-body{overflow-y:auto;overscroll-behavior:contain;padding:var(--s-3) var(--s-4) var(--s-4);flex:1;min-height:0}
+.ss-body h3{margin:0 0 var(--s-1);font:700 var(--t-lg)/1.25 var(--t-heading);color:var(--c-gold)}
+.ss-body h4{margin:var(--s-4) 0 var(--s-2);font:700 var(--t-sm)/1.2 var(--t-body);letter-spacing:var(--t-track-caps);text-transform:uppercase;color:var(--c-dim)}
+.ss-body p.ss-lead{margin:0 0 var(--s-3);font-size:var(--t-md);color:var(--c-dim)}
+.ss-body p.ss-info{margin:0 0 var(--s-3);font-size:var(--t-sm);color:var(--c-dim)}
+.ss-note{margin:var(--s-4) 0 0;font-size:var(--t-sm);color:var(--c-dim)}
+.ss-dlg :focus-visible{outline:2px solid var(--c-focus);outline-offset:2px}
+
+/* presets and saved profiles */
+.ss-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:var(--s-2);list-style:none;margin:0;padding:0}
+.ss-pcard{display:flex;flex-direction:column;gap:6px;height:100%;padding:var(--s-3);background:var(--c-raised);border:1px solid var(--c-hair);border-radius:var(--r-3)}
+.ss-pcard[data-applied="true"]{border-color:var(--c-spice);box-shadow:0 0 0 1px var(--c-spice)}
+.ss-pcard .ss-top{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s-2)}
+.ss-dlg .ss-pcard h4{margin:0;font:700 var(--t-md)/1.2 var(--t-body);letter-spacing:0;text-transform:none;color:var(--c-text)}
+.ss-pcard small{display:block;margin-top:2px;font-size:var(--t-xs);color:var(--c-dim)}
+.ss-pcard p{margin:0;font-size:var(--t-sm);color:var(--c-dim);flex:1}
+.ss-pcard .ss-pacts{display:flex;gap:6px}
+.ss-sw{display:inline-flex;flex:none;gap:3px;forced-color-adjust:none}
+.ss-sw i{display:block;width:18px;height:18px;border-radius:var(--r-1);background:var(--ss-sw);outline:1px solid color-mix(in srgb,var(--c-text) 40%,transparent);outline-offset:-1px}
+.ss-saved{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.ss-saved li{display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--s-3);padding:var(--s-2) var(--s-3);background:var(--c-raised);border:1px solid var(--c-hair);border-radius:var(--r-3)}
+.ss-saved li[data-applied="true"]{border-color:var(--c-spice)}
+.ss-saved .ss-nm{flex:1 1 160px;min-width:0;font-weight:600}
+.ss-saved .ss-nm small{display:block;font-weight:400;font-size:var(--t-xs);color:var(--c-dim)}
+.ss-saved .ss-confirm{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px var(--s-3);font-size:var(--t-sm)}
+.ss-saved .ss-tag{font-size:var(--t-xs);font-weight:600;padding:1px 6px;border:1px solid var(--c-spice);border-radius:var(--r-1);color:var(--c-spice)}
+.ss-body .ss-empty{margin:0;font-size:var(--t-sm);color:var(--c-dim)}
+.ss-body .ss-flag{font-weight:400;letter-spacing:0;text-transform:none;color:var(--c-dim)}
+
+/* the Skin studio... item of the Theme menu (it is not a radio item, so app.css's rules for the radio items do not reach it) */
+.x-thmenu [role="menuitem"]{display:flex;align-items:center;width:100%;min-height:32px;margin:4px 0 0;padding:0 8px;box-sizing:border-box;border:0;border-top:1px solid var(--c-hair);border-radius:var(--r-2);background:none;color:var(--c-text);font:600 var(--t-md)/1.2 var(--t-body);text-align:left;cursor:pointer}
+.x-thmenu [role="menuitem"]:hover,.x-thmenu [role="menuitem"]:focus{background-color:color-mix(in srgb,var(--c-spice) 10%,var(--c-panel));outline:none}
+.x-thmenu [role="menuitem"]:focus-visible{outline:2px solid var(--c-focus);outline-offset:-2px}
+@media (pointer:coarse){.x-thmenu [role="menuitem"]{min-height:44px}}
+
+/* the Export / Import box */
+.ss-jx{margin:0 var(--s-4) var(--s-2);max-height:45dvh;overflow-y:auto;padding:var(--s-3);border:1px solid var(--c-rule);border-radius:var(--r-3);background:var(--c-raised)}
+.ss-jx h3{margin:0 0 var(--s-1);font:700 var(--t-md)/1.2 var(--t-body);color:var(--c-text)}
+.ss-jx p{margin:0 0 var(--s-2);font-size:var(--t-sm);color:var(--c-dim)}
+.ss-jx .ss-row{margin-top:var(--s-2)}
+.ss-jx textarea{width:100%;padding:var(--s-2);font:500 var(--t-sm)/1.4 var(--t-mono);resize:vertical;min-height:calc(var(--hit) * 3)}
+.ss-errs{margin:var(--s-2) 0 0;padding:var(--s-2) var(--s-3);border:1px solid var(--c-bad);border-radius:var(--r-3);background:var(--c-sunken);font-size:var(--t-sm)}
+.ss-errs b{color:var(--c-bad)}
+.ss-errs ul{margin:var(--s-1) 0 0;padding-left:18px}
+.ss-errs code{font-family:var(--t-mono);font-size:var(--t-sm)}
+.ss-okmsg{margin:var(--s-2) 0 0;font-size:var(--t-sm);color:var(--c-ok);font-weight:600}
+
+/* the Colours and Type panels, each with a live preview */
+.ss-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,340px);gap:var(--s-4);align-items:start}
+.ss-pvcol{position:sticky;top:0}
+.ss-ctl{display:flex;flex-direction:column;gap:var(--s-3)}
+.ss-ctl fieldset{margin:0;padding:0;border:0;min-width:0}
+.ss-ctl legend{padding:0;margin:0 0 4px;font-size:var(--t-sm);font-weight:600}
+.ss-f{display:flex;flex-direction:column;gap:3px;min-width:0}
+.ss-f>label{font-size:var(--t-sm);font-weight:600}
+.ss-ctl .ss-mut{color:var(--c-dim)}
+.ss-ctl .ss-hint{font-size:var(--t-sm);color:var(--c-dim);margin:0}
+.ss-ctl .ss-err{font-size:var(--t-sm);color:var(--c-bad);margin:0}
+.ss-ctl .ss-chk,.ss-ctl .ss-rad{display:inline-flex;align-items:center;gap:8px;min-height:var(--hit);font-size:var(--t-sm);cursor:pointer}
+.ss-ctl .ss-rads{display:flex;flex-wrap:wrap;gap:2px var(--s-4)}
+.ss-ctl input[type="color"]{width:var(--hit);height:var(--hit);padding:2px;background:var(--c-sunken);border:1px solid var(--c-rule);border-radius:var(--r-2);cursor:pointer}
+.ss-ctl input[type="range"]{width:100%;min-height:var(--hit);margin:0}
+.ss-ctl .d-input[aria-invalid="true"]{border-color:var(--c-bad)}
+.ss-crow{display:flex;align-items:center;gap:6px}
+.ss-crow .d-input{width:8.5em}
+.ss-cgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--s-3)}
+.ss-dlg .ss-rng{display:grid;grid-template-columns:minmax(0,1fr) 5.5em;gap:var(--s-2);align-items:center}
+.ss-dlg .ss-rng output{font-size:var(--t-sm);text-align:right;font-variant-numeric:tabular-nums;color:var(--c-dim)}
+.ss-fine{border:1px solid var(--c-hair);border-radius:var(--r-3);padding:0 var(--s-3)}
+.ss-fine>summary,.ss-gate details>summary{cursor:pointer;min-height:var(--hit);display:flex;align-items:center;font-size:var(--t-sm);font-weight:600;color:var(--c-spice)}
+.ss-fine[open]>summary{margin-bottom:var(--s-2)}
+.ss-fine .ss-cgrid{padding-bottom:var(--s-3)}
+.ss-gate{margin-top:var(--s-4)}
+.ss-gate h4{margin-top:0}
+.ss-gate details>summary{font-weight:400;color:var(--c-dim)}
+.ss-gate .ss-sum{margin:0 0 var(--s-2);font-size:var(--t-sm);font-weight:600}
+.ss-gate .ss-sum.ss-bad{color:var(--c-bad)}
+.ss-gate .ss-sum.ss-good{color:var(--c-ok)}
+.ss-gate table{width:100%;border-collapse:collapse;font-size:var(--t-sm)}
+.ss-gate td,.ss-gate th{padding:4px 6px;border-bottom:1px solid var(--c-hair);text-align:left;vertical-align:top}
+.ss-gate th{color:var(--c-dim);font-weight:600}
+.ss-gate ul{margin:var(--s-2) 0 0;padding-left:18px;font-size:var(--t-sm);color:var(--c-dim)}
+.ss-pvh{margin:0 0 6px;font:700 var(--t-sm)/1.2 var(--t-body);color:var(--c-dim);letter-spacing:var(--t-track-caps);text-transform:uppercase}
+
+/* the preview card: a small copy of the editor page; the script sets every token on it, so it shows the skin being edited */
+.ss-pv{background:var(--c-ground);color:var(--c-text);border:1px solid var(--c-hair);border-radius:var(--r-3);overflow:hidden;font:var(--t-md)/1.45 var(--t-body);box-shadow:var(--e-2)}
+.ss-pv-bar{display:flex;align-items:center;gap:var(--s-2);padding:var(--s-1) var(--s-3);background:var(--c-panel);border-bottom:1px solid var(--c-hair)}
+.ss-pv-bar b{flex:1}
+.ss-pvh2{font:700 var(--t-md)/1.2 var(--t-heading);letter-spacing:var(--t-track-heading);color:var(--c-gold)}
+.ss-pv-card h3.ss-pvh2{margin:0 0 var(--s-2);font-size:var(--t-sm)}
+.ss-dlg .ss-pv :is(h1,h2,h3,h4){text-transform:none}
+.ss-dlg .ss-pv[data-skin-caps="on"] :is(h1,h2,h3,h4){text-transform:uppercase}
+.ss-pv-tabs{display:flex;padding:0 var(--s-2);background:var(--c-panel);border-bottom:1px solid var(--c-hair)}
+.ss-pv-tabs span{display:inline-flex;align-items:center;min-height:var(--hit);padding:0 var(--s-2);color:var(--c-dim);font-size:var(--t-sm);font-weight:600}
+.ss-pv-tabs span.ss-on{color:var(--c-text);box-shadow:inset 0 -2px 0 var(--c-spice)}
+.ss-pv-in{padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-2)}
+.ss-pv-card{background:var(--c-raised);border:1px solid var(--c-hair);border-radius:var(--r-3);padding:var(--s-3);box-shadow:var(--e-2)}
+.ss-pv-card p{margin:0 0 6px;color:var(--c-dim)}
+.ss-pv-row{display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}
+.ss-pv .d-btn{min-height:var(--hit)}
+.ss-fake{flex:1;min-width:6em;display:flex;align-items:center;min-height:var(--hit);padding:0 var(--s-2);background:var(--c-sunken);border:1px solid var(--c-rule);border-radius:var(--r-2);color:var(--c-dim);font-size:var(--t-sm);outline:2px solid var(--c-focus);outline-offset:2px}
+.ss-chips{display:flex;flex-wrap:wrap;gap:6px;margin:var(--s-2) 0}
+.ss-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border:1px solid currentColor;border-radius:var(--r-1);font-size:var(--t-xs);font-weight:600}
+.ss-chip.ok{color:var(--c-ok)}
+.ss-chip.warn{color:var(--c-warn)}
+.ss-chip.bad{color:var(--c-bad)}
+.ss-chip.info{color:var(--c-sky)}
+.ss-bar{height:8px;background:var(--c-sunken);border:1px solid var(--c-hair);border-radius:var(--r-1);overflow:hidden}
+.ss-bar i{display:block;height:100%;width:62%;background:var(--c-spice)}
+
+/* later slices */
+.ss-later-box{margin:0 0 var(--s-3);padding:var(--s-2) var(--s-3);border:1px dashed var(--c-rule);border-radius:var(--r-3);font-size:var(--t-sm)}
+.ss-later-box b{color:var(--c-text)}
+
+/* heading capitals: a skin can ask for capital letters in headings (the look's own capitals stay as they are when it does not) */
+html[data-skin-caps="on"] :is(h1,h2,h3,h4){text-transform:uppercase}
+
+@media (max-width:760px){.ss-split{grid-template-columns:1fr}.ss-pvcol{position:static;order:-1}}
+@media (max-width:640px){
+  /* on a phone the whole sheet scrolls (the head, the actions and the state box would leave almost no room for the panel), and the tab bar stays at the top */
+  .ss-dlg{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;border-width:0;margin:0;overflow-y:auto;overscroll-behavior:contain}
+  .ss-dlg[open]{display:block}
+  .ss-head p{display:none}
+  .ss-fld{flex-basis:140px}
+  .ss-tabs{position:sticky;top:0;z-index:2;background:var(--c-panel)}
+  .ss-body{overflow:visible}
+  .ss-body [role="tabpanel"]{scroll-margin-top:52px}
+  .ss-jx{max-height:none}
+  .ss-head{padding:max(var(--s-2),env(safe-area-inset-top)) var(--s-3) var(--s-2)}
+  .ss-meta,.ss-acts{padding-left:var(--s-3);padding-right:var(--s-3)}
+  .ss-state,.ss-jx,.ss-ask{margin-left:var(--s-3);margin-right:var(--s-3)}
+  .ss-body{padding:var(--s-3) var(--s-3) max(var(--s-4),env(safe-area-inset-bottom))}
+  .ss-acts .d-btn,.ss-ask .d-btn,.ss-state .d-btn,.ss-jx .d-btn,.ss-pcard .d-btn,.ss-saved .d-btn,.ss-dlg .d-input,.ss-dlg .d-select,.ss-fine>summary,.ss-gate details>summary,.ss-ctl input[type="range"],.ss-ctl .ss-chk,.ss-ctl .ss-rad,.ss-head .d-btn.icon{min-height:44px}
+  .ss-head .d-btn.icon{width:44px}
+  .ss-ctl input[type="color"]{width:44px;height:44px}
+  .ss-tabs [role="tab"]{min-height:44px}
+  .ss-grid{grid-template-columns:1fr}
+}
+@media (forced-colors:active){
+  .ss-pcard[data-applied="true"],.ss-saved li[data-applied="true"]{border:2px solid Highlight;box-shadow:none}
+  .ss-tabs [role="tab"][aria-selected="true"]{border-bottom-color:Highlight}
+  .ss-pvcol .ss-pv{forced-color-adjust:none}
+}

@@ -1,0 +1,270 @@
+/* The Command Center's Specializations view (milestone M5). Every rule is scoped to a class that starts with lcc-sp, so loading this file changes nothing outside the view (a test reads it
+   and fails on a selector that is not scoped). Colours come from the aliases of lcc.css (--lcc-*), which come from the shared design tokens, so a look, the Dark / Dayside choice and a palette
+   recolour it. No inline style, no address and no import: the page's content security policy needs nothing new. Text floor: names and key labels 12 px or more, other text 11 px or more;
+   a narrow window reflows the parts, it never shrinks the text. */
+
+/* the view's own gold text: the design's gold in dark (lcc.css names it), the look's own text colour in Dayside */
+.lcc-sp { --lcc-sp-glow: .5; --lcc-sp-gold: var(--lcc-ap-gold); display: block; box-sizing: border-box; color: var(--lcc-text); font-family: var(--lcc-sans); }
+.lcc-sp *, .lcc-sp *::before, .lcc-sp *::after { box-sizing: border-box; }
+.lcc-sp button, .lcc-sp input, .lcc-sp select { font-family: var(--lcc-sans); }
+
+/* ---- type ---- */
+.lcc-sp-eyebrow { margin: 0; font: 700 11px/1.4 var(--lcc-sans); letter-spacing: .16em; text-transform: uppercase; color: var(--lcc-heading-quiet); }
+.lcc-sp-h2 { margin: 4px 0 0; font: 700 clamp(24px, 3.2vw, 46px)/1.1 var(--lcc-serif); letter-spacing: .035em; overflow-wrap: anywhere; color: var(--lcc-heading); text-transform: none; }
+.lcc-sp-h2 em { display: block; font-style: normal; color: var(--lcc-strong); }
+.lcc-sp-h2s { margin: 4px 0 0; font: 700 clamp(26px, 3vw, 42px)/1.1 var(--lcc-serif); letter-spacing: .02em; color: var(--lcc-strong); overflow-wrap: anywhere; }
+.lcc-sp-h3 { margin: 4px 0 6px; font: 700 clamp(22px, 2.2vw, 27px)/1.2 var(--lcc-serif); color: var(--lcc-strong); }
+.lcc-sp-small { margin: 5px 0 0; font: 400 12px/1.5 var(--lcc-sans); color: var(--lcc-dim); }
+.lcc-sp-k { font: 700 12px/1.3 var(--lcc-sans); letter-spacing: .1em; color: var(--lcc-dim); }
+.lcc-sp-hint { margin: 9px 0 0; font: 400 12px/1.5 var(--lcc-sans); color: var(--lcc-dim); }
+.lcc-sp-note { margin: 12px 0 0; padding: 9px 11px; font: 500 12px/1.5 var(--lcc-sans); color: var(--lcc-text); border: 1px solid var(--lcc-stroke-faint); background: var(--lcc-sunken); }
+.lcc-sp-note-warn { border-color: var(--lcc-stroke); }
+.lcc-sp-note-warn::before { content: '\26A0\00a0'; color: var(--lcc-sp-gold); }
+
+/* ---- the surface: a bordered panel with a hairline set in from its edge, as the board's panels ---- */
+.lcc-sp-surface { position: relative; border: 1px solid var(--lcc-stroke); background: linear-gradient(145deg, var(--lcc-s1), var(--lcc-s2)); box-shadow: 0 15px 45px rgba(0, 0, 0, .36); min-width: 0; }
+.lcc-sp-surface::after { content: ''; pointer-events: none; position: absolute; inset: 7px; border: 1px solid var(--lcc-stroke-faint); }
+:root[data-theme="light"] .lcc-sp-surface { box-shadow: 0 10px 26px rgba(85, 52, 16, .16); }
+
+/* ---- the hero ---- */
+.lcc-sp-hero { position: relative; display: grid; grid-template-columns: 90px minmax(0, 1fr) minmax(300px, 420px); gap: 23px; align-items: center; margin: 4px 0 24px; padding: 27px 30px; min-height: 191px;
+  border: 1px solid var(--lcc-gold-lo); overflow: hidden;
+  background: radial-gradient(ellipse at 16% 20%, color-mix(in srgb, var(--lcc-gold) 14%, transparent), transparent 38%), repeating-linear-gradient(145deg, transparent 0, transparent 57px, color-mix(in srgb, var(--lcc-gold-lo) 14%, transparent) 58px, transparent 59px), linear-gradient(120deg, var(--lcc-s1), var(--lcc-s2) 61%, var(--lcc-s1));
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--lcc-ground) 72%, transparent), inset 0 0 0 4px var(--lcc-stroke), 0 12px 34px rgba(0, 0, 0, .17); }
+.lcc-sp-hero::before, .lcc-sp-hero::after { content: ''; position: absolute; left: 18px; right: 18px; height: 3px; background: linear-gradient(90deg, transparent, var(--lcc-gold-lo), var(--lcc-gold-hi), var(--lcc-gold-lo), transparent); opacity: calc(.4 + var(--lcc-sp-glow) * 1.2); }
+.lcc-sp-hero::before { top: 0; }
+.lcc-sp-hero::after { bottom: 0; }
+/* the shield: a gold plate cut to the shield shape, with a solid dark shield set 2 px inside it (so the gold edge follows the slanted sides, which a border cut by the shape would not), and the gold cross on it; the same in both themes, as the design's */
+.lcc-sp-hero-art { position: relative; isolation: isolate; width: 83px; height: 96px; display: grid; place-items: center; font: 60px/1 var(--lcc-serif); color: #f0d397; background: #d6a35b; clip-path: polygon(0 0, 100% 0, 100% 76%, 50% 100%, 0 76%); }
+.lcc-sp-hero-art::before { content: ''; position: absolute; z-index: -1; inset: 2px; background: linear-gradient(135deg, #2c2c32, #0d1217); box-shadow: inset 0 0 20px rgba(216, 164, 79, .22); clip-path: polygon(0 0, 100% 0, 100% 76%, 50% 100%, 0 76%); }
+.lcc-sp-hero-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-left: 22px; border-left: 1px solid var(--lcc-stroke); min-width: 0; }
+.lcc-sp-stat { min-width: 0; }
+.lcc-sp-stat b { display: block; font: 700 clamp(22px, 2.4vw, 32px)/1.1 var(--lcc-serif); color: var(--lcc-ap-stat); overflow-wrap: anywhere; }
+.lcc-sp-stat small { display: block; margin-top: 4px; font: 700 12px/1.35 var(--lcc-sans); letter-spacing: .12em; color: var(--lcc-dim); }
+
+.lcc-sp-headrow { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px 14px; margin: 8px 0 13px; }
+
+/* ---- the five lanes ---- */
+.lcc-sp-lanes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0 0 20px; }
+.lcc-sp-lane { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 7px; min-width: 0; min-height: 236px; padding: 17px 12px 21px; text-align: center; position: relative;
+  color: var(--lcc-text); border: 1px solid var(--lcc-stroke); border-top: 3px solid var(--lcc-gold-lo); background: linear-gradient(140deg, var(--lcc-s1), var(--lcc-s2)); transition: border-color .15s, transform .15s; }
+.lcc-sp-lane:hover { transform: translateY(-2px); border-color: var(--lcc-gold); }
+.lcc-sp-lane:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: 3px; }
+/* a path at level 100 (data-victory="win") has the one win outline of lcc.css, the same as a winning House: the double gold outline, the stronger glow, the slow pulse; a path below 100 keeps this normal border (#988) */
+.lcc-sp-lane[aria-pressed="true"] { border-color: var(--lcc-gold); border-top-color: var(--lcc-gold-hi); background: linear-gradient(120deg, color-mix(in srgb, var(--lcc-gold) 16%, transparent), var(--lcc-s1)); }
+.lcc-sp-lane[aria-pressed="true"]:not([data-victory]) { box-shadow: 0 0 0 1px var(--lcc-gold), inset 0 0 22px color-mix(in srgb, var(--lcc-gold) 11%, transparent); }
+/* the chosen path: a light bar along the foot of the card, on every chosen lane, so it reads apart from the gold outline of a path at level 100 (the pulse owns that card's box-shadow) */
+.lcc-sp-lane[aria-pressed="true"]::after { content: ''; pointer-events: none; position: absolute; left: 16px; right: 16px; bottom: 6px; height: 3px; background: var(--lcc-strong); }
+.lcc-sp-lane[data-kind="unresolved"] { border-style: dashed; }
+.lcc-sp-lane-ic { width: 72px; height: 72px; display: grid; place-items: center; }
+.lcc-sp-lane-img { width: 72px; height: 72px; object-fit: contain; display: block; }
+.lcc-sp-lane-name { font: 700 clamp(13px, 1.3vw, 17px)/1.2 var(--lcc-serif); letter-spacing: .08em; color: var(--lcc-strong); overflow-wrap: anywhere; }
+.lcc-sp-lane-lv { font: 600 13px/1.2 var(--lcc-sans); color: var(--lcc-dim); font-variant-numeric: tabular-nums; }
+.lcc-sp-lane-lv b { font-size: 16px; color: var(--lcc-sp-gold); }
+.lcc-sp-lane-bar, .lcc-sp-xpbar, .lcc-sp-keybar { display: block; width: 100%; background: var(--lcc-sunken); border: 1px solid var(--lcc-stroke); }
+/* the save stores a level that is not the level of the XP: the lane says so (#899) */
+.lcc-sp-lane-mm { font: 700 12px/1.3 var(--lcc-sans); letter-spacing: .06em; color: var(--lcc-sp-gold); overflow-wrap: anywhere; }
+.lcc-sp-lane-bar { height: 6px; margin-top: 2px; }
+.lcc-sp-lane-bar-fill, .lcc-sp-xpbar-fill, .lcc-sp-keybar-fill { display: block; height: 100%; width: var(--lcc-v, 0%); }
+.lcc-sp-lane-bar-fill, .lcc-sp-xpbar-fill { background: linear-gradient(90deg, var(--lcc-gold-lo), var(--lcc-gold-hi)); }
+.lcc-sp-keybar-fill { background: linear-gradient(90deg, var(--lcc-atreides-deep), var(--lcc-teal)); }
+.lcc-sp-lane-nums { font: 500 12px/1.35 var(--lcc-sans); color: var(--lcc-dim); font-variant-numeric: tabular-nums; }
+.lcc-sp-lane-badge { margin-top: 2px; padding: 3px 8px; border: 1px solid var(--lcc-stroke); font: 700 12px/1.3 var(--lcc-sans); letter-spacing: .08em; color: var(--lcc-sp-gold); }
+.lcc-sp-lane[data-kind="cap"] .lcc-sp-lane-badge, .lcc-sp-lane[data-kind="full"] .lcc-sp-lane-badge { border-color: var(--lcc-gold); }
+.lcc-sp-lane[data-kind="unresolved"] .lcc-sp-lane-badge { border-style: dashed; color: var(--lcc-text); }
+
+/* ---- dossier and operations ---- */
+.lcc-sp-two { display: grid; grid-template-columns: minmax(0, 1.56fr) minmax(318px, .88fr); gap: 18px; align-items: start; }
+.lcc-sp-dossier { padding: 24px 26px 22px; }
+.lcc-sp-dtitle { display: flex; align-items: center; gap: 20px; padding-bottom: 17px; border-bottom: 1px solid var(--lcc-stroke-faint); }
+.lcc-sp-dheading { min-width: 0; flex: 1; }
+.lcc-sp-dossier-ic { flex: none; width: 96px; height: 96px; display: grid; place-items: center; }
+.lcc-sp-dossier-img { width: 96px; height: 96px; object-fit: contain; display: block; }
+.lcc-sp-flag { flex: none; padding: 9px 14px; border: 1px solid var(--lcc-stroke); font: 700 12px/1.3 var(--lcc-sans); letter-spacing: .12em; color: var(--lcc-text); text-align: center; }
+.lcc-sp-flag.is-cap { border-color: var(--lcc-gold); color: var(--lcc-sp-gold); }
+.lcc-sp-prog { display: grid; grid-template-columns: minmax(180px, auto) minmax(0, 1fr); gap: 30px; margin: 24px 0 18px; align-items: center; }
+.lcc-sp-plate { text-align: center; border-right: 1px solid var(--lcc-stroke-faint); padding: 12px 18px 12px 0; min-width: 0; }
+.lcc-sp-level { margin: 4px 0; font: 700 clamp(75px, 8vw, 123px)/1 var(--lcc-serif); color: var(--lcc-sp-gold); font-variant-numeric: tabular-nums; }
+.lcc-sp-level span { font: 400 clamp(18px, 1.8vw, 24px)/1 var(--lcc-sans); color: var(--lcc-dim); }
+.lcc-sp-dossier[data-kind="cap"] .lcc-sp-level, .lcc-sp-dossier[data-kind="full"] .lcc-sp-level { text-shadow: 0 0 calc(34px * var(--lcc-sp-glow)) color-mix(in srgb, var(--lcc-gold) 55%, transparent); }
+.lcc-sp-mastery { min-height: 29px; display: flex; align-items: center; justify-content: center; text-align: center; font: 700 12px/1.4 var(--lcc-sans); letter-spacing: .14em; color: var(--lcc-dim); overflow-wrap: anywhere; }
+.lcc-sp-mastery.is-on { display: block; color: var(--lcc-sp-gold); }
+/* the gold ornament line of the design, drawn only for a track that has reached level 100 (the XP cap): a star on each side of the same words; the words say it, the stars are decoration */
+.lcc-sp-mastery.is-on::before, .lcc-sp-mastery.is-on::after { content: '\2726'; content: '\2726' / ''; margin: 0 .6em; }
+.lcc-sp-status { min-width: 0; }
+.lcc-sp-line { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font: 700 12px/1.4 var(--lcc-sans); letter-spacing: .07em; color: var(--lcc-dim); }
+.lcc-sp-line strong { color: var(--lcc-strong); font-variant-numeric: tabular-nums; }
+.lcc-sp-xpbar { height: 18px; margin: 11px 0 5px; padding: 2px; }
+.lcc-sp-keybar { height: 12px; margin: 9px 0 7px; padding: 2px; }
+.lcc-sp-sub { min-height: 25px; font: 600 12px/1.4 var(--lcc-sans); color: var(--lcc-sp-gold); margin-bottom: 6px; }
+.lcc-sp-status .lcc-sp-line + .lcc-sp-keybar { margin-top: 9px; }
+.lcc-sp-status > .lcc-sp-line:nth-of-type(2) { margin-top: 12px; }
+.lcc-sp-scale { padding: 19px 0 11px; }
+.lcc-sp-scale-h { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.lcc-sp-marks { list-style: none; margin: 16px 0 0; padding: 0; display: flex; justify-content: space-between; position: relative; }
+.lcc-sp-marks::before { content: ''; position: absolute; left: 20px; right: 20px; top: 15px; height: 1px; background: var(--lcc-stroke); }
+.lcc-sp-mark { position: relative; display: grid; justify-items: center; gap: 6px; min-width: 44px; font: 700 12px/1.2 var(--lcc-sans); color: var(--lcc-dim); }
+.lcc-sp-dot { width: 30px; height: 30px; display: grid; place-items: center; background: var(--lcc-s1); border: 1px solid var(--lcc-stroke); transform: rotate(45deg) scale(.72); font-size: 0; }
+.lcc-sp-dot::before { content: ''; width: 8px; height: 8px; background: var(--lcc-dim); }
+.lcc-sp-mark.is-past { color: var(--lcc-sp-gold); }
+.lcc-sp-mark.is-past .lcc-sp-dot { border-color: var(--lcc-gold); }
+.lcc-sp-mark.is-past .lcc-sp-dot::before { background: var(--lcc-gold); }
+.lcc-sp-mark.is-here b { text-decoration: underline; text-underline-offset: 3px; }
+/* the keystone list under the Keystones bar (#1379): a closed list by default, each keystone with the words Earned or Not earned (a mark and a colour back the words, never replace them) */
+.lcc-sp-kl { margin: 4px 0 6px; border-top: 1px solid var(--lcc-stroke-faint); padding-top: 10px; }
+.lcc-sp-kl-sum { cursor: pointer; min-height: 32px; display: flex; align-items: center; font: 700 12px/1.4 var(--lcc-sans); letter-spacing: .1em; color: var(--lcc-dim); overflow-wrap: anywhere; }
+.lcc-sp-kl-sum:hover, .lcc-sp-kl[open] > .lcc-sp-kl-sum { color: var(--lcc-strong); }
+.lcc-sp-kl-sum:focus-visible { outline: 2px solid var(--lcc-strong); outline-offset: 2px; }
+.lcc-sp-kl-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 14px; }
+.lcc-sp-kl-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; padding: 5px 8px; border: 1px solid var(--lcc-stroke-faint); background: var(--lcc-sunken); min-width: 0; }
+.lcc-sp-kl-row[data-earned="true"] { border-color: var(--lcc-stroke); }
+.lcc-sp-kl-mark { font: 700 12px/1.4 var(--lcc-sans); color: var(--lcc-dim); text-align: center; }
+.lcc-sp-kl-row[data-earned="true"] .lcc-sp-kl-mark { color: var(--lcc-sp-gold); }
+.lcc-sp-kl-what { display: grid; min-width: 0; }
+.lcc-sp-kl-name { font: 600 12px/1.4 var(--lcc-sans); color: var(--lcc-strong); overflow-wrap: anywhere; }
+.lcc-sp-kl-row[data-earned="false"] .lcc-sp-kl-name { color: var(--lcc-text); }
+.lcc-sp-kl-id { font: 400 11px/1.4 var(--lcc-sans); color: var(--lcc-dim); overflow-wrap: anywhere; }
+.lcc-sp-kl-state { font: 700 11px/1.4 var(--lcc-sans); letter-spacing: .06em; color: var(--lcc-dim); white-space: nowrap; }
+.lcc-sp-kl-row[data-earned="true"] .lcc-sp-kl-state { color: var(--lcc-sp-gold); }
+.lcc-sp-kl-note { margin: 9px 0 0; font: 400 12px/1.5 var(--lcc-sans); color: var(--lcc-dim); }
+
+.lcc-sp-ops { padding: 0; overflow: hidden; }
+.lcc-sp-ops-top { padding: 24px 24px 18px; background: linear-gradient(135deg, color-mix(in srgb, var(--lcc-gold) 15%, transparent), transparent); }
+.lcc-sp-group { padding: 20px 23px; border-top: 1px solid var(--lcc-stroke-faint); }
+.lcc-sp-global { background: color-mix(in srgb, var(--lcc-gold) 4%, transparent); border-top: 1px solid var(--lcc-stroke); }
+.lcc-sp-glabel { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 13px; }
+.lcc-sp-glabel strong { font: 700 17px/1.2 var(--lcc-serif); color: var(--lcc-strong); overflow-wrap: anywhere; }
+.lcc-sp-glabel span { font: 700 11px/1.3 var(--lcc-sans); letter-spacing: .12em; color: var(--lcc-heading-quiet); }
+.lcc-sp-lbl { display: block; font: 600 12px/1.4 var(--lcc-sans); color: var(--lcc-text); }
+.lcc-sp-lbl small { color: var(--lcc-dim); font-weight: 400; font-size: 12px; }
+.lcc-sp-inline { display: flex; gap: 8px; margin-top: 9px; align-items: center; flex-wrap: wrap; }
+.lcc-sp-inline .lcc-sp-input { flex: 1 1 120px; }
+/* the info mark and the hover/focus tip that replace the always-visible XP amount rule and reset rule (#1030); the tip itself is the shared .lcc-tip */
+.lcc-sp-inline.lcc-tt { display: flex; }
+.lcc-sp-note[hidden] { display: none; }
+/* the refusal under Add XP is always in the page (a live region); empty, it takes no room and draws no mark (#1039) */
+.lcc-sp-note-live:empty { margin: 0; padding: 0; border: 0; }
+.lcc-sp-note-live:empty::before { content: none; }
+.lcc-sp-resetrow { position: relative; display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.lcc-sp-resetrow .lcc-sp-wide { width: auto; flex: 1 1 auto; margin-top: 0; }
+.lcc-sp-resetrow .lcc-sp-grid2 { flex: 1 1 auto; min-width: 0; margin-top: 0; }
+.lcc-sp-info { flex: 0 0 auto; display: inline-grid; place-items: center; width: 44px; height: 44px; margin: -6px 0; padding: 0; border: 0; background: none; color: var(--lcc-dim); cursor: help; }
+.lcc-sp-info-i { display: grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--lcc-stroke); border-radius: 50%; font: italic 700 13px/1 var(--lcc-serif); }
+.lcc-sp-info:hover { color: var(--lcc-strong); }
+.lcc-sp-info:hover .lcc-sp-info-i, .lcc-sp-info:focus-visible .lcc-sp-info-i { border-color: var(--lcc-sp-gold); }
+.lcc-sp-info:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: -4px; }
+.lcc-sp .lcc-tip { max-width: min(320px, 100%); }
+.lcc-sp-input { min-height: 40px; min-width: 0; width: 100%; padding: 8px 10px; background: var(--lcc-sunken); color: var(--lcc-strong); border: 1px solid var(--lcc-stroke); font-size: 14px; }
+.lcc-sp input.lcc-sp-input { min-height: 40px; }
+.lcc-sp-input:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: 1px; }
+/* a disabled field or button takes the one disabled look of app.css (#1049), not a fade */
+.lcc-sp-narrow { width: 90px; }
+.lcc-sp-btn { min-height: 40px; padding: 9px 13px; cursor: pointer; border: 1px solid var(--lcc-gold-lo); background: linear-gradient(135deg, var(--lcc-s2), var(--lcc-s1)); font: 700 12px/1.3 var(--lcc-sans); letter-spacing: .02em; color: var(--lcc-strong); white-space: normal; overflow-wrap: anywhere; }
+.lcc-sp-btn:hover:not(:disabled) { border-color: var(--lcc-gold); filter: brightness(1.12); }
+.lcc-sp-btn:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: 2px; }
+.lcc-sp-btn.is-primary { background: var(--lcc-gold); border-color: var(--lcc-gold-hi); color: var(--lcc-on-gold); }
+.lcc-sp-btn.is-danger { border-color: var(--lcc-red); color: var(--lcc-red-t); }
+.lcc-sp-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.lcc-sp-wide { width: 100%; margin-top: 10px; }
+
+/* ---- the Houses of the path ---- */
+.lcc-sp-houses { margin-top: 19px; padding: 20px 23px; }
+.lcc-sp-hlist { list-style: none; margin: 18px 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 9px; }
+.lcc-sp-hlist li { display: contents; }
+.lcc-sp-house { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; min-width: 0; min-height: 80px; padding: 9px; text-align: center; color: var(--lcc-text); border: 1px solid var(--lcc-stroke-faint); background: var(--lcc-sunken); }
+.lcc-sp-house:hover { border-color: var(--lcc-gold); }
+.lcc-sp-house:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: 2px; }
+.lcc-sp-hc { width: 37px; height: 37px; display: grid; place-items: center; }
+.lcc-sp-hc-img { width: 37px; height: 37px; object-fit: contain; filter: var(--lcc-crest-filter); }
+.lcc-sp-hn { display: grid; gap: 1px; font: 600 11px/1.2 var(--lcc-sans); letter-spacing: .06em; color: var(--lcc-dim); min-width: 0; }
+.lcc-sp-hn strong { font: 700 12px/1.2 var(--lcc-sans); letter-spacing: .04em; color: var(--lcc-strong); overflow-wrap: anywhere; }
+.lcc-sp-arrow { font-size: 14px; color: var(--lcc-sp-gold); }
+
+.lcc-sp-empty { padding: 24px; }
+
+/* ---- narrower windows: the parts stack and the text keeps its size ---- */
+@media (max-width: 1180px) {
+  .lcc-sp-hero { grid-template-columns: 72px minmax(0, 1fr); gap: 17px; }
+  .lcc-sp-hero-art { width: 68px; height: 81px; font-size: 48px; }
+  .lcc-sp-hero-stats { grid-column: 1 / -1; grid-template-columns: repeat(2, 1fr); border-left: 0; border-top: 1px solid var(--lcc-stroke); padding: 13px 0 0; }
+  .lcc-sp-two { grid-template-columns: minmax(0, 1fr); }
+  .lcc-sp-hlist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1000px) {
+  .lcc-sp-lanes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .lcc-sp-lane { min-height: 208px; }
+}
+/* three lanes to a row (761 to 1000 px) leave the last two alone in the second row: they sit under the gaps between the three, at the width of the others (#910); the same six-column trick keeps one gap size */
+@media (min-width: 761px) and (max-width: 1000px) {
+  .lcc-sp-lanes { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .lcc-sp-lane { grid-column: span 2; }
+  .lcc-sp-lane:nth-child(4) { grid-column: 2 / span 2; }
+  .lcc-sp-lane:nth-child(5) { grid-column: 4 / span 2; }
+}
+@media (max-width: 760px) {
+  .lcc-sp-hero { padding: 22px 18px; grid-template-columns: 57px minmax(0, 1fr); }
+  .lcc-sp-hero-art { width: 55px; height: 68px; font-size: 35px; }
+  .lcc-sp-hero-stats { gap: 9px; }
+  .lcc-sp-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lcc-sp-dossier { padding: 20px 16px 18px; }
+  .lcc-sp-dtitle { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: 8px 13px; }
+  .lcc-sp-dossier-ic { width: 56px; height: 56px; }
+  .lcc-sp-dossier-img { width: 56px; height: 56px; }
+  .lcc-sp-flag { grid-column: 1 / -1; justify-self: start; }
+  .lcc-sp-prog { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .lcc-sp-plate { border-right: 0; border-bottom: 1px solid var(--lcc-stroke-faint); padding: 0 0 13px; }
+  .lcc-sp-level { font-size: 83px; }
+  .lcc-sp-hlist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lcc-sp-houses { padding: 18px 15px; }
+}
+/* two lanes to a row leave the fifth alone in the last row: it takes the middle, at the width of the others, instead of the left half (one lane to a row below 381 px has no orphan) */
+@media (min-width: 381px) and (max-width: 760px) {
+  .lcc-sp-lane:last-child:nth-child(odd) { grid-column: 1 / -1; justify-self: center; width: calc((100% - 12px) / 2); }
+}
+@media (max-width: 520px) {
+  .lcc-sp-ops-top, .lcc-sp-group { padding-left: 15px; padding-right: 15px; }
+  .lcc-sp-grid2 { grid-template-columns: minmax(0, 1fr); }
+  .lcc-sp-marks { flex-wrap: wrap; gap: 10px 0; }
+}
+@media (max-width: 380px) {
+  .lcc-sp-lanes { grid-template-columns: minmax(0, 1fr); }
+  .lcc-sp-lane { min-height: 190px; }
+  .lcc-sp-hlist { grid-template-columns: minmax(0, 1fr); }
+  .lcc-sp-hero { grid-template-columns: minmax(0, 1fr); }
+  .lcc-sp-hero-art { display: none; }
+}
+@media (pointer: coarse), (max-width: 640px) { /* a phone-width window is 44 px as well as a touch screen (#910) */
+  .lcc-sp-btn, .lcc-sp-input { min-height: 44px; }
+  .lcc-sp input.lcc-sp-input { min-height: 44px; }
+}
+
+/* ---- motion, contrast, forced colours ---- */
+@media (prefers-reduced-motion: reduce) {
+  .lcc-sp-lane { transition: none; }
+  .lcc-sp-lane:hover { transform: none; }
+}
+html[data-motion="off"] .lcc-sp-lane, html[data-motion="calm"] .lcc-sp-lane { transition: none; }
+html[data-motion="off"] .lcc-sp-lane:hover, html[data-motion="calm"] .lcc-sp-lane:hover { transform: none; }
+@media (prefers-contrast: more) {
+  .lcc-sp-surface, .lcc-sp-lane, .lcc-sp-btn, .lcc-sp-input, .lcc-sp-house { border-color: var(--lcc-text); }
+  .lcc-sp-small, .lcc-sp-hint, .lcc-sp-k, .lcc-sp-kl-sum, .lcc-sp-kl-id, .lcc-sp-kl-state, .lcc-sp-kl-note, .lcc-sp-kl-mark { color: var(--lcc-text); }
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .lcc-sp-lane-img, :root:not([data-theme="dark"]) .lcc-sp-dossier-img { filter: brightness(.93) contrast(1.05); }
+}
+:root[data-theme="light"] .lcc-sp-lane-img, :root[data-theme="light"] .lcc-sp-dossier-img { filter: brightness(.93) contrast(1.05); }
+@media (forced-colors: active) {
+  .lcc-sp-surface, .lcc-sp-hero, .lcc-sp-lane, .lcc-sp-house, .lcc-sp-btn, .lcc-sp-input, .lcc-sp-flag, .lcc-sp-kl-row { border: 1px solid ButtonText; background: Canvas; color: CanvasText; box-shadow: none; }
+  .lcc-sp-surface::after, .lcc-sp-hero::before, .lcc-sp-hero::after { display: none; }
+  .lcc-sp-hero-art { background: ButtonText; color: CanvasText; }
+  .lcc-sp-hero-art::before { background: Canvas; box-shadow: none; }
+  .lcc-sp-lane[aria-pressed="true"] { outline: 3px solid Highlight; box-shadow: none; }
+  .lcc-sp-lane[data-kind="unresolved"] { border-style: dashed; }
+  .lcc-sp-lane-bar-fill, .lcc-sp-xpbar-fill, .lcc-sp-keybar-fill { background: Highlight; }
+  .lcc-sp-lane-bar, .lcc-sp-xpbar, .lcc-sp-keybar { border: 1px solid ButtonText; background: Canvas; }
+  .lcc-sp-btn:disabled { opacity: 1; color: GrayText; border-color: GrayText; }
+  .lcc-sp-btn.is-primary { background: ButtonFace; color: ButtonText; border: 2px solid ButtonText; }
+  .lcc-sp-btn.is-danger { border-style: double; border-width: 3px; }
+  .lcc-sp-dot::before { background: CanvasText; }
+  .lcc-sp-dossier[data-kind="cap"] .lcc-sp-level, .lcc-sp-dossier[data-kind="full"] .lcc-sp-level { text-shadow: none; }
+}

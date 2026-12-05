@@ -1,0 +1,406 @@
+/* The Command Center's visual foundation (milestone M2). Every rule here is scoped to a class that starts with lcc, so loading this file changes nothing outside the parts it draws
+   (a test reads this file and fails on a selector that is not scoped). It takes its colours from the shared design tokens (--c-*) through the --lcc-* aliases below, so a look
+   (Fremen, Awakening, Sietch), the Dark / Dayside choice and a palette recolour it with no second theme state. Only two things have constants of their own: the gold and the
+   two factions' colours, which are identity and not theme. The plaque is the approved dark artwork in both themes (the page around it follows the theme).
+   No inline style, no inline address, no external address and no stylesheet import is used, so the page's content security policy needs nothing new. */
+
+/* ---- aliases (the only place a design token is named) ---- */
+.lcc, .lcc-scope {
+  --lcc-ground: var(--c-ground);
+  --lcc-panel: var(--c-panel);
+  --lcc-raised: var(--c-raised);
+  --lcc-sunken: var(--c-sunken);
+  --lcc-text: var(--c-text);
+  --lcc-dim: var(--c-dim);
+  --lcc-line: var(--c-bronze, var(--c-rule));
+  --lcc-hair: var(--c-hair);
+  --lcc-focus: var(--c-focus);
+  --lcc-gold: #e3b24d;          /* the gold of a frame, a rule or a ring */
+  --lcc-gold-hi: #ffe9a8;
+  --lcc-gold-lo: #8e5f1c;
+  --lcc-gold-text: var(--c-gold);   /* gold as text: the look's own heading sand, so it passes contrast in every theme. Kept for the gold that stays (borders, rings, flags, links, figures); headings no longer use it (#1051) */
+  --lcc-heading: var(--lcc-text);        /* a heading, a disclosure title, a Show / Hide button: the look's own text colour, so it follows the chosen look, Dark / Dayside and palette (#1051) */
+  --lcc-heading-quiet: color-mix(in srgb, var(--lcc-dim) 50%, var(--lcc-text));   /* an eyebrow or a small label: the look's quiet text colour, half a step towards its text colour so that 11 px letters pass 4.5:1 on every surface of every look and palette (#1051) */
+  --lcc-atreides: #12a381;      /* faction identity only */
+  --lcc-atreides-deep: #0b5a47;
+  --lcc-harkonnen: #d23a40;
+  --lcc-harkonnen-deep: #7a1118;
+  --lcc-on-faction: #fdf6e6;
+  --lcc-ink: #2a1a05;           /* the letters on a gold plate */
+  --lcc-on-gold: #2a1a05;       /* the letters on a fill of --lcc-gold (which is dark in Dayside) */
+  --lcc-field: #0a0b1e;         /* the plaque's own field, the same in both themes */
+  --lcc-cream: #f4e6c3;
+  --lcc-mo: var(--mo-slow, 320ms);
+  /* the approved design's own faces: system fonts only, so nothing is fetched. Georgia carries the names and the headings, Segoe UI the labels and small print (the approved design names no other face). */
+  --lcc-serif: Georgia, 'Times New Roman', serif;
+  --lcc-sans: 'Segoe UI Variable', 'Segoe UI', Tahoma, Arial, sans-serif;
+  --lcc-mono: Consolas, monospace;
+  /* the accents of the approved board: faction teal and red as text and strokes, the violet of a selection, the green and the amber of the reward boxes */
+  --lcc-teal: #54bea9;
+  --lcc-red: #dd7757;
+  --lcc-violet: #b096eb;
+  /* the same three as text on a card or a panel: on the dark surfaces they are the accents themselves (the red is a little lighter, for the Reopen button), on the light surfaces they are darker, so that
+     12 px text passes 4.5:1 against the darkest end of the card (a web-tests contrast test computes it from these values). Strokes and fills keep the accents above. */
+  --lcc-teal-t: #54bea9;
+  --lcc-red-t: #ec8d72;
+  --lcc-gold-t: #e3b24d;
+  /* the approved design's own golds in dark: the heading and label gold, the title's lighter gold and the figures' gold (the look's sand, --c-gold, reads as beige next to them). Dayside keeps
+     the look's own text colour (the two light blocks below). Only the Specializations view takes these (lcc-spec.css), by naming them in its own scope. */
+  --lcc-ap-gold: #e9bd71;
+  --lcc-ap-title: #f4d9a6;
+  --lcc-ap-stat: #f4d59a;
+  /* the approved board's own surfaces (a panel runs from s1 to s2, a House card from card-a to card-b): the same in every look, as the plaque is, chosen by dark or light only */
+  --lcc-s1: #191b1b; --lcc-s2: #242322; --lcc-card-a: #2d2924; --lcc-card-b: #191b1b; --lcc-tier-bg: #121617; --lcc-tier-edge: #917040; --lcc-strong: #fff3d8; --lcc-name: #eae1cd;
+  --lcc-crest-filter: brightness(0) invert(.68) sepia(1) saturate(2.1) hue-rotate(-10deg) brightness(.92) drop-shadow(0 0 2px rgba(0, 0, 0, .35));
+  --lcc-ok-bg: #68c6a8; --lcc-ok-edge: #86f6c9; --lcc-ok-ink: #0b1714;
+  --lcc-wait-bg: #f5c878; --lcc-wait-edge: #ffdc8a; --lcc-wait-ink: #22160a;
+  --lcc-unk-bg: #9b563b; --lcc-unk-edge: #ec875d; --lcc-unk-ink: #fff1ce;
+  --lcc-stroke: color-mix(in srgb, var(--lcc-gold) 34%, transparent);
+  --lcc-stroke-faint: color-mix(in srgb, var(--lcc-gold) 15%, transparent);
+  /* The light and the outline of a House that has won something. --lcc-glow-win is its own dial: 1 is the full strength of the approved look, and it is NOT scaled by --lcc-glow (that one only
+     softens the plaque). --lcc-outline-win is the gold outline, one value for a House of a line of five and for the Houses of a faction that holds a majority of the Houses. */
+  --lcc-glow-win: 1;
+  --lcc-outline-win: 3px solid var(--lcc-gold);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .lcc, :root:not([data-theme="dark"]) .lcc-scope { --lcc-gold: #8a5a10; --lcc-gold-hi: #b07a1c; --lcc-gold-lo: #5e3c08; --lcc-on-gold: #fff6df; --lcc-teal: #16715e; --lcc-red: #b64c33; --lcc-violet: #7555a4; --lcc-teal-t: #0e5c4a; --lcc-red-t: #8f3722; --lcc-gold-t: #744a0a; --lcc-ap-gold: var(--c-gold); --lcc-ap-title: var(--c-gold); --lcc-ap-stat: var(--c-gold); --lcc-crest-filter: brightness(0) invert(.68) sepia(1) saturate(2.1) hue-rotate(-10deg) brightness(.6); --lcc-s1: #f8f0de; --lcc-s2: #f0e3cd; --lcc-card-a: #e3d0ac; --lcc-card-b: #f8f0de; --lcc-tier-bg: #e9ddc3; --lcc-tier-edge: #7d5d2b; --lcc-ok-edge: #17715a; --lcc-wait-edge: #8a5a10; --lcc-unk-edge: #9b4a2a; --lcc-strong: #211b13; --lcc-name: #342819; }
+}
+:root[data-theme="light"] .lcc, :root[data-theme="light"] .lcc-scope { --lcc-gold: #8a5a10; --lcc-gold-hi: #b07a1c; --lcc-gold-lo: #5e3c08; --lcc-on-gold: #fff6df; --lcc-teal: #16715e; --lcc-red: #b64c33; --lcc-violet: #7555a4; --lcc-teal-t: #0e5c4a; --lcc-red-t: #8f3722; --lcc-gold-t: #744a0a; --lcc-ap-gold: var(--c-gold); --lcc-ap-title: var(--c-gold); --lcc-ap-stat: var(--c-gold); --lcc-crest-filter: brightness(0) invert(.68) sepia(1) saturate(2.1) hue-rotate(-10deg) brightness(.6); --lcc-s1: #f8f0de; --lcc-s2: #f0e3cd; --lcc-card-a: #e3d0ac; --lcc-card-b: #f8f0de; --lcc-tier-bg: #e9ddc3; --lcc-tier-edge: #7d5d2b; --lcc-ok-edge: #17715a; --lcc-wait-edge: #8a5a10; --lcc-unk-edge: #9b4a2a; --lcc-strong: #211b13; --lcc-name: #342819; }
+
+/* ---- small parts ---- */
+/* the cut-corner gold frame: a gold layer, cut at its corners, with the panel inside it cut the same way */
+.lcc-frame { --lcc-cut: 14px; background: linear-gradient(180deg, var(--lcc-gold-hi), var(--lcc-gold) 45%, var(--lcc-gold-lo)); padding: 2px; display: block;
+  clip-path: polygon(var(--lcc-cut) 0, calc(100% - var(--lcc-cut)) 0, 100% var(--lcc-cut), 100% calc(100% - var(--lcc-cut)), calc(100% - var(--lcc-cut)) 100%, var(--lcc-cut) 100%, 0 calc(100% - var(--lcc-cut)), 0 var(--lcc-cut)); }
+.lcc-frame-in { background: var(--lcc-panel); color: var(--lcc-text); padding: 12px 14px; height: 100%; box-sizing: border-box;
+  clip-path: polygon(calc(var(--lcc-cut) - 1px) 0, calc(100% - var(--lcc-cut) + 1px) 0, 100% calc(var(--lcc-cut) - 1px), 100% calc(100% - var(--lcc-cut) + 1px), calc(100% - var(--lcc-cut) + 1px) 100%, calc(var(--lcc-cut) - 1px) 100%, 0 calc(100% - var(--lcc-cut) + 1px), 0 calc(var(--lcc-cut) - 1px)); }
+/* the gold nameplate: pointed ends */
+.lcc-pill { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 4px 22px; min-height: 26px; color: var(--lcc-ink); font: 700 13px/1.1 var(--t-display, sans-serif); letter-spacing: .06em; text-transform: uppercase; white-space: nowrap;
+  background: linear-gradient(180deg, #ffeaa6, #e3b24d 55%, #a8731f); clip-path: polygon(0 50%, 10% 0, 90% 0, 100% 50%, 90% 100%, 10% 100%); text-shadow: 0 1px 0 rgba(255, 240, 190, .6); }
+.lcc-badge { display: inline-block; padding: 2px 8px; border: 1px solid var(--lcc-line); color: var(--lcc-dim); background: var(--lcc-sunken); font: 600 11px/1.3 var(--t-display, sans-serif); letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+.lcc-badge-demo { border-style: dashed; color: var(--lcc-gold-text); }
+.lcc-badge-ref { border-style: dotted; }
+/* the single vertical rule: one element, fading at both ends */
+.lcc-rule-v { display: block; width: 3px; align-self: stretch; min-height: 40px; border-radius: 2px; background: linear-gradient(180deg, rgba(240, 160, 32, 0), #f6b73a 20%, #ffd36b 50%, #f6b73a 80%, rgba(240, 160, 32, 0)); }
+.lcc-heldby { margin: 0; display: grid; gap: 4px; justify-items: center; text-align: center; }
+.lcc-heldby-l { font: 500 12px/1 var(--t-display, sans-serif); letter-spacing: .24em; color: var(--lcc-cream); text-shadow: 0 1px 2px #000; }
+.lcc-heldby-n { font: 700 15px/1.1 var(--lcc-sans); letter-spacing: .08em; color: #f2857f; text-shadow: 0 1px 3px rgba(0, 0, 0, .9); }
+.lcc-heldby-n.lcc-f-a { color: #62e0bd; }
+.lcc-emboss { text-shadow: 0 1px 0 rgba(255, 238, 190, .35), 0 -1px 1px rgba(0, 0, 0, .8); }
+/* the cloth standard, narrow layout: a banner with a gold edge on its top and sides and the faction colour inside (the cloth), and, below it, the approved picture of the gold-edged V point with its
+   wheat ornament (a picture, so the foot is the approved one). The picture is wider than the cloth: its gold outline is lined up with the cloth's edge, it is cut to the point and its shadow, and its top
+   fades into the cloth. It follows the cloth in the flow, so a line of names can never run into it. */
+.lcc-standard { position: relative; isolation: isolate; color: var(--lcc-on-faction); }
+.lcc-standard-cloth { box-sizing: border-box; padding: 14px 12px 10px; text-align: center; border: solid var(--lcc-gold); border-width: 5px 5px 0; }
+.lcc-f-a > .lcc-standard-cloth { background: linear-gradient(180deg, #0f6a54, #063a2e 60%, #031f17); }
+.lcc-f-h > .lcc-standard-cloth { background: linear-gradient(180deg, #8c1219, #4a070c 60%, #250306); }
+.lcc-standard-foot { display: block; position: relative; margin-top: -4.4%; pointer-events: none; }  /* it overlaps the bottom of the cloth, so the cloth fades into the picture */
+.lcc-standard-tip { display: block; width: 100%; height: 100%; -webkit-mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 16%); -webkit-mask-composite: source-in; mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent), linear-gradient(to bottom, transparent, #000 16%); mask-composite: intersect; }
+/* the picture is cut to the point and its shadow, so the dark surround of the crop does not show on the plaque */
+.lcc-f-a .lcc-standard-tip { clip-path: polygon(8% 0, 88.3% 0, 88.3% 33%, 51% 100%, 45% 100%, 8% 33%); }
+.lcc-f-h .lcc-standard-tip { clip-path: polygon(10.8% 0, 91.4% 0, 91.4% 33%, 55% 100%, 47% 100%, 10.8% 33%); }
+/* the picture of each faction is 320 (319) wide and 111 tall; its gold outline is 252 (254) wide, 28 (36) from the left, and the cloth is as wide as the outline */
+.lcc-f-a > .lcc-standard-foot { width: 127%; margin-left: -11.11%; aspect-ratio: 320 / 111; }
+.lcc-f-h > .lcc-standard-foot { width: 125.59%; margin-left: -14.17%; aspect-ratio: 319 / 111; }
+.lcc-standard-mark { display: block; margin: 0 auto 6px; line-height: 0; text-align: center; }  /* the faction crest picture (white); a forced-colours view draws two plain shapes instead (see the forced-colours block) */
+.lcc-standard-img { width: 44px; height: 44px; }
+.lcc-standard-h { margin: 0 0 8px; font: 700 11px/1.2 var(--t-display, sans-serif); letter-spacing: .12em; color: #ffd98a; }
+.lcc-standard-list { list-style: none; counter-reset: lcc-n; margin: 0 auto; padding: 0; width: fit-content; max-width: 100%; font: 500 13px/1.5 var(--t-body, sans-serif); text-align: left; }
+.lcc-standard-list > li { display: flex; align-items: baseline; counter-increment: lcc-n; }  /* the rank number is a column of its own beside the name (#1066, restoring what #992 removed, by the operator's decision): a long unbroken name breaks inside its own column and a wrapped line goes under the name, so the number never leaves its name */
+.lcc-standard-list > li::before { content: counter(lcc-n) '.'; flex: none; width: 1.5em; color: #ffd98a; font-variant-numeric: tabular-nums; }  /* the number is a CSS counter on the ordered list, 1. to 5., at the size of the name (12 px or more); the amount of #972 is gone (#1043) */
+.lcc-standard-list > li + li { margin-top: .25em; }  /* a short gap tells where one entry ends and the next begins when a long name wraps */
+.lcc-standard-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }  /* a long name wraps here (it is text from a save), in both layouts: no name is cut off, the full name is also its mouse-over text */
+.lcc-standard-none { margin: 0; font: italic 500 13px/1.4 var(--t-body, sans-serif); color: var(--lcc-cream); }
+/* the reachable tooltip */
+.lcc-tt { position: relative; display: inline-block; }
+.lcc-tt-b { font: inherit; color: var(--lcc-gold-text); background: none; border: 0; border-bottom: 1px dotted currentColor; padding: 2px 0; cursor: help; min-height: 24px; }
+.lcc-tip { position: absolute; z-index: 5; left: 0; top: calc(100% + 4px); min-width: 180px; max-width: 280px; padding: 8px 10px; background: var(--lcc-raised); color: var(--lcc-text); border: 1px solid var(--lcc-line); font: 400 12px/1.4 var(--t-body, sans-serif); display: none; }
+.lcc-tt:hover .lcc-tip, .lcc-tt:focus-within .lcc-tip { display: block; }
+.lcc-tt.dismissed .lcc-tip { display: none; }
+
+/* the words of the plaque, in both layouts (the wide layout then sets size and place) */
+.lcc-pl-decree .lcc-pl-title { margin: 0; font: 400 20px/1.15 Georgia, 'Times New Roman', serif; text-transform: none; letter-spacing: 0; color: #e7c69a; text-shadow: 0 2px 2px #050207; }
+.lcc-pl-decree .lcc-pl-effect { margin: 2px 0 0; font: 400 13px/1.3 Georgia, serif; color: #f4d8a8; }
+.lcc-pl-decree-l { margin: 0; color: #f1d9a4; font-family: var(--t-display, sans-serif); text-transform: uppercase; }
+.lcc-pl-session, .lcc-pl-standing, .lcc-pl-count { margin: 0; color: #f6e2b3; font-family: var(--lcc-sans); }
+
+/* ---- the plaque: wide layout (the approved artwork, drawn as vectors, with live text above it) ---- */
+.lcc-plaque-host { container-type: inline-size; display: block; width: 100%; }
+.lcc-plaque { --lcc-gold: #e3b24d; --lcc-gold-hi: #ffe9a8; --lcc-gold-lo: #8e5f1c; /* the plaque is the dark artwork in both themes, so its golds do not change with Dayside */ position: relative; isolation: isolate; box-sizing: border-box; width: 100%; aspect-ratio: 2172 / 724; background: var(--lcc-field); color: var(--lcc-cream); font-family: var(--t-body, sans-serif); overflow: hidden; }
+@container (min-width: 940px) {
+  .lcc-art, .lcc-track, .lcc-track-svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  .lcc-art { z-index: 0; }
+  .lcc-track { z-index: 1; pointer-events: none; }
+  .lcc-pl-head, .lcc-pl-foot { display: contents; }
+  .lcc-plaque > * { z-index: 2; }
+  .lcc-plaque .lcc-art, .lcc-plaque .lcc-track { z-index: auto; }
+  .lcc-pl-head > .lcc-rule-v { display: none; }  /* wide: the rule is drawn in the artwork (one element, last in its layer); the narrow layout shows this one */
+  .lcc-pl-decree-l, .lcc-pl-decree, .lcc-pl-held, .lcc-pl-session, .lcc-pl-faction, .lcc-pl-standing, .lcc-pl-std-a, .lcc-pl-std-h { position: absolute; margin: 0; box-sizing: border-box; }
+  .lcc-pl-decree-l { left: 10.68%; width: 20.81%; top: 8.29%; height: 9.39%; display: flex; align-items: center; justify-content: center; font: 500 clamp(12px, 1.8cqw, 40px)/1 var(--t-display, sans-serif); letter-spacing: .15em; color: #f1d9a4; text-shadow: 0 2px 2px #050207; white-space: nowrap; }
+  .lcc-pl-decree { left: 33.7%; width: 38.03%; top: 3.3%; height: 15.5%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; min-width: 0; }
+  .lcc-pl-decree .lcc-pl-title { margin: 0; max-width: 100%; font: 400 clamp(12px, 2.5cqw, 54px)/1.1 Georgia, 'Times New Roman', serif; text-transform: none; color: #e7c69a; letter-spacing: -.01em; text-shadow: 0 2px 2px #050207; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lcc-pl-decree .lcc-pl-effect { margin: 2px 0 0; max-width: 100%; font: 400 clamp(11px, 1.2cqw, 26px)/1.15 Georgia, serif; color: #f4d8a8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lcc-pl-effect::before { content: '\25c6'; font-size: .56em; color: #facd69; padding-right: .6em; vertical-align: .15em; }
+  .lcc-pl-held { left: 73.66%; width: 17.1%; top: 5%; height: 13.8%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .5em; }
+  .lcc-pl-held .lcc-heldby-l { font-size: clamp(12px, 1.15cqw, 26px); }
+  .lcc-pl-held .lcc-heldby-n { font-size: clamp(12px, 1.2cqw, 28px); white-space: nowrap; }
+  .lcc-pl-session { left: 29.74%; width: 40.52%; top: 67.7%; height: 9.1%; display: flex; align-items: center; justify-content: center; font: 500 clamp(12px, 1.2cqw, 27px)/1 var(--lcc-sans); letter-spacing: .04em; color: #f6e2b3; text-shadow: 0 2px 2px #050207; white-space: nowrap; text-transform: uppercase; }
+  /* the standards: the cloth is drawn in the artwork (rod, cloth, crest, ornament); this box is the words, from just under the crest to just above the ornament, and the same box mirrored for the other faction */
+  .lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h { top: 40%; width: 11.6%; height: 28%; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 0 1.1%; background: none; border: 0; clip-path: none; overflow: hidden; }
+  .lcc-pl-std-a { left: 2.95%; } .lcc-pl-std-h { left: 85.45%; }
+  .lcc-pl-std-a .lcc-standard-foot, .lcc-pl-std-h .lcc-standard-foot { display: none; }  /* wide: the foot picture is drawn in the artwork */
+  .lcc-pl-std-a .lcc-standard-cloth, .lcc-pl-std-h .lcc-standard-cloth { display: contents; }  /* wide: the words are laid out by the standard's own box */
+  .lcc-pl-std-a .lcc-standard-mark, .lcc-pl-std-h .lcc-standard-mark { display: none; }  /* wide: the mark is part of the artwork */
+  .lcc-pl-std-a .lcc-standard-h, .lcc-pl-std-h .lcc-standard-h { flex: none; font-size: clamp(11px, .76cqw, 17px); letter-spacing: 0; white-space: normal; line-height: 1.1; text-wrap: balance; color: #ffd98a; margin: 0 0 .35em; width: 100%; text-align: center; overflow: hidden; }
+  .lcc-pl-std-a .lcc-standard-none, .lcc-pl-std-h .lcc-standard-none { font-size: clamp(11px, 1.05cqw, 22px); margin: auto 0; padding-bottom: 6%; }  /* centred in the cloth under the heading: it reads as chosen, not as a gap */
+  .lcc-pl-std-a .lcc-standard-none::before, .lcc-pl-std-h .lcc-standard-none::before { content: ''; display: block; width: 3.2em; height: 1px; margin: 0 auto .8em; background: linear-gradient(90deg, rgba(255, 217, 138, 0), #ffd98a, rgba(255, 217, 138, 0)); }
+  /* wide: the list takes what is left of the cloth under the heading and is a column that wraps, so an entry that does not fit in the height goes to a second column that is out of sight: whole entries show
+     or none, and no entry is ever cut through (#972); the full ranking is in the heading's mouse-over text */
+  .lcc-pl-std-a .lcc-standard-list, .lcc-pl-std-h .lcc-standard-list { font-size: clamp(12px, .95cqw, 22px); line-height: 1.1; flex: 1 1 0; min-height: 0; width: 100%; max-width: none; display: flex; flex-flow: column wrap; align-content: flex-start; row-gap: .25em; overflow: hidden; }
+  .lcc-pl-std-a .lcc-standard-list > li, .lcc-pl-std-h .lcc-standard-list > li { margin-top: 0; flex: none; width: 100%; box-sizing: border-box; break-inside: avoid; }
+  .lcc-pl-faction { top: 79.8%; height: 13.8%; width: 15.47%; display: grid; grid-template-rows: 48% 22% 30%; justify-items: center; align-items: center; }
+  .lcc-pl-faction-a { left: 1.47%; } .lcc-pl-faction-h { left: 83.06%; }
+  .lcc-pl-nameplate { grid-row: 1; background: none; clip-path: none; min-height: 0; padding: 0; font-size: clamp(12px, 1.28cqw, 28px); font-weight: 700; letter-spacing: .03em; text-shadow: 0 1px 0 rgba(255, 240, 190, .55); }
+  .lcc-pl-count { grid-row: 3; margin: 0; font: 500 clamp(12px, 1.4cqw, 31px)/1 var(--lcc-sans); letter-spacing: .08em; color: #f7dca4; white-space: nowrap; text-shadow: 0 1px 2px #050207; }
+  .lcc-pl-count b { font-weight: 500; padding-right: .15em; font-variant-numeric: tabular-nums; }
+  .lcc-pl-standing { left: 27.6%; width: 44.75%; top: 78.5%; height: 8.2%; display: flex; align-items: center; justify-content: center; text-align: center; font: 500 clamp(12px, 1.08cqw, 24px)/1.18 var(--lcc-sans); letter-spacing: .035em; color: #ffe9c7; text-shadow: 0 1px 2px #050207; }
+  .lcc-plaque > .lcc-badge { position: absolute; left: 50%; transform: translateX(-50%); bottom: 1.4%; z-index: 3; font-size: clamp(11px, .85cqw, 12px); background: rgba(10, 11, 30, .85); color: #ffd98a; border-color: #b79a5b; }
+}
+
+/* The glow of the plaque, on one dial. --lcc-glow is the strength of the bright light on the border lines, the track rails and their tips, the footer lines, the HELD BY rule, the seat halos and the
+   diamonds: 1 is the strength M2 built (the approved V20 look), 0 is no glow, in between is a softer one. Only the light changes: every edge, fill and word keeps its colour, and the lines never go
+   below .45 of their strength, so they stay drawn at 0. To make the plaque softer or brighter, change this one number. */
+.lcc-plaque { --lcc-glow: .5; }
+.lcc-glow-frame { opacity: calc(.22 * var(--lcc-glow)); }
+.lcc-glow-rail { opacity: calc(.35 * var(--lcc-glow)); }
+.lcc-glow-line, .lcc-seat-halo { opacity: calc(.45 + .55 * var(--lcc-glow)); }
+.lcc-glow-edge { stroke-opacity: calc(.45 + .55 * var(--lcc-glow)); }
+/* the soft light round the 13th seat's ring and wedges and round its gem (#983): a blurred copy of the outline behind them */
+.lcc-glow-seat { opacity: calc(.35 + .5 * var(--lcc-glow)); }
+
+/* the seats. Fill and stroke come from the artwork's own attributes; the classes below are what a forced-colours view and a state can override. */
+.lcc-seat-base { transition: none; }
+.lcc-seat-has-art .lcc-seat-mark { display: none; }  /* the drawn mark is the fallback: the faction picture covers it once it has loaded */
+.lcc-seat[data-center="true"] .lcc-seat-halo { stroke-linecap: round; }
+
+/* ---- the plaque: narrow layout. The decoration is dropped on purpose (not cropped), and the same words and numbers are laid out in a column. ---- */
+@container not (min-width: 940px) {
+  .lcc-plaque { aspect-ratio: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px; background: linear-gradient(180deg, #0e1030, #090914); box-shadow: inset 0 0 0 2px var(--lcc-gold), inset 0 0 0 5px #15122e, inset 0 0 0 6px var(--lcc-gold-lo);
+    clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px); }
+  .lcc-art { display: none; }
+  .lcc-plaque > * { position: static; }
+  .lcc-pl-decree-l, .lcc-pl-decree, .lcc-pl-held, .lcc-pl-session, .lcc-pl-faction, .lcc-pl-standing { position: static; width: auto; height: auto; }
+  .lcc-pl-std-a, .lcc-pl-std-h { position: relative; width: auto; height: auto; }
+  .lcc-pl-head { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, .8fr); column-gap: 12px; row-gap: 8px; align-items: center; }
+  .lcc-pl-decree-l { grid-column: 1 / -1; justify-content: flex-start; font-size: 13px; letter-spacing: .2em; }
+  .lcc-pl-decree { align-items: flex-start; text-align: left; }
+  .lcc-pl-decree .lcc-pl-title { font-size: 20px; white-space: normal; overflow: visible; }
+  .lcc-pl-decree .lcc-pl-effect { font-size: 13px; white-space: normal; overflow: visible; }
+  .lcc-pl-head > .lcc-rule-v { display: block; }
+  .lcc-pl-held { justify-content: center; }
+  .lcc-pl-held .lcc-heldby-l { font-size: 12px; } .lcc-pl-held .lcc-heldby-n { font-size: 14px; white-space: normal; }
+  .lcc-track { position: relative; width: 100%; height: auto; aspect-ratio: 1528 / 285; overflow: hidden; left: auto; top: auto; }
+  .lcc-track-svg { position: absolute; display: block; width: 142.15%; height: auto; left: -21.2%; top: -75.44%; }
+  .lcc-pl-session { align-self: center; justify-content: center; padding: 6px 18px; border: 2px solid var(--lcc-gold); font-size: 13px; letter-spacing: .08em; text-align: center; white-space: normal; text-wrap: balance; background: #120b04; }
+  .lcc-pl-foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; }
+  .lcc-pl-faction { display: grid; grid-template-rows: auto auto; justify-items: center; gap: 12px; position: relative; }
+  .lcc-pl-nameplate { grid-row: 1; padding: 4px 14px; min-height: 26px; font-size: 12px; max-width: 100%; white-space: normal; text-align: center; line-height: 1.1; background: linear-gradient(180deg, #ffeaa6, #e3b24d 55%, #a8731f); clip-path: polygon(0 50%, 10% 0, 90% 0, 100% 50%, 90% 100%, 10% 100%); }
+  .lcc-pl-count { grid-row: 2; position: relative; width: 100%; text-align: center; font-size: 16px; padding-top: 4px; }
+  .lcc-pl-count::before { content: ''; position: absolute; left: 6%; right: 18%; top: -7px; height: 2px; background: linear-gradient(90deg, rgba(229, 179, 99, 0), #f6d08a 40%, #ffeab5); }
+  .lcc-pl-faction-h .lcc-pl-count::before { left: 18%; right: 6%; background: linear-gradient(270deg, rgba(229, 179, 99, 0), #f6d08a 40%, #ffeab5); }
+  .lcc-pl-count::after { content: ''; position: absolute; top: -11px; right: 8%; width: 6px; height: 6px; border: 2px solid var(--lcc-gold); transform: rotate(45deg); background: #090914; }
+  .lcc-pl-faction-h .lcc-pl-count::after { right: auto; left: 8%; }
+  .lcc-pl-std-a, .lcc-pl-std-h { display: flex; flex-direction: column; }  /* the cloth takes the height that is left, so the two banners end level whatever their names do (#920) */
+  .lcc-pl-std-a .lcc-standard-cloth, .lcc-pl-std-h .lcc-standard-cloth { flex: 1 1 auto; }
+  .lcc-pl-std-a .lcc-standard-foot, .lcc-pl-std-h .lcc-standard-foot { flex: none; }
+  .lcc-pl-std-a .lcc-standard-mark, .lcc-pl-std-h .lcc-standard-mark { display: block; }
+  .lcc-pl-std-a .lcc-standard-h, .lcc-pl-std-h .lcc-standard-h { font-size: 11px; }
+  .lcc-pl-std-a { grid-column: 1; grid-row: 2; } .lcc-pl-std-h { grid-column: 2; grid-row: 2; }
+  .lcc-pl-standing { grid-column: 1 / -1; grid-row: 3; text-align: center; font-size: 13px; line-height: 1.35; padding: 4px 0; }
+  .lcc-plaque > .lcc-badge { align-self: flex-start; }
+}
+@container (max-width: 520px) {
+  .lcc-pl-head { grid-template-columns: 1fr; }
+  .lcc-pl-head > .lcc-rule-v { width: 100%; height: 3px; min-height: 0; align-self: auto; background: linear-gradient(90deg, rgba(240, 160, 32, 0), #f6b73a 20%, #ffd36b 50%, #f6b73a 80%, rgba(240, 160, 32, 0)); }
+  .lcc-pl-held { align-items: flex-start; text-align: left; justify-items: start; }
+}
+
+/* ---- House card ---- */
+.lcc-house { all: unset; box-sizing: border-box; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: center; position: relative; min-height: 72px; padding: 8px 10px; color: var(--lcc-text); background: var(--lcc-panel); border: 1px solid var(--lcc-hair); cursor: pointer; }
+.lcc-house:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: 2px; }
+.lcc-house-crest { width: 48px; height: 48px; display: grid; place-items: center; background: var(--lcc-field); border: 1px solid var(--lcc-gold-lo); }
+.lcc-house-img { width: 40px; height: 40px; display: block; }
+.lcc-house-initials { font: 700 14px/1 var(--t-display, sans-serif); color: var(--lcc-cream); }
+.lcc-house-body { display: grid; gap: 3px; min-width: 0; }
+.lcc-house-name { font: 700 14px/1.2 var(--t-display, sans-serif); letter-spacing: .04em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lcc-owner { justify-self: start; padding: 1px 8px; font: 700 11px/1.5 var(--t-display, sans-serif); letter-spacing: .08em; text-transform: uppercase; border: 1px solid transparent; }
+.lcc-owner-a { background: var(--lcc-atreides-deep); color: var(--lcc-on-faction); border-color: var(--lcc-atreides); }
+.lcc-owner-h { background: var(--lcc-harkonnen-deep); color: var(--lcc-on-faction); border-color: var(--lcc-harkonnen); }
+.lcc-owner-open { background: transparent; color: var(--lcc-dim); border: 1px dashed var(--lcc-line); }
+.lcc-owner-unknown { background: transparent; color: var(--lcc-dim); border: 1px dotted var(--lcc-line); font-style: italic; }
+.lcc-house-path { display: inline-flex; align-items: center; gap: 5px; font: 500 11px/1 var(--t-body, sans-serif); color: var(--lcc-dim); }
+.lcc-house-path-img { width: 20px; height: 20px; }
+.lcc-house-flags { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.lcc-flag { padding: 1px 7px; border: 1px solid var(--lcc-line); font: 700 11px/1.5 var(--t-display, sans-serif); letter-spacing: .09em; color: var(--lcc-text); background: var(--lcc-sunken); }
+.lcc-flag-one { border-style: dashed; color: var(--lcc-gold-text); }
+.lcc-flag-win { background: var(--lcc-gold); color: var(--lcc-on-gold); border-color: var(--lcc-gold-hi); }
+.lcc-flag-dom { border-style: double; border-width: 3px; color: var(--lcc-gold-text); }
+.lcc-flag-wait { border-color: var(--lcc-gold); color: var(--lcc-gold-text); }
+.lcc-flag-cap { background: var(--lcc-gold); color: var(--lcc-on-gold); border-color: var(--lcc-gold-hi); }
+.lcc-flag-ks { border-color: var(--lcc-atreides); color: var(--lcc-text); }
+.lcc-flag-warn { border-style: dashed; color: var(--c-warn, var(--lcc-text)); }
+.lcc-house[data-owner="a"] { border-left: 6px solid var(--lcc-atreides); }
+.lcc-house[data-owner="h"] { border-left: 6px solid var(--lcc-harkonnen); }
+.lcc-house[data-owner="open"] { border-style: dashed; border-color: var(--lcc-line); }
+.lcc-house[data-owner="unknown"] { border-style: dotted; border-color: var(--lcc-line); background-image: repeating-linear-gradient(135deg, transparent 0 8px, color-mix(in srgb, var(--lcc-line) 14%, transparent) 8px 9px); }
+.lcc-house[data-one-away="true"] { outline: 2px dashed var(--lcc-gold); outline-offset: -5px; }
+.lcc-house[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--lcc-gold); background: var(--lcc-raised); }
+/* The one win outline: the double outline with a clear gap (the look the majority outline had), a stronger gold glow than before, and a slow pulse of that glow with Motion Full and no reduced-motion
+   request (below). The five Houses of a line and the 13 or more Houses of a winner look the same: the way it was won is in the words of the plaque and the panel. */
+.lcc-house[data-victory="win"], .lcc-sp-lane[data-victory="win"], .lcc-bd-victory[data-state="line"] .lcc-bd-vtag, .lcc-bd-victory[data-state="count"] .lcc-bd-vtag { outline: var(--lcc-outline-win); outline-offset: 3px; box-shadow: 0 0 0 2px var(--lcc-panel), 0 0 20px 6px color-mix(in srgb, var(--lcc-gold) calc(80% * var(--lcc-glow-win)), transparent); border-color: var(--lcc-gold); animation: lcc-reveal var(--lcc-mo) var(--mo-ease, ease-out) 1 both; }
+/* the outline of a winning House sits on the keyboard focus ring's place, so the ring is drawn again, outside it */
+.lcc-house[data-victory]:focus-visible, .lcc-sp-lane[data-victory]:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: 5px; }
+/* a path lane at level 100 (Specializations, #988) is drawn again with each choice of a path, and lifts on hover: it takes the outline and the pulse of a winning House, not the reveal that ends in transform: none */
+.lcc-sp-lane[data-victory="win"] { animation: none; }
+/* the WON tag is drawn again with every redraw of the board: no reveal for it either (its pulse is below, under Motion Full only) */
+.lcc-bd-victory[data-state="line"] .lcc-bd-vtag, .lcc-bd-victory[data-state="count"] .lcc-bd-vtag { animation: none; }
+/* The optional animated border of a winning House: a soft gold arc that travels round the outline. The arc is a rotating square under a ring-shaped mask, moved by transform only: no layout and
+   no script per frame. It is drawn only when Motion is Full AND the system has not asked for reduced motion; in Calm, in Off and under reduced motion only the still outline above shows. The
+   script adds the class only in the same case (lcc.js, winAnimOn), and this rule checks it again, so a change of the Motion setting while the page is open is honoured at once. */
+.lcc-win-sweep { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"] .lcc-win-anim > .lcc-win-sweep { display: block; position: absolute; inset: 0; padding: 3px; pointer-events: none; overflow: hidden; opacity: calc(.85 * var(--lcc-glow-win)); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+  html[data-motion="full"] .lcc-win-anim > .lcc-win-sweep::before { content: ""; position: absolute; left: 50%; top: 50%; width: 300%; aspect-ratio: 1; translate: -50% -50%; background: conic-gradient(from 0deg, transparent 0 62%, color-mix(in srgb, var(--lcc-gold-hi) 90%, transparent) 80%, transparent 96%); animation: lcc-win-sweep 9s linear infinite; }
+}
+/* The middle (13th) seat when a faction has won by 13 Houses: the halo is drawn bolder in the same gold as the winning Houses' outline (the still ring, always), and the same gold arc travels round it under
+   the same two gates (Motion Full and no reduced-motion request). The arc is a dashed circle turned by transform inside its own box, so nothing moves the layout. */
+.lcc-seat-win13 .lcc-seat-halo { stroke: var(--lcc-gold-hi); stroke-width: 6; opacity: 1; }
+.lcc-seat-win-sweep { display: none; stroke: var(--lcc-gold-hi); }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"] .lcc-seat-win13 .lcc-seat-win-sweep { display: inline; transform-box: fill-box; transform-origin: center; opacity: calc(.85 * var(--lcc-glow-win)); animation: lcc-win-sweep 9s linear infinite; }
+}
+@keyframes lcc-win-sweep { to { rotate: 360deg; } }
+/* the slow pulse of the glow of a winning House (the stronger gold glow breathes between two strengths); only with Motion Full and no reduced-motion request, so it is a still glow in every other case */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"] .lcc-house[data-victory="win"], html[data-motion="full"] .lcc-hc[data-victory="win"] { animation: lcc-reveal var(--lcc-mo) var(--mo-ease, ease-out) 1 both, lcc-win-pulse 5s ease-in-out var(--lcc-mo) infinite; }
+  html[data-motion="full"] .lcc-sp-lane[data-victory="win"] { animation: lcc-win-pulse 5s ease-in-out infinite; }
+}
+/* the SYSSELRAAD WON tag of the victory panel (#978) takes the one win outline above (it is in that selector list) and breathes with the Houses that won: the same pulse, the same two gates, a still glow in every other case */
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="full"] .lcc-bd-victory[data-state="line"] .lcc-bd-vtag, html[data-motion="full"] .lcc-bd-victory[data-state="count"] .lcc-bd-vtag { animation: lcc-win-pulse 5s ease-in-out infinite; }
+}
+@keyframes lcc-win-pulse { 0%, 100% { box-shadow: 0 0 0 2px var(--lcc-panel), 0 0 16px 4px color-mix(in srgb, var(--lcc-gold) calc(55% * var(--lcc-glow-win)), transparent); } 50% { box-shadow: 0 0 0 2px var(--lcc-panel), 0 0 28px 9px color-mix(in srgb, var(--lcc-gold) calc(95% * var(--lcc-glow-win)), transparent); } }
+@keyframes lcc-reveal { from { opacity: .35; transform: scale(.97); } to { opacity: 1; transform: none; } }
+html[data-motion="calm"] .lcc [data-victory], html[data-motion="off"] .lcc [data-victory], html[data-motion="calm"] .lcc-scope [data-victory], html[data-motion="off"] .lcc-scope [data-victory] { animation: none; }
+@media (prefers-reduced-motion: reduce) { .lcc [data-victory], .lcc-scope [data-victory] { animation: none; } }
+
+/* ---- specialization lane card ---- */
+.lcc-lane { all: unset; box-sizing: border-box; display: grid; justify-items: center; gap: 6px; padding: 14px 12px 12px; min-width: 0; position: relative; text-align: center; color: var(--lcc-text); background: var(--lcc-panel); border: 1px solid var(--lcc-hair); border-top: 3px solid var(--lcc-gold-lo); cursor: pointer; }
+.lcc-lane:focus-visible { outline: 3px solid var(--lcc-focus); outline-offset: 2px; }
+.lcc-lane-icon { width: 84px; height: 84px; display: grid; place-items: center; }
+.lcc-lane-img { width: 72px; height: 72px; display: block; }
+.lcc-lane-initials { font: 700 18px/1 var(--t-display, sans-serif); color: var(--lcc-dim); }
+.lcc-lane-name { font: 700 15px/1.2 var(--t-display, sans-serif); letter-spacing: .16em; text-transform: uppercase; }
+.lcc-lane-level { font: 600 13px/1 var(--t-body, sans-serif); color: var(--lcc-gold-text); font-variant-numeric: tabular-nums; }
+.lcc-lane-level b { font-size: 17px; }
+.lcc-lane-level small { color: var(--lcc-dim); }
+.lcc-lane-bar { display: block; width: 100%; height: 6px; background: var(--lcc-sunken); border: 1px solid var(--lcc-hair); box-sizing: border-box; }
+.lcc-lane-fill { display: block; height: 100%; width: var(--lcc-v, 0%); background: linear-gradient(90deg, var(--lcc-gold-lo), var(--lcc-gold)); }
+.lcc-lane-nums { font: 500 11px/1.3 var(--t-body, sans-serif); color: var(--lcc-dim); font-variant-numeric: tabular-nums; }
+.lcc-lane-tags { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.lcc-lane[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--lcc-gold); background: var(--lcc-raised); }
+/* the XP cap (level 100): the gold treatment. It says nothing about keystones, which have a tag of their own. */
+.lcc-lane[data-xpcap="true"] { border-color: var(--lcc-gold); border-top-color: var(--lcc-gold-hi); background-image: linear-gradient(180deg, color-mix(in srgb, var(--lcc-gold) 16%, transparent), transparent 60%); box-shadow: inset 0 0 0 1px var(--lcc-gold), 0 0 14px color-mix(in srgb, var(--lcc-gold) 40%, transparent); }
+.lcc-lane[data-xpcap="true"] .lcc-lane-level b { font-size: 20px; }
+.lcc-lane[data-xpcap="true"][aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--lcc-gold), 0 0 0 3px var(--lcc-gold), 0 0 14px color-mix(in srgb, var(--lcc-gold) 40%, transparent); }
+.lcc-lane[data-full="true"] { border-style: double; border-width: 4px; }
+.lcc-lane[data-unresolved="true"] { border-style: dashed; }
+
+/* ---- forced colours: the decoration goes, the structure and the words stay, and the two factions differ by shape and fill ---- */
+@media (forced-colors: active) {
+  .lcc-art { display: none; }
+  .lcc-plaque { background: Canvas; color: CanvasText; border: 2px solid CanvasText; clip-path: none; box-shadow: none; }
+  .lcc-pl-decree-l, .lcc-pl-title, .lcc-pl-effect, .lcc-pl-held .lcc-heldby-l, .lcc-pl-held .lcc-heldby-n, .lcc-pl-session, .lcc-pl-count, .lcc-pl-standing, .lcc-standard-h, .lcc-standard-none, .lcc-standard-list, .lcc-standard-list > li::before { color: CanvasText; text-shadow: none; }
+  .lcc-pill, .lcc-pl-nameplate { background: Canvas; color: CanvasText; border: 1px solid CanvasText; clip-path: none; text-shadow: none; }
+  .lcc-track-svg path:not(.lcc-seat-mark) { fill: Canvas; stroke: CanvasText; }
+  .lcc-seat-base { fill: Canvas; stroke: CanvasText; stroke-width: 2.5; }
+  .lcc-seat-a .lcc-seat-base { fill: Highlight; stroke: CanvasText; }
+  .lcc-seat-h .lcc-seat-base { fill: CanvasText; stroke: CanvasText; }
+  .lcc-seat-a .lcc-seat-mark { fill: HighlightText; }
+  .lcc-seat-h .lcc-seat-mark { stroke: Canvas; fill: none; }
+  .lcc-seat-center .lcc-seat-base { stroke-width: 6; }
+  .lcc-seat-halo { stroke: CanvasText; }
+  .lcc-glow-seat { display: none; }
+  .lcc-standard-cloth, .lcc-pl-std-a, .lcc-pl-std-h { background: Canvas; color: CanvasText; border: 2px solid CanvasText; clip-path: none; }
+  .lcc-standard { color: CanvasText; }
+  .lcc-standard-foot { display: none; }
+  .lcc-seat-rim { display: none; }  /* the flat ring that evens the picture's rim goes with the picture */
+  .lcc-seat-art, .lcc-standard-img { display: none; }  /* pictures are dropped here: the factions differ by the drawn mark, the fill and the shape */
+  .lcc-seat-has-art .lcc-seat-mark { display: inline; }
+  .lcc-standard-mark { width: 26px; height: 26px; background: CanvasText; }
+  .lcc-f-a .lcc-standard-mark { clip-path: polygon(0 18%, 30% 40%, 50% 0, 70% 40%, 100% 18%, 88% 70%, 50% 100%, 12% 70%); }
+  .lcc-f-h .lcc-standard-mark { clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+  .lcc-rule-v { background: CanvasText; }
+  .lcc-frame { background: CanvasText; } .lcc-frame-in { background: Canvas; color: CanvasText; }
+  .lcc-house, .lcc-lane { border: 2px solid ButtonText; background: ButtonFace; color: ButtonText; }
+  .lcc-house[aria-pressed="true"], .lcc-lane[aria-pressed="true"] { outline: 3px solid Highlight; box-shadow: none; }
+  .lcc-house[data-owner="a"] { border-left-width: 8px; border-left-style: solid; }
+  .lcc-house[data-owner="h"] { border-left-width: 8px; border-left-style: double; }
+  .lcc-house[data-owner="open"] { border-style: dashed; } .lcc-house[data-owner="unknown"] { border-style: dotted; }
+  html[data-motion] .lcc-win-anim > .lcc-win-sweep { display: none; }
+  html[data-motion] .lcc-seat-win13 .lcc-seat-win-sweep { display: none; }
+  .lcc-seat-win13 .lcc-seat-halo { stroke: Highlight; }
+  .lcc-house[data-victory="win"], .lcc-sp-lane[data-victory="win"] { border-width: 5px; border-style: double; box-shadow: none; }
+  .lcc-lane[data-xpcap="true"] { border-width: 4px; box-shadow: none; background-image: none; }
+  .lcc-lane-fill { background: Highlight; } .lcc-lane-bar { border-color: ButtonText; }
+  .lcc-owner-a, .lcc-owner-h, .lcc-flag, .lcc-flag-win, .lcc-flag-cap, .lcc-badge { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
+  .lcc-tip { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
+}
+@media (prefers-contrast: more) {
+  .lcc-house, .lcc-lane, .lcc-owner-open, .lcc-owner-unknown, .lcc-flag, .lcc-badge { border-color: var(--lcc-text); }
+}
+
+/* forced colours, wide layout: the drawn artwork is gone, so each standard is a plain outlined box with its two-shape mark above the words, taller than the cloth was */
+@container (min-width: 940px) {
+  @media (forced-colors: active) {
+    .lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h { top: 29%; height: 43%; border: 2px solid CanvasText; padding-top: 1%; }
+    .lcc-plaque .lcc-pl-std-a .lcc-standard-mark, .lcc-plaque .lcc-pl-std-h .lcc-standard-mark { display: block; flex: none; width: 18px; height: 18px; margin: 0 auto 6px; }
+  }
+}
+
+/* ==== The narrow plaque, compacted (display only; the words, numbers and order are the plaque's own) ====
+   Under 940 px the plaque is a column. Its banners are small, its vertical rhythm is tight, and from 600 px the two banners stand at the two sides of the track, so the plaque is about as tall as it is
+   wide divided by two. Nothing is cut at 320: the nameplate and the banner headings wrap. */
+@supports (container-type: inline-size) {
+  @container not (min-width: 940px) {
+    .lcc-plaque { gap: 8px; padding: 12px; }
+    .lcc-pl-head { row-gap: 4px; }
+    .lcc-pl-foot { gap: 6px 8px; }
+    .lcc-pl-faction { gap: 12px; }  /* with the rule under the nameplate and its small diamond centred in the gap, neither touches the nameplate's corner (#888) */
+    .lcc-pl-nameplate { padding: 4px 12px; }
+    .lcc-pl-count { padding-top: 2px; }
+    .lcc-standard-cloth { padding: 7px 6px 5px; border-width: 4px 4px 0; }
+    .lcc-standard-mark { margin: 0 auto 3px; }
+    .lcc-standard-img { width: 30px; height: 30px; }
+    .lcc-pl-std-a .lcc-standard-h, .lcc-pl-std-h .lcc-standard-h { margin: 0 0 4px; letter-spacing: .02em; line-height: 1.15; }
+    .lcc-standard-none { line-height: 1.25; }
+    .lcc-standard-list { font-size: 12px; line-height: 1.3; }
+    .lcc-pl-standing { padding: 0; }
+    .lcc-pl-session { padding: 4px 14px; }
+  }
+  @container (min-width: 521px) and (max-width: 599px) {
+    .lcc-pl-std-a, .lcc-pl-std-h { width: min(100%, 220px); justify-self: center; }
+  }
+  @container (min-width: 600px) and (max-width: 939px) {
+    .lcc-plaque { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr) minmax(0, 1fr); grid-template-areas: "hd hd hd" "sa tk sh" "fa ss fh" "fa st fh" "bg bg bg"; column-gap: 10px; row-gap: 6px; align-items: start; }
+    .lcc-pl-foot { display: contents; }
+    .lcc-pl-head { grid-area: hd; }
+    .lcc-track { grid-area: tk; align-self: center; }
+    .lcc-pl-session { grid-area: ss; align-self: center; justify-self: center; }
+    .lcc-pl-std-a { grid-area: sa; width: auto; align-self: stretch; }
+    .lcc-pl-std-h { grid-area: sh; width: auto; align-self: stretch; }
+    .lcc-pl-faction-a { grid-area: fa; }
+    .lcc-pl-faction-h { grid-area: fh; }
+    .lcc-pl-standing { grid-area: st; align-self: center; }
+    .lcc-plaque > .lcc-badge { grid-area: bg; }
+  }
+}
