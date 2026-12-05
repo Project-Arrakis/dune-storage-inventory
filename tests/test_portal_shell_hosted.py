@@ -28,6 +28,9 @@ def dataset(tag, n):
          "durability": 400 + n, "maxDurability": 500}]}
     f["player"]["reputation"] = [{"faction": "Atreides", "reputation": 8000 + n, "rank": 4, "rankLimit": 10000},
                                  {"faction": "Harkonnen", "reputation": 100 + n, "rank": 1, "rankLimit": 1000}]
+    f["player"]["crafting"] = {"total": 40, "unlocked": 2, "truncated": False, "rows": [
+        {"recipe": "Recipe_Suit" + tag, "name": "Suit recipe " + tag, "category": "Essentials", "source": "Schematics", "quality": 1},
+        {"recipe": "Recipe_Bike" + tag, "name": "Bike recipe " + tag, "category": "Vehicles", "source": "Schematics"}]}
     console = {"level": 60 + n, "xp": 148000 + n, "solarisBackpack": 5000 + n, "health": 250, "maxHealth": 260}
     return build_hosted.hosted_dataset(f, {}, n, "S%d" % n, console=console)
 
@@ -213,6 +216,32 @@ class Hosted(unittest.TestCase):
         switch(self.env, "on\n")
         page = self.open(context)  # and back on, the same session draws it
         self.assertEqual(self.problems, [])
+
+    def test_crafting_draws_its_category_rail_with_names_and_no_console_message_and_no_failed_request(self):
+        """Issue 142: the rail asks for pictures that are not vendored. The server answers their 28 fixed addresses with an empty 200, so the page shows
+        each category's name and the browser writes nothing, and the server logs no refusal."""
+        page = self.open(self.reader(STEAM_A))
+        page.click('button[data-sub="player:crafting"]')
+        page.wait_for_selector("#crout tbody tr", timeout=10000)
+        page.wait_for_function("document.querySelectorAll('#crhead .catbtn').length > 0 && document.querySelectorAll('#crhead img.catic').length === 0", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(self.problems, [])
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        self.assertEqual([(u[len(self.origin):], s) for u, s, _ in self.responses if s >= 400], [])
+        asked = sorted(u[len(self.origin):] for u, _, _ in self.responses if "/categories/" in u)
+        self.assertTrue(asked)
+        for path in asked:
+            self.assertIn(path, hosted_static.NEUTRAL)
+        for url, status, headers in self.responses:
+            if "/categories/" in url:
+                self.assertEqual((status, headers.get("content-type"), headers.get("content-length")), (200, "image/png", "0"), url)
+        rail = page.eval_on_selector_all("#crhead .catbtn", "bs => bs.map(b => [b.classList.contains('cattext'), b.querySelectorAll('img').length, b.innerText.trim()])")
+        self.assertGreaterEqual(len(rail), 3)
+        for has_text_class, pictures, name in rail:
+            self.assertEqual((has_text_class, pictures), (True, 0))
+            self.assertTrue(name)
+        log = self.env.logbuf.getvalue()
+        self.assertEqual(re.findall(r"status=(?:4|5)\d\d", log), [], log)
 
     def test_a_planted_write_from_the_page_is_refused_in_the_page_and_never_reaches_the_server(self):
         page = self.open(self.reader(STEAM_A))

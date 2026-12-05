@@ -15,6 +15,10 @@ Nothing here opens a socket. tools/hosted_pilot.py asks this module for an answe
   * THE SHELL: the portal's own page and its five scripts (portal/shell/), served beside the vendored files from a second fixed table: the page
     at /new/ and the scripts at /shell/<name>. They are pinned the same way, by portal/shell/MANIFEST.json (size and SHA-256 of each),
     and they are part of the same table: one switch, all or nothing. Any other name under /shell/ is not in the table, so it is a 404.
+  * THE CATEGORY PICTURES (issue 142): the Research and Crafting rails ask for 28 small pictures under /categories/ that are not vendored (the art
+    notice does not offer them for the hosted use). Each of those 28 exact addresses (NEUTRAL, a fixed list) is answered with an empty 200 of type
+    image/png instead of a 404: the browser cannot decode it, the page's own error handler puts the category's name on the button (the same
+    fallback as a 404), and no console error is written. No file stands behind it, nothing is vendored, and any other name under /categories/ stays a 404.
   * WHAT is left out: the editor's own index.html and locked.html (the portal serves its own shell page instead), the design module's
     notes and licence files, and the notices (the Notices page serves those later, by name, not as a folder).
 
@@ -31,6 +35,17 @@ SHELL_DIR = os.path.join(os.path.dirname(HERE), "portal", "shell")
 SHELL_FILES = {"index.html": "/new/", "readonly.js": "/shell/readonly.js", "standin.js": "/shell/standin.js", "adapter.js": "/shell/adapter.js",
                "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js"}
 SHELL_PREFIX = "/shell/"
+
+# The category pictures of the Research and Crafting rails (issue 142). These 28 addresses (the 14 categories of the editor's CATICONS table, each
+# unselected and selected) are answered with an empty 200 of type image/png and nothing else: no picture is vendored or served. The list is fixed
+# here and nothing is derived from a request; tests/test_hosted_static.py compares it with CATICONS in the vendored app.js, so a re-pin that adds a
+# category fails a test instead of logging a 404 for a reader.
+CATEGORY_PREFIX = "/categories/"
+NEUTRAL_NAMES = ("all_categories_icon.png", "all_categories_selected.png") + tuple(
+    "%s_icon%s.png" % (key, suffix) for key in (
+        "essentials", "water_discipline", "combat", "construction", "exploration", "vehicles", "augmentations", "uniques", "trooper",
+        "swordmaster", "bene_gesserit", "mentat", "planetologist") for suffix in ("", "_selected"))
+NEUTRAL = tuple(CATEGORY_PREFIX + name for name in NEUTRAL_NAMES)
 
 # manifest tree -> (folder inside the tree that is served, address prefix). The editor's server answers its own page at the root and its
 # design module under /design/ (the module's `assets/` folder), so the vendored page asks for exactly these addresses.
@@ -97,12 +112,13 @@ class Table:
     def __init__(self):
         self.entries = {}
         self.shell = {}  # the shell page and its scripts (SHELL_FILES), kept apart from the vendored files
+        self.neutral = {}  # the category pictures' addresses (NEUTRAL), each an empty answer, kept apart too
 
     def get(self, url):
-        return self.entries.get(url) or self.shell.get(url)
+        return self.entries.get(url) or self.shell.get(url) or self.neutral.get(url)
 
     def __len__(self):
-        return len(self.entries) + len(self.shell)
+        return len(self.entries) + len(self.shell) + len(self.neutral)
 
     def add(self, url, body, ext, immutable=False):
         """Put one file in the table. Refuses a reserved or repeated address and any type that is not served."""
@@ -113,6 +129,8 @@ class Table:
             raise ValueError("%s would shadow a route of the portal" % url)
         if url.startswith(SHELL_PREFIX):
             raise ValueError("%s is under %s, which only the shell's own files may use" % (url, SHELL_PREFIX))
+        if url.startswith(CATEGORY_PREFIX):
+            raise ValueError("%s is under %s, which only the fixed neutral answers may use" % (url, CATEGORY_PREFIX))
         if url in self.entries:
             raise ValueError("%s is in the table twice" % url)
         if ext not in TYPES:
@@ -129,6 +147,14 @@ class Table:
             raise ValueError("%s is in the table twice" % url)
         content_type, kind = TYPES[os.path.splitext(name)[1]]
         self.shell[url] = Entry(url, body, content_type, kind, False, hashlib.sha256(body).hexdigest())
+
+    def add_neutral(self, url):
+        """Put one category picture's address in the table: an empty 200 of type image/png. Never an address that is not in NEUTRAL."""
+        if url not in NEUTRAL:
+            raise ValueError("%s is not one of the category pictures' addresses" % url)
+        if url in self.neutral:
+            raise ValueError("%s is in the table twice" % url)
+        self.neutral[url] = Entry(url, b"", TYPES[".png"][0], "neutral", False, hashlib.sha256(b"").hexdigest())
 
     @classmethod
     def load(cls, vendor_dir=VENDOR_DIR, not_served=NOT_SERVED, shell_dir=SHELL_DIR):
@@ -176,6 +202,8 @@ class Table:
         if shell_dir is not None:
             for name, body in read_shell(shell_dir).items():
                 table.add_shell(name, body)
+        for url in NEUTRAL:
+            table.add_neutral(url)
         return table
 
 
