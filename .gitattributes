@@ -1,2 +1,4 @@
 # Vendored files are the editor's bytes, never converted (no line-ending change, no text filter): the manifest hashes them.
 portal/vendor/** -text linguist-vendored
+# The shell page and its scripts are served by hash (portal/shell/MANIFEST.json): never converted.
+portal/shell/** -text
