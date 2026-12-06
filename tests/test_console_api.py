@@ -324,7 +324,8 @@ class PortalWater(unittest.TestCase):
         self.fake.water["5"] = {"supported": True, "baseId": 5, "containers": [{"type": "Windtrap", "count": 3, "stored": 90, "capacity": 120, "percent": 75.0}]}
         self.fake.water["9"] = (500, {"error": "boom"})
         bases = self.bases()
-        self.assertEqual(bases["Example Base A"]["waterContainers"], [{"stored": 90, "capacity": 120, "percent": 75.0}])
+        self.assertEqual(bases["Example Base A"]["waterContainers"], [{"stored": 90, "capacity": 120, "percent": 75.0, "type": "Windtrap", "count": 3}])
+        self.assertNotIn("waterStored", bases["Example Base A"])  # a windtrap makes water: it is no store, so no total
         self.assertNotIn("waterContainers", bases["Unnamed base 1"])  # not zero, not an empty list: left out
         self.assertIn("  Character tabs: water could not be read for 1 of 2 bases", self.notes)
 
@@ -396,13 +397,13 @@ class PortalCargo(unittest.TestCase):
             {"itemId": "9003", "templateId": "Oil", "positionIndex": 2, "quantity": 7, "qualityLevel": 0,
              "currentDurability": None, "maxDurability": None, "augments": []})
         vehicle = self.feed()["player"]["vehicles"][0]
-        self.assertEqual(vehicle["cargo"], {"maxSlots": 30, "usedSlots": 3, "items": [
-            {"templateId": "Blade", "qualityLevel": 3, "quantity": 2, "stackCount": 2, "lowestDurabilityPercent": 20.0, "augmentCount": 2},
-            {"templateId": "Oil", "qualityLevel": 0, "quantity": 7, "stackCount": 1}]})  # no durability given: not 0, not 100
+        self.assertEqual(vehicle["cargo"], {"maxSlots": 30, "usedSlots": 3, "maxVolume": 100, "currentVolume": 3, "volumeComplete": True, "items": [
+            {"templateId": "Blade", "qualityLevel": 3, "quantity": 2, "stackCount": 2, "lowestDurabilityPercent": 20.0, "augmentCount": 2, "slots": [0, 1]},
+            {"templateId": "Oil", "qualityLevel": 0, "quantity": 7, "stackCount": 1, "slots": [2]}]})  # no durability given: not 0, not 100
 
     def test_an_empty_hold_is_an_empty_list_and_a_vehicle_without_an_answer_has_no_cargo_key(self):
         self.fake.vehicle_storage["4001"] = hold()
-        self.assertEqual(self.feed()["player"]["vehicles"][0]["cargo"], {"maxSlots": 30, "usedSlots": 0, "items": []})
+        self.assertEqual(self.feed()["player"]["vehicles"][0]["cargo"], {"maxSlots": 30, "usedSlots": 0, "maxVolume": 100, "currentVolume": 3, "volumeComplete": True, "items": []})
         for answer in ((500, {"error": "boom"}), (404, {}), (200, {"supported": False, "reason": "no table", "slots": []}),
                        (200, {"supported": True, "found": False, "slots": []}), (200, {"supported": True, "found": True, "slots": "x"}),
                        (200, hold({"templateId": "../x", "quantity": 1})), (200, hold({"templateId": "Oil", "quantity": -4})),
