@@ -69,7 +69,7 @@ test("vehicles: the cargo volume is drawn when both numbers are there, 'at least
 test("the notes on the vehicles tab say what is still missing, and only that", () => {
   const notes = (vehicles) => build({ vehicles })["/api/portal/notes"].vehicles;
   assert.match(notes([{ ...car }]), /Fuel shows a dash: the portal's data has the fuel percentage/);
-  assert.match(notes([{ ...car }]), /parts of a vehicle, and the vehicles that are stored/);
+  assert.match(notes([{ ...car }]), /The parts of a vehicle are not in the portal's data yet\. The vehicles that are stored or waiting for recovery are not in the portal's data yet\./);
   const full = notes([{ ...car, fuel: 5, max_fuel: 9, modules: [{ item: "P" }], cargo: { maxVolume: 10, currentVolume: 1 } }]);
   assert.doesNotMatch(full, /Fuel shows a dash|parts of a vehicle|volume is not in the data/);
   assert.match(full, /stored or waiting for recovery are not in the portal's data yet/);

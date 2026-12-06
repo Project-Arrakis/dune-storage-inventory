@@ -248,11 +248,19 @@
     const m = Math.floor(seconds / 60), h = Math.floor(m / 60);
     return h ? h + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
   }
+  // The days of fuel left (the console's figure, in seconds, over 86400), to one decimal.
+  function days(seconds) {
+    const d = Math.round(seconds / 8640) / 10;
+    return d + (d === 1 ? ' day' : ' days');
+  }
+  // Holds is the fuel cells the generators hold and Full is the most they can hold, where the data has it (the console's total over the generators that have a cap). When the data says the total is
+  // not complete (a generator with no cap is left out) it is a floor, and the row says "at least". A capacity below what is held is not a figure for "Full" and is left out.
   function basePower(m) {
-    const r = m.src, n = num(r.generatorCount), cells = num(r.fuelCells), run = num(r.generatorRuntimeSeconds);
+    const r = m.src, n = num(r.generatorCount), cells = num(r.fuelCells), run = num(r.generatorRuntimeSeconds), cap = num(r.generatorFuelCapacity);
     if (n === null || n <= 0 || cells === null) return { types: [] };
-    const name = 'Generators' + (run !== null && run >= 60 ? ' (fuel for at least ' + hours(run) + ')' : '');
-    return { types: [{ kind: 'generators', name, fuel: '', devices: n, queued: cells, capacity: 0, refillable: false }] };
+    const full = cap !== null && cap > 0 && cap >= cells ? cap : 0;
+    const note = [run !== null && run >= 60 ? 'fuel for at least ' + (run >= 86400 ? days(run) : hours(run)) : '', full && r.generatorFuelCapacityComplete !== true ? 'Full is at least this much' : ''].filter(Boolean).join('; ');
+    return { types: [{ kind: 'generators', name: 'Generators' + (note ? ' (' + note + ')' : ''), fuel: '', devices: n, queued: cells, capacity: full, refillable: false }] };
   }
   // Water: the data holds one entry per water container (stored, capacity, percent), without the kind of building, so the tab has one row for all of them. A container with no
   // number for either is not counted into the sums.
@@ -301,15 +309,19 @@
   }
 
   // Vehicles: the character's own, in the snapshot's order. The fuel is the amount (and the tank size) where the data holds them, else a dash: the page cannot draw a percentage alone.
-  // The stored and waiting vehicles are not in the data. The cargo hold has the slots the data holds and its items, one row to an item and grade: its quantity is the total
+  // The stored and waiting vehicles are the ones whose state is the game's backup or recovery state; they have no cargo or position here. The cargo hold has the slots the data holds and its items, one row to an item and grade: its quantity is the total
   // of its stacks, and the slot of an item is not known.
   // The parts of a vehicle, as the page lists them (the part's key, its durability and the most it can have). A part with no key is not listed.
   function components(value) {
     return list(value).filter((p) => typeof p.item === 'string' && p.item).map((p) => ({ template_id: p.item, current: num(p.condition), max: num(p.max_condition), percent: num(p.condition_percent) }));
   }
+  // A vehicle the game keeps in the backup or the recovery list is not standing in the world: it goes to the page's list of stored vehicles (its own card), never to the list of vehicles.
+  const isStored = (r) => ['vehiclebackup', 'vehiclerecovery'].includes(str(r.lifecycle_state).trim().toLowerCase());
+  const epoch = (v) => { const t = Date.parse(str(v)); return Number.isFinite(t) ? Math.floor(t / 1000) : null; };
   function vehicles(player) {
     const hold = { n: 0 }, items = { n: 0 };
-    const rows = mine(player.vehicles).map((r, i) => {
+    const all = mine(player.vehicles), standing = all.filter((r) => !isStored(r));
+    const rows = standing.map((r, i) => {
       const w = where(r), row = { id: i + 1, name: str(r.name) || str(r.type), type: str(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: num(r.fuel) !== null && r.fuel >= 0 ? r.fuel : null, components: components(r.modules), cargo: null };
       if (num(r.max_fuel) !== null && r.max_fuel > 0 && row.fuel !== null) row.fuelMax = r.max_fuel;
       if (num(r.fuel_percent) !== null && row.fuel !== null && row.fuelMax !== undefined) row.fuelPercent = r.fuel_percent;
@@ -325,7 +337,12 @@
       }
       return row;
     });
-    return { vehicles: rows, stored: [] };
+    // The page's own numbers for the stored ones follow those of the list, so none is the number of a vehicle that is in it. Only a recovery vehicle has a time; the chassis durability is not in the data.
+    const stored = all.filter(isStored).map((r, i) => {
+      const recovery = str(r.lifecycle_state).trim().toLowerCase() === 'vehiclerecovery';
+      return { vehicle_id: rows.length + i + 1, type: str(r.type) || str(r.name), kind: recovery ? 'recovery' : 'backup', label: recovery ? 'Waiting for recovery' : 'Backup', chassis_durability: null, time_stored: epoch(r.stored_at) };
+    });
+    return { vehicles: rows, stored };
   }
 
   // What each of these tabs does not show, in words for the page (shown above the tab by the shell). Counts come from the snapshot where it has them.
@@ -351,7 +368,7 @@
   // Group (b): what the Character (inventory), Bases and Vehicles tabs leave out, said once above each tab.
   function notesB(player) {
     const sayIf = (cond, text) => (cond ? [text] : []);
-    const bases = basesModel(player), cars = mine(player.vehicles);
+    const bases = basesModel(player), all = mine(player.vehicles), cars = all.filter((r) => !isStored(r)), keptCars = all.filter(isStored);
     const boxes = bases.flatMap((m) => m.boxes.map((b) => b.src));
     const hasGen = bases.filter((m) => (num(m.src.generatorCount) || 0) > 0);
     const noRegion = (r) => !where(r).region;
@@ -360,7 +377,7 @@
       bases: [
         'Only the bases this character owns are listed.',
         ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
-        'Power shows the totals the portal has (the generators and the fuel cells they hold), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and no row where the fuel cells are not in the data.' : '.'),
+        'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and no row where the fuel cells are not in the data.' : '.'),
         'Water shows all the water containers of a base as one row; their kinds are not in the portal\'s data yet.',
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
@@ -371,8 +388,9 @@
         'Only the vehicles this character owns are listed.',
         ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.']
           : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a dash where the portal\'s data has no fuel amount.')),
-        cars.some((r) => list(r.modules).length) ? 'The vehicles that are stored or waiting for recovery are not in the portal\'s data yet.'
-          : 'The parts of a vehicle, and the vehicles that are stored or waiting for recovery, are not in the portal\'s data yet.',
+        ...(keptCars.length ? [keptCars.length + (keptCars.length === 1 ? ' vehicle is' : ' vehicles are') + ' stored or waiting for recovery and ' + (keptCars.length === 1 ? 'is' : 'are') + ' listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the portal\'s data for ' + (keptCars.length === 1 ? 'it' : 'them') + '.'] : []),
+        ...(cars.some((r) => list(r.modules).length) ? [] : ['The parts of a vehicle are not in the portal\'s data yet.']),
+        ...(keptCars.length || all.some((r) => str(r.lifecycle_state) !== '') ? [] : ['The vehicles that are stored or waiting for recovery are not in the portal\'s data yet.']),
         'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank' + (cars.some((r) => isObj(r.cargo) && num(r.cargo.maxVolume) !== null) ? '.' : ' and the volume is not in the data.'),
         ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
         ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
@@ -480,14 +498,28 @@
       // the term, and the two decrees it names (numbered by their place in this answer)
       const decrees = [];
       let termOut = null, clock;
+      // The server's decree pool, where the data has it: one row to a decree, with its weight, its pool flag and whether it is in the rotation. The term's active and elected decree are marked in it (by name);
+      // with no term, the pool's own flags say it. A decree the term names that the pool does not hold still gets a row.
+      const activeKey = term ? decreeName(term.activeDecree).toLowerCase() : '', electedKey = term ? decreeName(term.electedDecree).toLowerCase() : '';
+      const rotationKeys = new Set((Array.isArray(L.rotation) ? L.rotation : []).map(decreeName).filter(Boolean).map((x) => x.toLowerCase()));
+      for (const d of list(L.decreePool).slice(0, 100)) {
+        const name = decreeName(obj(d).name), k = name.toLowerCase();
+        if (!name || decrees.some((x) => x.decree_name.toLowerCase() === k)) continue;
+        const row = decreeRow(decrees.length + 1, name, term ? k === activeKey : d.active === true, term ? k === electedKey : d.elected === true);
+        row.in_rotation = d.inRotation === true || rotationKeys.has(k);
+        if (typeof d.disabled === 'boolean') row.disabled = d.disabled ? 1 : 0;
+        if (num(d.weight) !== null && d.weight >= 0) row.weight = d.weight;
+        decrees.push(row);
+      }
+      const byName = (name) => decrees.find((x) => x.decree_name.toLowerCase() === name.toLowerCase());
       if (term) {
         const active = decreeName(term.activeDecree), elected = decreeName(term.electedDecree);
-        if (active) decrees.push(decreeRow(decrees.length + 1, active, true, active === elected));
-        if (elected && elected !== active) decrees.push(decreeRow(decrees.length + 1, elected, false, true));
+        if (active && !byName(active)) decrees.push(decreeRow(decrees.length + 1, active, true, active === elected));
+        if (elected && !byName(elected)) decrees.push(decreeRow(decrees.length + 1, elected, false, true));
         const number = typeof term.number === 'string' ? term.number.trim() : term.number;
         const reigning = idOf(term.reigningFaction);
         termOut = { term_id: /^[0-9]{1,6}$/.test(String(number)) ? Number(number) : null, reigning_faction_id: reigning,
-          active_decree_id: active ? 1 : null, elected_decree_id: elected ? (elected === active ? 1 : decrees.length) : null };
+          active_decree_id: active ? byName(active).id : null, elected_decree_id: elected ? byName(elected).id : null };
         // The editor counts the time left on the game's play clock. The data holds the term's end as a date and the time it was read, so the clock here starts at that time: "Ends in" is the
         // time left as of the data, never from now.
         const end = Date.parse(str(term.endsAt)), seen = Date.parse(str(observedAt));
@@ -495,8 +527,11 @@
       }
       const factions = [{ id: 1, name: 'Atreides' }, { id: 2, name: 'Harkonnen' }, ...Object.keys(labelOf).map(Number).sort((a, b) => a - b).map((id) => ({ id, name: labelOf[id] }))];
       const o = obj(player.overview), mineFaction = own(FACTION_IDS, str(o.faction).trim().toLowerCase()) ? FACTION_IDS[str(o.faction).trim().toLowerCase()] : null;
-      const out = { term: termOut, tasks, decrees, rotation: [], factions, character: { name: str(o.characterName), faction_id: mineFaction } };
+      const out = { term: termOut, tasks, decrees, rotation: decrees.filter((x) => x.in_rotation).map((x) => ({ decree_id: x.id })), factions, character: { name: str(o.characterName), faction_id: mineFaction } };
       if (clock) out.clock = clock;
+      // The terms the data holds, the running one included (the page counts them to say whether the save holds more than the current term). Their rows (what the character gave in each) are not in the data, so earlier_terms is not sent.
+      const termRows = list(L.terms).slice(0, 12).filter((t) => Number.isInteger(num(obj(t).number)) && t.number >= 0).map((t) => ({ term_id: t.number }));
+      if (termRows.length) out.terms = termRows;
       // the character's level on each specialization line, so the board can say Level N (the editor's own key and spelling)
       const levels = {};
       for (const t of list(obj(player.specializations).tracks)) if (typeof t.name === 'string' && Number.isInteger(t.level) && t.level >= 0 && t.name.trim()) levels[t.name.trim()] = t.level;
@@ -512,13 +547,24 @@
       }
       return items;
     }
+    // What the board still lacks, said by what the data holds: earlier terms, the decree pool and the rotation are said as present once they are, and not as missing.
+    function landsraadGaps(L) {
+      const nTerms = list(L.terms).filter((t) => Number.isInteger(num(obj(t).number))).length, hasPool = list(L.decreePool).some((d) => decreeName(obj(d).name));
+      const gone = ['Each faction\'s own progress on a house', 'whether a reward was collected', ...(nTerms ? [] : ['earlier terms']), ...(hasPool ? [] : ['the decree rotation'])];
+      const joined = gone.length > 1 ? gone.slice(0, -1).join(', ') + ' and ' + gone[gone.length - 1] : gone[0];
+      return [
+        joined + ' are not in the portal\'s data yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded' + (hasPool ? '.' : ', and the decree list holds only the decrees the term names.'),
+        ...(nTerms ? ['The data holds ' + nTerms + (nTerms === 1 ? ' term' : ' terms') + ' (who reigned and won, the decrees and the houses taken) but not what you gave in them, and the page lists an earlier term only with a row of yours, so the Earlier terms list is empty and the page only counts the terms to say whether there are earlier ones.'] : []),
+        ...(hasPool ? ['The decree list is the server\'s decree pool, with the pool flag and the rotation marked; the weight of a decree is in the data and not shown.'] : []),
+      ];
+    }
     // What the Landsraad tab does not show, in words for the page.
     function notesD(player) {
       const L = obj(player.landsraad);
       return { landsraad: [
         'The houses, goals, tiers and the places of the houses are shown; the places are fixed game facts and not read from the save.',
         ...(L.contributionsKnown === true ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it and the filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
-        'Each faction\'s own progress, whether a reward was collected, earlier terms and the decree rotation are not in the portal\'s data yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded, and the decree list holds only the decrees the term names.',
+        ...landsraadGaps(L),
         'Ends in is the time left as of the data, not from now.',
         'The map pictures of the Hagga Basin and the Deep Desert are not shown: those places are text only.',
       ].join(' ') };
@@ -597,7 +643,8 @@
 
   // Specialization: the five tracks as the data names them, in the data's order (the page puts them in the design's order). The XP, the level and the counts of the keystones are the
   // data's, null where it has none. `number` is the editor's own number for a track (the save's); here it is the track's position in the answer, never a number of the game's database,
-  // and the page does not show it. The keystone list is a Console change (field gaps, issue 129): `keystones` is left out of every row, so the page draws no list and the counts only.
+  // and the page does not show it. The keystone list is the data's names of the keystones and whether each is earned (`keystoneList`): where a track has one, its row carries `keystones` and the page draws
+  // the list; the game's own name is the page's id of a keystone (the data holds no other), shown as the keystone's name. A track with no list (or an empty one) has no key, so the counts only are drawn.
   function specsAnswer(player) {
     const rows = [], seen = new Set();
     for (const t of list(obj(player.specializations).tracks)) {
@@ -605,7 +652,10 @@
       if (!name || seen.has(key)) continue;
       seen.add(key);
       const xp = num(t.xp) !== null && t.xp >= 0 ? t.xp : null, owned = whole(t.keystones) && t.keystones >= 0 ? t.keystones : null, total = whole(t.keystoneTotal) && t.keystoneTotal > 0 ? t.keystoneTotal : null;
-      rows.push({ track: name, number: rows.length + 1, xp, level: num(t.level), keystoneOwned: owned, keystoneTotal: total });
+      const row = { track: name, number: rows.length + 1, xp, level: num(t.level), keystoneOwned: owned, keystoneTotal: total };
+      const names = list(t.keystoneList).filter((k) => typeof obj(k).name === 'string' && k.name.trim()).slice(0, 100);
+      if (names.length) row.keystones = names.map((k) => ({ id: k.name.trim().slice(0, 80), name: '', earned: k.owned === true }));
+      rows.push(row);
     }
     return { rows, unassigned: [], maxXp: SPEC_MAX_XP, resetCount: 0 };
   }
@@ -614,7 +664,7 @@
   function notesC(player, ids) {
     const m = skillModel(player, ids), spec = obj(player.specializations), c = obj(player.console), n = m.rows.length;
     const sayIf = (cond, text) => (cond ? [text] : []);
-    const tracks = specsAnswer(player).rows.length;
+    const answer = specsAnswer(player).rows, tracks = answer.length, listed = answer.filter((r) => r.keystones).length;
     return {
       skills: [
         'Only the skills the portal\'s data holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the portal\'s data yet, so "to max" counts show 0 pts.',
@@ -626,7 +676,10 @@
           'A point total that is blank is not in the data' + (num(spec.spentSkillPoints) === null && n ? ' (the points spent are given only when every skill gives its own)' : '') + '.'),
       ].join(' '),
       specialization: [
-        'The keystone list (the name of each keystone and which are earned) is not in the portal\'s data yet: only how many are earned of how many is drawn.',
+        ...(listed
+          ? [(listed === tracks ? 'Every specialization lists' : listed + ' of the ' + tracks + ' specializations list') + ' ' + (listed === tracks ? 'its' : 'their') + ' keystones by name with whether each is earned.',
+            ...sayIf(listed < tracks, 'The others show only how many keystones are earned of how many.')]
+          : ['The keystone list (the name of each keystone and which are earned) is not in the portal\'s data yet: only how many are earned of how many is drawn.']),
         ...sayIf(tracks < 5, tracks === 0 ? 'The data has no specialization.' : 'The data has ' + tracks + ' of the five specializations; the others are left out.'),
       ].join(' '),
     };
