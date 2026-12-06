@@ -1,0 +1,73 @@
+{
+  "about": "The answer shapes of the editor's own server for the routes of issue 139, and example answers taken from the editor's own tests. A key starting with ? may be left out; a type is string, number, boolean, object or array, with |null where the editor sends null. Examples are built the way the editor's web tests build them (its own row factories, values unchanged), so the shapes here are checked against what the editor itself feeds its page.",
+  "pin": "59f351d8a8467a609bba0ddaedbf60cbe12f6e1e",
+  "routes": {
+    "/api/player/summary": {
+      "from": "internal/ops/summary.go (Summary); read by summaryBody in app.js",
+      "shape": {
+        "name": "string", "?guild": "null", "?status": "string", "?map": "string", "?parked": "string", "?faction": "string", "?xp": "number|null", "?level": "number|null",
+        "?skillPoints": {"unspent": "number", "total": "number"}, "?intel": {"points": "number", "max": "number|null"},
+        "vitals": {"health": "number|null", "healthMinMax": "number|null", "hydration": "number|null", "maxHydration": "number|null", "spiceAddiction": "number|null", "maxSpiceAddiction": "number|null",
+          "cold": "number|null", "?coldStage": "string|null", "frostbiteStacks": "number|null", "?heatExhaustion": "number|null", "?maxHeatExhaustion": "number|null", "?sunstroke": "boolean|null"},
+        "currency": [{"label": "string", "balance": "number"}],
+        "?identity": "object", "?ids": "object"
+      },
+      "never": ["identity", "ids", "guild", "parked"],
+      "example": {"name": "Tester", "status": "Alive", "map": "PolarCap_1", "faction": "", "level": 3, "xp": 100, "skillPoints": null, "intel": null,
+        "vitals": {"health": 100, "healthMinMax": 100, "hydration": 52.5, "maxHydration": 100, "spiceAddiction": 0, "maxSpiceAddiction": 10, "cold": 17.468349, "frostbiteStacks": 2},
+        "identity": {}, "ids": {}, "currency": []},
+      "exampleFrom": "web-tests/cold.test.mjs (SUMMARY, VITALS)",
+      "optionalNote": "the sunstroke bar fields are always sent by the editor today; its older example answers (this one) have no such fields, so they are optional here"
+    },
+    "/api/player/crafting": {
+      "from": "internal/ops/research.go (CraftingRow, Crafting); read by craftingList in app.js",
+      "shape": {"rows": [{"recipeId": "string", "name": "string", "category": "string", "source": "string", "known": "boolean", "?limited": "boolean", "?uses": "number", "?listed": "boolean", "?outcome": "string", "?researchKey": "string"}]},
+      "example": {"rows": [
+        {"recipeId": "RifleRecipe", "name": "Karpov 38", "category": "Combat", "source": "Known", "known": true, "limited": false, "uses": 0, "listed": true, "outcome": ""},
+        {"recipeId": "SandbikeRecipe", "name": "Sandbike Engine", "category": "Vehicles", "source": "Research", "known": false, "limited": false, "uses": 0, "listed": true, "outcome": ""}]},
+      "exampleFrom": "web-tests/crafting-show-all-1480.test.mjs (row)"
+    },
+    "/api/player/research": {
+      "from": "internal/ops/research.go (ResearchRow, Research); read by researchList, rsCards and rsTabRows in app.js",
+      "shape": {"rows": [{"itemKey": "string", "name": "string", "category": "string", "productGroup": "string", "?tab": "string", "?stackOf": "string", "type": "string", "state": "string", "?isNew": "boolean",
+          "unlockKind": "string", "?unlockId": "string", "purchased": "boolean", "?materialized": "boolean", "unlocked": "boolean", "needsRepair": "boolean", "?locked": "boolean", "actionable": "boolean"}],
+        "tabEntries": "array", "resetCount": "number", "resetRecipes": "number", "resetSets": "number"},
+      "example": {"rows": [
+        {"itemKey": "RCP_Rifle", "name": "Rifle", "category": "Combat", "productGroup": "Iron Products", "type": "Recipe", "state": "NotPurchased", "isNew": false, "unlockKind": "recipe", "unlockId": "X", "purchased": false, "materialized": false, "unlocked": false, "needsRepair": false, "actionable": true},
+        {"itemKey": "DA_GRP W.1", "name": "Water", "category": "Water Discipline", "productGroup": "Iron Products", "type": "Group", "state": "NotPurchased", "isNew": false, "unlockKind": "group", "unlockId": "", "purchased": false, "materialized": false, "unlocked": false, "needsRepair": false, "actionable": false}],
+        "tabEntries": [], "resetCount": 0, "resetRecipes": 0, "resetSets": 0},
+      "exampleFrom": "web-tests/reviewlows.test.mjs (rr, research)"
+    },
+    "/api/player/building-sets": {
+      "from": "internal/ops/catalogsets.go (CatalogRow, BuildingSets); read by catalogList in app.js",
+      "shape": {"rows": [{"id": "string", "name": "string", "group": "string", "?experimental": "boolean", "?requiredDlc": "string", "learned": "boolean", "inInventory": "boolean", "inCatalog": "boolean"}],
+        "newPieces": [{"name": "string"}]},
+      "example": {"rows": [
+        {"id": "Free_Patent", "name": "Free Set", "group": "Structures & Building Sets", "learned": false, "inInventory": false, "inCatalog": true},
+        {"id": "Dev_Patent", "name": "Dev Set", "group": "Experimental", "experimental": true, "learned": false, "inInventory": false, "inCatalog": true},
+        {"id": "Learned_Pack", "name": "Learned Pack", "group": "Learned, not in the catalog", "learned": true, "inInventory": false, "inCatalog": false}], "newPieces": []},
+      "exampleFrom": "web-tests/catalog-row-pictures-1492.test.mjs (bsRow, BS)"
+    },
+    "/api/player/journey/browse": {
+      "from": "internal/ops/journeybrowse.go (JourneyRow, JourneyBrowse); read by journeyList in app.js",
+      "shape": {"story": [{"id": "string", "name": "string", "?category": "string", "depth": "number", "?parent": "string", "status": "string", "complete": "boolean", "?revealed": "boolean", "?pendingReward": "boolean", "?tags": "number", "actionable": "boolean", "?state": "number"}],
+        "contract": "array", "codex": "array", "tutorial": "array", "?resetCount": "number", "?resetNodes": "number", "?resetTutorials": "number"},
+      "rowGroups": ["story", "contract", "codex", "tutorial"],
+      "example": {"story": [{"id": "STEP_ABC_1", "name": "Find the Fremen", "depth": 0, "status": "Complete", "complete": true, "actionable": true}], "contract": [], "codex": [], "tutorial": []},
+      "exampleFrom": "web-tests/internal-ids.test.mjs"
+    },
+    "/api/player/tags": {
+      "from": "internal/ops/ops.go (Tags); read by playerSection (journey) in app.js",
+      "shape": [{"tag": "string"}],
+      "example": [{"tag": "Journey.Intro.Done"}],
+      "exampleFrom": "internal/ops/ops.go (the query's one column)"
+    }
+  },
+  "pageNeeds": {
+    "about": "The fields the page reads from every row that it cannot do without (a row without one draws wrongly or fails); all other fields are read with a default.",
+    "/api/player/crafting": ["recipeId", "name", "category", "source", "known"],
+    "/api/player/research": ["itemKey", "name", "category", "productGroup", "type", "state", "unlockKind", "purchased", "unlocked", "needsRepair"],
+    "/api/player/building-sets": ["id", "name", "group", "learned", "inInventory"],
+    "/api/player/journey/browse": ["id", "name", "status", "complete", "actionable"]
+  }
+}

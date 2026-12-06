@@ -16,6 +16,8 @@ The item names in `tools/item_names.json` are the game's display names of item t
 (`runtime/data/admin-items.json`) and from the newer copy of that same table that Tau (tabr-tau, `internal/catalog/items.json`) carries; a few hand-written names are marked as such in `tools/build_portal_item_names.py`, which turns them into `portal/js/itemnames.js`, and the portal shows them
 where an item is named (Storage, Landsraad rewards). No pictures are involved. The same MIT licence and notice apply.
 
+The region names and the marker table in `tools/hagga_regions.json` (the twelve Hagga Basin region names, keyed by the region number that the game's fixed world map markers carry, and the position and region number of each of those markers) come from the same console's `runtime/data/hagga-regions.json` and from the game's marker table; Tau (tabr-tau, `kit/gamedata/regions`) carries the same names. `tools/regions.py` gives a position the region of the nearest marker, as the console labels its vehicles and Tau labels places. Facts of the game's map only; no pictures. The same MIT licence and notice apply.
+
 ```
 MIT License
 
@@ -101,6 +103,24 @@ that there is no game picture to compare with for a generic fallback.
 The Console's generated palette-preview swatch tiles are licensed CC BY-NC-SA 4.0 and are not used here. No picture comes from
 any third-party companion app.
 
+## The editor's page code and design module (`portal/vendor/tau`, `portal/vendor/design`)
+
+The hosted portal runs the page code of the editor (Tau, https://github.com/Project-Arrakis/tabr-tau, MIT licence, copyright (c) 2026
+Project Arrakis contributors) read-only. The files are copied unchanged, at one pinned commit, into `portal/vendor/tau` (the editor's
+`internal/web/static/`), `portal/vendor/design` (its design module, which has its own notice for the Dune Rise typeface, under the SIL
+Open Font License 1.1, and for the colour values it follows, under the MIT licence) and `portal/vendor/notices` (the editor's licence
+and art notice). `portal/vendor/MANIFEST.json` lists every vendored file with its size, SHA-256 and source path, the pinned commit and
+the design tag; `portal/vendor/README.md` says how the copy is made and checked (`python tools/vendor_tau.py check`, run in CI). The
+vendored files are never edited here.
+
+The vendored pictures are Dune: Awakening artwork that belongs to Funcom. They are not covered by the MIT licence and this project does
+not license them; they are used only where the editor's art notice offers them for a read-only viewer: the item, row, skill, research
+and house pictures, the Water Discipline glyph, the Landsraad and Specialization art (not its reward item pictures and not its two
+contributor-cloth pictures), and two map pictures, `arrakeen.png` and `harko-village.png`, which are the editor's own renders of game
+data. Not copied: `hagga-basin.png` and `deep-desert.png` (the editor holds them back from hosted use until they are replaced by renders
+of game data), the other map picture and the map marker pictures, and the category icons. The editor's art notice is copied as
+`portal/vendor/notices/tau-art-notice.md`; its entry for each picture folder is the one that applies, and a picture is removed on request. This project is unofficial and not affiliated with or endorsed by Funcom.
+
 ## Dune: Awakening
 
 This is an unofficial fan tool. It is not affiliated with or endorsed by Funcom or Legendary.
@@ -111,3 +131,7 @@ Dune: Awakening, DUNE and related names are the property of their owners.
 The portal shows small pictures of Dune: Awakening things, the five specialization paths, the vehicle types, the 25 Landsraad houses, the 15 decrees and the five skill schools. They are taken from the Dune Docker Console's picture set; this project does not claim they are the game's own texture and does not relicense them. `portal/img/manifest.json` lists, per file, the source file and its hashes and what was measured against the extracted game texture (or that nothing was available to compare with). The Console's generated swatch tiles (CC BY-NC-SA 4.0) are not used. No picture from gaming.tools or any companion app is used.
 
 The five skill school pictures (`portal/img/school/`) are the Console's category icons (`console/web/public/assets/dune/<school>_icon.png`), copied by `tools/portal_pictures.py` with the same manifest record as the other pictures. `portal/js/reference.js` holds two small closed tables: the names and effect lines of the Landsraad decrees, which are the English text of the game's decree table as Tau's `decree-names.json` carries it (game build 26983797), and the specialization line each house raises, from a public community tracker (a reference mapping; the save holds no such link). Neither is a field of the data.
+
+## Development dependency of the portal tests (not shipped)
+
+`portal/package.json` lists one development dependency, `linkedom` (ISC licence), with its five dependencies (`css-select`, `cssomnom`, `html-escaper`, `htmlparser2`, `uhyphen` and what they need; licences ISC, MIT, BSD-2-Clause and Apache-2.0), fixed by `portal/package-lock.json`. They are installed with `npm ci --ignore-scripts` to parse the shell page's markup in the tests. Nothing from them is copied into this repository, served by the hosted server, or included in any page or release; the hosted server serves only the files its manifests list.

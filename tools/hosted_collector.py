@@ -65,6 +65,8 @@ ROUTES = (
     ("Guilds", r"/api/guilds/%s/members" % _ID),
     ("Exchange", r"/api/exchange/(?:stats|items|market)"),
     ("Landsraad", r"/api/admin/landsraad"),
+    ("Landsraad", r"/api/admin/landsraad/terms"),
+    ("Landsraad", r"/api/admin/landsraad/decrees"),
 )
 _ROUTE_RES = tuple((scope, re.compile(pattern)) for scope, pattern in ROUTES)
 SCOPES = tuple(sorted({scope for scope, _ in ROUTES}))

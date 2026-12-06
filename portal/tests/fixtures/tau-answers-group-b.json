@@ -1,0 +1,83 @@
+{
+  "about": "The answer shapes of the editor's own server for the routes of issue 145 (group (b) of issue 133: bases, base containers, vehicles), and example answers taken from the editor's own tests. Same notation as tau-answers.json: a key starting with ? may be left out; a type is string, number, boolean, object or array, with |null where the editor sends null (or where the adapter sends null for a value the data lacks: a blank cell, never a zero). Examples are the editor's own test rows, values unchanged except where a line says otherwise.",
+  "pin": "59f351d8a8467a609bba0ddaedbf60cbe12f6e1e",
+  "routes": {
+    "/api/bases/list": {
+      "from": "internal/ops/baseview.go (BaseList, baseListRows); read by basesView in app.js",
+      "shape": [{"base_id": "number", "name": "string", "base_type": "string", "owner": "string", "map": "string", "?region": "string", "?place": "string", "generators": "number|null", "pieces": "number|null", "placeables": "number|null", "?picked_up": "boolean", "?x": "number", "?y": "number", "?z": "number"}],
+      "never": ["x", "y", "z", "place"],
+      "differs": "the editor always sends the three counts as numbers; the adapter sends null where the data has no count, which the page draws as an empty cell. picked_up is not in the data, so it is left out (the page reads it as false).",
+      "example": [
+        {"base_id": 7, "name": "Base 7", "base_type": "Advanced Sub-Fief", "owner": "Owner", "map": "HaggaBasin", "generators": 0, "pieces": 3, "placeables": 2, "x": 0, "y": 0, "z": 0},
+        {"base_id": 8, "name": "Base 8", "base_type": "Advanced Sub-Fief", "owner": "Owner", "map": "HaggaBasin", "generators": 0, "pieces": 3, "placeables": 2, "x": 0, "y": 0, "z": 0}],
+      "exampleFrom": "web-tests/basecontainer.test.mjs (row)"
+    },
+    "/api/bases/power": {
+      "from": "internal/ops/baseview.go (BasePower); read by basesView (the Power tab) in app.js",
+      "shape": {"types": [{"kind": "string", "name": "string", "fuel": "string", "devices": "number", "queued": "number|null", "?empty": "number", "capacity": "number", "?refillable": "boolean"}]},
+      "never": [],
+      "differs": "the data holds the totals of a base, not the table by kind of building: one row of totals, where the data has the generators; queued is null where the data has no fuel cells (the page draws a dash). empty and refillable are not in the data, so they are left out.",
+      "example": {"types": [
+        {"kind": "generator_placeable", "name": "Generator", "fuel": "Oil", "devices": 5, "queued": 2484, "capacity": 2500, "empty": 0, "refillable": true},
+        {"kind": "windtrap_placeable", "name": "Windtrap", "fuel": "", "devices": 6, "queued": 0, "capacity": 0, "empty": 6, "refillable": false}]},
+      "exampleFrom": "web-tests/ui.hostile.test.mjs (the /api/bases/power answer)"
+    },
+    "/api/bases/water": {
+      "from": "internal/ops/baseview.go (BaseWater); read by basesView (the Water tab) in app.js",
+      "shape": {"types": [{"kind": "string", "name": "string", "devices": "number", "stored": "number", "capacity": "number", "known": "boolean", "?fillPercent": "number"}]},
+      "never": [],
+      "differs": "the data holds one entry per water container without the kind of building: one row for all of them, summed.",
+      "example": {"types": [{"kind": "watercistern_placeable", "name": "Water Cistern", "devices": 16, "stored": 80000, "capacity": 80000, "fillPercent": 100, "known": true}]},
+      "exampleFrom": "web-tests/ui.hostile.test.mjs (the /api/bases/water answer)"
+    },
+    "/api/bases/inventory": {
+      "from": "internal/ops/storage.go (BaseInventory, baseContainers); read by basesView (the Inventory tab) in app.js",
+      "shape": {"groups": [{"id": "string", "label": "string", "count": "number"}],
+        "containers": [{"?actor_id": "number", "base_id": "number", "?building_type": "string", "inventory_id": "number", "group": "string", "type": "string", "name": "string", "items": "number", "max_item_count": "number|null"}]},
+      "never": ["actor_id", "building_type"],
+      "differs": "max_item_count is a number where the data holds the container's capacity, and null where it does not (the page then writes the slots used alone, not '3 of 20'; a number made up would be a false capacity).",
+      "example": {"groups": [{"count": 1, "id": "storage", "label": "Storage"}, {"count": 0, "id": "refining", "label": "Refining"}, {"count": 0, "id": "crafting", "label": "Crafting"}, {"count": 1, "id": "other", "label": "Other"}],
+        "containers": [
+          {"actor_id": 1, "base_id": 7, "building_type": "GenericContainer_Placeable", "group": "storage", "inventory_id": 1, "items": 3, "max_item_count": 20, "name": "Chest", "type": "Chest"},
+          {"actor_id": 2, "base_id": 7, "building_type": "GenericContainer_Placeable", "group": "other", "inventory_id": 2, "items": 3, "max_item_count": 20, "name": "Crate", "type": "Chest"}]},
+      "exampleFrom": "web-tests/basecontainer.test.mjs (box, GROUPS)"
+    },
+    "/api/bases/storage/items": {
+      "from": "internal/ops/world.go (StorageItems); read by baseInvCard in app.js",
+      "shape": [{"id": "number", "template_id": "string", "stack_size": "number|null", "quality_level": "number|null", "position_index": "number|null", "?fill": "object|null"}],
+      "never": ["inventory_id"],
+      "differs": "the data holds one row per item and grade with the total of its stacks as the quantity; the slot of an item is not in the data (null).",
+      "example": [
+        {"id": 11, "template_id": "Literjon", "position_index": 11, "quality_level": 0, "stack_size": 1},
+        {"id": 12, "template_id": "MelangeSpice", "position_index": 12, "quality_level": 0, "stack_size": 5}],
+      "exampleFrom": "web-tests/basecontainer.test.mjs (stack; the test's extra inventory_id is left out, the editor's query does not select it)"
+    },
+    "/api/vehicles": {
+      "from": "internal/ops/world.go (Vehicles) and vehicledetails.go (vehicleDetails); read by vehiclesView, vehicleRow, vehicleDetail and cargoRoom in app.js",
+      "shape": {"vehicles": [{"id": "number", "name": "string", "type": "string", "map": "string", "?region": "string", "?place": "string", "?stored": "string", "?storedLabel": "string", "condition": "number|null", "fuel": "number|null", "?fuelMax": "number", "?fuelPercent": "number",
+          "components": [{"template_id": "string", "current": "number|null", "max": "number|null", "percent": "number|null"}], "cargo": "object|null",
+          "?class": "string", "?modules": "array", "?inventories": "array", "?x": "number", "?y": "number", "?z": "number"}],
+        "?stored": [{"vehicle_id": "number", "type": "string", "kind": "string", "label": "string", "chassis_durability": "number|null", "time_stored": "number|null"}], "?recovered": "array", "?backups": "array", "?hidden": "number"},
+      "cargoShape": {"inventory_id": "number", "slots": "number|null", "?used": "number|null", "?volume": "number|null", "?volumeUsed": "number|null", "?volumeUnknown": "number", "?noHold": "boolean",
+        "items": [{"id": "number", "template_id": "string", "stack_size": "number|null", "quality_level": "number|null", "position_index": "number|null"}]},
+      "never": ["x", "y", "z", "place", "class", "modules", "inventories"],
+      "differs": "fuel is null: the data holds the fuel percentage, and the page's column wants the amount and the tank size. components is empty where the data has no parts. stored is the vehicles the game keeps in its backup or recovery list: the chassis durability is not in the data (null), and only a recovery vehicle has a time. hidden, recovered and backups are not read by the page and are left out.",
+      "example": {"vehicles": [
+        {"id": 152, "name": "BP_Sandbike_CHOAM", "type": "Sandbike", "map": "HaggaBasin", "x": 5228, "y": -408425, "z": 0, "condition": 40, "fuel": 90.5, "modules": [], "inventories": [],
+          "components": [{"template_id": "SandbikeEngine_1", "current": 900, "max": 1000, "percent": 90}, {"template_id": "SandbikeChassis_1", "current": 2000, "max": null, "percent": null}],
+          "cargo": {"inventory_id": 59, "slots": 15, "items": [{"id": 1, "template_id": "CopperOre", "stack_size": 40, "quality_level": 0, "position_index": 2}]}},
+        {"id": 153, "name": "BP_Buggy_CHOAM", "type": "Buggy", "map": "HaggaBasin", "x": 5228, "y": -408425, "z": 0, "condition": 85, "fuel": null, "modules": [], "inventories": [], "components": [], "cargo": {"inventory_id": 60, "slots": 20, "items": []}}],
+        "recovered": [], "backups": [], "hidden": 12},
+      "exampleFrom": "web-tests/ui.hostile.test.mjs (vehicle, v1, v2)"
+    }
+  },
+  "pageNeeds": {
+    "about": "The fields the page reads from every row that it cannot do without (a row without one draws wrongly or fails); all other fields are read with a default. rows names where the rows are in the answer.",
+    "/api/bases/list": {"rows": "", "needs": ["base_id", "name", "base_type", "owner", "map"]},
+    "/api/bases/power": {"rows": "types", "needs": ["kind", "name", "devices", "queued", "capacity"]},
+    "/api/bases/water": {"rows": "types", "needs": ["name", "devices", "stored", "capacity"]},
+    "/api/bases/inventory": {"rows": "containers", "needs": ["base_id", "inventory_id", "group", "type", "name", "items", "max_item_count"]},
+    "/api/bases/storage/items": {"rows": "", "needs": ["id", "template_id", "stack_size"]},
+    "/api/vehicles": {"rows": "vehicles", "needs": ["id", "name", "type", "map", "components", "cargo"]}
+  }
+}

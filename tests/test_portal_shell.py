@@ -1,0 +1,871 @@
+"""The shell page and the stand-in fetch for the editor's vendored page, run in headless Chromium.
+
+The test server below does what the hosted server will do for this page, in the small: it serves the shell at / and its own scripts under /shell/, the editor's files at the root
+(only the paths the vendor manifest lists), the design files under /design/, and the portal's sample data under /portal/data/, with the content security policy on every answer.
+It answers nothing under /api/: the page's /api/ calls never reach a server, the stand-in answers them in the page.
+
+Skipped when playwright or its browser is missing, unless REQUIRE_PAGE_TESTS is set: then it fails. CHROMIUM_NO_SANDBOX=1 starts the browser without its own sandbox (a box where it runs as nobody).
+"""
+import http.server, json, os, re, sys, threading, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PORTAL = os.path.join(ROOT, "portal")
+sys.path[:0] = [os.path.join(ROOT, "tools")]
+
+import hosted_static  # noqa: E402  (only for NEUTRAL: the category pictures' addresses, which the real server answers with an empty 200, issue 142)
+sys.path[:0] = [HERE]
+from portal_guards import NetworkGuard, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
+
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+       "font-src 'self'; base-uri 'none'; form-action 'none'")
+SHELL_FILES = {"readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js"}
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
+         ".json": "application/json", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".woff2": "font/woff2",
+         ".woff": "font/woff", ".ttf": "font/ttf"}
+DATA = re.compile(r"/portal/data/(profile|d[1-9][0-9]?)\.json")
+
+
+def vendored_routes():
+    """URL path -> file, for exactly the files the vendor manifest lists: the editor's files at the root, the design module's assets under /design/."""
+    with open(os.path.join(PORTAL, "vendor", "MANIFEST.json"), encoding="utf-8") as f:
+        files = json.load(f)["files"]
+    routes = {}
+    for entry in files:
+        p = entry["path"]
+        if p.startswith("tau/"):
+            routes["/" + p[len("tau/"):]] = os.path.join(PORTAL, "vendor", p)
+        elif p.startswith("design/assets/"):
+            routes["/design/" + p[len("design/assets/"):]] = os.path.join(PORTAL, "vendor", p)
+    return routes
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    routes = {}
+    log = []
+
+    def file_for(self, path):
+        if path in ("/", "/index.html"):
+            return os.path.join(PORTAL, "shell", "index.html")
+        if path.startswith("/shell/") and path[len("/shell/"):] in SHELL_FILES:
+            return os.path.join(PORTAL, "shell", path[len("/shell/"):])
+        m = DATA.fullmatch(path)
+        if m:
+            return os.path.join(PORTAL, "sample", m.group(1) + ".json")
+        return self.routes.get(path)
+
+    def do_GET(self):
+        path = self.path.split("?", 1)[0]
+        target = self.file_for(path)
+        status = 200
+        if path in hosted_static.ALL_NEUTRAL:  # what the hosted server does for the category pictures and the two standards: an empty 200 (no picture is vendored)
+            target, body = "neutral.png", b""
+        elif target is None or not os.path.isfile(target):
+            status, body = 404, b"not found"
+        else:
+            with open(target, "rb") as f:
+                body = f.read()
+        self.log.append((self.command, path, status))
+        self.send_response(status)
+        self.send_header("Content-Type", TYPES.get(os.path.splitext(target or "")[1], "application/octet-stream") if status == 200 else "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_other(self):
+        self.log.append((self.command, self.path, 405))
+        self.send_response(405)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_POST = do_PUT = do_DELETE = do_PATCH = do_other
+
+    def log_message(self, *args):
+        pass
+
+
+def read_json(*parts):
+    with open(os.path.join(PORTAL, *parts), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def shown(item):
+    """The name the page gives an item id that the snapshot does not name (an item of a container or a vehicle hold, or a Landsraad reward): the words of the id (issues 149 and 164)."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", item)
+
+
+class PortalShell(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+            playwright = sync_playwright().start()
+            cls.addClassCleanup(playwright.stop)
+            args = ["--no-sandbox"] if os.environ.get("CHROMIUM_NO_SANDBOX") else []
+            cls.browser = playwright.chromium.launch(timeout=60000, args=args)
+        except Exception as e:  # not installed, or no browser for it
+            if os.environ.get("REQUIRE_PAGE_TESTS"):
+                raise
+            raise unittest.SkipTest("no headless browser: %s" % str(e).strip().split("\n")[0])
+        cls.addClassCleanup(cls.browser.close)
+        Handler.routes = vendored_routes()
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.server_close)
+        cls.addClassCleanup(server.shutdown)
+        cls.origin = "http://127.0.0.1:%d" % server.server_port
+        cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL)  # every file this server may be asked for, besides the page and the data
+
+    def open(self, dataset=None):
+        """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
+        the sample (the browser answers the request for the first dataset with it)."""
+        self.context = self.browser.new_context(viewport={"width": 1400, "height": 1000})
+        self.addCleanup(self.context.close)
+        page = self.context.new_page()
+        self.problems, self.requests = [], []
+        Handler.log.clear()
+        page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        page.on("request", lambda r: self.requests.append(r.url))
+        self.net = NetworkGuard(page, self.origin, self.static, ("/", "/index.html"))  # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most
+        self.addCleanup(self.net.assert_clean, self)
+        if dataset is not None:
+            body = json.dumps(dataset)
+            page.route("**/portal/data/d1.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
+        page.add_init_script("window.__violations = []; document.addEventListener('securitypolicyviolation', e => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI));")
+        page.goto(self.origin + "/", wait_until="networkidle")
+        try:
+            page.wait_for_selector("#sumcard", timeout=10000)
+        except Exception:  # say what the page did, not only that it did not draw
+            self.fail("the page did not draw the summary. problems: %s; failed requests: %s; main: %r; stand-in: %s" % (
+                self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#main")[:300], page.evaluate("PortalStandin.stats()")))
+        return page
+
+    def open_reputation(self, page):
+        page.click('button[data-sub="char:reputation"]')
+        page.wait_for_selector("#main :text-is('Faction reputation')", timeout=10000)
+        page.wait_for_load_state("networkidle")
+
+    def answer(self, page, path, **init):
+        return page.evaluate("async ([p, i]) => { const r = await fetch(p, i); return { status: r.status, text: await r.text() }; }", [path, init])
+
+    # ---- the markup
+
+    def test_the_shell_markup_is_policy_clean_and_sets_the_switch_first(self):
+        with open(os.path.join(PORTAL, "shell", "index.html"), encoding="utf-8") as f:
+            page = re.sub(r"<!--.*?-->", "", f.read(), flags=re.S)
+        scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", page, flags=re.S)
+        self.assertTrue(scripts)
+        for attrs, body in scripts:  # no inline script: every one is a file of this server
+            self.assertEqual(body, "")
+            self.assertRegex(attrs, r'src="/[^"]+"')
+        self.assertNotRegex(page, r"\sstyle\s*=")  # no inline style attribute
+        self.assertNotRegex(page, r"<style\b")
+        self.assertNotRegex(page, r"\son[a-z]+\s*=")  # no inline handler
+        self.assertNotRegex(page, r'(?:src|href)="(?:https?:)?//')  # nothing from another address
+        order = [re.search(r'src="([^"]+)"', a).group(1) for a, _ in scripts]
+        self.assertEqual(order[0], "/shell/readonly.js")  # the read-only switch comes before every other script
+        self.assertLess(order.index("/shell/standin.js"), order.index("/html.js"))
+        self.assertLess(order.index("/shell/source.js"), order.index("/app.js"))
+        self.assertEqual([s for s in order if s.startswith("/shell/")], ["/shell/" + n for n in
+                         ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js")])
+        with open(os.path.join(PORTAL, "shell", "readonly.js"), encoding="utf-8") as f:
+            self.assertIn("window.TAU_READ_ONLY = true;", f.read())
+        for ident in ("main", "nav", "loading", "ask", "toast", "sr", "gamewarn", "verlabel", "theme-host"):
+            self.assertIn('id="%s"' % ident, page)
+
+    # ---- the boot
+
+    def test_it_boots_with_no_console_error_no_violation_and_no_outside_request(self):
+        page = self.open()
+        self.assertEqual(self.problems, [])
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        self.assertTrue(self.requests)
+        for url in self.requests:
+            self.assertTrue(url.startswith(self.origin + "/") or url.startswith("data:"), url)
+        self.assertTrue(all(status < 400 for _, _, status in Handler.log), [e for e in Handler.log if e[2] >= 400])
+        self.assertEqual(page.evaluate("window.TAU_READ_ONLY"), True)
+        # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
+        self.assertTrue(plant_inline_style(page))  # one or two events, by directive; not none
+
+    def test_nothing_is_written_to_cookies_or_browser_storage(self):
+        page = self.open()
+        self.open_reputation(page)
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [[], [], ""])
+        self.assertEqual(self.context.cookies(), [])
+
+    def test_no_editor_control_that_writes_is_drawn_on_the_first_tab(self):
+        page = self.open()
+        self.open_reputation(page)
+        self.assertEqual(write_controls(page), 0)
+        self.assertNotIn("Account and database ids", page.inner_text("body"))
+
+    # ---- the stand-in, in the real browser
+
+    def test_a_planted_write_is_refused_as_read_only_and_counted(self):
+        page = self.open()
+        before = page.evaluate("PortalStandin.stats().refused")
+        for method in ("POST", "PUT", "DELETE", "PATCH"):
+            got = self.answer(page, "/api/player/factions", method=method, body="{}")
+            self.assertEqual(got["status"], 409, method)
+            self.assertEqual(json.loads(got["text"])["code"], "read_only")
+        got = self.answer(page, "/somewhere/else", method="POST", body="x")  # a write to any path is refused, not only /api/
+        self.assertEqual(got["status"], 409)
+        stats = page.evaluate("PortalStandin.stats()")
+        self.assertEqual(stats["refused"] - before, 5)
+        self.assertIn("POST /api/player/factions", stats["refusedPaths"])
+        self.assertFalse([e for e in Handler.log if e[0] != "GET"])  # nothing but GETs reached the server
+        self.assertEqual(page.evaluate("PortalStandin.stats().get"), len(page.evaluate("PortalStandin.stats().paths")))
+
+    def test_an_unknown_path_answers_200_with_an_empty_object(self):
+        page = self.open()
+        got = self.answer(page, "/api/this/does/not/exist?x=1")
+        self.assertEqual((got["status"], json.loads(got["text"])), (200, {}))
+        self.assertIn("/api/this/does/not/exist", page.evaluate("PortalStandin.stats().unknown"))
+        self.assertFalse([e for e in Handler.log if e[1].startswith("/api/")])  # it never reached the server
+
+    def test_a_request_to_another_origin_is_refused_before_the_network(self):
+        page = self.open()
+        n = len(self.requests)
+        self.assertEqual(page.evaluate("fetch('https://example.org/x').then(() => 'answered', e => e.name)"), "TypeError")
+        self.assertEqual(self.requests[n:], [])
+        self.assertIn("https://example.org/x", page.evaluate("PortalStandin.stats().blocked"))
+
+    def test_no_answer_carries_an_identity_id_or_a_position(self):
+        page = self.open()
+        paths = page.evaluate("PortalStandin.stats().paths")
+        self.assertIn("/api/player/summary", paths)
+        sample = read_json("sample", "d1.json")["player"]
+        coords = {str(sample["overview"]["x"]), str(sample["overview"]["y"])}
+        for path in sorted(set(paths)):
+            text = self.answer(page, path)["text"]
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|\"ids\"|\"identity\"", path)
+            self.assertNotRegex(text, r'"[xyz]":', path)
+            for c in coords:
+                self.assertNotIn(c, text, path)
+
+    # ---- the real tabs
+
+    def test_the_page_opens_on_inventory_and_draws_the_portal_rows(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        self.assertIn("inventory: %d items carried" % len(sample["inventory"]["rows"]), page.inner_text("#main").lower())
+        def table():
+            return page.eval_on_selector_all("#main table tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        names = {r["item"]: r.get("name") or r["item"] for r in sample["inventory"]["rows"]}
+        backpack = [r for r in sample["inventory"]["rows"] if r["kind"] == "Backpack"]
+        self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in backpack])
+        self.assertEqual([row[2] for row in table()], [str(r["stacks"]) for r in backpack])  # a plain number, not a box to type in
+        self.assertEqual(page.locator("#main input:not([type=checkbox]), #main select, #main textarea").count(), 1)  # the filter box only
+        page.click('button[data-invg="character"]')
+        page.wait_for_selector('button[data-invg="character"].on', timeout=10000)  # the view is drawn again after the click
+        gear = [r for r in sample["inventory"]["rows"] if r["kind"] == "Gear"]
+        self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in gear])
+        self.assertIn("410.0 / 500", " ".join(table()[0]))
+        self.assertEqual(self.problems, [])
+
+    # ---- the first real tab
+
+    def test_reputation_draws_the_values_of_the_portal_data(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        summary = page.inner_text("#sumcard")
+        self.assertIn(sample["overview"]["characterName"], summary)
+        self.assertIn(sample["overview"]["faction"], summary)
+        self.assertIn("{:,}".format(sample["console"]["solarisBackpack"]), summary)
+        self.open_reputation(page)
+        text = page.inner_text("#main")
+        names = page.eval_on_selector_all("#main table tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        self.assertEqual([r[0] for r in names], [r["faction"] for r in sample["reputation"]])  # Tau's rows, in the snapshot's order
+        for row, rep in zip(names, sample["reputation"]):
+            if rep.get("reputation") is not None:
+                self.assertEqual(row[1].replace(",", ""), str(rep["reputation"]), row)
+        self.assertIn("faction reputation", text.lower())  # the heading is set in capitals by the style, not in the text
+        self.assertEqual(self.problems, [])
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        # the page asked the stand-in for exactly this and the portal's data: one profile, one dataset
+        self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), ["/portal/data/d1.json", "/portal/data/profile.json"])
+        self.assertIn("/api/player/factions", page.evaluate("PortalStandin.stats().paths"))
+
+    # ---- group (a) of issue 133 (issue 139): crafting, research, building sets and journey
+
+    def open_player_tab(self, page, key, ready):
+        """Opens one tab of the Player view, waits for its list and for the line the shell puts above it; says what the page did if it does not draw."""
+        page.click('button[data-sub="player:%s"]' % key)
+        try:
+            if ready:
+                page.wait_for_selector(ready, timeout=10000)
+            page.wait_for_selector("#portal-note", timeout=10000)
+        except Exception:
+            self.fail("the %s tab did not draw. problems: %s; failed requests: %s; main: %r" % (key, self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#pbody")[:700]))
+        page.wait_for_load_state("networkidle")
+
+    def assert_clean(self):
+        """No console message at all and no failed request. The category icons of the Research and Crafting rails and the two standards of the Landsraad plaque are not vendored
+        (the editor's notice does not offer them), and the hosted layer answers their 30 fixed addresses with an empty 200, so the page falls back to the category's name (or hides
+        the picture) and the browser writes nothing (issues 142 and 149)."""
+        self.assertEqual([e for e in Handler.log if e[2] >= 400], [])
+        self.assertEqual(self.problems, [])
+
+    def assert_rail_shows_names(self, page, head):
+        """The category rail of Research or Crafting is drawn with the category's name on every button (the pictures are not served, the page's own fallback), and every
+        picture it asked for was one of the 28 fixed addresses and was answered with an empty 200."""
+        page.wait_for_function("sel => document.querySelectorAll(sel + ' .catbtn').length > 0 && document.querySelectorAll(sel + ' img.catic').length === 0", arg=head, timeout=10000)
+        rail = page.eval_on_selector_all(head + " .catbtn", "bs => bs.map(b => [b.classList.contains('cattext'), b.querySelectorAll('img').length, b.innerText.trim()])")
+        self.assertGreaterEqual(len(rail), 3)
+        for has_text_class, pictures, name in rail:
+            self.assertEqual((has_text_class, pictures), (True, 0))
+            self.assertTrue(name)
+        asked = [e for e in Handler.log if e[1].startswith("/categories/")]
+        self.assertTrue(asked)
+        self.assertEqual([e for e in asked if e[1] not in hosted_static.NEUTRAL or e[2] != 200], [])
+
+    def table(self, page, selector):
+        return page.eval_on_selector_all(selector + " tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+
+    def test_crafting_draws_the_recipes_the_character_knows_and_says_what_it_leaves_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["crafting"]
+        self.open_player_tab(page, "crafting", "#crout tbody tr")
+        rows = sorted(sample["rows"], key=lambda r: (r.get("name") or r["recipe"], r["recipe"]))
+        got = self.table(page, "#crout")
+        self.assertEqual([r[1] for r in got], [r["recipe"] for r in rows])
+        self.assertEqual([r[3] for r in got], [r["source"] for r in rows])
+        self.assertEqual({r[4] for r in got}, {"Known"})
+        self.assertIn(rows[0]["name"], got[0][0])
+        note = page.inner_text("#portal-note")
+        self.assertIn("recipes this character knows", note)
+        self.assertIn("(%d of %d)" % (len(rows), sample["total"]), note)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assert_rail_shows_names(page, "#crhead")
+        self.assert_clean()
+
+    def test_research_draws_the_entries_the_character_has_and_says_what_it_leaves_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["research"]
+        self.open_player_tab(page, "research", "#rsout tbody tr")
+        got = self.table(page, "#rsout")
+        keys = sorted(r["key"] for r in sample["rows"])
+        self.assertEqual([r[1] for r in got], keys)
+        by = {r[1]: r for r in got}
+        self.assertIn("Stillsuit Mk1", by["Research_Stillsuit"][0])
+        self.assertEqual(by["Research_Stillsuit"][4], "Unlocked")
+        self.assertIn("Purchased", by["Research_Sandbike"][4])
+        self.assertIn("%d entries" % len(sample["rows"]), page.inner_text("#rshead"))
+        self.assert_rail_shows_names(page, "#rshead")
+        self.assertEqual(page.locator("#rsout button, #rshead [data-act=rsAll], #main [data-act=rsUnlock]").count(), 0)
+        self.assertIn("(%d of %d)" % (len(sample["rows"]), sample["total"]), page.inner_text("#portal-note"))
+        self.assert_clean()
+
+    def test_building_sets_draw_the_sets_the_character_owns_or_has_waiting(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["buildingSets"]
+        self.open_player_tab(page, "buildingsets", "#ctout tbody tr")
+        got = self.table(page, "#ctout")
+        expect = sorted(sample["rows"], key=lambda r: (r.get("group", ""), r.get("name") or r["item"]))
+        self.assertEqual([r[1] for r in got], [r["item"] for r in expect])
+        self.assertEqual([r[4] for r in got], ["In inventory" if r["status"] == "Pending" else "Learned" for r in expect])
+        self.assertIn("(%d of %d)" % (len(sample["rows"]), sample["total"]), page.inner_text("#portal-note"))
+        self.assertEqual(page.locator("#ctout button").count(), 0)  # no Give, no Unlock: the page cannot write
+        self.assert_clean()
+
+    def test_journey_draws_the_steps_the_character_has_begun_and_no_tags(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["journey"]
+        self.open_player_tab(page, "journey", "#jout tbody tr")
+        got = self.table(page, "#jout")
+        self.assertEqual(len(got), len(sample["story"]["rows"]))
+        for row, expected in zip(got, sample["story"]["rows"]):
+            self.assertTrue(row[0].startswith(expected["name"]), row)
+        self.assertEqual([r[1] for r in got], [r["status"] for r in sample["story"]["rows"]])
+        self.assertIn("reward pending", got[1][0])
+        self.assertIn("Story (%d)" % len(sample["story"]["rows"]), page.inner_text("#jhead"))
+        page.click('button[data-jgrp="contract"]')
+        page.wait_for_selector('button[data-jgrp="contract"].on', timeout=10000)
+        self.assertEqual([r[0] for r in self.table(page, "#jout")], [r["name"] for r in sample["contract"]["rows"]])
+        self.assertRegex(page.inner_text("#main").lower(), r"player tags\s*none")  # the tags are not in the portal's data: the page says none, the line above says why
+        self.assertEqual(page.locator("#jout button").count(), 0)
+        self.assertIn("player tags", page.inner_text("#portal-note"))
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_the_line_above_a_tab_is_text_and_comes_back_when_the_tab_is_drawn_again(self):
+        page = self.open()
+        self.open_player_tab(page, "crafting", "#crout tbody tr")
+        self.assertEqual(page.eval_on_selector("#portal-note", "n => [n.tagName, n.children.length, n.parentElement.id]"), ["P", 0, "pbody"])
+        page.click('button[data-sub="player:journey"]')
+        page.wait_for_selector("#jout tbody tr", timeout=10000)
+        page.wait_for_function("() => document.querySelector('#portal-note') && /steps this character has started/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        page.click('button[data-sub="player:character"]')  # the Character tab says what its Inventory leaves out (issue 145)
+        page.wait_for_selector('button[data-sub="char:reputation"]', timeout=10000)
+        page.wait_for_function("() => document.querySelector('#portal-note') && /one group/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        page.click('[data-tab="help"]')  # a page with nothing to say has no line
+        page.wait_for_function("() => !document.querySelector('#portal-note')", timeout=10000)
+        self.assert_clean()
+
+    def test_no_answer_of_any_tab_carries_an_id_or_a_position(self):
+        page = self.open()
+        for key, ready in (("crafting", "#crout tbody tr"), ("research", "#rsout tbody tr"), ("buildingsets", "#ctout tbody tr"), ("journey", "#jout tbody tr")):
+            self.open_player_tab(page, key, ready)
+        stats = page.evaluate("PortalStandin.stats()")
+        for path in ("/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags", "/api/portal/notes"):
+            self.assertIn(path, stats["paths"])
+            self.assertNotIn(path, stats["unknown"])
+        sample = read_json("sample", "d1.json")["player"]
+        coords = {str(sample["overview"]["x"]), str(sample["overview"]["y"])} | {str(v[k]) for v in sample["vehicles"] + sample["bases"] for k in ("x", "y") if abs(v.get(k) or 0) >= 10000}
+        for path in sorted(set(stats["paths"])):
+            text = self.answer(page, path)["text"]
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|\"ids\"|\"identity\"", path)
+            self.assertNotRegex(text, r'"[xyz]":', path)
+            for c in coords:
+                self.assertNotIn(c, text, path)
+        self.assert_clean()
+
+
+    # ---- group (b) of issue 133 (issue 145): bases, the containers of a base, and vehicles
+
+    def card_rows(self, page, heading):
+        """The rows of the table in the card whose heading starts with the text, as the cells' texts; None when there is no such card."""
+        return page.evaluate("""h => { const c = [...document.querySelectorAll('#main .card')].find(c => { const t = c.querySelector('h3'); return t && t.textContent.trim().startsWith(h); });
+            return c ? [...c.querySelectorAll('tbody tr')].map(r => [...r.children].map(x => x.innerText.trim())) : null; }""", heading)
+
+    def open_base_tab(self, page, tab, heading):
+        page.click('button[data-bstab="%s"]' % tab)
+        page.wait_for_selector('#main h3:text-is("%s")' % heading, timeout=10000)
+        page.wait_for_load_state("networkidle")
+
+    def test_bases_draw_the_list_with_the_counts_of_the_data_and_say_what_is_left_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        rows = self.card_rows(page, "Bases (")
+        self.assertEqual(len(rows), len(sample["bases"]))
+        for row, b in zip(rows, sample["bases"]):
+            self.assertEqual(row[:6], [b["name"], b["type"], sample["overview"]["characterName"], b["map"], str(b["generatorCount"]), str(b["buildingCount"])])
+        self.assertEqual([r[6] for r in rows], [str(b["placeableCount"]) if "placeableCount" in b else "" for b in sample["bases"]])  # a count the data lacks is an empty cell, not a 0
+        self.assertEqual([r[7] for r in rows], ["Hagga Basin", "Hagga Basin"])  # no region in the data: the map's own name, never blank
+        self.assertEqual(page.locator("#main th", has_text="Coordinates").count(), 0)
+        self.assertEqual(page.locator("button[data-bstab]").evaluate_all("els => els.map(e => e.textContent.trim())"), ["Power", "Water", "Inventory"])  # no Land claim editor, no Structures
+        self.assertEqual(page.locator("#main [data-act]:not([data-act=openInv])").count(), 0)  # no button that writes
+        note = page.inner_text("#portal-note")
+        self.assertIn("Only the bases this character owns are listed.", note)
+        self.assertIn("not in the portal's data yet", note)
+        self.assertIn("Where the data gives no region for a base, the name of its map is shown.", note)
+        self.assert_clean()
+
+    def test_the_power_and_water_tabs_of_a_base_draw_the_totals_of_the_data(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.assertEqual(self.card_rows(page, "Power"), [["Generators (fuel for at least 5 h 40 min)", "4", "1,996", "-", ""]])
+        self.open_base_tab(page, "water", "Water")
+        self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "2", "2,400", "6,000", "40%"]])
+        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page draws a dash for what they hold
+        page.wait_for_selector('#main h3:text-is("Water")', timeout=10000)
+        page.wait_for_function("() => [...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
+        self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
+        self.open_base_tab(page, "power", "Power")
+        self.assertEqual(self.card_rows(page, "Power"), [["Generators (fuel for at least 4.9 days)", "2", "-", "-", ""]])  # no fuel cells in the data: a dash, never NaN or a made-up 0
+        self.assertNotIn("NaN", page.inner_text("#main"))
+        self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Refill power, no Refill water
+        self.assert_clean()
+
+    def test_the_inventory_tab_of_a_base_lists_its_containers_by_group_and_opens_one(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        boxes = sample["storage"]["bases"][0]["containers"]
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.open_base_tab(page, "inventory", "Inventory")
+        self.assertEqual(page.locator("button[data-bsgrp]").evaluate_all("els => els.map(e => e.textContent.trim())"), ["Storage (4)", "Refining (1)", "Crafting (1)", "Other (1)"])
+        rows = self.card_rows(page, "Inventory")
+        self.assertEqual([r[:2] for r in rows], [[b["name"], b["type"]] for b in boxes if b["type"] in ("Storage Container", "Chest", "Mineral Vault", "Quantum Locker")])
+        self.assertEqual(rows[0][2:4], ["12", "12"])  # the slots the rows use, alone where the data has no capacity (never "of undefined", "of null" or a made-up number)
+        self.assertEqual(rows[1][2:4], ["0", "0"])
+        self.assertNotRegex(" | ".join(c for r in rows for c in r), r"undefined|\bnull\b|NaN")
+        self.assertFalse([r for r in rows if " of " in r[3]])  # no "of" in a Slots used cell
+        page.click('button[data-bsgrp="refining"]')
+        page.wait_for_selector('button[data-bsgrp="refining"].on', timeout=10000)
+        self.assertEqual([r[:2] for r in self.card_rows(page, "Inventory")], [["Refinery east", "Medium Ore Refinery"]])
+        page.click('button[data-bsgrp="storage"]')
+        page.wait_for_selector('button[data-bsgrp="storage"].on', timeout=10000)
+        page.click('button[data-act="openInv"]')
+        page.wait_for_selector('#inv h3:text-is("Inventory: Spice store")', timeout=10000)
+        page.wait_for_load_state("networkidle")
+        items = self.card_rows(page, "Inventory: Spice store")
+        self.assertEqual(len(items), len(boxes[0]["items"]))
+        for row, item in zip(items, boxes[0]["items"]):
+            self.assertIn(shown(item["item"]), row[1])
+            self.assertEqual(row[2], str(item["quantity"]))  # the total of the stacks, as text and not a box to type in
+        self.assertEqual(page.locator("#inv input, #inv select, #inv [data-act=delItem], #inv [data-act=giveInv]").count(), 0)
+        self.assertIn("listed under Storage", page.inner_text("#portal-note"))
+        self.assert_clean()
+
+    def test_vehicles_draw_the_durability_and_the_cargo_hold_of_the_data(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["vehicles"]
+        self.open_player_tab(page, "vehicles", "#main tr.vrow")
+        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        self.assertEqual(len(rows), len(sample))
+        for row, v in zip(rows, sample):
+            self.assertTrue(row[0].startswith(v.get("name") or v["type"]), row)
+            self.assertEqual(row[1:4], [v["type"], "%d%%" % v["condition_percent"], "-"])  # the fuel is a dash: the data has the percentage only
+            self.assertEqual(row[4], "Hagga Basin")  # no region in the data: the map's own name
+        self.assertIn("your vehicles (%d)" % len(sample), page.inner_text("#main").lower())  # the heading is set in capitals by the style
+        self.assertEqual(page.locator("#main th", has_text="Location").count(), 1)
+        self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Repair, no Bring to me, no Duplicate
+        page.click('button[data-vhopen="1"]')
+        page.wait_for_selector("#cargoroom", timeout=10000)
+        self.assertRegex(page.inner_text("#cargoroom"), r"17 of 20 slots")
+        hold = page.eval_on_selector_all("#vdetail1 .vpane:nth-of-type(2) tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        self.assertEqual([(r[1], r[2], r[3]) for r in hold], [(shown(c["item"]), str(c["quantity"]), str(c["quality"])) for c in sample[0]["cargo"]["items"]])
+        self.assertIn("buggy: 0 components", page.inner_text("#vdetail1").lower())  # the heading is set in capitals by the style
+        page.click('button[data-vhopen="3"]')  # the ornithopter has no cargo record
+        page.wait_for_selector("#vdetail3:not([hidden])", timeout=10000)
+        self.assertIn("This vehicle has no cargo hold.", page.inner_text("#vdetail3"))
+        page.click('button[data-vhopen="5"]')  # a hold with no slots: a vehicle with no storage part
+        page.wait_for_selector("#vdetail5:not([hidden])", timeout=10000)
+        self.assertIn("no cargo hold (no storage part)", page.inner_text("#vdetail5"))
+        note = page.inner_text("#portal-note")
+        self.assertIn("Fuel shows a dash", note)
+        self.assert_clean()
+
+    def test_no_answer_of_the_bases_and_vehicles_tabs_carries_an_id_or_a_position(self):
+        page = self.open()
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.open_base_tab(page, "water", "Water")
+        self.open_base_tab(page, "inventory", "Inventory")
+        page.click('button[data-act="openInv"]')
+        page.wait_for_selector('#inv h3:text-is("Inventory: Spice store")', timeout=10000)
+        self.open_player_tab(page, "vehicles", "#main tr.vrow")
+        stats = page.evaluate("PortalStandin.stats()")
+        for path in ("/api/bases/list", "/api/bases/power", "/api/bases/water", "/api/bases/inventory", "/api/bases/storage/items", "/api/vehicles"):
+            self.assertIn(path, stats["paths"])
+            self.assertNotIn(path, stats["unknown"], path)  # every number the page asked for has an answer
+        sample = read_json("sample", "d1.json")["player"]
+        urls = ["/api/bases/list", "/api/vehicles"] + ["/api/bases/%s?base=%d" % (t, n) for t in ("power", "water", "inventory") for n in (1, 2)] + ["/api/bases/storage/items?inventory=%d" % n for n in range(1, 10)]
+        for url in urls:
+            text = self.answer(page, url)["text"]
+            self.assertNotEqual(text, "{}", url)
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|actor_?id|partition_?id|\"ids\"|\"identity\"", url)
+            self.assertNotRegex(text, r'"(x|y|z|place|position|location)":', url)
+        for url in ("/api/bases/power?base=99", "/api/bases/storage/items?inventory=-1", "/api/bases/water"):  # a number that is no base's answers an empty object, never another's data
+            self.assertEqual(json.loads(self.answer(page, url)["text"]), {}, url)
+        listed = json.loads(self.answer(page, "/api/bases/list")["text"]) + json.loads(self.answer(page, "/api/vehicles")["text"])["vehicles"]
+        for row in listed:  # the numbers that join rows are positions
+            self.assertIn(row.get("base_id", row.get("id")), range(1, 100))
+        self.assertEqual(len(sample["bases"]), len(json.loads(self.answer(page, "/api/bases/list")["text"])))
+        self.assert_clean()
+
+
+    # ---- group (d) of issue 133 (issue 149): the Landsraad
+
+    def open_landsraad(self, page):
+        page.click('[data-tab="landsraad"]')
+        try:
+            page.wait_for_selector(".lcc-bd-cell", timeout=10000)
+            page.wait_for_selector("#portal-note", timeout=10000)
+        except Exception:
+            self.fail("the Landsraad tab did not draw. problems: %s; failed requests: %s; main: %r" % (self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#main")[:700]))
+        page.wait_for_load_state("networkidle")
+
+    def cells(self, page):
+        """One entry per square of the board, in the order of the grid: [the house's name as the card says it, who holds it, the count of tiers earned]."""
+        return page.eval_on_selector_all(".lcc-bd-cell", """cs => cs.map(c => [c.querySelector('.lcc-hc-name').textContent.trim(), c.querySelector('.lcc-hc-owner').textContent.trim(),
+            c.querySelector('.lcc-hc-count b').textContent.trim()])""")
+
+    def test_the_landsraad_draws_the_board_of_the_data_with_the_term_and_says_what_it_leaves_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["landsraad"]
+        self.open_landsraad(page)
+        cells = self.cells(page)
+        self.assertEqual(len(cells), 25)
+        for cell, house in zip(cells, sample["houses"]):  # the squares are in board order, one per house, with who holds it and the tiers of the character's own
+            self.assertEqual(cell[0].lower(), "house " + house["name"].lower())
+            self.assertEqual(cell[1], "Pledged to " + house["winner"] if house["winner"] else "Undecided", house["name"])
+            earned = len([t for t in house["tiers"] if house["mine"] >= t["threshold"]])
+            self.assertEqual(cell[2], "%d/%d EARNED" % (earned, len(house["tiers"])) if house["tiers"] else "NO TIERS", house["name"])
+        self.assertIn("ATREIDES LEAD 8 TO 4", page.inner_text("#main").upper())  # the count of houses taken, from the winners of the data
+        term = page.inner_text(".lcc-bd-termslot")
+        self.assertRegex(term, r"ENDS IN\s+187 h 23 m")  # as of the data: the term's end (8 December 09:55) minus the time the data was read (30 November 14:32)
+        self.assertRegex(term, r"REIGNING FACTION\s+Atreides")
+        self.assertRegex(term, r"ACTIVE DECREE\s+Exclusive Vehicle Import Rights")
+        self.assertRegex(term, r"NEXT TERM'S DECREE\s+In Honor of the Fallen \(Ranged\)")
+        self.assertRegex(term, r"Decree pool . 2 decrees")  # the two decrees the term names; the rotation is not in the data
+        self.assertEqual(page.eval_on_selector("#portal-note", "n => n.parentElement.id"), "main")
+        note = page.inner_text("#portal-note")
+        self.assertIn("earlier terms and the decree rotation are not in the portal's data yet", note)
+        self.assertNotIn("Your own progress is not in the portal's data", note)  # the sample has it
+        # read-only: no control that writes, no faction chosen to act for, no apply, no decree drop-down
+        self.assertEqual(page.locator("#main [data-lb], #main [data-act], #main [data-lcb=fac], #main [data-lcb=settier], #main select, #main input[type=checkbox]").count(), 0)
+        for word in ("Fill", "Apply", "Complete", "Reopen"):
+            self.assertEqual(page.locator("#main button", has_text=word).count(), 0, word)
+        self.assertEqual(page.evaluate("PortalStandin.stats()")["refused"], 0)
+        self.assert_clean()
+
+    def test_the_landsraad_inspector_names_a_house_its_tiers_its_level_and_what_the_data_does_not_say(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        thorvald = next(h for h in sample["landsraad"]["houses"] if h["name"] == "Thorvald")
+        self.open_landsraad(page)
+        page.click('.lcc-bd-cell:nth-child(%d) [data-lcb="sel"]' % (thorvald["board"] + 1))
+        page.wait_for_selector(".lcc-bd-insp :text('HOUSE THORVALD')", timeout=10000)
+        insp = page.inner_text(".lcc-bd-insp")
+        self.assertRegex(insp, r"Hagga Rift\s+Hagga Basin")  # the place of the house, by its name
+        self.assertRegex(insp, r"Combat Specialization\s+Level 12")  # the line of the house and the character's level on it
+        self.assertRegex(insp, r"YOUR CONTRIBUTION\s+300 / 2,000\s+200 to T2")
+        self.assertRegex(insp, r"1 / 5\s+Tiers earned")
+        for n, threshold, amount in ((1, "250", 10), (2, "500", 20), (3, "1,000", 30), (4, "1,500", 40), (5, "2,000", 50)):  # the amount and the item of each tier, and whether it is reached
+            delivery = r"\??\s*NO DELIVERY RECORD\s+Earned, delivery unknown" if n == 1 else "Not reached"  # the data does not say whether a reward was collected, and the page says so
+            self.assertRegex(insp, r"T%d\s+%s\s+%d T6 Range Finder\s+%s" % (n, threshold, amount, delivery))
+        self.assertRegex(insp, r"HOUSE ATREIDES\s+0 / 8,000")  # an open house: the data holds one figure that no faction can be given
+        page.click('.lcc-bd-cell:nth-child(1) [data-lcb="sel"]')  # a house that is taken: the figure is the winner's
+        page.wait_for_selector(".lcc-bd-insp :text('HOUSE VERNIUS')", timeout=10000)
+        insp = page.inner_text(".lcc-bd-insp")
+        self.assertRegex(insp, r"HOUSE ATREIDES\s+7,000 / 7,000")
+        self.assertRegex(insp, r"HOUSE HARKONNEN\s+0 / 7,000")
+        self.assertRegex(insp, r"5 / 5\s+Tiers earned")
+        self.assert_clean()
+
+    def test_the_landsraad_filters_count_the_character_s_own_progress_of_the_data(self):
+        page = self.open()
+        houses = read_json("sample", "d1.json")["player"]["landsraad"]["houses"]
+        top = [h for h in houses if h["tiers"] and h["mine"] >= h["tiers"][-1]["threshold"]]
+        started = [h for h in houses if h["mine"] > 0 and h not in top]
+        fresh = [h for h in houses if h["mine"] <= 0]
+        self.open_landsraad(page)
+        counts = page.eval_on_selector_all('button.lcc-bd-sumb[data-lcb="filter"]', "bs => bs.map(b => b.textContent.trim().replace(/\\s+/g, ' '))")
+        self.assertEqual(counts, ["%d top tier" % len(top), "%d in progress" % len(started), "%d not started" % len(fresh)])
+        lit = lambda: page.eval_on_selector_all(".lcc-bd-cell .lcc-hc:not([data-dim])", "cs => cs.map(c => c.querySelector('.lcc-hc-name').textContent.trim().toLowerCase())")
+        self.assertEqual(len(lit()), 25)
+        for val, wanted in (("left", [h for h in houses if h not in top]), ("part", started), ("new", fresh), ("done", top), ("all", houses)):
+            page.click('button.lcc-k-tab[data-lcb="filter"][data-key="show"][data-val="%s"]' % val)
+            page.wait_for_function("n => document.querySelectorAll('.lcc-bd-cell .lcc-hc:not([data-dim])').length === n", arg=len(wanted), timeout=10000)
+            self.assertEqual(sorted(lit()), sorted(("house " + h["name"]).lower() for h in wanted), val)
+        self.assert_clean()
+
+    def test_the_landsraad_places_are_text_and_the_peek_shows_a_picture_only_where_the_portal_has_it(self):
+        page = self.open()
+        houses = read_json("sample", "d1.json")["player"]["landsraad"]["houses"]
+        self.open_landsraad(page)
+        pictures = page.evaluate("""() => [...document.querySelectorAll('.lcc-bd-cell')].map(c => [c.querySelector('.lcc-hc-name').textContent.trim().toLowerCase(),
+            [...c.querySelectorAll('.pop img')].map(i => i.getAttribute('src'))])""")
+        by = {name.replace("house ", ""): srcs for name, srcs in pictures}
+        for name in ("wallach", "mutelli", "varota"):
+            self.assertEqual(sorted(set(by[name])), ["/maps/arrakeen.png"], name)
+        for name in ("alexin", "spinette"):
+            self.assertEqual(sorted(set(by[name])), ["/maps/harko-village.png"], name)
+        for name, srcs in by.items():  # the Hagga Basin and Deep Desert pictures are held back: nothing asks for them
+            self.assertEqual([s for s in srcs if s not in ("/maps/arrakeen.png", "/maps/harko-village.png")], [], name)
+        self.assertEqual([r for r in self.requests if "hagga-basin" in r or "deep-desert" in r], [])
+        for name, words in (("Mutelli", ("Arrakeen",)), ("Maros", ("Deep Desert", "B8")), ("Tseida", ("Eastern Vermillius Gap", "The Anvil Tradepost"))):
+            page.click('.lcc-bd-cell:nth-child(%d) [data-lcb="sel"]' % (1 + next(h["board"] for h in houses if h["name"] == name)))
+            page.wait_for_selector(".lcc-bd-insp :text('HOUSE %s')" % name.upper(), timeout=10000)
+            for word in words:
+                self.assertIn(word, page.inner_text(".lcc-bd-insp"), name)
+        self.assert_clean()
+
+    def test_a_dataset_with_no_contribution_of_the_character_and_one_with_no_board_still_draw_and_say_so(self):
+        d = read_json("sample", "d1.json")
+        d["player"]["landsraad"]["contributionsKnown"] = False
+        for h in d["player"]["landsraad"]["houses"]:
+            h["mine"] = None
+        page = self.open(d)
+        self.open_landsraad(page)
+        self.assertIn("Your own progress is not in the portal's data for this server", page.inner_text("#portal-note"))
+        counts = sorted(set(c[2] for c in self.cells(page)))
+        self.assertEqual([c for c in counts if re.match(r"[1-9][0-9]*/", c)], [], counts)  # no tier is claimed for the character: the count reads 0 or says there are no tiers
+        self.assert_clean()
+        d = read_json("sample", "d1.json")
+        del d["player"]["landsraad"]
+        page = self.open(d)
+        page.click('[data-tab="landsraad"]')
+        page.wait_for_load_state("networkidle")
+        page.wait_for_function("() => document.querySelector('#main').innerText.trim().length > 0", timeout=10000)
+        self.assertEqual(page.locator(".lcc-bd-cell").count(), 0)
+        self.assertEqual(self.problems, [])
+        self.assertEqual(page.evaluate("PortalStandin.stats()")["failed"], [])
+
+    def test_the_landsraad_answer_carries_no_id_no_other_player_and_a_pin_only_for_the_two_pictures_the_portal_has(self):
+        page = self.open()
+        self.open_landsraad(page)
+        stats = page.evaluate("PortalStandin.stats()")
+        self.assertIn("/api/landsraad", stats["paths"])
+        self.assertNotIn("/api/landsraad", stats["unknown"])
+        text = self.answer(page, "/api/landsraad")["text"]
+        self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|actor_?id|player_?id|player_contributions|guild|\"ids\"|\"identity\"")
+        answer = json.loads(text)
+        self.assertEqual([t["id"] for t in answer["tasks"]], list(range(1, 26)))  # positions
+        self.assertEqual(sorted(answer["term"]), ["active_decree_id", "elected_decree_id", "end_time", "reigning_faction_id", "term_id"])
+        pinned = sorted(t["house_name"] for t in answer["tasks"] if "x" in t["location"] or "y" in t["location"])
+        self.assertEqual(pinned, ["Alexin", "Mutelli", "Spinette", "Varota", "Wallach"])  # the fixed places of five representatives on the two pictures the portal vendors
+        sample = read_json("sample", "d1.json")["player"]
+        for c in (str(sample["overview"]["x"]), str(sample["overview"]["y"])):
+            self.assertNotIn(c, text)
+        self.assertEqual([e for e in Handler.log if e[2] >= 400], [])
+
+    # ---- group (c) of issue 133 (issue 148): Skills and Specialization
+
+    def test_skills_draw_the_skills_of_the_data_by_school_and_say_what_is_left_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        spec, level = sample["specializations"], sample["console"]
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        # the three point totals are the data's (earned, spent in skills, unspent)
+        stats = page.eval_on_selector_all("#skpts .sk-stat", "ns => ns.map(n => [n.querySelector('b').innerText.trim(), n.querySelector('span').innerText.trim()])")
+        self.assertEqual([[n, w.lower()] for n, w in stats], [[str(level["totalSkillPoints"]), "earned in total"], [str(spec["spentSkillPoints"]), "spent in skills"], [str(spec["unspentSkillPoints"]), "unspent"]])  # the style sets the words in capitals
+        # the rail: the schools the data has a skill of, then the skills with no school
+        tabs = page.eval_on_selector_all("#skhead .sk-tab", "ts => ts.map(t => t.innerText)")
+        for label in ("Trooper", "Mentat", "Planetologist", "Bene Gesserit", "Swordmaster", "School not reported"):
+            self.assertTrue(any(label.lower() in t.lower() for t in tabs), (label, tabs))
+        self.assertEqual(len(tabs), 6)
+        def rows():
+            return page.eval_on_selector_all("#skout .sk-row", "rs => rs.map(r => [r.querySelector('.sk-nm').innerText.trim(), r.querySelector('.sk-chip').innerText.trim(), r.querySelector('.sk-rk').innerText.trim(), r.querySelectorAll('.sk-pip').length])")
+        trooper = sorted([k for k in spec["skills"] if k.get("school") == "Trooper"], key=lambda k: k["name"])
+        self.assertEqual([r[0].lower() for r in rows()], [k["name"].lower() for k in trooper])
+        self.assertEqual([r[2] for r in rows()], ["%d/%d" % (k["rank"], k["maxRank"]) for k in trooper])
+        self.assertEqual([r[3] for r in rows()], [k["maxRank"] + 1 for k in trooper])  # a pip for each rank and one for rank 0
+        self.assertEqual(dict((r[0].lower(), r[1].lower()) for r in rows())["suspensor efficiency"], "passive")  # the game's kind Attribute is the chip Passive
+        self.assertRegex(re.sub(r"\s+", " ", page.inner_text("#skschool")), r"%d / %d" % (len(trooper), len(trooper)))
+        self.assertIn(str(sum(k["pointsSpent"] for k in trooper)), page.inner_text("#skschool"))
+        self.assertEqual(page.locator("#skout button.sk-pip, #skout [role=radio], #main [data-act=skRank]").count(), 0)  # the pips show the rank, they do not change it
+        self.assertEqual(page.locator("#skpts input, #skbal input").count(), 0)  # no box for the unspent points, no Pay for changes
+        page.click('button[data-skgrp="Unplaced"]')
+        page.wait_for_selector('button[data-skgrp="Unplaced"][aria-selected="true"]', timeout=10000)
+        self.assertEqual([r[0].lower() for r in rows()], [k["name"].lower() for k in spec["skills"] if not k.get("school")])
+        page.fill("#skQ", "no such skill")
+        page.wait_for_selector("#skout .sk-nomatch", timeout=10000)
+        note = page.inner_text("#portal-note")
+        self.assertIn("Only the skills the portal's data holds are listed (%d)" % len(spec["skills"]), note)
+        self.assertIn('listed under "School not reported"', note)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_specialization_draws_the_five_tracks_of_the_data_with_the_keystone_counts_and_no_list(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["specializations"]
+        self.open_player_tab(page, "specialization", "#lcs-root .lcc-sp-lane")
+        tracks = {t["name"]: t for t in sample["tracks"]}
+        lanes = page.eval_on_selector_all("#lcs-root .lcc-sp-lane", "ls => ls.map(l => [l.getAttribute('data-track'), l.querySelector('.lcc-sp-lane-nums').innerText.trim()])")
+        self.assertEqual(sorted(l[0] for l in lanes), sorted(n.lower() for n in tracks))
+        for key, nums in lanes:
+            t = tracks[key.capitalize()]
+            self.assertEqual(nums.lower(), "{:,} xp \u00b7 {}/{} keystones".format(t["xp"], t["keystones"], t["keystoneTotal"]))
+        self.assertEqual([l[0] for l in lanes], ["crafting", "gathering", "exploration", "combat", "sabotage"])  # the page's own order
+        owned, total = sum(t["keystones"] for t in tracks.values()), sum(t["keystoneTotal"] for t in tracks.values())
+        self.assertIn("%d / %d" % (owned, total), page.inner_text("#lcs-keycount"))
+        self.assertEqual(page.inner_text("#lcs-xp").split("/")[1].strip(), "44,182")  # the highest XP of a specialization is the editor's
+        self.assertEqual(page.locator("#lcs-keylist").count(), 0)  # the list of keystones is not in the data: no list is drawn, the counts say how many
+        page.click('[data-lcs-lane="combat"]')
+        page.wait_for_selector('[data-lcs-lane="combat"][aria-pressed="true"]', timeout=10000)
+        self.assertIn("{:,}".format(tracks["Combat"]["xp"]), page.inner_text("#lcs-xp"))
+        self.assertEqual(page.locator("#lcs-root [data-act]").count(), 0)  # no Add XP, no Grant, no Reset
+        self.assertEqual(page.locator("#lcs-root input, #lcs-root select").count(), 0)
+        note = page.inner_text("#portal-note")
+        self.assertIn("keystone list", note)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_no_answer_of_the_skills_and_specialization_tabs_carries_an_id_or_a_position(self):
+        page = self.open()
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        self.open_player_tab(page, "specialization", "#lcs-root .lcc-sp-lane")
+        stats = page.evaluate("PortalStandin.stats()")
+        for path in ("/api/player/skills", "/api/player/specs", "/api/portal/notes"):
+            self.assertIn(path, stats["paths"])
+            self.assertNotIn(path, stats["unknown"], path)
+        sample = read_json("sample", "d1.json")["player"]
+        coords = {str(sample["overview"]["x"]), str(sample["overview"]["y"])}
+        for url in ("/api/player/skills", "/api/player/specs"):
+            text = self.answer(page, url)["text"]
+            self.assertNotEqual(text, "{}", url)
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|module_?id|track_?id|keystone_?id|\"ids\"|\"identity\"", url)
+            self.assertNotRegex(text, r'"(x|y|z|place|position|location)":', url)
+            for c in coords:
+                self.assertNotIn(c, text, url)
+        for m in json.loads(self.answer(page, "/api/player/skills")["text"])["modules"]:
+            self.assertRegex(m["id"], r"^(Skills\.[A-Za-z0-9_.]+|skill-[0-9]{1,3})$")  # a tag of the game, or a position
+        self.assert_clean()
+
+
+    # ---- groups (e) and (f): the Customizations and Help tabs, the skills' pictures and the item names
+
+    def test_customizations_draw_the_cosmetics_of_the_data_in_sets_and_say_what_is_left_out(self):
+        page = self.open()
+        src = read_json("sample", "d1.json")["player"]["customizations"]
+        self.open_player_tab(page, "customizations", "#ctout tbody tr")
+        text = page.inner_text("#ctout").lower()
+        for row in src["rows"]:
+            self.assertIn(row["name"].lower(), text)
+        cards = page.eval_on_selector_all("#cthead [data-setcount]", "ns => ns.map(n => n.innerText.trim().toLowerCase())")
+        self.assertEqual(cards, ["1 of 10 unlocked", "1 of 6 unlocked", "1 of 8 unlocked"])  # the sets in the order of their names, each out of the whole set; a cosmetic waiting in an inventory counts as had (the editor's rule)
+        self.assertEqual(page.locator("#ctout tbody tr").count(), len(src["rows"]))
+        self.assertIn("2 unlocked now", page.inner_text("#main"))
+        self.assertEqual(page.locator("#main [data-act^=ctUnlock], #main [data-act^=ctGrant], #main [data-act=ctGive]").count(), 0)  # no Unlock, no Give, no Unlock all (the filter buttons stay)
+        self.assertNotIn("no customization library", page.inner_text("#main"))
+        self.assertIn("Only the cosmetics this character has unlocked or has waiting are listed (3)", page.inner_text("#portal-note"))
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_customizations_with_no_record_in_the_data_still_draw_and_say_so(self):
+        data = read_json("sample", "d1.json")
+        del data["player"]["customizations"]
+        page = self.open(data)
+        self.open_player_tab(page, "customizations", "#cthead")
+        self.assertEqual(page.locator("#ctout tbody tr").count(), 0)
+        self.assertIn("no customization record", page.inner_text("#portal-note"))
+        self.assertEqual(page.locator("#main [data-act^=ctUnlock], #main [data-act^=ctGrant], #main [data-act=ctGive]").count(), 0)
+        self.assert_clean()
+
+    def test_help_draws_the_one_page_of_the_portal_with_no_link_and_no_stored_choice(self):
+        page = self.open()
+        page.click('#nav button[data-tab="help"]')
+        page.wait_for_selector("#helpbody h3", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.inner_text("#helpbody h3").strip().lower(), "the player portal")  # the page draws a page's first heading three levels down (base 3)
+        body = page.inner_text("#helpbody").lower()
+        self.assertIn("read-only", body)
+        self.assertNotIn("could not be read", page.inner_text("#main").lower())
+        self.assertEqual(page.locator("#helpbody a, .helpgh").count(), 0)
+        self.assertEqual(page.locator("#main [data-act]").count(), 0)  # the Help page has no control but its page buttons
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [["tab"], [], ""])  # only the editor's own note of the last top tab, as for the Landsraad: no page choice, no data
+        self.assert_clean()
+
+    def test_the_skills_the_data_names_get_their_pictures_from_the_vendored_table_and_nothing_else(self):
+        page = self.open()
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        page.wait_for_selector("#skout img.skimg", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        srcs = page.eval_on_selector_all("#skout img.skimg", "is => is.map(i => i.getAttribute('src'))")
+        self.assertTrue(srcs)
+        for src in srcs:
+            self.assertRegex(src, r"^/skill-pictures/[A-Za-z0-9_-]+\.png$")
+        self.assertTrue(page.evaluate("[...document.querySelectorAll('#skout img.skimg')].every(i => i.complete && i.naturalWidth > 0)"), "every picture loaded")
+        rows = json.loads(self.answer(page, "/api/player/skills")["text"])["modules"]
+        ids = [m["id"] for m in rows]
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertTrue(all(re.fullmatch(r"Skills\.[A-Za-z0-9_.]+|skill-[0-9]{1,3}", i) for i in ids), ids)
+        self.assertIn("Skills.Ability.AssaultSeeker", ids)
+        self.assertEqual(self.requests.count(self.origin + "/skill-pictures/map.json") >= 1, True)
+        self.assert_clean()
+
+    def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
+        page = self.open()
+        items = json.loads(self.answer(page, "/api/catalog/items")["text"])
+        names = {i["id"]: i["name"] for i in items}
+        for item in ("IronIngot", "CopperOre", "LasgunBattery", "LiteralWaterBottle"):
+            self.assertEqual(names[item], shown(item))
+        self.assertEqual(names["ProcessedIce"], "Processed Ice")  # the inventory's own name stays
+        self.assertEqual(len(names), len(items))
+        self.assert_clean()
+
+
+if __name__ == "__main__":
+    unittest.main()

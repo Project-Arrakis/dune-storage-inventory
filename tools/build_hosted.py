@@ -195,7 +195,7 @@ def _count(value):
 
 def storage_view(feed):
     """The viewer's base storage for a hosted dataset, or None when the feed carries none: {"bases": [{"name", "map", "sietch",
-    "containers": [{"name", "items": [{"item", "quality", "quantity", "stacks", "lowestDurabilityPercent"?, "augmentCount"?}]}]}],
+    "containers": [{"name", "type"?, "group"?, "maxSlots"?, "items": [{"item", "quality", "quantity", "stacks", "lowestDurabilityPercent"?, "augmentCount"?}]}]}],
     "truncated": bool}. Only bases the feed itself calls Owned (the collector reads a base only when its owner list names the
     viewer or an id the operator confirmed); no id of a base or a box is kept, nor a position. Counts only, in order of the feed."""
     player = feed.get("player") if isinstance(feed, dict) and isinstance(feed.get("player"), dict) else None
@@ -243,10 +243,38 @@ def storage_view(feed):
             if rows + len(items) > MAX_STORAGE_ROWS:
                 items, cut = items[:max(0, MAX_STORAGE_ROWS - rows)], True
             rows += len(items)
-            containers.append({"name": str(box.get("name") or "Storage")[:build_portal.MAX_TEXT], "items": items})
+            row = {"name": str(box.get("name") or "Storage")[:build_portal.MAX_TEXT], "items": items}
+            # the kind of building, its group and its room (slot capacity), when the feed has them; a name is cut like any text, a number must be a count
+            for key in ("type", "group"):
+                if text(box.get(key)):
+                    row[key] = text(box[key])
+            if _count(box.get("maxSlots")) is not None and box["maxSlots"] >= 0:
+                row["maxSlots"] = box["maxSlots"]
+            containers.append(row)
         bases.append({"name": str(base.get("name") or "")[:build_portal.MAX_TEXT], "map": text(base.get("map")),
                       "sietch": text(base.get("sietch")), "containers": containers})
     return {"bases": bases, "truncated": bool(storage.get("truncated")) or cut}
+
+
+REGION_OK = re.compile(r"[^0-9\x00-\x1f\x7f]{1,60}")  # a region is a short text with no digit and no control character: a name can never hold a position
+DEEP_DESERT = re.compile(r"deep[\s_-]*desert", re.IGNORECASE)
+
+
+def clean_regions(player):
+    """The region of each base and vehicle is a name and nothing else (tools/regions.py gives it): one that holds a digit, a control
+    character or is not a short text is dropped (the page then shows the map's name), and a row on the Deep Desert says exactly
+    "Deep Desert", whatever the feed said, so no grid cell or place can ride in on a feed."""
+    for part in ("bases", "vehicles"):
+        for row in player.get(part) if isinstance(player.get(part), list) else []:
+            if not isinstance(row, dict) or "region" not in row:
+                continue
+            region = row["region"]
+            if isinstance(region, str) and (DEEP_DESERT.search(region) or DEEP_DESERT.search(str(row.get("map") or ""))):
+                row["region"] = "Deep Desert"
+            elif not (isinstance(region, str) and REGION_OK.fullmatch(region.strip())):
+                del row["region"]
+            else:
+                row["region"] = region.strip()
 
 
 _AUTO = object()
@@ -266,6 +294,7 @@ def hosted_dataset(feed, config, number, label, console=None, notes=None, storag
     data["person"] = None
     player = data.get("player") or {}
     rename_cargo_items(player)
+    clean_regions(player)
     if storage is not None:
         player["storage"] = storage
         data["player"] = player

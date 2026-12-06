@@ -45,6 +45,11 @@ What it does (threat model sections 5 to 12):
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
   * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
+  * the vendored page's files (tools/hosted_static.py, from portal/vendor/MANIFEST.json) are served only while the switch file says "on": exactly
+    the manifest's addresses, to a signed-in player only, `private` with an ETag (a picture named by its own hash may be cached for a year),
+    in static buckets of their own, never charging the data route's. The shell page (/new/) and its five scripts (/shell/<name>) are in the same
+    table, pinned by portal/shell/MANIFEST.json, and behind the same switch. The classic pages are also kept at /classic/ (the same pages and data
+    routes as /portal/). Threat model section 11a.
 """
 import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
 import signal, socket, ssl, sys, tempfile, threading, time
@@ -53,7 +58,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-import build_hosted, hosted_spool  # noqa: E402  (build_hosted only for forbidden_keys: the same check a dataset passed when it was cut)
+import build_hosted, hosted_spool, hosted_static  # noqa: E402  (build_hosted only for forbidden_keys: the same check a dataset passed when it was cut)
 
 PORTAL_DIR = os.path.join(os.path.dirname(HERE), "portal")
 STEAM_HOST = "steamcommunity.com"
@@ -123,12 +128,18 @@ STATE_MODE = 0o640           # the state file: the owner writes it, the group ma
 KEY_FILE, SESSIONS_FILE = "hosted-key", "hosted-sessions.json"  # beside the state file; only with --keep-sessions; owner alone (0600)
 SESSIONS_SAVE_EVERY = 60     # seconds: the least a touched session's "last seen" time is saved late (sign-in and sign-out save at once)
 MAX_NONCES = 5000
-MAX_CONNECTIONS = 64         # connections served at the same time; the next one is closed at once
+MAX_CONNECTIONS = 256        # connections served at the same time; the next one is closed at once (docs/HOSTED-PORTAL-THREAT-MODEL.md 11a)
+STATIC_MAX_ACTIVE = 192      # of those, at most this many may be sending a static file at one moment: the rest are kept for the data and the pages
 TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake (only when --tls-cert is used)
 REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
+SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns the vendored page's files on; anything else, or no file, is off
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
-DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0)}
+# "static" (the vendored page's files) is counted per client and for everyone together, in buckets of its own: a static request charges
+# neither "read" nor "all", so a page's files cannot use up what the data route needs (sized for a boot of about 50 files and a long scroll
+# of pictures, tests/test_hosted_static.py)
+DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0),
+                  "static": (400, 40.0), "static_all": (1200, 200.0)}
 
 # What every answer carries. Pages with a form say form-action 'self'; everything else says 'none'.
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
@@ -413,7 +424,8 @@ class Pilot:
     """All state of the pilot. The handler asks it; it never sees an HTTP detail."""
 
     def __init__(self, datasets, links, state, public_url, portal_dir=PORTAL_DIR, verifier=None, clock=time.time, log=None,
-                 limits=None, forwarded_header=None, trusted_proxies=(), spool=None, keep_sessions=False):
+                 limits=None, forwarded_header=None, trusted_proxies=(), spool=None, keep_sessions=False,
+                 vendor_dir=hosted_static.VENDOR_DIR, switch_file=None, shell_dir=hosted_static.SHELL_DIR):
         self.datasets = os.path.realpath(datasets)
         if spool is not None and not os.path.isdir(spool):
             raise ValueError("--spool must be an existing folder (the portal appends requests there; the collector reads them)")
@@ -467,6 +479,14 @@ class Pilot:
         self._pepper, self._tombstones, self._healthy = None, set(), False
         self.cookie_session = "__Host-sid" if self.secure else "sid"
         self.cookie_state = "__Host-ls" if self.secure else "ls"
+        # The vendored page's files (tools/hosted_static.py) are served only while the switch file says "on". The table is built when the
+        # switch goes on, never before, and it is only ever replaced whole: self.vendored is the table or None.
+        self.vendor_dir = vendor_dir
+        self.shell_dir = shell_dir
+        self.switch_path = switch_file or os.path.join(os.path.dirname(os.path.abspath(state)), SWITCH_FILE)
+        self.vendored, self._switch_signature, self._switch_lock = None, "unread", threading.Lock()
+        self.static_active, self.static_cap, self._static_lock = 0, STATIC_MAX_ACTIVE, threading.Lock()
+        self.check_switch(strict=True)
         self.refresh()
         self.load_sessions()
 
@@ -487,6 +507,48 @@ class Pilot:
             if signature != self._signature:
                 self._reload(signature)
             self.sweep()
+
+    def check_switch(self, strict=False):
+        """Read the switch file again when it changed (one stat per request). "on" builds the table of vendored files, which checks every
+        file against the manifest; anything else, a missing file or a table that cannot be built leaves the vendored routes off (fail
+        closed). At start (strict) a switch that is on with a table that cannot be built stops the start with a plain message; later it
+        is one fixed log line and the routes stay off until the file changes again."""
+        if self._stat(self.switch_path) == self._switch_signature:
+            return
+        with self._switch_lock:
+            signature = self._stat(self.switch_path)
+            if signature == self._switch_signature:
+                return
+            table, failure = None, None
+            if signature is not None and self._switch_is_on():
+                try:
+                    table = hosted_static.Table.load(self.vendor_dir, shell_dir=self.shell_dir)
+                except ValueError as e:
+                    failure = e
+            self._switch_signature, self.vendored = signature, table
+            if failure is not None:
+                if strict:
+                    raise ValueError("the new-portal switch is on but the vendored files cannot be served: %s" % failure)
+                self.log.emit("vendored", 500, "00000000", err="TableRefused")
+
+    def _switch_is_on(self):
+        try:
+            with open(self.switch_path, "rb") as f:
+                return f.read(17).strip() == b"on"
+        except OSError:
+            return False
+
+    def static_enter(self):
+        """A place to send a static file: at most static_cap at one moment, so the data and the pages always have places left."""
+        with self._static_lock:
+            if self.static_active >= self.static_cap:
+                return False
+            self.static_active += 1
+            return True
+
+    def static_leave(self):
+        with self._static_lock:
+            self.static_active -= 1
 
     def sweep(self):
         """Delete any dataset file whose token is on the revoked list, so a file pushed back after a player deleted their data
@@ -1210,15 +1272,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             parts.append("Secure")
         return "; ".join(parts)
 
-    def send(self, status, body=b"", kind="text/html; charset=utf-8", cookies=(), extra=(), form=False):
+    def send(self, status, body=b"", kind="text/html; charset=utf-8", cookies=(), extra=(), form=False, cache=None, policy=None):
         self.status = status
         self.log_once()  # before the answer reaches the client, so a log line never trails the response it describes
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
+        if status != 304:
+            self.send_header("Content-Length", str(len(body)))
         for name, value in SECURITY_HEADERS:
-            self.send_header(name, value)
-        self.send_header("Content-Security-Policy", FORM_POLICY if form else POLICY)
+            self.send_header(name, cache if cache and name == "Cache-Control" else value)  # cache: a static file's own class, in place of no-store
+        self.send_header("Content-Security-Policy", policy or (FORM_POLICY if form else POLICY))
         if self.app.secure:
             self.send_header("Strict-Transport-Security", "max-age=31536000")
         for value in cookies:
@@ -1226,7 +1289,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for name, value in extra:
             self.send_header(name, value)
         self.end_headers()
-        if self.command != "HEAD":
+        if self.command != "HEAD" and status != 304:
             self.wfile.write(body)
 
     def plain(self, status, text, **kw):
@@ -1280,13 +1343,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (self.headers.get("Host") or "").strip().lower() != app.host:  # a name that points here but is not ours (rebinding)
             self.event = "host"
             return self.plain(421, "Misdirected request")
-        app.refresh()  # the link table and the revoked list, and any revoked file that has come back
         raw = self.path
         if len(raw) > MAX_QUERY or not raw.startswith("/") or "\\" in raw or "\x00" in raw:
             self.event = "path"
             return self.plain(404, "Not found")
         parts = urlsplit(raw)
         path = parts.path
+        app.check_switch()
+        table = app.vendored
+        entry = table.get(path) if table is not None and method == "GET" else None  # an exact match on the path as sent, nothing decoded
+        if entry is not None:  # a file of the vendored page: its own limits, no link table, no sweep (it carries no player data)
+            return self.vendored(entry, app.limiter.who(self.address()))
+        app.refresh()  # the link table and the revoked list, and any revoked file that has come back
         who = app.limiter.who(self.address())
         bucket = {"/login": "login", "/auth/callback": "callback"}.get(path, "post" if method == "POST" else "read")
         wait = app.limiter.allow(bucket, who) or app.limiter.allow("all", "*")  # the client's own limit first: a noisy one cannot spend everyone's
@@ -1295,6 +1363,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(429, page("Too many requests", ""), extra=[("Retry-After", str(wait))])
         sid, session = self.session()
         self.ref = session["ref"] if session else None
+        if path == "/classic" and method == "GET":  # the classic pages: the same pages and data routes as /portal/, kept at their own address
+            self.event = "portal"
+            return self.redirect("/classic/", 302)
+        if path.startswith("/classic/"):
+            path = "/portal" + path[len("/classic"):]
         if method == "POST":
             return self.post(path, sid, session)
         if path == "/":
@@ -1368,6 +1441,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.plain(503, "Try again later", cookies=clear)
         self.ref = app.session(new)["ref"]
         self.redirect("/", 303, clear + [self.cookie_text(app.cookie_session, new, ABSOLUTE_EXPIRY)])
+
+    def vendored(self, entry, who):
+        """A file of the vendored page, from the table. The client's own static limit comes first, then the shared static one: neither
+        is "read" or "all", which the data route spends. A visitor with no session gets the same 404 as any other path. A repeat is a
+        304 on the ETag; every answer carries nosniff and the static policy. At most static_cap files are being sent at one moment."""
+        app = self.app
+        self.event = "vendored"
+        wait = app.limiter.allow("static", who) or app.limiter.allow("static_all", "*")
+        if wait is not None:
+            self.event = "limited"
+            return self.send(429, page("Too many requests", ""), extra=[("Retry-After", str(wait))])
+        sid, session = self.session()
+        self.ref = session["ref"] if session else None
+        if session is None:
+            return self.plain(404, "Not found")
+        if not app.static_enter():
+            self.err = "Busy"
+            return self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
+        try:
+            extra = [("ETag", entry.etag), ("Vary", "Cookie")]
+            body = entry.body
+            status = 200
+            if hosted_static.etag_matches(self.headers.get("If-None-Match"), entry.etag):
+                status, body = 304, b""
+            self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=hosted_static.STATIC_POLICY)
+        finally:
+            app.static_leave()
 
     def data(self, path, session):
         """The profile of this session's own datasets, or one of them by its position (d1 is the first). Nothing in the request
@@ -1472,6 +1572,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.deadline = deadline  # seconds from accept to the end of the answer, per connection (see Handler.setup)
         self.slots = threading.BoundedSemaphore(max_connections)
         self.active, self.refused, self.slot_lock, self.last_busy, self.last_tls = 0, 0, threading.Lock(), None, None
+        self.peak = 0  # the most connections served at one moment since the start (the load test reports it)
         self.sweeper, self.stop_sweep = None, threading.Event()
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
@@ -1486,6 +1587,7 @@ class Server(http.server.ThreadingHTTPServer):
             return
         with self.slot_lock:
             self.active += 1
+            self.peak = max(self.peak, self.active)
         try:
             super().process_request(request, client_address)
         except BaseException:
@@ -1678,6 +1780,8 @@ def main(argv=None):
     ap.add_argument("--tls-cert", help="a PEM certificate: serve https on this port instead of http (for the hop from your own tunnel "
                     "connector; the players' address stays the https public-url)")
     ap.add_argument("--tls-key", help="the PEM private key of --tls-cert (readable by the service user only)")
+    ap.add_argument("--switch-file", metavar="FILE", help="the file whose word 'on' turns the vendored page's files on (default: %s next to "
+                    "the state file); missing, or any other content, is off" % SWITCH_FILE)
     a = ap.parse_args(argv)
     if not 0 <= a.port < 65536:
         sys.exit("--port must be between 0 and 65535")
@@ -1685,14 +1789,15 @@ def main(argv=None):
     try:
         server = make_server(datasets, links, state, a.host, a.port, a.public_url, a.allow_network, a.init_state,
                              forwarded_header=a.forwarded_header, trusted_proxies=a.trusted_proxy,
-                             tls_cert=a.tls_cert, tls_key=a.tls_key, spool=a.spool, keep_sessions=a.keep_sessions)
+                             tls_cert=a.tls_cert, tls_key=a.tls_key, spool=a.spool, keep_sessions=a.keep_sessions,
+                             switch_file=os.path.abspath(a.switch_file) if a.switch_file else None)
     except ValueError as e:
         sys.exit(str(e))
     except OSError as e:
         sys.exit("Cannot listen on %s port %d (%s)" % (a.host, a.port, e.strerror or e))
     for flag in server.app.flags():
         print("FLAG:", flag, file=sys.stderr)
-    print("Imperium pilot: %s/ (Ctrl+C stops it)" % server.app.origin, flush=True)
+    print("Imperium pilot: %s/ (Ctrl+C stops it); vendored page files: %s" % (server.app.origin, "on" if server.app.vendored else "off"), flush=True)
     if hasattr(signal, "SIGTERM"):  # systemd stops the service with SIGTERM: leave through the same path as Ctrl+C, so the sessions are saved
         signal.signal(signal.SIGTERM, stop_on_term)
     try:

@@ -28,7 +28,11 @@ jobs:
           REQUIRE_PAGE_TESTS: "1" # the page tests fail, not skip, without a browser
         run: '"$RUNNER_TEMP/venv/bin/python" -I -m unittest discover -s tests -v'
 
-      - name: portal page tests (no packages needed)
+      # The tests' one development dependency (a DOM parser, pinned with integrity hashes in portal/package-lock.json). Lifecycle scripts are off. Nothing from it is served or shipped.
+      - name: install the portal tests' development dependency
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix portal
+
+      - name: portal page tests
         run: node --test portal/tests/*.test.mjs
 
       - name: test the public-safety check
@@ -36,6 +40,25 @@ jobs:
 
       - name: no PII or internal addresses in tracked files
         run: ./tools/check-public-safe.sh
+
+  # The drift check for the editor's page code vendored under portal/vendor/ (see portal/vendor/README.md). Mandatory: make it a required
+  # status check. It needs no packages and no access to the editor's repository: the manifest and the copied files are all it reads.
+  vendor-drift:
+    name: vendor drift check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the check against the base branch needs the history
+
+      - name: every vendored file equals the manifest, and the pin and the manifest agree
+        run: python3 -I tools/vendor_tau.py check
+
+      - name: no vendored file changed without the pin moving (pull requests)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 -I tools/vendor_tau.py check --base "origin/$BASE_REF"
 
   # Both shared workflows are pinned to the commit that was Project-Arrakis/.github main on
   # 2026-11-29. To take later changes, update both commit ids here.

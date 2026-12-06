@@ -27,4 +27,11 @@ storage_inventory.csv
 *.html
 !tools/page_template.html
 !portal/index.html
+!portal/shell/index.html
 *.key
+
+# The editor's page code is vendored under portal/vendor/ byte for byte (see portal/vendor/README.md): its pages are tracked
+!portal/vendor/**/*.html
+
+# Development dependencies of the portal tests (portal/package.json, never served or shipped).
+portal/node_modules/

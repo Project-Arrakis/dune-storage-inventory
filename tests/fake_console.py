@@ -54,7 +54,8 @@ TAB_ROUTES = {
     "position": {"capabilities": {"position": True}, "position": {"actor_id": "NOT-COPIED", "map": "HaggaBasin", "serial": "NOT-COPIED",
                                                                   "x": 1000.5, "y": -2000, "z": 30, "yaw": 1}},
     "specs": {"capabilities": {"specs": True}, "unspentPoints": 3, "rows": [
-        {"player_id": 1, "track_type": "Combat", "xp_amount": 5000, "level": 12, "keystone_count": 4, "keystone_total": 41},
+        {"player_id": 1, "track_type": "Combat", "xp_amount": 5000, "level": 12, "keystone_count": 4, "keystone_total": 41,
+         "keystones": [{"name": "Keystone One", "owned": True}, {"name": "Keystone Two", "owned": False}]},
         {"player_id": 1, "track_type": "Crafting", "xp_amount": 100, "level": 2, "keystone_count": 0, "keystone_total": 41}],
         "skillModules": [{"module_id": "Skills.Ability.AssaultSeeker", "skill_points_spent": 6, "level": 3, "max_level": 3},
                          {"module_id": "Skills.Passive.IronGrip", "skill_points_spent": 0, "level": 0, "max_level": 5},
@@ -62,7 +63,7 @@ TAB_ROUTES = {
     "inventory": {"capabilities": {"inventory": True}, "maxSlots": 40, "maxVolume": 225, "rows": [
         {"id": "NOT-COPIED", "template_id": "Oil", "item_name": "Spice Oil", "category": "Resources", "source": "x", "stack_size": 12,
          "quality_level": 0, "position_index": 3, "inventory_id": "NOT-COPIED", "inventory_type": 0, "current_durability": None,
-         "max_durability": None, "augments": ["NOT-COPIED"]},
+         "max_durability": None, "augments": ["T1_Augment_Test", "../NOT-COPIED", 5]},
         {"id": "NOT-COPIED", "template_id": "Blade", "item_name": "", "category": "Weapons", "stack_size": 1, "quality_level": 3,
          "position_index": 0, "inventory_id": "NOT-COPIED", "inventory_type": 1, "current_durability": "87.5", "max_durability": 100},
         {"template_id": "Plan", "stack_size": 1, "inventory_type": 30}, {"template_id": "", "stack_size": 5}]},
@@ -112,7 +113,7 @@ TAB_ROUTES = {
     "bases": {"capabilities": {"bases": True}, "rows": [
         {"base_id": "5", "name": "Example Base A", "base_type": "Advanced Sub-Fief", "owner_name": "NOT-COPIED", "relationship": "Owner",
          "map": "HaggaBasin", "partition_id": 1, "partitionMap": "Survival_1", "piece_count": 1192, "placeable_count": 120,
-         "generatorCount": 16, "fuelCells": 5882, "generatorRuntimeSeconds": 1303200, "x": "-98000.25", "y": 45000, "z": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
+         "generatorCount": 16, "fuelCells": 5882, "generatorRuntimeSeconds": 1303200, "generatorFuelCapacity": 9600, "generatorFuelCapacityComplete": False, "x": "-98000.25", "y": 45000, "z": "NOT-COPIED", "shared_with": [{"name": "NOT-COPIED"}]},
         {"base_id": "9", "name": "Totem_Patent", "base_type": "Fief", "relationship": "Owner", "map": "HaggaBasin",
          "partition_id": 2, "partitionMap": "Survival_1", "piece_count": 4},
         {"base_id": "7", "name": "Leftover Base", "relationship": "Owner", "partition_id": 0, "partitionMap": ""},
@@ -128,6 +129,23 @@ LANDSRAAD = {"capabilities": {"landsraad": True, "playerContributions": True},
                         "completed": True, "winning_faction": "Atreides", "sysselraad": False, "faction_progress": 5000}],
              "rewards": [{"row_locator": "NOT-COPIED", "task_id": "484", "threshold": 500, "template_id": "T6RangeFinder", "amount": 25},
                          {"row_locator": "NOT-COPIED", "task_id": "484", "threshold": 250, "template_id": "SpiceMelange", "amount": 5}]}
+# what the console's terms and decrees routes answer (final key names; no key ends in "id"); the names are made up
+LANDSRAAD_TERMS = {"capabilities": {"landsraad": True, "terms": True, "factionContributions": True}, "limit": 12, "terms": [
+    {"number": 52, "current": True, "startTime": "2026-11-24 09:55:00.154188+00", "endTime": "2026-12-01 09:55:00+00", "testTerm": False,
+     "reigningFaction": "Atreides", "activeDecree": "SpecialVendorActive_Armor", "electedDecree": None, "winningFaction": None,
+     "houseCount": 25, "housesCompleted": 7,
+     "factions": [{"name": "Atreides", "progress": 52000, "housesWon": 4}, {"name": "Harkonnen", "progress": 31000, "housesWon": 3}],
+     "houses": [{"name": "Lindaren", "completed": False, "winningFaction": None}, {"name": "Atrea", "completed": True, "winningFaction": "Atreides"}]},
+    {"number": 51, "current": False, "startTime": "2026-11-17 09:55:00+00", "endTime": "2026-11-24 09:55:00+00", "testTerm": False,
+     "reigningFaction": "Harkonnen", "activeDecree": "MeleeDamageIncreased", "electedDecree": "SpecialVendorActive_Armor", "winningFaction": "Harkonnen",
+     "houseCount": 25, "housesCompleted": 25,
+     "factions": [{"name": "Atreides", "progress": 90000, "housesWon": 11}, {"name": "Harkonnen", "progress": 120000, "housesWon": 14}],
+     "houses": [{"name": "Lindaren", "completed": True, "winningFaction": "Harkonnen"}]}]}
+LANDSRAAD_DECREES = {"capabilities": {"landsraad": True, "decrees": True, "rotation": True}, "term": 52,
+                     "rotation": ["SpecialVendorActive_Armor", "MeleeDamageIncreased"], "decrees": [
+    {"name": "SpecialVendorActive_Armor", "weight": 1.5, "disabled": False, "inRotation": True, "active": True, "elected": False},
+    {"name": "MeleeDamageIncreased", "weight": 1, "disabled": False, "inRotation": True, "active": False, "elected": False},
+    {"name": "FavoredSurvivors", "weight": 1, "disabled": True, "inRotation": False, "active": False, "elected": False}]}
 EXCHANGE_STATS = {"capabilities": {"exchange": True}, "totalListings": 40, "botListings": 9, "playerListings": 31, "uniqueItems": 3, "extra": "NOT-COPIED"}
 EXCHANGE_BUYBACK = {"capabilities": {"exchangeMarket": True}, "plan": "NOT-COPIED", "buyback": {
     "enabled": True, "intervalMinutes": 30, "exchangeId": "NOT-COPIED-ID", "buybackPercent": 60, "buybackPriceBasis": "lowest_price",
@@ -248,6 +266,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"capabilities": {"exchange": True}, "rows": rows[page * size:(page + 1) * size], "totalCount": len(rows), "totalItems": len(rows), "categories": []})
         if parts == ["api", "admin", "landsraad"] and console.tabs:
             return self.reply(200, LANDSRAAD)
+        if parts == ["api", "admin", "landsraad", "terms"] and console.tabs:
+            console.tab_queries.append(("landsraad-terms", query))
+            return self.reply(200, LANDSRAAD_TERMS)
+        if parts == ["api", "admin", "landsraad", "decrees"] and console.tabs:
+            return self.reply(200, LANDSRAAD_DECREES)
         if parts == ["api", "guilds"] and console.tabs:
             wanted = query.get("q", "").lower()
             return self.reply(200, {"capabilities": {"guilds": True}, "rows": [g for g in GUILDS if wanted in g["guild_name"].lower()]})

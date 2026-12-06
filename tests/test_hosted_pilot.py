@@ -2107,16 +2107,17 @@ class Capacity(unittest.TestCase):
         self.assertNotIn("event=deadline", env.logbuf.getvalue())
 
     def test_the_defaults_are_the_documented_ones(self):
-        self.assertEqual((hosted_pilot.MAX_CONNECTIONS, hosted_pilot.REQUEST_DEADLINE, hosted_pilot.SWEEP_INTERVAL), (64, 30, 60))
+        self.assertEqual((hosted_pilot.MAX_CONNECTIONS, hosted_pilot.REQUEST_DEADLINE, hosted_pilot.SWEEP_INTERVAL), (256, 30, 60))
         self.assertEqual(hosted_pilot.Server.daemon_threads, True)
 
     def test_the_65th_concurrent_connection_is_refused_and_normal_requests_work_once_the_idle_ones_are_dropped(self):
-        env = Env(self)
+        cap = 64  # the cap is a setting (the default is MAX_CONNECTIONS): a small one keeps the test small
+        env = Env(self, app_kw=dict(max_connections=cap))
         idle = []
         self.addCleanup(lambda: [c.close() for c in idle])
-        for _ in range(hosted_pilot.MAX_CONNECTIONS):
+        for _ in range(cap):
             idle.append(socket.create_connection(("127.0.0.1", env.port), timeout=10))
-        self.assertTrue(self.wait(lambda: env.server.active == hosted_pilot.MAX_CONNECTIONS), env.server.active)
+        self.assertTrue(self.wait(lambda: env.server.active == cap), env.server.active)
         for n in (1, 2):
             extra = socket.create_connection(("127.0.0.1", env.port), timeout=10)
             self.addCleanup(extra.close)
@@ -2131,7 +2132,7 @@ class Capacity(unittest.TestCase):
         for line in text.strip().splitlines():
             self.assertRegex(line, hosted_pilot.Log.LINE)
             self.assertNotIn("127.0.0.1", line)
-        self.assertEqual(env.server.active, hosted_pilot.MAX_CONNECTIONS)  # the refused ones took no place
+        self.assertEqual(env.server.active, cap)  # the refused ones took no place
         for c in idle:
             c.close()
         idle.clear()

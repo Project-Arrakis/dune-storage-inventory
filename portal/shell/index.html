@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="portal-data" content="/portal/data/">
+<title>Player Portal</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<!-- The shell's own scripts come first, in this order: the read-only switch, the stand-in for the editor's server, the adapter, the portal's data source (which installs the stand-in), the map stub. -->
+<script src="/shell/readonly.js"></script>
+<script src="/shell/standin.js"></script>
+<script src="/shell/adapter.js"></script>
+<script src="/shell/source.js"></script>
+<script src="/shell/livemap-stub.js"></script>
+<script src="/motion-boot.js"></script>
+<link rel="stylesheet" href="/design/tokens-fremen.css">
+<link rel="stylesheet" href="/design/components-fremen.css">
+<link rel="stylesheet" href="/design/components.css">
+<link rel="stylesheet" href="/design/motion.css">
+<link rel="stylesheet" href="/design/palettes.css">
+<link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/skin-studio.css">
+<link rel="stylesheet" href="/lcc/lcc.css">
+<link rel="stylesheet" href="/lcc/lcc-board.css">
+<link rel="stylesheet" href="/lcc/lcc-spec.css">
+<link rel="stylesheet" href="/lcc/lcc-term.css">
+<script src="/look-boot.js"></script>
+<script src="/skin-boot.js"></script>
+</head>
+<body>
+<!-- The editor's page shape, trimmed to what read-only mode draws: the header (its title, the version button, the theme menu), the bars, the tab rail, the work area, the
+     dialog, the toast and the screen-reader line. The save name, the queue, Discard and Auto-refresh are not here: read-only mode removes them, so a shell without them is the same page. -->
+<header class="d-bar">
+  <svg class="mark" viewBox="0 0 24 24" role="presentation"><path d="M16.5 4.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 1 0 0-6.4zM1.5 18.5c3.6-5.4 7.4-5.6 10.4-2.4 2.4 2.5 5.8 2.7 10.6-1.6v7H1.5z"/></svg>
+  <h1>Player Portal</h1><button type="button" id="verlabel" class="mut d-pill" aria-haspopup="dialog" title="About this version" hidden></button><span class="mut d-pill">Read-only view</span>
+  <span class="theme-host" id="theme-host"></span>
+</header>
+<div id="gamewarn" class="hide"></div>
+<nav id="nav" class="d-nav"></nav>
+<main id="main"><p class="mut" id="loading" role="status">Loading the save...</p></main>
+<div id="ask" class="hide"></div>
+<div id="toast" class="d-toasts" aria-live="polite"></div>
+<div id="sr" class="sr" role="status" aria-live="polite"></div>
+<script src="/html.js"></script>
+<script src="/help.js"></script>
+<script src="/skin-studio.js"></script>
+<script src="/theme-menu.js"></script>
+<script src="/lcc/lcc.js"></script>
+<script src="/lcc/lcc-model.js"></script>
+<script src="/lcc/lcc-board.js"></script>
+<script src="/lcc/lcc-spec.js"></script>
+<script src="/lcc/lcc-term.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

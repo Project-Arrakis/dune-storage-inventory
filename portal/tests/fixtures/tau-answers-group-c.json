@@ -1,0 +1,50 @@
+{
+  "about": "The answer shapes of the editor's own server for the routes of issue 148 (group (c) of issue 133: Skills and Specialization), and example answers taken from the editor's own tests. Same notation as tau-answers.json and tau-answers-group-b.json: a key starting with ? may be left out; a type is string, number, boolean, object or array, with |null where the editor sends null (or where the adapter sends null for a value the data lacks: a blank, never a zero). Examples are the editor's own test rows, values unchanged except where a line says otherwise.",
+  "pin": "3869da5e7e71651e606ce05e1cb631a73b48149b",
+  "routes": {
+    "/api/player/skills": {
+      "from": "internal/ops/skills.go (Skills, SkillRow); read by the Skills tab of app.js (skillsList and the functions it calls)",
+      "shape": {
+        "total": "number|null",
+        "unspent": "number|null",
+        "spent": "number|null",
+        "modules": [{"id": "string", "name": "string", "school": "string", "kind": "string", "?type": "string", "rank": "number|null", "max": "number|null", "spent": "number|null", "ladder": "array", "known": "boolean", "tree": "number", "?order": "number", "?top": "boolean"}],
+        "schools": [{"key": "string", "label": "string"}],
+        "trees": "object",
+        "resetCount": "number"
+      },
+      "never": ["x", "y", "z"],
+      "differs": "total, unspent and spent are null where the data lacks them (the editor always sends numbers). rank, max and spent are null where the data lacks them; a row with no rank or no highest rank is sent known:false, which the page draws as 'Rank unknown'. ladder is empty and tree is -1 for every row (the cost of a rank and the trees are the editor's catalogue); order and top are left out. schools holds only the schools the data has a skill of (and 'Unplaced' for skills with no school); trees is empty for each. resetCount only serves a write control and is 0.",
+      "example": {"total": 100, "unspent": 20, "spent": 15, "schools": [{"key": "Trooper", "label": "Trooper"}, {"key": "Mentat", "label": "Mentat"}], "trees": {"Trooper": ["Gunnery", "Suspensor Training", "Tactical Tech", "School keys"], "Mentat": ["Mental Calculus", "Assassination", "Tactician", "School keys"]},
+        "modules": [
+          {"id": "Skills.Ability.EnergyCapsule", "name": "Energy Capsule", "school": "Trooper", "kind": "Ability", "type": "Ability", "rank": 0, "max": 1, "spent": 0, "ladder": [2], "known": true, "tree": 0, "order": 0, "top": true},
+          {"id": "Skills.Attribute.Weaponry1", "name": "Ranged Damage", "school": "Trooper", "kind": "Attribute", "type": "Passive", "rank": 2, "max": 3, "spent": 4, "ladder": [1, 4, 8], "known": true, "tree": 0, "order": 1, "top": false},
+          {"id": "Skills.Attribute.Explorer6", "name": "Explorer6", "school": "Other", "kind": "Attribute", "type": "Passive", "rank": 1, "max": 0, "spent": 9, "ladder": [], "known": false, "tree": -1}],
+        "resetCount": 4},
+      "exampleFrom": "web-tests/skills-page.test.mjs (sk and rows)"
+    },
+    "/api/player/specs": {
+      "from": "internal/ops/specialization.go (Specs, SpecRow, SpecRaw); internal/ops/specialization_keystones.go (SpecKeystone); read by readSpecs in lcc/lcc-spec.js",
+      "shape": {
+        "rows": [{"track": "string", "number": "number|null", "xp": "number|null", "level": "number|null", "keystoneOwned": "number|null", "keystoneTotal": "number|null", "?granted": "boolean", "?keystones": [{"id": "string", "?name": "string", "earned": "boolean"}], "?keystonesNotInSave": "number"}],
+        "unassigned": [{"number": "number", "xp": "number|null", "level": "number|null"}],
+        "maxXp": "number",
+        "resetCount": "number",
+        "?tracks": "array"
+      },
+      "never": ["x", "y", "z"],
+      "differs": "xp, level and the keystone counts are null where the data lacks them. number is the track's position in the answer (the editor's is the save's own number, which the page does not show). keystones (the list) is sent for a track where the data has the keystone names (the game's name is the keystone's id and its name is empty, so the page shows it once); keystonesNotInSave is left out. A track with no list draws the counts only. granted is left out (the page does not read it). tracks, the names of the five tracks, is not read by the read-only page. unassigned is empty and resetCount is 0 (they only serve write controls).",
+      "example": {"maxXp": 44182, "resetCount": 1, "tracks": ["Combat", "Crafting", "Exploration", "Gathering", "Sabotage"], "unassigned": [],
+        "rows": [
+          {"track": "Combat", "number": 4, "xp": 100, "level": 1, "keystoneOwned": 0, "keystoneTotal": 1, "granted": false, "keystones": [{"id": "Combat_CombatKeystone_SkillPoint1", "name": "Skill Points", "earned": false}], "keystonesNotInSave": 46},
+          {"track": "Crafting", "number": 1, "xp": 100, "level": 1, "keystoneOwned": 2, "keystoneTotal": 4, "granted": false, "keystones": [{"id": "Crafting_CraftingKeystone_Odd", "name": "", "earned": false}], "keystonesNotInSave": 43},
+          {"track": "Exploration", "number": 3, "xp": 100, "level": 1, "keystoneOwned": 0, "keystoneTotal": 0, "granted": false, "keystones": [], "keystonesNotInSave": 47}]},
+      "exampleFrom": "web-tests/keystone-list.test.mjs (resp); web-tests/specbyname.test.mjs (specs)"
+    }
+  },
+  "pageNeeds": {
+    "about": "The fields the page reads from every row that it cannot do without (a row without one draws wrongly or fails); all other fields are read with a default. rows names where the rows are in the answer.",
+    "/api/player/skills": {"rows": "modules", "needs": ["id", "name", "school", "kind", "rank", "max", "spent", "ladder", "known", "tree"]},
+    "/api/player/specs": {"rows": "rows", "needs": ["track", "number", "xp", "level", "keystoneOwned", "keystoneTotal"]}
+  }
+}

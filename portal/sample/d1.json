@@ -322,6 +322,22 @@
       { "item": "BuildingSet_Atreides", "name": "Atreides Building Set", "group": "Faction", "status": "Pending" }
     ]
   },
+  "customizations": {
+    "total": 24,
+    "unlocked": 2,
+    "pending": 1,
+    "truncated": false,
+    "groups": [
+      { "name": "Atreides", "total": 10, "unlocked": 1 },
+      { "name": "Smuggler", "total": 8, "unlocked": 1 },
+      { "name": "Dune Man", "total": 6, "unlocked": 0 }
+    ],
+    "rows": [
+      { "item": "Customization_AtreidesBannerRed", "name": "Atreides Red Banner", "group": "Atreides", "status": "Unlocked" },
+      { "item": "Customization_SmugglerDyeSand", "name": "Smuggler Sand Dye", "group": "Smuggler", "status": "Unlocked" },
+      { "item": "Customization_DuneManHelmetGrey", "name": "Dune Man Grey Helmet", "group": "Dune Man", "status": "Pending" }
+    ]
+  },
   "research": {
     "total": 150,
     "purchased": 3,
@@ -353,7 +369,9 @@
     "type": "Permanent base",
     "ownership": "Owned",
     "buildingCount": 612,
+    "placeableCount": 96,
     "generatorCount": 4,
+    "fuelCells": 1996,
     "generatorRuntimeSeconds": 20400,
     "waterContainers": [
      {
