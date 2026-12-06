@@ -8,15 +8,16 @@
     "file adapter.js": 77000,
     "file source.js": 5600,
     "file livemap-stub.js": 700,
+    "file shell.css": 4600,
     "blocking bytes": 595000,
-    "blocking files": 19,
+    "blocking files": 20,
     "script bytes": 1140000,
     "style bytes": 440000,
     "page bytes": 1580000,
-    "page files": 30
+    "page files": 31
   },
   "runtime": {
-    "requests": 38,
+    "requests": 39,
     "total bytes": 1620000,
     "script bytes": 1140000,
     "style bytes": 440000,

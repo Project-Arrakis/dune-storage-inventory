@@ -11,7 +11,7 @@ import re
 from urllib.parse import urlsplit
 
 DATA_ROUTES = ("/portal/data/profile.json", "/portal/data/d1.json")  # the only two data reads the shell makes: the profile, then the first dataset it names
-SHELL_SCRIPTS = tuple("/shell/" + n for n in ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js"))
+SHELL_SCRIPTS = tuple("/shell/" + n for n in ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js", "shell.css"))  # every file the shell page loads from /shell/: its five scripts and its style sheet (issue 190)
 WRITE_CONTROLS = "#main input:not([type=checkbox]), #main select, #main textarea, #main [data-faction], #pending, #btnDiscard, #autorefresh, #savename"
 
 
