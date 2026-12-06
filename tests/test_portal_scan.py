@@ -111,6 +111,16 @@ TEXT_TYPES = (".js", ".html", ".css", ".json", ".svg", ".txt", ".md")
 CODE_TYPES = (".js", ".html")
 
 
+def summarize(found):
+    """One line: the findings grouped by file and rule, with a count and the first (cut) sample, so a failure says what and where without a wall of text."""
+    groups = collections.OrderedDict()
+    for f in found:
+        where, rule, sample = f[0], f[1], f[2]
+        n, first = groups.get((where, rule), (0, sample))
+        groups[(where, rule)] = (n + 1, first)
+    return " | ".join("%s: %s x%d, e.g. %r" % (k[0], k[1], n, first) for k, (n, first) in list(groups.items())[:25]) + (" | ... %d groups" % len(groups) if len(groups) > 25 else "")
+
+
 def served():
     """(url, bytes) for every file of the table: the vendored files, the shell's six, and the 30 empty answers (which have no bytes to scan)."""
     table = hosted_static.Table.load(REAL)
@@ -143,7 +153,7 @@ class ServedFiles(unittest.TestCase):
                 found.extend((url, rule, sample) for rule, sample in scan_text(text))
             else:  # a picture or a font: the rules that make sense for bytes (a path or a name written into the metadata of a picture is the usual leak)
                 found.extend((url, rule, sample) for rule, sample in scan_bytes(body))
-        self.assertEqual(found, [], "\n".join("%s: %s: %s" % f for f in found))
+        self.assertFalse(found, "FINDINGS " + summarize(found))
 
     def test_no_served_data_file_has_an_identity_or_a_secret_key(self):
         found = []
@@ -151,9 +161,9 @@ class ServedFiles(unittest.TestCase):
         for url, body in self.files:
             if url.endswith(".json"):
                 data += 1
-                found.extend((url,) + f for f in scan_value(json.loads(body.decode("utf-8"))))
+                found.extend((url + " " + w, rule, sample) for w, rule, sample in scan_value(json.loads(body.decode("utf-8"))))
         self.assertGreater(data, 0)
-        self.assertEqual(found, [], "\n".join(map(str, found)))
+        self.assertFalse(found, "FINDINGS " + summarize(found))
 
     def test_the_identity_names_the_served_code_mentions_are_the_ones_pinned_and_no_more(self):
         """The editor's own page code names its identity fields (it draws them in a panel the read-only page never draws, and it reads a player id for the Landsraad), and the
@@ -168,7 +178,7 @@ class ServedFiles(unittest.TestCase):
         actual = {u: dict(sorted(c.items())) for u, c in sorted(seen.items())}
         with open(os.path.join(FIXTURES, "script-identity-names.json"), encoding="utf-8") as f:
             pinned = json.load(f)["files"]
-        self.assertEqual(actual, pinned, "the editor's code names other identity fields than the pinned list; read the diff, then update portal/tests/fixtures/script-identity-names.json:\n" + json.dumps(actual, indent=2))
+        self.assertEqual(actual, pinned, "the served code names other identity fields than the pinned list; read the diff, then update portal/tests/fixtures/script-identity-names.json. ACTUAL " + json.dumps(actual, sort_keys=True))
 
     def test_PLANTED_a_file_with_a_leak_in_it_is_found_by_the_same_scan(self):
         for text in ("var a = '%s';" % PLANT["winPath"].replace("\\", "\\\\"), "// from %s" % PLANT["host"], "fetch('http://%s/x')" % PLANT["lan"], "%s" % PLANT["steam"]):
@@ -219,7 +229,7 @@ class ScriptNetwork(unittest.TestCase):
         with open(os.path.join(FIXTURES, "script-network-inventory.json"), encoding="utf-8") as f:
             pinned = json.load(f)
         self.assertEqual(actual, {"kinds": pinned["kinds"], "hosts": pinned["hosts"]},
-                         "a served script can reach the network in a way the inventory does not list; read the diff of the scripts, then update portal/tests/fixtures/script-network-inventory.json:\n" + json.dumps(actual, indent=1, sort_keys=True))
+                         "a served script can reach the network in a way the inventory does not list; read the diff of the scripts, then update portal/tests/fixtures/script-network-inventory.json. ACTUAL " + json.dumps(actual, sort_keys=True))
 
     def test_the_inventory_allows_no_write_no_socket_no_beacon_no_worker_and_no_outside_address_that_the_page_loads(self):
         actual = inventory()
