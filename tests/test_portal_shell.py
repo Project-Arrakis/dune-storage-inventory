@@ -449,13 +449,14 @@ class PortalShell(unittest.TestCase):
         for row, b in zip(rows, sample["bases"]):
             self.assertEqual(row[:6], [b["name"], b["type"], sample["overview"]["characterName"], b["map"], str(b["generatorCount"]), str(b["buildingCount"])])
         self.assertEqual([r[6] for r in rows], [str(b["placeableCount"]) if "placeableCount" in b else "" for b in sample["bases"]])  # a count the data lacks is an empty cell, not a 0
-        self.assertEqual([r[7] for r in rows], ["", ""])  # no region in the data: blank
+        self.assertEqual([r[7] for r in rows], ["Hagga Basin", "Hagga Basin"])  # no region in the data: the map's own name, never blank
         self.assertEqual(page.locator("#main th", has_text="Coordinates").count(), 0)
         self.assertEqual(page.locator("button[data-bstab]").evaluate_all("els => els.map(e => e.textContent.trim())"), ["Power", "Water", "Inventory"])  # no Land claim editor, no Structures
         self.assertEqual(page.locator("#main [data-act]:not([data-act=openInv])").count(), 0)  # no button that writes
         note = page.inner_text("#portal-note")
         self.assertIn("Only the bases this character owns are listed.", note)
         self.assertIn("not in the portal's data yet", note)
+        self.assertIn("Where the data gives no region for a base, the name of its map is shown.", note)
         self.assert_clean()
 
     def test_the_power_and_water_tabs_of_a_base_draw_the_totals_of_the_data(self):
@@ -511,7 +512,7 @@ class PortalShell(unittest.TestCase):
         for row, v in zip(rows, sample):
             self.assertTrue(row[0].startswith(v.get("name") or v["type"]), row)
             self.assertEqual(row[1:4], [v["type"], "%d%%" % v["condition_percent"], "-"])  # the fuel is a dash: the data has the percentage only
-            self.assertEqual(row[4], "")  # no region in the data
+            self.assertEqual(row[4], "Hagga Basin")  # no region in the data: the map's own name
         self.assertIn("your vehicles (%d)" % len(sample), page.inner_text("#main").lower())  # the heading is set in capitals by the style
         self.assertEqual(page.locator("#main th", has_text="Location").count(), 1)
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Repair, no Bring to me, no Duplicate
