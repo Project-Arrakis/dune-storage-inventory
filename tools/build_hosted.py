@@ -256,6 +256,27 @@ def storage_view(feed):
     return {"bases": bases, "truncated": bool(storage.get("truncated")) or cut}
 
 
+REGION_OK = re.compile(r"[^0-9\x00-\x1f\x7f]{1,60}")  # a region is a short text with no digit and no control character: a name can never hold a position
+DEEP_DESERT = re.compile(r"deep[\s_-]*desert", re.IGNORECASE)
+
+
+def clean_regions(player):
+    """The region of each base and vehicle is a name and nothing else (tools/regions.py gives it): one that holds a digit, a control
+    character or is not a short text is dropped (the page then shows the map's name), and a row on the Deep Desert says exactly
+    "Deep Desert", whatever the feed said, so no grid cell or place can ride in on a feed."""
+    for part in ("bases", "vehicles"):
+        for row in player.get(part) if isinstance(player.get(part), list) else []:
+            if not isinstance(row, dict) or "region" not in row:
+                continue
+            region = row["region"]
+            if isinstance(region, str) and (DEEP_DESERT.search(region) or DEEP_DESERT.search(str(row.get("map") or ""))):
+                row["region"] = "Deep Desert"
+            elif not (isinstance(region, str) and REGION_OK.fullmatch(region.strip())):
+                del row["region"]
+            else:
+                row["region"] = region.strip()
+
+
 _AUTO = object()
 
 
@@ -273,6 +294,7 @@ def hosted_dataset(feed, config, number, label, console=None, notes=None, storag
     data["person"] = None
     player = data.get("player") or {}
     rename_cargo_items(player)
+    clean_regions(player)
     if storage is not None:
         player["storage"] = storage
         data["player"] = player

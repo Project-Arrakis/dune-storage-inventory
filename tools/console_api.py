@@ -8,8 +8,14 @@ Bases are matched to you by character name, and by player ID where server.json g
 
 Returns the same shape as the Player Portal feed, so build_inventory.py handles both.
 """
-import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, time
+import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, sys, time
 from urllib.parse import urlencode, urlsplit
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import regions  # noqa: E402  the place of a base or a vehicle as a region name (tools/regions.py)
 
 MAX_WAIT = 120  # longest single pause after "too many requests", seconds
 MAX_BODY = 20 * 1024 * 1024  # largest answer read, bytes
@@ -952,6 +958,12 @@ def is_stored(vehicle):
     return str(vehicle.get("lifecycle_state", "")).strip().casefold() in STORED_STATES
 
 
+def place_name(row):
+    """Where a base or a vehicle stands, as a region name (tools/regions.py), from the console row's own map and position. The row's own
+    `region`, if the console sent one, is not read: one rule, here. None when the row names no usable map."""
+    return regions.region_of(_text(row.get("map")), _num(row.get("x")), _num(row.get("y")))
+
+
 def keystone_list(rows):
     """The keystones of one specialization track as [{name, owned}] (the game's keystone names), or None when the console sent no list.
 
@@ -1060,10 +1072,13 @@ def portal_player(console, character, progress=lambda text: None):
                                    "lifecycle_state": _tag(v.get("lifecycle_state"), 40), "stored_at": _iso(v.get("stored_at")),
                                    # why a recovery vehicle is stored (the console says it only for those); a vehicle that is stored has no position
                                    "stored_reason": _label(v.get("stored_reason"), 60),
-                                   "modules": vehicle_modules(v.get("modules"))}
+                                   "modules": vehicle_modules(v.get("modules")),
+                                   # where it stands, as a name; worked out here from the console's own map and position (read from the console's row, not
+                                   # from the position keys above), never a coordinate. A stored vehicle is not in the world: no region.
+                                   "region": None if is_stored(v) else place_name(v)}
                                   for v in mine]
             for shown in player["vehicles"]:  # a figure the console did not give is left out, never 0; the key is dropped
-                for key in ("fuel", "max_fuel", "lifecycle_state", "stored_at", "stored_reason"):
+                for key in ("fuel", "max_fuel", "lifecycle_state", "stored_at", "stored_reason", "region"):
                     if shown[key] is None:
                         del shown[key]
                 if not shown["modules"]:
@@ -1109,6 +1124,7 @@ def portal_player(console, character, progress=lambda text: None):
                                 else _text(b.get("name"), 120),
                                 "type": _text(b.get("base_type")), "ownership": "Owned", "map": _text(b.get("map")),
                                 "x": _num(b.get("x")), "y": _num(b.get("y")),
+                                "region": place_name(b),  # a name worked out from the console's own map and position, never a coordinate
                                 "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
                                 "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
                                 "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds")),
