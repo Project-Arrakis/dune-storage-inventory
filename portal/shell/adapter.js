@@ -36,6 +36,11 @@
     add('Solari in backpack', c.solarisBackpack);
     add('Ice in backpack', c.iceBackpack);
     add('House credit in wallet', c.houseCredit);
+    // every other currency the console lists (its own label and balance); the two the lines above name are not drawn twice
+    for (const x of Array.isArray(c.currencies) ? c.currencies.slice(0, 40) : []) {
+      const label = str(obj(x).label).trim();
+      if (label && !/solari|house/i.test(label) && label.length <= 40) add(label, obj(x).balance);
+    }
     const body = {
       name: str(o.characterName),
       status: o.online === true ? 'Online' : o.online === false ? 'Offline' : '',
@@ -90,13 +95,26 @@
     const inventories = num(inv.maxSlots) !== null ? [{ id: groupId('Backpack'), inventory_type: TYPE.Backpack, max_item_count: inv.maxSlots }] : [];
     return { items, inventories, templates: [] };
   }
-  // The item catalogue: the page names an item from it. Here it is the items of this snapshot only, named as the snapshot names them (the whole catalogue is a later group).
+  // The words of an item's game name (BP_IronIngot_C -> Iron Ingot): the name the portal gives an item that the snapshot does not name. The editor's own catalogue of item names is part of the
+  // editor's program, not of the files the portal serves, so this is the portal's stand-in for it (a later step may serve that catalogue: see the catalogue issue).
+  const idWords = (id) => String(id).replace(/^BP_/i, '').replace(/_C(_\d+)?$/i, '').replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/([0-9])([A-Z][a-z])/g, '$1 $2').trim();
+  // The item catalogue: the page names an item from it. Here it is the items of this snapshot: the inventory's items as the snapshot names them, then the items of the base containers and
+  // the vehicle holds (the snapshot gives those by id only) named by the words of the id. An id that gives no words is left out and the page shows the id.
   function catalog(player) {
     const seen = new Map();
     for (const r of Array.isArray(obj(player.inventory).rows) ? player.inventory.rows : []) {
       if (!r || typeof r.item !== 'string' || seen.has(r.item)) continue;
       seen.set(r.item, { id: r.item, name: str(r.name) || r.item, category: str(r.category).toLowerCase(), group: '' });
     }
+    const more = (items) => {
+      for (const r of Array.isArray(items) ? items : []) {
+        if (!r || typeof r.item !== 'string' || !r.item || r.item.length > 120 || seen.has(r.item)) continue;
+        const name = idWords(r.item);
+        if (name) seen.set(r.item, { id: r.item, name, category: '', group: '' });
+      }
+    };
+    for (const b of list(obj(player.storage).bases)) for (const c of list(obj(b).containers)) more(obj(c).items);
+    for (const v of list(player.vehicles)) more(obj(obj(v).cargo).items);
     return [...seen.values()];
   }
 
@@ -238,11 +256,17 @@
   }
   // Water: the data holds one entry per water container (stored, capacity, percent), without the kind of building, so the tab has one row for all of them. A container with no
   // number for either is not counted into the sums.
+  // Where the data has the base's own sums (the cisterns and towers: windtraps make water and are not counted) they are the stored and the capacity; else the sums of every container.
+  const WATER_STORES = ['watercistern', 'mediumwatercistern', 'largewatercistern', 'watertower'];
   function baseWater(m) {
     const tanks = list(m.src.waterContainers).filter((t) => num(t.stored) !== null && num(t.capacity) !== null);
-    if (!tanks.length) return { types: [] };
-    const stored = tanks.reduce((a, t) => a + t.stored, 0), capacity = tanks.reduce((a, t) => a + t.capacity, 0);
-    const row = { kind: 'water', name: 'Water containers', devices: tanks.length, stored, capacity, known: capacity > 0 };
+    const sums = num(m.src.waterStored) !== null && num(m.src.waterCapacity) !== null && m.src.waterStored >= 0 && m.src.waterCapacity >= 0;
+    if (!tanks.length && !sums) return { types: [] };
+    const held = tanks.filter((t) => WATER_STORES.includes(str(t.type).toLowerCase().replace(/[^a-z]/g, '')));
+    const counted = sums ? held : tanks;
+    const stored = sums ? m.src.waterStored : tanks.reduce((a, t) => a + t.stored, 0), capacity = sums ? m.src.waterCapacity : tanks.reduce((a, t) => a + t.capacity, 0);
+    const devices = counted.reduce((a, t) => a + (num(t.count) !== null && t.count >= 0 ? t.count : 1), 0);
+    const row = { kind: 'water', name: 'Water containers', devices, stored, capacity, known: capacity > 0 };
     if (capacity > 0) row.fillPercent = (stored * 100) / capacity;
     return { types: [row] };
   }
@@ -276,16 +300,28 @@
     return out;
   }
 
-  // Vehicles: the character's own, in the snapshot's order. The fuel is a dash: the data holds the percentage only, and the page's column wants the amount and the tank size. The parts
-  // and the stored and waiting vehicles are not in the data. The cargo hold has the slots the data holds and its items, one row to an item and grade: its quantity is the total
+  // Vehicles: the character's own, in the snapshot's order. The fuel is the amount (and the tank size) where the data holds them, else a dash: the page cannot draw a percentage alone.
+  // The stored and waiting vehicles are not in the data. The cargo hold has the slots the data holds and its items, one row to an item and grade: its quantity is the total
   // of its stacks, and the slot of an item is not known.
+  // The parts of a vehicle, as the page lists them (the part's key, its durability and the most it can have). A part with no key is not listed.
+  function components(value) {
+    return list(value).filter((p) => typeof p.item === 'string' && p.item).map((p) => ({ template_id: p.item, current: num(p.condition), max: num(p.max_condition), percent: num(p.condition_percent) }));
+  }
   function vehicles(player) {
     const hold = { n: 0 }, items = { n: 0 };
     const rows = mine(player.vehicles).map((r, i) => {
-      const w = where(r), row = { id: i + 1, name: str(r.name) || str(r.type), type: str(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: null, components: [], cargo: null };
+      const w = where(r), row = { id: i + 1, name: str(r.name) || str(r.type), type: str(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: num(r.fuel) !== null && r.fuel >= 0 ? r.fuel : null, components: components(r.modules), cargo: null };
+      if (num(r.max_fuel) !== null && r.max_fuel > 0 && row.fuel !== null) row.fuelMax = r.max_fuel;
+      if (num(r.fuel_percent) !== null && row.fuel !== null && row.fuelMax !== undefined) row.fuelPercent = r.fuel_percent;
       if (isObj(r.cargo)) {
         const slots = num(r.cargo.maxSlots);
         row.cargo = { inventory_id: ++hold.n, slots, used: num(r.cargo.usedSlots), noHold: slots === 0, items: rowsOfItems(r.cargo.items, items) };
+        // the hold's volume: the page draws it when it has both numbers; a sum that is not complete (an item of unknown volume) is "at least"
+        if (num(r.cargo.maxVolume) !== null && r.cargo.maxVolume > 0 && num(r.cargo.currentVolume) !== null && r.cargo.currentVolume >= 0) {
+          row.cargo.volume = r.cargo.maxVolume;
+          row.cargo.volumeUsed = r.cargo.currentVolume;
+          if (r.cargo.volumeComplete === false) row.cargo.volumeUnknown = 1;
+        }
       }
       return row;
     });
@@ -295,7 +331,7 @@
   // What each of these tabs does not show, in words for the page (shown above the tab by the shell). Counts come from the snapshot where it has them.
   const count = (v) => (num(v) !== null ? v : null);
   const of = (n, total) => (count(total) !== null && n <= total ? ' of ' + total.toLocaleString('en-US') : '');
-  function notes(player) {
+  function notes(player, ids) {
     const cr = obj(player.crafting), rs = obj(player.research), bs = obj(player.buildingSets), jn = obj(player.journey);
     const cut = (g) => (obj(g).truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '');
     const nCr = crafting(player).rows.length, nRs = research(player).rows.length, nBs = buildingSets(player).rows.length;
@@ -307,7 +343,8 @@
       journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
       ...notesB(player),
       ...groupD.notesD(player),
-      ...notesC(player),
+      ...notesC(player, ids),
+      ...groupEF.notesEF(player),
     };
   }
 
@@ -332,9 +369,11 @@
       ].join(' '),
       vehicles: [
         'Only the vehicles this character owns are listed.',
-        'Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.',
-        'The parts of a vehicle, and the vehicles that are stored or waiting for recovery, are not in the portal\'s data yet.',
-        'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank and the volume is not in the data.',
+        ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.']
+          : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a dash where the portal\'s data has no fuel amount.')),
+        cars.some((r) => list(r.modules).length) ? 'The vehicles that are stored or waiting for recovery are not in the portal\'s data yet.'
+          : 'The parts of a vehicle, and the vehicles that are stored or waiting for recovery, are not in the portal\'s data yet.',
+        'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank' + (cars.some((r) => isObj(r.cargo) && num(r.cargo.maxVolume) !== null) ? '.' : ' and the volume is not in the data.'),
         ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
         ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
       ].join(' '),
@@ -464,8 +503,7 @@
       if (Object.keys(levels).length) out.specialization_levels = levels;
       return out;
     }
-    // The names of the reward items for the page's item catalogue, as the words of the id (the whole catalogue from the editor's game data is group (f)); an item already in the catalogue keeps its entry.
-    const idWords = (id) => String(id).replace(/^BP_/i, '').replace(/_C(_\d+)?$/i, '').replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/([0-9])([A-Z][a-z])/g, '$1 $2').trim();
+    // The names of the reward items for the page's item catalogue, as the words of the id; an item already in the catalogue keeps its name.
     function withRewardItems(items, player) {
       const seen = new Set(items.map((e) => e.id));
       for (const h of list(obj(player.landsraad).houses)) for (const t of list(h.tiers)) {
@@ -499,15 +537,38 @@
   const SPEC_MAX_XP = 44182; // the XP of the last specialization level: the editor's own table (internal/ops, maxSpecXP; the same last entry as LEVEL_XP in the page's lcc-spec.js)
   const whole = (v) => typeof v === 'number' && Number.isInteger(v);
 
+  // The tag of a skill the data gives by name and type only (the collector keeps the console's label, "Assault Seeker" of type "Ability", not the id Skills.Ability.AssaultSeeker): it is the one
+  // id of the editor's own picture table (fixed, pinned, read by the shell from its own server) whose last part, put into words, is the name and whose second part is the type. A label that
+  // fits no id, or more than one, or an id that two skills would take, gets no tag and so no picture; nothing is guessed.
+  const skillWords = (part) => part.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  function skillTags(rows, ids) {
+    const byLabel = new Map();
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (typeof id !== 'string' || id.length > 100 || !SKILL_TAG.test(id)) continue;
+      const parts = id.split('.');
+      if (parts.length < 3) continue;
+      const key = parts[1].toLowerCase() + '|' + skillWords(parts[parts.length - 1]);
+      byLabel.set(key, byLabel.has(key) ? null : id);
+    }
+    const want = new Map(), uses = new Map();
+    for (const r of rows) {
+      if (typeof r.module === 'string' && SKILL_TAG.test(r.module)) continue;
+      const key = str(r.type).trim().toLowerCase() + '|' + str(r.name).trim().replace(/\s+/g, ' ').toLowerCase(), id = byLabel.get(key);
+      if (id) { want.set(r, id); uses.set(id, (uses.get(id) || 0) + 1); }
+    }
+    for (const [r, id] of [...want]) if (uses.get(id) !== 1) want.delete(r);
+    return want;
+  }
   // The skills of the snapshot as rows of the page, in the snapshot's order (the page sorts them). A row with no name is dropped. The game's key rows and its hidden skills are left out
   // (the page hides them too) and counted. A row is "known" (the page draws its pips) only where the data has the rank and the highest rank; otherwise the page's row for an unknown
   // rank is used. The module tag, where the data has one, is the skill's id (the page looks its picture up by it); without one the id is a position (skill-1 ...) and has no picture.
-  function skillModel(player) {
+  function skillModel(player, ids) {
     const m = { rows: [], keys: 0, hidden: 0, noSchool: 0, noTag: 0, noRank: 0 };
+    const found = skillTags(list(obj(player.specializations).skills), ids);
     for (const r of list(obj(player.specializations).skills)) {
       const name = str(r.name).trim().slice(0, 120);
       if (!name) continue;
-      const tag = typeof r.module === 'string' && r.module.length <= 100 && SKILL_TAG.test(r.module) ? r.module : '';
+      const tag = typeof r.module === 'string' && r.module.length <= 100 && SKILL_TAG.test(r.module) ? r.module : found.get(r) || '';
       const kind = tag ? tag.split('.')[1] : str(r.type).trim().slice(0, 40);
       if (kind === 'Key') { m.keys++; continue; }
       if (str(r.school) === 'Hidden') { m.hidden++; continue; }
@@ -523,8 +584,8 @@
   }
   // The point totals: earned from the character's level record, unspent from the specializations part (or the level record), spent as the collector sums it (only where every skill gives
   // its number). A total the data lacks is null: a blank on the page, never 0.
-  function skillsAnswer(player) {
-    const spec = obj(player.specializations), c = obj(player.console), model = skillModel(player);
+  function skillsAnswer(player, ids) {
+    const spec = obj(player.specializations), c = obj(player.console), model = skillModel(player, ids);
     const placed = SKILL_SCHOOLS.filter(([k]) => model.rows.some((r) => r.school === k));
     const schools = (placed.length ? placed : model.rows.length ? [] : SKILL_SCHOOLS).map(([key, label]) => ({ key, label }));
     if (model.rows.some((r) => r.school === SKILL_UNPLACED)) schools.push({ key: SKILL_UNPLACED, label: 'School not reported' });
@@ -550,15 +611,15 @@
   }
 
   // What these two tabs leave out, said once above each tab.
-  function notesC(player) {
-    const m = skillModel(player), spec = obj(player.specializations), c = obj(player.console), n = m.rows.length;
+  function notesC(player, ids) {
+    const m = skillModel(player, ids), spec = obj(player.specializations), c = obj(player.console), n = m.rows.length;
     const sayIf = (cond, text) => (cond ? [text] : []);
     const tracks = specsAnswer(player).rows.length;
     return {
       skills: [
         'Only the skills the portal\'s data holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the portal\'s data yet, so "to max" counts show 0 pts.',
         ...sayIf(m.noSchool > 0, m.noSchool + (m.noSchool === 1 ? ' skill has' : ' skills have') + ' no school in the data and ' + (m.noSchool === 1 ? 'is' : 'are') + ' listed under "School not reported".'),
-        ...sayIf(m.noTag > 0, 'A skill has no picture until the data carries its module tag.'),
+        ...sayIf(m.noTag > 0, (m.noTag === 1 ? 'A skill has' : m.noTag + ' skills have') + ' no picture: the portal could not tell which of the game\'s skills ' + (m.noTag === 1 ? 'it is' : 'they are') + ' from the name and type in its data.'),
         ...sayIf(m.noRank > 0, m.noRank + (m.noRank === 1 ? ' skill has' : ' skills have') + ' no rank or highest rank in the data and show "Rank unknown"; the words "Not in the catalog" on such a row mean the portal lacks the rank, not that the game does not know the skill.'),
         ...sayIf(m.keys + m.hidden > 0, (m.keys + m.hidden) + ' of the game\'s key rows and hidden skills are left out, as the editor hides them.'),
         ...sayIf(num(spec.spentSkillPoints) === null || num(c.totalSkillPoints) === null || (num(spec.unspentSkillPoints) === null && num(c.unspentSkillPoints) === null),
@@ -571,6 +632,73 @@
     };
   }
 
+  // ---- group (e) and (f), issue 133: the answers the page needs to start and draw in a read-only state, and the catalogue parts the portal can serve. Each answer below is one the page
+  // asks for and that would otherwise be the stand-in's empty default: the Customizations tab (it cannot draw from an empty answer) and the Help tab (it would say its pages could not be read).
+  // The start-up and header answers (the save state, the launch pass, the about line) are the chrome section below; the page in read-only mode ignores their content (no banner, no switch).
+  const groupEF = (function () {
+    const slug = (v) => str(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'other';
+    const CT_MAX_ROWS = 2000;
+    // Customizations: the cosmetics the character has unlocked or has waiting, in sets (the collector's groups). The set counts are the whole set, so a card reads "N of M unlocked"; the
+    // cosmetics the character has not unlocked are not listed (only counted), and the part of the answer that says whether the character has a library is present only when the data does.
+    function customizations(player) {
+      const c = player.customizations;
+      if (!c || typeof c !== 'object' || Array.isArray(c) || !Array.isArray(c.rows)) return { rows: [], groups: [], libraryAvailable: false, libraryCount: 0 };
+      const rows = [], seen = new Set();
+      for (const r of rowsOf(c).slice(0, CT_MAX_ROWS)) {
+        const id = str(r.item).slice(0, 120) || str(r.name).slice(0, 120);
+        if (!id || seen.has(id) || (r.status !== 'Unlocked' && r.status !== 'Pending')) continue;
+        seen.add(id);
+        const group = str(r.group).trim().slice(0, 60) || 'Other';
+        rows.push({ id, name: str(r.name).slice(0, 120) || idWords(id) || id, group, groupId: slug(group), learned: false, inInventory: r.status === 'Pending', inCatalog: false, unlocked: r.status === 'Unlocked' });
+      }
+      rows.sort((a, b) => (a.group < b.group ? -1 : a.group > b.group ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      const groups = new Map();
+      for (const g of rowsOf({ rows: c.groups })) {
+        const name = str(g.name).trim().slice(0, 60) || 'Other', count = whole(g.total) && g.total > 0 ? g.total : 0;
+        const prev = groups.get(slug(name));
+        groups.set(slug(name), { id: slug(name), name: prev ? prev.name : name, count: (prev ? prev.count : 0) + count, requirement: '' });
+      }
+      for (const r of rows) {
+        const g = groups.get(r.groupId) || { id: r.groupId, name: r.group, count: 0, requirement: '' };
+        g.count = Math.max(g.count, rows.filter((x) => x.groupId === r.groupId).length);
+        groups.set(r.groupId, g);
+      }
+      const groupList = [...groups.values()].filter((g) => g.count > 0).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return { rows, groups: groupList, libraryAvailable: true, libraryCount: rows.filter((r) => r.unlocked).length };
+    }
+    // Help: one page about the portal itself, in the page's own Help format (a small Markdown subset; a link to another page is the only link kind it draws). The editor's own Help pages
+    // describe the editor's write features and its local program, which the portal does not have, so they are not shown here.
+    const HELP_BODY = [
+      '# The Player Portal',
+      '',
+      'This is a **read-only** view of one character, drawn from a snapshot the server\'s portal keeps. It never changes the game or the save, and it has no buttons that do.',
+      '',
+      '## What it shows',
+      '',
+      '- **Character**: the backpack and the other inventories the snapshot holds, and the standing with each faction.',
+      '- **Crafting, Research, Building sets, Customizations and Journey**: what this character knows, owns, has unlocked or has started. What it does not have is not listed; the line above each tab says so.',
+      '- **Skills and Specialization**: the skills in the data, the points, and how far each of the five specializations has come.',
+      '- **Bases and Vehicles**: the character\'s own bases (power, water, containers) and own vehicles.',
+      '- **Landsraad**: the houses, their goals and the tiers they pay.',
+      '',
+      '## How current it is',
+      '',
+      'The page shows the snapshot as of the time the portal last read the server. It is not live: it changes when the next snapshot is taken.',
+      '',
+      '## What is left out on purpose',
+      '',
+      'Anything that would let someone else find the character, such as the character\'s numbers in the game database or its position on the map, is not in the snapshot and so is not here.',
+    ].join('\n');
+    const help = () => ({ pages: [{ id: 'index', file: 'index.md', title: 'The Player Portal', body: HELP_BODY }] });
+    function notesEF(player) {
+      const c = customizations(player), n = c.rows.length, k = obj(player.customizations);
+      return { customizations: c.libraryAvailable
+        ? 'Only the cosmetics this character has unlocked or has waiting are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. Each set shows how many of its cosmetics the character has, out of all the set holds; the ones it does not have are not in the portal\'s data, so the Not owned view is empty and the sets\' requirements are not shown.' + (k.truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '')
+        : 'The portal\'s data has no customization record for this character, so nothing is listed. The message below about a missing library describes the data, not the character.' };
+    }
+    return { customizations, help, notesEF };
+  })();
+
   const SAVE_STATE = () => ({ autoRefill: { waiting: false, why: '' }, blockDetail: '', blockReason: '', changedOnDisk: false, dirty: false, gameCheckError: '', gameMode: 'none', gameProcesses: null,
     held: null, journalOff: '', lastWrite: null, live: true, locationUnconfirmed: false, notesDropped: false, notesProblem: '', path: '', pending: [], readOnly: '', recordNotice: '',
     restored: null, saveBlocked: false, schemaNote: '', writeLogProblem: '' });
@@ -579,8 +707,8 @@
   // The fill counts of the start-up read serve only the fill buttons, which a read-only page does not draw; the snapshot has no such counts, so they are empty.
   const COUNTS = () => ({ holdingOther: 0, notFull: 0, total: 0, unknown: 0 });
 
-  function build(dataset) {
-    const player = obj(obj(dataset).player), observedAt = obj(dataset).observedAt;
+  function build(dataset, extras) {
+    const player = obj(obj(dataset).player), observedAt = obj(dataset).observedAt, ids = obj(extras).skillIds;
     return {
       '/api/save/state': SAVE_STATE(),
       '/api/autopass/launch': LAUNCH(),
@@ -600,9 +728,11 @@
       ...basesRoutes(player),
       '/api/vehicles': vehicles(player),
       '/api/landsraad': groupD.landsraad(player, observedAt),
-      '/api/player/skills': skillsAnswer(player),
+      '/api/player/customizations': groupEF.customizations(player),
+      '/api/help': groupEF.help(),
+      '/api/player/skills': skillsAnswer(player, ids),
       '/api/player/specs': specsAnswer(player),
-      '/api/portal/notes': notes(player),
+      '/api/portal/notes': notes(player, ids),
     };
   }
   win.PortalAdapter = Object.freeze({ build, routeKey });

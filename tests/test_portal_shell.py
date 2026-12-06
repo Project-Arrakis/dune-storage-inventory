@@ -93,8 +93,8 @@ def read_json(*parts):
 
 
 def shown(item):
-    """The name the page gives an item id. The catalogue holds the id as its words for an item the Landsraad names as a reward (issue 149), here the one reward of the sample."""
-    return {"SpiceMelange": "Spice Melange"}.get(item, item)
+    """The name the page gives an item id that the snapshot does not name (an item of a container or a vehicle hold, or a Landsraad reward): the words of the id (issues 149 and 164)."""
+    return re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", item)
 
 
 class PortalShell(unittest.TestCase):
@@ -788,6 +788,78 @@ class PortalShell(unittest.TestCase):
                 self.assertNotIn(c, text, url)
         for m in json.loads(self.answer(page, "/api/player/skills")["text"])["modules"]:
             self.assertRegex(m["id"], r"^(Skills\.[A-Za-z0-9_.]+|skill-[0-9]{1,3})$")  # a tag of the game, or a position
+        self.assert_clean()
+
+
+    # ---- groups (e) and (f): the Customizations and Help tabs, the skills' pictures and the item names
+
+    def test_customizations_draw_the_cosmetics_of_the_data_in_sets_and_say_what_is_left_out(self):
+        page = self.open()
+        src = read_json("sample", "d1.json")["player"]["customizations"]
+        self.open_player_tab(page, "customizations", "#ctout tbody tr")
+        text = page.inner_text("#ctout").lower()
+        for row in src["rows"]:
+            self.assertIn(row["name"].lower(), text)
+        cards = page.eval_on_selector_all("#cthead [data-setcount]", "ns => ns.map(n => n.innerText.trim().toLowerCase())")
+        self.assertEqual(cards, ["1 of 10 unlocked", "1 of 6 unlocked", "1 of 8 unlocked"])  # the sets in the order of their names, each out of the whole set; a cosmetic waiting in an inventory counts as had (the editor's rule)
+        self.assertEqual(page.locator("#ctout tbody tr").count(), len(src["rows"]))
+        self.assertIn("2 unlocked now", page.inner_text("#main"))
+        self.assertEqual(page.locator("#main [data-act^=ctUnlock], #main [data-act^=ctGrant], #main [data-act=ctGive]").count(), 0)  # no Unlock, no Give, no Unlock all (the filter buttons stay)
+        self.assertNotIn("no customization library", page.inner_text("#main"))
+        self.assertIn("Only the cosmetics this character has unlocked or has waiting are listed (3)", page.inner_text("#portal-note"))
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_customizations_with_no_record_in_the_data_still_draw_and_say_so(self):
+        data = read_json("sample", "d1.json")
+        del data["player"]["customizations"]
+        page = self.open(data)
+        self.open_player_tab(page, "customizations", "#cthead")
+        self.assertEqual(page.locator("#ctout tbody tr").count(), 0)
+        self.assertIn("no customization record", page.inner_text("#portal-note"))
+        self.assertEqual(page.locator("#main [data-act^=ctUnlock], #main [data-act^=ctGrant], #main [data-act=ctGive]").count(), 0)
+        self.assert_clean()
+
+    def test_help_draws_the_one_page_of_the_portal_with_no_link_and_no_stored_choice(self):
+        page = self.open()
+        page.click('#nav button[data-tab="help"]')
+        page.wait_for_selector("#helpbody h3", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.inner_text("#helpbody h3").strip().lower(), "the player portal")  # the page draws a page's first heading three levels down (base 3)
+        body = page.inner_text("#helpbody").lower()
+        self.assertIn("read-only", body)
+        self.assertNotIn("could not be read", page.inner_text("#main").lower())
+        self.assertEqual(page.locator("#helpbody a, .helpgh").count(), 0)
+        self.assertEqual(page.locator("#main [data-act]").count(), 0)  # the Help page has no control but its page buttons
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [["tab"], [], ""])  # only the editor's own note of the last top tab, as for the Landsraad: no page choice, no data
+        self.assert_clean()
+
+    def test_the_skills_the_data_names_get_their_pictures_from_the_vendored_table_and_nothing_else(self):
+        page = self.open()
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        page.wait_for_selector("#skout img.skimg", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        srcs = page.eval_on_selector_all("#skout img.skimg", "is => is.map(i => i.getAttribute('src'))")
+        self.assertTrue(srcs)
+        for src in srcs:
+            self.assertRegex(src, r"^/skill-pictures/[A-Za-z0-9_-]+\.png$")
+        self.assertTrue(page.evaluate("[...document.querySelectorAll('#skout img.skimg')].every(i => i.complete && i.naturalWidth > 0)"), "every picture loaded")
+        rows = json.loads(self.answer(page, "/api/player/skills")["text"])["modules"]
+        ids = [m["id"] for m in rows]
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertTrue(all(re.fullmatch(r"Skills\.[A-Za-z0-9_.]+|skill-[0-9]{1,3}", i) for i in ids), ids)
+        self.assertIn("Skills.Ability.AssaultSeeker", ids)
+        self.assertEqual(self.requests.count(self.origin + "/skill-pictures/map.json") >= 1, True)
+        self.assert_clean()
+
+    def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
+        page = self.open()
+        items = json.loads(self.answer(page, "/api/catalog/items")["text"])
+        names = {i["id"]: i["name"] for i in items}
+        for item in ("IronIngot", "CopperOre", "LasgunBattery", "LiteralWaterBottle"):
+            self.assertEqual(names[item], shown(item))
+        self.assertEqual(names["ProcessedIce"], "Processed Ice")  # the inventory's own name stays
+        self.assertEqual(len(names), len(items))
         self.assert_clean()
 
 

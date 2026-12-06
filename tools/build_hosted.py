@@ -195,7 +195,7 @@ def _count(value):
 
 def storage_view(feed):
     """The viewer's base storage for a hosted dataset, or None when the feed carries none: {"bases": [{"name", "map", "sietch",
-    "containers": [{"name", "items": [{"item", "quality", "quantity", "stacks", "lowestDurabilityPercent"?, "augmentCount"?}]}]}],
+    "containers": [{"name", "type"?, "group"?, "maxSlots"?, "items": [{"item", "quality", "quantity", "stacks", "lowestDurabilityPercent"?, "augmentCount"?}]}]}],
     "truncated": bool}. Only bases the feed itself calls Owned (the collector reads a base only when its owner list names the
     viewer or an id the operator confirmed); no id of a base or a box is kept, nor a position. Counts only, in order of the feed."""
     player = feed.get("player") if isinstance(feed, dict) and isinstance(feed.get("player"), dict) else None
@@ -243,7 +243,14 @@ def storage_view(feed):
             if rows + len(items) > MAX_STORAGE_ROWS:
                 items, cut = items[:max(0, MAX_STORAGE_ROWS - rows)], True
             rows += len(items)
-            containers.append({"name": str(box.get("name") or "Storage")[:build_portal.MAX_TEXT], "items": items})
+            row = {"name": str(box.get("name") or "Storage")[:build_portal.MAX_TEXT], "items": items}
+            # the kind of building, its group and its room (slot capacity), when the feed has them; a name is cut like any text, a number must be a count
+            for key in ("type", "group"):
+                if text(box.get(key)):
+                    row[key] = text(box[key])
+            if _count(box.get("maxSlots")) is not None and box["maxSlots"] >= 0:
+                row["maxSlots"] = box["maxSlots"]
+            containers.append(row)
         bases.append({"name": str(base.get("name") or "")[:build_portal.MAX_TEXT], "map": text(base.get("map")),
                       "sietch": text(base.get("sietch")), "containers": containers})
     return {"bases": bases, "truncated": bool(storage.get("truncated")) or cut}
