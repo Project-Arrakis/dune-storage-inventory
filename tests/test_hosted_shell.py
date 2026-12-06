@@ -208,19 +208,19 @@ class ShellAnswers(unittest.TestCase):
 
         def answers():
             return [site.a.get(u)[0] for u in URLS]
-        self.assertEqual(answers(), [404] * 6)  # no file
+        self.assertEqual(answers(), [404] * 7)  # no file
         self.assertIsNone(env.app.vendored)
         switch(env, "on\n")
-        self.assertEqual(answers(), [200] * 6)
+        self.assertEqual(answers(), [200] * 7)
         switch(env, "off\n")
-        self.assertEqual(answers(), [404] * 6)
+        self.assertEqual(answers(), [404] * 7)
         for text in ("ON", "yes", "1", "", "on please", "x" * 1000, b"\xff\xfe"):
             switch(env, text)
-            self.assertEqual(answers(), [404] * 6, repr(text))
+            self.assertEqual(answers(), [404] * 7, repr(text))
         switch(env, "on")
-        self.assertEqual(answers(), [200] * 6)
+        self.assertEqual(answers(), [200] * 7)
         switch(env, None)
-        self.assertEqual(answers(), [404] * 6)
+        self.assertEqual(answers(), [404] * 7)
         for url in URLS:  # off: not even a conditional answer
             self.assertEqual(site.a.get(url, headers={"If-None-Match": "*"})[0], 404)
 
@@ -283,7 +283,7 @@ class ShellAnswers(unittest.TestCase):
                 a.get(url)
             Browser(env).get("/new/")  # a visitor too
         after = {k: v[0] for k, v in env.app.limiter.buckets.items()}
-        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 20 * 7)
+        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 20 * 8)  # seven files and a visitor, twenty times
         self.assertEqual(before[("all", "*")], after[("all", "*")])
         self.assertEqual([k for k in after if k[0] == "read" and after[k] != before.get(k)], [])
 

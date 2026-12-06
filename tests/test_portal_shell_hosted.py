@@ -375,7 +375,7 @@ class Hosted(unittest.TestCase):
 
     NOTICES = ("Game artwork", "Your data", "Unlink and delete")
 
-    def check_notices_page(self, page):
+    def check_notices_page(self, page, storage=([], [])):
         """What the Notices page must show and must not be: the three notices, the art notice's lists, no control, no script of the shell, no storage, no data."""
         page.wait_for_selector("h2:text-is('Notices')", timeout=10000)
         self.assertEqual(page.title(), "Notices - Player Portal")
@@ -389,7 +389,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(page.eval_on_selector_all("script", "s => s.map(x => x.getAttribute('src'))"), ["/look-boot.js"])  # none of the shell's scripts, nothing inline
         self.assertEqual(page.eval_on_selector_all("a", "a => a.map(x => x.getAttribute('href'))"), ["/new/", "/"])
         self.assertEqual(page.evaluate("window.__violations"), [])
-        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage)]"), [[], []])
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage)]"), [list(k) for k in storage])  # the page writes nothing: what the tab held before is all there is
         # no player's data: neither reader's character, guild, base or numbers, and nothing the scan rules know
         for word in ("CharAaa", "CharBbb", "GuildAaa", "GuildBbb", "BaseAaa", "BaseBbb", "VehAaa", "VehBbb", "Literjon", "5001", "5002", "76561"):
             self.assertNotIn(word, text + page.content(), word)
@@ -403,7 +403,7 @@ class Hosted(unittest.TestCase):
         page.click("#notices-link")
         page.wait_for_url(self.origin + "/new/notices")
         page.wait_for_load_state("networkidle")
-        self.check_notices_page(page)
+        self.check_notices_page(page, ([], ["tabr-tau-view"]))  # the editor's page saved its last view in the tab when it was left (its own code, on pagehide); the Notices page writes nothing
         asked = [u[len(self.origin):] for u in self.requests[before:]]
         self.assertIn("/new/notices", asked)
         self.assertEqual([p for p in asked if p.startswith(("/portal/", "/api/", "/shell/"))], [])  # no data read, no stand-in, no script of the shell

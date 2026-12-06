@@ -192,7 +192,7 @@ test("what the page says it shows is what the decisions and the threat model say
 test("the page holds no data of a player: no id-shaped text, no address, and no number but the ones the notice states", { skip }, () => {
   const said = text();
   const numbers = (said.match(/\d+/g) ?? []).sort();
-  assert.deepEqual(numbers, ["14", "25", "30"], "the numbers on the page are the 25 House symbols, 14 days of logs and 30 days of backups");
+  assert.deepEqual(numbers, ["14", "14", "25", "30"], "the numbers on the page are the 25 House symbols, 14 days of logs (twice) and 30 days of backups");
   assert.ok(!/\d{6,}/.test(html), "a long number");
   assert.ok(!/[0-9a-f]{20,}/i.test(html.replace(/<path d="[^"]*"/g, "")), "a hex or token-like run");
   assert.ok(!/@|\bsteamcommunity\b|\b76561\d*/i.test(html), "an address or a Steam id");
