@@ -118,7 +118,7 @@ test("the adapter answers the start-up reads and the tabs it has so far from the
   const { win } = make();
   const routes = plain(win.PortalAdapter.build(sample));
   // the routes with no number in their query, and then the answers per base and per container (group (b): /api/bases/power?base=1 ...)
-  assert.deepEqual(Object.keys(routes).filter((k) => !k.includes("?")).sort(), ["/api/about", "/api/autopass/launch", "/api/bases/list", "/api/catalog/items", "/api/landsraad", "/api/player", "/api/player/blood-sacks", "/api/player/building-sets", "/api/player/crafting", "/api/player/factions",
+  assert.deepEqual(Object.keys(routes).filter((k) => !k.includes("?")).sort(), ["/api/about", "/api/autopass/launch", "/api/bases/list", "/api/catalog/items", "/api/help", "/api/landsraad", "/api/player", "/api/player/blood-sacks", "/api/player/building-sets", "/api/player/crafting", "/api/player/customizations", "/api/player/factions",
     "/api/player/inventory", "/api/player/journey/browse", "/api/player/liquids", "/api/player/research", "/api/player/skills", "/api/player/specs", "/api/player/summary", "/api/player/tags", "/api/portal/notes", "/api/save/state", "/api/vehicles"]);
   assert.ok(["/api/bases/power?base=1", "/api/bases/water?base=2", "/api/bases/inventory?base=1", "/api/bases/storage/items?inventory=9"].every((k) => k in routes));
   assert.deepEqual(routes["/api/player/factions"], [
@@ -166,7 +166,7 @@ test("the adapter files each inventory row under the editor's type, names an ite
   assert.deepEqual(names.ProcessedIce, ["Processed Ice", "resources"]);
   assert.deepEqual(names.SandbikeEngine, ["SandbikeEngine", "vehicle parts"], "a row with no name is named by its id");
   assert.equal(names.JourneyUniqueSchematic[1], "schematics");
-  assert.equal(routes["/api/catalog/items"].length, 9, "the six items of the inventory and the three reward items of the Landsraad (group (d))");
+  assert.equal(routes["/api/catalog/items"].length, 16, "the six items of the inventory, the eight of the containers and the vehicle hold (one of them also a Landsraad reward) and the other two reward items of the Landsraad (groups (d) and (f))");
 });
 
 test("an inventory row of a kind the page has no group for is left out, not guessed", () => {
