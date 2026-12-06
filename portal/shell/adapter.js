@@ -188,13 +188,23 @@
   const list = (v) => (Array.isArray(v) ? v : []).filter(isObj);
   // Only what the character owns is listed. A row that says it is someone else's (the console lists shared bases too) is left out; a row that says nothing is taken as the character's own.
   const mine = (v) => list(v).filter((r) => r.ownership === undefined || (typeof r.ownership === 'string' && r.ownership.trim().toLowerCase() === 'owned'));
-  // Where a thing stands is a name: its map, and its region where the data carries one. The Deep Desert is "Deep Desert" and nothing finer. A region text with digits in a run is not a name
-  // (it could be a position), so it is dropped.
+  // Where a thing stands is a name: its region where the data carries one (the collector works it out from the position and sends the name only), else the name of its map. The Deep Desert is
+  // "Deep Desert" and nothing finer. A region text with a digit in it is not a name (it could be a position), so it is dropped. Never a number, never blank when the map is known.
   const DEEP = /deep[\s_-]*desert/i;
+  const MAP_WORDS = { haggabasin: 'Hagga Basin', arrakeen: 'Arrakeen', harkovillage: 'Harko Village' };
+  function mapName(text) {
+    const t = str(text).trim().slice(0, 60);
+    const key = t.replace(/[\s_-]+/g, '').toLowerCase();
+    if (!t || DEEP.test(t)) return t ? 'Deep Desert' : '';
+    if (Object.prototype.hasOwnProperty.call(MAP_WORDS, key)) return MAP_WORDS[key];
+    const stem = t.replace(/[\s_-]*[0-9]+$/, ''); // a trailing layout number is not part of the name
+    if (!/^[A-Za-z][A-Za-z '_-]*$/.test(stem)) return '';
+    return stem.replace(/[_-]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').split(/\s+/).filter(Boolean).join(' ');
+  }
   function where(r) {
-    const map = str(r.map).slice(0, 80), region = str(r.region).slice(0, 80);
+    const map = str(r.map).slice(0, 80), region = str(r.region).trim().slice(0, 80);
     if (DEEP.test(map) || DEEP.test(region)) return { map: 'Deep Desert', region: 'Deep Desert' };
-    return { map, region: /[0-9]{3}/.test(region) ? '' : region };
+    return { map, region: region && !/[0-9]/.test(region) ? region : mapName(map) };
   }
 
   // The editor files a base container by the kind of building (its own table, internal/ops/storage.go, containerGroups): the kind's name shown on the page decides the group.
@@ -372,11 +382,13 @@
     const boxes = bases.flatMap((m) => m.boxes.map((b) => b.src));
     const hasGen = bases.filter((m) => (num(m.src.generatorCount) || 0) > 0);
     const noRegion = (r) => !where(r).region;
+    const hasRegion = (r) => { const t = str(r.region).trim(); return DEEP.test(str(r.map)) || DEEP.test(t) || (t !== '' && !/[0-9]/.test(t)); };
     return {
       character: 'Inventory: the worn gear and the loadout are one group in the portal\'s data and are listed under Character, and the room (slots) is known for the backpack only. Liquid levels and augments are not in the portal\'s data yet.',
       bases: [
         'Only the bases this character owns are listed.',
         ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
+        ...sayIf(bases.some((m) => !hasRegion(m.src) && !noRegion(m.src)), 'Where the data gives no region for a base, the name of its map is shown.'),
         'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and no row where the fuel cells are not in the data.' : '.'),
         'Water shows all the water containers of a base as one row; their kinds are not in the portal\'s data yet.',
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
@@ -394,6 +406,7 @@
         'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank' + (cars.some((r) => isObj(r.cargo) && num(r.cargo.maxVolume) !== null) ? '.' : ' and the volume is not in the data.'),
         ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
         ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
+        ...sayIf(cars.some((r) => !hasRegion(r) && !noRegion(r)), 'Where the data gives no region for a vehicle, the name of its map is shown.'),
       ].join(' '),
     };
   }
