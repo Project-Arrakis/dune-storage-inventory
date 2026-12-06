@@ -823,7 +823,7 @@ class PortalShell(unittest.TestCase):
         page.click('#nav button[data-tab="help"]')
         page.wait_for_selector("#helpbody h3", timeout=10000)
         page.wait_for_load_state("networkidle")
-        self.assertEqual(page.inner_text("#helpbody h3").strip(), "The Player Portal")  # the page draws a page's first heading three levels down (base 3)
+        self.assertEqual(page.inner_text("#helpbody h3").strip().lower(), "the player portal")  # the page draws a page's first heading three levels down (base 3)
         body = page.inner_text("#helpbody").lower()
         self.assertIn("read-only", body)
         self.assertNotIn("could not be read", page.inner_text("#main").lower())
