@@ -166,7 +166,7 @@ class CleanRegions(unittest.TestCase):
         self.assertEqual((p["vehicles"][0]["region"], p["bases"][0]["region"]), ("Hagga Rift", "Sheol"))
 
     def test_a_region_with_a_digit_a_control_character_or_the_wrong_type_is_dropped(self):
-        for bad in ("Grid G5", "Near 12345, 6789", "Rift 7", "Rift\n", "Rift\x00", "", "   ", "A" * 61, 5, 1.5, None, True, ["Hagga Rift"], {"name": "x"}):
+        for bad in ("Grid G5", "Near 12345, 6789", "Rift 7", "Ri\nft", "Rift\x00", "", "   ", "A" * 61, 5, 1.5, None, True, ["Hagga Rift"], {"name": "x"}):
             p = self.build({"region": bad}, {"region": bad})
             self.assertNotIn("region", p["vehicles"][0], repr(bad))
             self.assertNotIn("region", p["bases"][0], repr(bad))
