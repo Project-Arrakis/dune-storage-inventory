@@ -123,7 +123,7 @@
             "?player_id": "number"
           }
         },
-        "?terms": "array",
+        "?terms": [{"term_id": "number", "?start_time": "number|null", "?end_time": "number|null", "?reigning_faction_id": "number|null", "?active_decree_id": "number|null", "?elected_decree_id": "number|null"}],
         "?earlier_terms": "array",
         "?locations_from_markers": "boolean",
         "?clock": {
@@ -138,11 +138,10 @@
         "player_id",
         "grant",
         "from_you_cm",
-        "terms",
         "earlier_terms",
         "locations_from_markers"
       ],
-      "differs": "the editor reads its tasks from the save and sends every field; the adapter sends the fields the page reads in read-only mode and no more. What other players gave (player_contributions) and the character's own id are never sent. The term's start, the decree pool flag and weight, the writes' grounds (my_paid, my_events, unfill) and the grant are not sent. The editor's x and y are the pin of a house's representative as a fraction of its map picture: the adapter sends them only where the portal vendors the picture (Arrakeen, Harko Village).",
+      "differs": "the editor reads its tasks from the save and sends every field; the adapter sends the fields the page reads in read-only mode and no more. What other players gave (player_contributions) and the character's own id are never sent. terms holds the number of each term the data has (the page counts them); earlier_terms is never sent, as its rows are what the character gave in each term. The term's start, the writes' grounds (my_paid, my_events, unfill) and the grant are not sent. The editor's x and y are the pin of a house's representative as a fraction of its map picture: the adapter sends them only where the portal vendors the picture (Arrakeen, Harko Village).",
       "example": {
         "character": {
           "faction_id": 1,

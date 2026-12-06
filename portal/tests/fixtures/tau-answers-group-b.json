@@ -57,11 +57,11 @@
       "shape": {"vehicles": [{"id": "number", "name": "string", "type": "string", "map": "string", "?region": "string", "?place": "string", "?stored": "string", "?storedLabel": "string", "condition": "number|null", "fuel": "number|null", "?fuelMax": "number", "?fuelPercent": "number",
           "components": [{"template_id": "string", "current": "number|null", "max": "number|null", "percent": "number|null"}], "cargo": "object|null",
           "?class": "string", "?modules": "array", "?inventories": "array", "?x": "number", "?y": "number", "?z": "number"}],
-        "?stored": "array", "?recovered": "array", "?backups": "array", "?hidden": "number"},
+        "?stored": [{"vehicle_id": "number", "type": "string", "kind": "string", "label": "string", "chassis_durability": "number|null", "time_stored": "number|null"}], "?recovered": "array", "?backups": "array", "?hidden": "number"},
       "cargoShape": {"inventory_id": "number", "slots": "number|null", "?used": "number|null", "?volume": "number|null", "?volumeUsed": "number|null", "?volumeUnknown": "number", "?noHold": "boolean",
         "items": [{"id": "number", "template_id": "string", "stack_size": "number|null", "quality_level": "number|null", "position_index": "number|null"}]},
       "never": ["x", "y", "z", "place", "class", "modules", "inventories"],
-      "differs": "fuel is null: the data holds the fuel percentage, and the page's column wants the amount and the tank size. components is empty and stored is empty: not in the data. hidden, recovered and backups are not read by the page and are left out.",
+      "differs": "fuel is null: the data holds the fuel percentage, and the page's column wants the amount and the tank size. components is empty where the data has no parts. stored is the vehicles the game keeps in its backup or recovery list: the chassis durability is not in the data (null), and only a recovery vehicle has a time. hidden, recovered and backups are not read by the page and are left out.",
       "example": {"vehicles": [
         {"id": 152, "name": "BP_Sandbike_CHOAM", "type": "Sandbike", "map": "HaggaBasin", "x": 5228, "y": -408425, "z": 0, "condition": 40, "fuel": 90.5, "modules": [], "inventories": [],
           "components": [{"template_id": "SandbikeEngine_1", "current": 900, "max": 1000, "percent": 90}, {"template_id": "SandbikeChassis_1", "current": 2000, "max": null, "percent": null}],
