@@ -223,7 +223,6 @@
     return GROUP_OF.get(str(c.type).trim().toLowerCase()) || 'storage';
   };
   const groupKnown = (c) => GROUPS.some(([g]) => g === str(c.group).toLowerCase()) || GROUP_OF.has(str(c.type).trim().toLowerCase());
-  const NOT_RECORDED = 'not recorded'; // the page writes a container's capacity into a sentence ("3 of 20"): a capacity the data lacks is said in words, never a number made up
 
   // The character's own bases in the answer's order, each with the containers the storage section holds for it (matched by name, and by map where both give one). Every base and
   // every container gets its position in the answer as its number: 1, 2, 3 ... across all bases for the containers.
@@ -252,8 +251,8 @@
       return { base_id: m.id, name: str(r.name) || str(r.type), base_type: str(r.type), owner, map: w.map, region: w.region, generators: num(r.generatorCount), pieces: num(r.buildingCount), placeables: num(r.placeableCount) };
     });
   }
-  // Power: the portal's data holds the totals of a base (how many generators, the fuel cells they hold), not the table by kind. One row of totals, drawn only where the data has
-  // both; the page cannot draw a "Holds" it does not know. The runtime is the console's own figure (the shortest reserve of the generators that hold fuel).
+  // Power: the portal's data holds the totals of a base (how many generators, the fuel cells they hold), not the table by kind. One row of totals, drawn where the data has the
+  // generators; where it has no fuel cells "Holds" is null and the page draws a dash (never a 0 made up). The runtime is the console's own figure (the shortest reserve of the generators that hold fuel).
   function hours(seconds) {
     const m = Math.floor(seconds / 60), h = Math.floor(m / 60);
     return h ? h + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
@@ -267,10 +266,10 @@
   // not complete (a generator with no cap is left out) it is a floor, and the row says "at least". A capacity below what is held is not a figure for "Full" and is left out.
   function basePower(m) {
     const r = m.src, n = num(r.generatorCount), cells = num(r.fuelCells), run = num(r.generatorRuntimeSeconds), cap = num(r.generatorFuelCapacity);
-    if (n === null || n <= 0 || cells === null) return { types: [] };
-    const full = cap !== null && cap > 0 && cap >= cells ? cap : 0;
+    if (n === null || n <= 0) return { types: [] };
+    const full = cap !== null && cap > 0 && (cells === null || cap >= cells) ? cap : 0;
     const note = [run !== null && run >= 60 ? 'fuel for at least ' + (run >= 86400 ? days(run) : hours(run)) : '', full && r.generatorFuelCapacityComplete !== true ? 'Full is at least this much' : ''].filter(Boolean).join('; ');
-    return { types: [{ kind: 'generators', name: 'Generators' + (note ? ' (' + note + ')' : ''), fuel: '', devices: n, queued: cells, capacity: full, refillable: false }] };
+    return { types: [{ kind: 'generators', name: 'Generators' + (note ? ' (' + note + ')' : ''), fuel: '', devices: n, queued: cells, capacity: full, /* queued: null where the data has no fuel cells; the page draws a dash */ refillable: false }] };
   }
   // Water: the data holds one entry per water container (stored, capacity, percent), without the kind of building, so the tab has one row for all of them. A container with no
   // number for either is not counted into the sums.
@@ -294,7 +293,7 @@
       const c = b.src, g = groupOf(c);
       count[g]++;
       const slots = num(c.maxSlots);
-      return { base_id: m.id, inventory_id: b.id, group: g, type: str(c.type), name: str(c.name) || str(c.type) || 'Container', items: slotsUsed(c.items), max_item_count: slots !== null ? slots : NOT_RECORDED };
+      return { base_id: m.id, inventory_id: b.id, group: g, type: str(c.type), name: str(c.name) || str(c.type) || 'Container', items: slotsUsed(c.items), max_item_count: slots }; // null where the data has no capacity: the page then writes the slots used alone, never a number made up
     });
     return { groups: GROUPS.map(([id, label]) => ({ id, label, count: count[id] })), containers };
   }
@@ -389,11 +388,11 @@
         'Only the bases this character owns are listed.',
         ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
         ...sayIf(bases.some((m) => !hasRegion(m.src) && !noRegion(m.src)), 'Where the data gives no region for a base, the name of its map is shown.'),
-        'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and no row where the fuel cells are not in the data.' : '.'),
+        'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a dash for what they hold where the fuel cells are not in the data.' : '.'),
         'Water shows all the water containers of a base as one row; their kinds are not in the portal\'s data yet.',
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
-          ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'The capacity of a container is "' + NOT_RECORDED + '".'),
+          ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'Where the data has no capacity for a container, only the slots it uses are shown.'),
           'Slots used counts stacks; the slot of an item is not in the data, and its quantity is the total of its stacks.']),
       ].join(' '),
       vehicles: [

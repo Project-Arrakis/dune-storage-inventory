@@ -1,6 +1,6 @@
 {
   "about": "The answer shapes of the editor's own server for the two routes that groups (e) and (f) of issue 133 add (the Customizations tab and the Help tab), as the editor's program sends them. Same notation as the other tau-answers files: a key starting with ? may be left out; a type is string, number, boolean, object or array. The editor's rows of the Customizations tab also carry unlockable, entitlement, requiredDlc and experimental: the portal never sends those (nothing can be unlocked here and the entitlement of a cosmetic is not in its data).",
-  "pin": "6a29059201d8e5c964f972567b8cc3326fe72755",
+  "pin": "59f351d8a8467a609bba0ddaedbf60cbe12f6e1e",
   "routes": {
     "/api/player/customizations": {
       "from": "internal/ops/catalogsets.go (Customizations, CatalogRow, CustomizationSet); read by the Customizations tab of app.js (catalogList)",

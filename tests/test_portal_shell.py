@@ -466,12 +466,13 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(self.card_rows(page, "Power"), [["Generators (fuel for at least 5 h 40 min)", "4", "1,996", "-", ""]])
         self.open_base_tab(page, "water", "Water")
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "2", "2,400", "6,000", "40%"]])
-        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page has no row to draw
+        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page draws a dash for what they hold
         page.wait_for_selector('#main h3:text-is("Water")', timeout=10000)
         page.wait_for_function("() => [...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
         self.open_base_tab(page, "power", "Power")
-        self.assertIn("No generators, wind turbines or windtraps built at this base.", page.inner_text("#main"))
+        self.assertEqual(self.card_rows(page, "Power"), [["Generators (fuel for at least 4.9 days)", "2", "-", "-", ""]])  # no fuel cells in the data: a dash, never NaN or a made-up 0
+        self.assertNotIn("NaN", page.inner_text("#main"))
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Refill power, no Refill water
         self.assert_clean()
 
@@ -484,8 +485,9 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("button[data-bsgrp]").evaluate_all("els => els.map(e => e.textContent.trim())"), ["Storage (4)", "Refining (1)", "Crafting (1)", "Other (1)"])
         rows = self.card_rows(page, "Inventory")
         self.assertEqual([r[:2] for r in rows], [[b["name"], b["type"]] for b in boxes if b["type"] in ("Storage Container", "Chest", "Mineral Vault", "Quantum Locker")])
-        self.assertEqual(rows[0][2:4], ["12", "12 of not recorded"])  # the slots the rows use, and a capacity the data does not have said in words
-        self.assertEqual(rows[1][2:4], ["0", "0 of not recorded"])
+        self.assertEqual(rows[0][2:4], ["12", "12"])  # the slots the rows use, alone where the data has no capacity (never "of undefined", "of null" or a made-up number)
+        self.assertEqual(rows[1][2:4], ["0", "0"])
+        self.assertNotRegex(page.inner_text("#main"), r"undefined|\bnull\b|NaN|\d of ")
         page.click('button[data-bsgrp="refining"]')
         page.wait_for_selector('button[data-bsgrp="refining"].on', timeout=10000)
         self.assertEqual([r[:2] for r in self.card_rows(page, "Inventory")], [["Refinery east", "Medium Ore Refinery"]])
