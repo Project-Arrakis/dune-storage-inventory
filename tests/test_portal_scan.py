@@ -168,13 +168,13 @@ class ServedFiles(unittest.TestCase):
         self.assertGreater(data, 0)
         self.assertFalse(found, "FINDINGS " + summarize(found))
 
-    def test_the_identity_names_the_served_code_mentions_are_the_ones_pinned_and_no_more(self):
+    def test_the_identity_names_the_vendored_code_mentions_are_the_ones_pinned_and_no_more(self):
         """The editor's own page code names its identity fields (it draws them in a panel the read-only page never draws, and it reads a player id for the Landsraad), and the
         stand-in names them to remove them. The vendored code is the pinned commit's, never edited here; a re-pin that names one more has to be read by a human, so the names are
         counted per file and compared with the fixture."""
         seen = collections.defaultdict(collections.Counter)
         for url, body in self.files:
-            if url.endswith(CODE_TYPES):
+            if url.endswith(CODE_TYPES) and not url.startswith("/shell/") and url != "/new/":  # the shell's own files change with every adapter group; what they send out is what the answer scans cover
                 for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", body.decode("utf-8", errors="replace")):
                     if key_rule(word) == "identity key":
                         seen[url][word] += 1

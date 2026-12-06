@@ -1,5 +1,5 @@
 {
- "about": "The names of identity fields that the served page code mentions, counted per file (tests/test_portal_scan.py). The editor's code (vendored, never edited here) draws its own identity fields in a panel the read-only page does not draw and reads a player number for the Landsraad; the shell's stand-in names them to remove them. A re-pin or an edit that names another one changes this file in the same pull request, so a person reads it.",
+ "about": "The names of identity fields that the vendored page code mentions, counted per file (tests/test_portal_scan.py). The editor's code (vendored, never edited here) draws its own identity fields in a panel the read-only page does not draw and reads a player number for the Landsraad. A re-pin or an edit that names another one changes this file in the same pull request, so a person reads it.",
  "files": {
   "/app.js": {
    "flsId": 3,
@@ -25,26 +25,6 @@
   },
   "/look-boot.js": {
    "ids": 2
-  },
-  "/shell/adapter.js": {
-   "identity": 1,
-   "ids": 3
-  },
-  "/shell/standin.js": {
-   "FuncomId": 1,
-   "IDENTITY": 2,
-   "accountid": 1,
-   "controllerid": 1,
-   "dbid": 1,
-   "flsid": 1,
-   "funcomid": 1,
-   "identity": 3,
-   "ids": 3,
-   "pawnid": 1,
-   "platformId": 1,
-   "platform_id": 1,
-   "platformid": 1,
-   "playerstateid": 1
   },
   "/skin-boot.js": {
    "ids": 6
