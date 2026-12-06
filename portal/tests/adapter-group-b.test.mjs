@@ -206,8 +206,8 @@ test("vehicles: the character's own, with the durability of the data, no fuel am
 });
 
 test("vehicles: a vehicle that says it is someone else's is left out, a number the data lacks is null, the volume is not made up", () => {
-  const v = build(withPlayer({ vehicles: [{ type: "A", ownership: "Owned", cargo: { items: [] } }, { type: "B", ownership: "Shared" }, { name: "BP_C", map: "M" }] }))["/api/vehicles"].vehicles;
-  assert.deepEqual(v.map((r) => [r.id, r.name, r.type, r.condition, r.fuel]), [[1, "A", "A", null, null], [2, "C", "", null, null]]);
+  const v = build(withPlayer({ vehicles: [{ type: "A", ownership: "Owned", cargo: { items: [] } }, { type: "B", ownership: "Shared" }, { name: "BP_Cart", map: "M" }] }))["/api/vehicles"].vehicles;
+  assert.deepEqual(v.map((r) => [r.id, r.name, r.type, r.condition, r.fuel]), [[1, "A", "A", null, null], [2, "Cart", "", null, null]]);
   assert.deepEqual(v[0].cargo, { inventory_id: 1, slots: null, used: null, noHold: false, items: [] });
   assert.ok(!("volume" in v[0].cargo) && !("volumeUsed" in v[0].cargo));
 });
