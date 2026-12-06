@@ -8,7 +8,7 @@
   "values": [
     {"name": "Steam id (17 digits from 7656119)", "pattern": "(?<![0-9])7656119[0-9]{10}(?![0-9])", "binary": true},
     {"name": "any run of exactly 17 digits (Steam-shaped)", "pattern": "(?<![0-9.])[0-9]{17}(?![0-9])"},
-    {"name": "Funcom or FLS handle (Name#12345)", "pattern": "[A-Za-z][A-Za-z0-9_]{2,}#[0-9]{4,}"},
+    {"name": "Funcom or FLS handle (a name, a hash sign, digits)", "pattern": "[A-Za-z][A-Za-z0-9_]{2,}#[0-9]{4,}"},
     {"name": "UUID", "pattern": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "binary": true},
     {"name": "console API key (dak_...)", "pattern": "dak_[0-9a-f]{8}_[A-Za-z0-9_-]{8,}", "binary": true},
     {"name": "bearer token", "pattern": "bearer\\s+[A-Za-z0-9._~+/=-]{16,}", "flags": "i", "binary": true},
