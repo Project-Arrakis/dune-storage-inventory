@@ -167,7 +167,10 @@ class StoredVehicles(Setup):
         for key in ("x", "y", "z", "partition_id"):
             self.assertNotIn(key, w, key)
         self.assertEqual(w["map"], "HaggaBasin")  # the region name stays
-        self.assertEqual((v["x"], v["y"]), (1, 2))  # a standing vehicle is as in part 1
+        for key in ("x", "y", "z"):  # a standing vehicle keeps no position either: only the name of its region
+            self.assertNotIn(key, v, key)
+        self.assertIn("region", v)
+        self.assertNotIn("region", w)  # a stored vehicle is not in the world: no region
         self.assertNotIn("stored_reason", v)
 
     def test_a_backup_vehicle_has_no_time_and_no_reason_and_no_key_is_made_up(self):
@@ -189,9 +192,10 @@ class StoredVehicles(Setup):
     def test_a_stored_vehicle_is_known_by_the_games_word_only(self):
         for state in ("vehiclebackup", " VehicleRecovery "):
             (w,) = self.vehicles(self.row(lifecycle_state=state))
-            self.assertNotIn("x", w, state)
-        (w,) = self.vehicles(self.row(lifecycle_state="VehicleStored"))
-        self.assertEqual(w["x"], 1)
+            self.assertNotIn("region", w, state)
+        (w,) = self.vehicles(self.row(lifecycle_state="VehicleStored"))  # not a stored state of the game: it stands in the world, so it has a region (and still no position)
+        self.assertIn("region", w)
+        self.assertNotIn("x", w)
 
     def test_a_reason_shaped_like_a_platform_id_is_not_carried_and_no_id_key_arrives(self):
         (w,) = self.vehicles(self.row(lifecycle_state="VehicleRecovery", stored_reason="Why " + SID))

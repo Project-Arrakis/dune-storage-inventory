@@ -53,7 +53,7 @@ ROUTES = (
     ("Players", r"/api/players/search"),
     ("Players", r"/api/players/deleted-characters"),
     ("Players", r"/api/players/%s" % _ID),
-    ("Players", r"/api/players/%s/(?:currency|progression|vitals|intel|solaris-coin|processed-ice|position|specs|vehicles|bases|inventory|factions|crafting-recipes|building-unlocks|research-items|journey|customizations)" % _ID),
+    ("Players", r"/api/players/%s/(?:currency|progression|vitals|intel|solaris-coin|processed-ice|specs|vehicles|bases|inventory|factions|crafting-recipes|building-unlocks|research-items|journey|customizations)" % _ID),
     ("Bases", r"/api/bases"),
     ("Bases", r"/api/bases/permission-candidates"),
     ("Bases", r"/api/bases/%s/(?:water|permissions|inventory)" % _ID),
@@ -361,6 +361,7 @@ class Collector:
         self.queue, self.built = [], {}          # [{"s", "t"}], {token: {"actor", "at"}}; saved in workdir
         self.open_tried = 0                      # how many datasets the last refresh-on-open request tried to rebuild
         self.open_done = 0                       # how many datasets the last refresh-on-open request rebuilt
+        self.scrubbed = False                    # the datasets an earlier version built have been cleaned of positions (once per start)
         self.dropped = set()                     # tokens a refresh forgot: never adopted again (until a restart)
         self.adopt_skip = {}                     # keyed hash of a Steam id -> when adoption may look at it again
         self.fail_streak = 0
@@ -863,6 +864,43 @@ class Collector:
         hosted_pilot.atomic_write(path, text, FILE_MODE)
         return True
 
+    def scrub_old_datasets(self):
+        """Take the positions out of the datasets an earlier version of this collector built (they carry x and y and `mapEnabled: true`), in
+        place and without the console. The portal's server refuses a dataset that holds a position key (the lock behind the allow-list),
+        and opening the page cannot repair that: the collector would only rebuild it on the refresh schedule. So at the first pass after a
+        start every dataset file is read once, cleaned with build_hosted.scrub_positions and written back atomically, under the same name
+        and mode, and only if the cleaned file passes the whole forbidden-key check; any other file is left as it is. Returns how many were
+        rewritten; one fixed log line says how many (never a name)."""
+        done, state = 0, None
+        try:
+            names = sorted(os.listdir(self.datasets))
+        except OSError:
+            return 0  # no folder yet: nothing to clean
+        for name in names:
+            if not build_hosted.TOKEN_FILE.fullmatch(name):
+                continue
+            path = os.path.join(self.datasets, name)
+            try:
+                plain_file(path, MAX_DATASET)
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                clean, removed = build_hosted.scrub_positions(data) if isinstance(data, dict) else (None, 0)
+            except (OSError, ValueError, RecursionError):
+                continue
+            if not removed or clean.get("person") is not None or build_hosted.forbidden_keys(clean):
+                continue  # nothing to take out, or not clean for another reason: left as it is (the server's check decides)
+            try:
+                text = json.dumps(clean, indent=1, allow_nan=False).encode("utf-8")
+            except (ValueError, RecursionError):
+                continue
+            state = state or self.portal_state()  # read only when there is something to write: a file whose name is revoked is the portal's to delete, not ours to write
+            if len(text) <= MAX_DATASET and name not in state[0]:
+                hosted_pilot.atomic_write(path, text, FILE_MODE)
+                done += 1
+        if done:
+            self.log.emit("scrubbed", count=done)
+        return done
+
     # -- a run -------------------------------------------------------------------------------------------------
     def make_reader(self):
         if self.console_factory is not None:
@@ -880,6 +918,9 @@ class Collector:
         counts["kept"], counts["refused"] = kept, refused
         reader = None
         try:
+            if not self.scrubbed:  # first thing after a start: no console is needed, and the server refuses a dataset that still holds a position
+                self.scrub_old_datasets()
+                self.scrubbed = True
             reader = self.make_reader()
             builds = 0
             if self.refresh:  # first, so a request from a player whose dataset was made by hand finds it in the refresh list
