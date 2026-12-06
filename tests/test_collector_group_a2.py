@@ -54,10 +54,14 @@ class Landsraad(Setup):
 
     def test_no_id_by_key_or_by_value_reaches_the_board(self):
         board = self.board()
-        self.assertEqual(ends_in_id(board), [])
-        text = json.dumps(board)
+        for part in ("terms", "decreePool", "rotation"):  # the overview's own rows carry a task number; the dataset's view drops it (below)
+            self.assertEqual(ends_in_id(board[part]), [], part)
+        text = json.dumps({k: board[k] for k in ("terms", "decreePool", "rotation")})
         for private in ("task_id", "taskId", "row_locator", "NOT-COPIED"):
             self.assertNotIn(private, text, private)
+        view = build_portal.landsraad_view(board)
+        self.assertEqual(ends_in_id(view), [])
+        self.assertEqual(build_hosted.forbidden_keys(view), [])
 
     def test_a_console_without_the_routes_leaves_only_those_parts_out(self):
         for path in ("/api/admin/landsraad/terms", "/api/admin/landsraad/decrees"):
@@ -204,7 +208,7 @@ class FuelCapacity(Setup):
     def base(self, **row):
         self.tab("bases", {"capabilities": {"bases": True}, "rows": [dict(
             {"base_id": "5", "name": "Example Base A", "base_type": "Fief", "relationship": "Owner", "map": "HaggaBasin", "partition_id": 1,
-             "generatorCount": 4, "fuelCells": 100, "generatorRuntimeSeconds": 86400 * 3}, **row)]})
+             "partitionMap": "Survival_1", "generatorCount": 4, "fuelCells": 100, "generatorRuntimeSeconds": 86400 * 3}, **row)]})
         return self.player()["bases"][0]
 
     def test_capacity_and_whether_it_is_complete_arrive_with_the_held_fuel(self):
@@ -251,7 +255,7 @@ class Hosted(Setup):
              "x": 3, "y": 4, "stored_at": "2026-12-03 10:00:00+00", "stored_reason": "Abandoned"}]})
         self.tab("bases", {"capabilities": {"bases": True}, "rows": [
             {"base_id": "5", "name": "Example Base A", "base_type": "Fief", "relationship": "Owner", "map": "HaggaBasin", "partition_id": 1,
-             "generatorCount": 4, "fuelCells": 100, "generatorRuntimeSeconds": 259200, "generatorFuelCapacity": 400, "generatorFuelCapacityComplete": False}]})
+             "partitionMap": "Survival_1", "generatorCount": 4, "fuelCells": 100, "generatorRuntimeSeconds": 259200, "generatorFuelCapacity": 400, "generatorFuelCapacityComplete": False}]})
         data = self.dataset()
         player = data["player"]
         board = player["landsraad"]
