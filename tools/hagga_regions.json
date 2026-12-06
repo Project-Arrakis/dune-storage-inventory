@@ -1,5 +1,5 @@
 {
- "source": "Hagga Basin only. names: the twelve sub-region names of the game's area definitions, as the Dune Docker Console's hagga-regions table lists them (MIT, see THIRD_PARTY_NOTICES.md). markers: the position (x, y, centimetres) and region number of each of the game's fixed world map markers that stands in a named region, read once from a game server's marker table (the same list on every server of this game version; no player data). A position is given the region of the nearest marker (tools/regions.py).",
+ "source": "Hagga Basin only. names: the twelve sub-region names of the game's area definitions, as the Dune Docker Console's hagga-regions table lists them (MIT, see THIRD_PARTY_NOTICES.md). markers: the position (x, y, centimetres) and region number of each of the game's fixed world map markers that stands in a named region, read once from a game server's marker table (the world map, no player data). A position is given the region of the nearest marker (tools/regions.py).",
  "names": {
   "HaggaBasin": {
    "2": "Western Vermillius Gap",

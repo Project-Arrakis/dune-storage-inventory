@@ -16,6 +16,8 @@ The item names in `tools/item_names.json` are the game's display names of item t
 (`runtime/data/admin-items.json`) and from the newer copy of that same table that Tau (tabr-tau, `internal/catalog/items.json`) carries; a few hand-written names are marked as such in `tools/build_portal_item_names.py`, which turns them into `portal/js/itemnames.js`, and the portal shows them
 where an item is named (Storage, Landsraad rewards). No pictures are involved. The same MIT licence and notice apply.
 
+The region names and the marker table in `tools/hagga_regions.json` (the twelve Hagga Basin region names, keyed by the region number that the game's fixed world map markers carry, and the position and region number of each of those markers) come from the same console's `runtime/data/hagga-regions.json` and from the game's marker table; Tau (tabr-tau, `kit/gamedata/regions`) carries the same names. `tools/regions.py` gives a position the region of the nearest marker, as the console labels its vehicles and Tau labels places. Facts of the game's map only; no pictures. The same MIT licence and notice apply.
+
 ```
 MIT License
 
