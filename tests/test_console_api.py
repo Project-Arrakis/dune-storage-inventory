@@ -68,12 +68,13 @@ class Fetch(unittest.TestCase):
         self.assertNotIn("server", feed)
         self.assertEqual(len(feed["player"]["bases"]), 2)
 
-    def test_water_tanks_keep_only_their_three_numbers(self):
+    def test_water_tanks_keep_only_their_numbers_the_kind_and_the_count(self):
         self.fake.water["5"] = {"supported": True, "baseId": 5, "containers": [
             {"type": "Windtrap", "name": "Water Tank", "count": 2, "stored": 300, "capacity": 600, "percent": 50.0, "bloodStored": 9},
             {"type": "Cistern", "name": "Cistern", "count": 1, "stored": 10, "capacity": 40}]}
         self.assertEqual(console_api.base_water(self.console(), "5"),
-                         [{"stored": 300, "capacity": 600, "percent": 50.0}, {"stored": 10, "capacity": 40, "percent": 25.0}])
+                         [{"stored": 300, "capacity": 600, "percent": 50.0, "type": "Windtrap", "count": 2},
+                          {"stored": 10, "capacity": 40, "percent": 25.0, "type": "Cistern", "count": 1}])  # not the blood figures, not the name
 
     def test_water_that_cannot_be_read_is_not_reported_never_zero(self):
         self.fake.water["5"] = {"supported": True, "containers": []}

@@ -62,7 +62,7 @@ TAB_ROUTES = {
     "inventory": {"capabilities": {"inventory": True}, "maxSlots": 40, "maxVolume": 225, "rows": [
         {"id": "NOT-COPIED", "template_id": "Oil", "item_name": "Spice Oil", "category": "Resources", "source": "x", "stack_size": 12,
          "quality_level": 0, "position_index": 3, "inventory_id": "NOT-COPIED", "inventory_type": 0, "current_durability": None,
-         "max_durability": None, "augments": ["NOT-COPIED"]},
+         "max_durability": None, "augments": ["T1_Augment_Test", "../NOT-COPIED", 5]},
         {"id": "NOT-COPIED", "template_id": "Blade", "item_name": "", "category": "Weapons", "stack_size": 1, "quality_level": 3,
          "position_index": 0, "inventory_id": "NOT-COPIED", "inventory_type": 1, "current_durability": "87.5", "max_durability": 100},
         {"template_id": "Plan", "stack_size": 1, "inventory_type": 30}, {"template_id": "", "stack_size": 5}]},

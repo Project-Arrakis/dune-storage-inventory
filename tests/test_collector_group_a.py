@@ -228,7 +228,9 @@ class Containers(Setup):
     def test_a_value_the_console_gives_wrongly_is_not_carried(self):
         feed = self.feed([{"placeableId": "987601", "typeName": "Box " + SID, "group": "../x", "maxSlots": -3, "items": []},
                           {"placeableId": "987602", "typeName": 5, "group": SID, "maxSlots": "many", "items": []}])
-        for box in feed["player"]["storage"]["containers"]:
+        mine = [c for c in feed["player"]["storage"]["containers"] if c["id"] in ("987601", "987602")]
+        self.assertEqual(len(mine), 2)
+        for box in mine:
             self.assertEqual({"type", "group", "maxSlots"} & set(box), set(), box)
 
     def test_the_hosted_storage_view_carries_them_and_no_id(self):
