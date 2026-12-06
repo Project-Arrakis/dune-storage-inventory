@@ -16,6 +16,7 @@ import build_hosted, hosted_pilot, hosted_static  # noqa: E402
 from test_build_hosted import feed  # noqa: E402
 from test_hosted_pilot import Browser, Env, STEAM_A, STEAM_B  # noqa: E402
 from test_hosted_static import REAL, switch  # noqa: E402
+from portal_guards import NetworkGuard, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
 
 
 def dataset(tag, n):
@@ -49,6 +50,8 @@ class Hosted(unittest.TestCase):
                 raise
             raise unittest.SkipTest("no headless browser: %s" % str(e).strip().split("\n")[0])
         cls.addClassCleanup(cls.browser.close)
+        table = hosted_static.Table.load(REAL)
+        cls.static = set(table.entries) | set(table.shell) | set(hosted_static.ALL_NEUTRAL)  # every file the server may be asked for, besides the page and the data
 
     def setUp(self):
         self.env = Env(self, app_kw=dict(vendor_dir=REAL))
@@ -77,6 +80,8 @@ class Hosted(unittest.TestCase):
         page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
         page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
         page.on("request", lambda r: self.requests.append(r.url))
+        self.net = NetworkGuard(page, self.origin, self.static, ("/new/",), log=self.env.logbuf)  # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most
+        self.addCleanup(self.net.assert_clean, self)
 
         def seen(r):
             self.responses.append((r.url, r.status, {k.lower(): v for k, v in r.headers.items()}))
@@ -128,9 +133,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
         # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
-        page.evaluate("document.body.insertAdjacentHTML('beforeend', '<i id=ctl style=\"color:red\">c</i>')")
-        page.wait_for_timeout(300)
-        self.assertTrue(page.evaluate("window.__violations"))
+        self.assertTrue(plant_inline_style(page))
         # the other reader's values are nowhere in the page, in what it asked for, or in what the server sent it
         everything = page.content() + "\n".join(self.bodies.values()) + "\n".join(self.requests)
         for word in ("CharBbb", "GuildBbb", "Literjon Bbb", "Ice Bbb", "Suit Bbb", "MateABbb", "BaseBbb", "VehBbb"):

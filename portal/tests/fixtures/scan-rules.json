@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "about": "The rules of the identifier and secret scan (issue 134). The Python scan (tests/portal_scan.py) and the Node scan (portal/tests/helpers/scan.mjs) both read this one file, so the two cannot drift. Keys are compared after lower-casing and taking out every character that is not a letter or a digit, so platformId, platform_id, Platform-ID and PLATFORM ID are one key. A key is a finding if it equals a name in identityKeys or secretKeys, or ends in one of the names in identitySuffixes or secretSuffixes. A value is a finding if a rule in values matches it (flags: i = ignore case; binary = also applied to the bytes of a picture or a font). Patterns use only what Python re and JavaScript RegExp share.",
+  "identityKeys": ["ids", "identity", "uid", "guid", "uuid", "steamid", "steam64", "userid", "playerid", "characterid", "pawnid", "dbid", "rowid", "databaseid", "entityid", "objectid", "ownerid", "email", "emailaddress"],
+  "identitySuffixes": ["platformid", "funcomid", "flsid", "accountid", "controllerid", "playerstateid", "actorid", "partitionid", "steamid", "databaseid"],
+  "secretKeys": ["token", "secret", "password", "passwd", "passphrase", "authorization", "bearer", "cookie", "setcookie", "session", "sid", "csrf", "apikey", "privatekey", "credentials"],
+  "secretSuffixes": ["token", "secret", "password", "apikey", "sessionid", "sessiontoken", "csrftoken", "privatekey", "clientsecret"],
+  "values": [
+    {"name": "Steam id (17 digits from 7656119)", "pattern": "(?<![0-9])7656119[0-9]{10}(?![0-9])", "binary": true},
+    {"name": "any run of exactly 17 digits (Steam-shaped)", "pattern": "(?<![0-9.])[0-9]{17}(?![0-9])"},
+    {"name": "Funcom or FLS handle (Name#12345)", "pattern": "[A-Za-z][A-Za-z0-9_]{2,}#[0-9]{4,}"},
+    {"name": "UUID", "pattern": "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "binary": true},
+    {"name": "console API key (dak_...)", "pattern": "dak_[0-9a-f]{8}_[A-Za-z0-9_-]{8,}", "binary": true},
+    {"name": "bearer token", "pattern": "bearer\s+[A-Za-z0-9._~+/=-]{16,}", "flags": "i", "binary": true},
+    {"name": "private key block", "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----", "binary": true},
+    {"name": "service token (GitHub, cloud, chat, API)", "pattern": "(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9]{32,})", "binary": true},
+    {"name": "secret assigned a literal", "pattern": "[\"']?(api[_-]?key|secret|token|password|passwd|authorization|cookie|session[_-]?id)[\"']?\s*[:=]\s*[\"'][A-Za-z0-9+/=_.-]{16,}[\"']", "flags": "i"},
+    {"name": "session cookie value", "pattern": "(session|sid)=[A-Za-z0-9_%-]{16,}", "flags": "i"},
+    {"name": "hex string of 32 or more digits (a token, a hash)", "pattern": "(?<![0-9a-fA-F])[0-9a-fA-F]{32,}(?![0-9a-fA-F])"},
+    {"name": "mixed-case token of 40 or more characters", "pattern": "(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*[0-9])[A-Za-z0-9+/_-]{40,}(?![A-Za-z0-9+/_=-])"},
+    {"name": "Windows path", "pattern": "[A-Za-z]:[\\/]+(Users|Windows|Program Files|Documents and Settings|ProgramData)", "flags": "i", "binary": true},
+    {"name": "Unix home or system path", "pattern": "(?<![A-Za-z0-9_.:/-])/(home|Users|root|var|tmp|etc|opt|srv|mnt|proc)/[A-Za-z0-9_.-]+", "binary": true},
+    {"name": "file URL", "pattern": "file:///", "flags": "i", "binary": true},
+    {"name": "private IPv4 address", "pattern": "(?<![0-9.])(10(\.[0-9]{1,3}){3}|192\.168(\.[0-9]{1,3}){2}|172\.(1[6-9]|2[0-9]|3[01])(\.[0-9]{1,3}){2}|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])(\.[0-9]{1,3}){2}|169\.254(\.[0-9]{1,3}){2})(?![0-9])", "binary": true},
+    {"name": "loopback address", "pattern": "(?<![0-9.])127(\.[0-9]{1,3}){3}(?![0-9])|(?<![A-Za-z0-9_.-])localhost(?![A-Za-z0-9_-])", "flags": "i"},
+    {"name": "internal host name", "pattern": "[A-Za-z0-9-]+\.(internal|lan|corp|intranet|home\.arpa|ts\.net)(?![A-Za-z0-9-])", "flags": "i", "binary": true},
+    {"name": "mail address", "pattern": "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"}
+  ]
+}
