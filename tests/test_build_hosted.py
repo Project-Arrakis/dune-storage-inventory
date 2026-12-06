@@ -790,8 +790,10 @@ class Check(unittest.TestCase):
     def test_key_names_are_compared_without_case_or_separators_and_any_id_key_is_refused(self):
         for key in ("Members", "steam_id", "player_id", "ID", "base_id", "owner_id", "guildId", "steamID", "Shared-With", "permissions"):
             self.assertEqual(len(build_hosted.forbidden_keys({key: 1})), 1, key)
-        for key in ("name", "x", "y", "membershipCount", "generatorRuntimeSeconds", "level", "role"):
+        for key in ("name", "region", "map", "membershipCount", "generatorRuntimeSeconds", "level", "role"):
             self.assertEqual(build_hosted.forbidden_keys({key: 1}), [], key)
+        for key in ("x", "y", "Z", "position", "Pos_X", "coordinates", "latitude"):  # no position of any kind (tests/test_no_position.py has the rest)
+            self.assertEqual(len(build_hosted.forbidden_keys({key: 1})), 1, key)
         self.assertEqual(build_hosted.forbidden_keys({"person": None}), [])
         self.assertEqual(len(build_hosted.forbidden_keys({"person": "Someone"})), 1)
 

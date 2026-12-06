@@ -52,7 +52,12 @@ INDEX = "index.json"
 TOKEN_FILE = re.compile(r"[0-9a-f]{32}\.json")
 # Keys that must never appear anywhere in a hosted dataset, compared in lower case without `_` or `-`: other players, ids,
 # permissions, height. Any key that ends in "id" is forbidden too.
-FORBIDDEN = {"members", "onlinemembers", "person", "z", "permissions", "sharedwith", "lastseenby"}
+# A hosted dataset keeps no position of any kind (decided 2026-12-03): a base or a vehicle is said to stand in a region NAME (tools/regions.py),
+# never at a place. The allow-list already cuts every such key; these names are the second lock, so a feed or an allow-list that ever lets one
+# through stops the dataset instead of publishing it (here when it is cut, in the collector's re-check, and in the server's re-check on serving).
+POSITION_KEYS = {"x", "y", "z", "pos", "posx", "posy", "posz", "position", "positions", "coord", "coords", "coordinate", "coordinates",
+                 "location", "lat", "lon", "lng", "latitude", "longitude", "yaw"}
+FORBIDDEN = {"members", "onlinemembers", "person", "permissions", "sharedwith", "lastseenby"} | POSITION_KEYS
 STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id, wherever it hides in a text
 STEAM_LOW, STEAM_HIGH = 76561190000000000, 76561199999999999  # the same shape as a number
 
