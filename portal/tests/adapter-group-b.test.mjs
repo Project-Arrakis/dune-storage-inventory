@@ -99,8 +99,8 @@ test("routeKey names the answer for a path and its query: a bad or missing numbe
 test("bases: one row per base the character owns, with the counts of the data and no position", () => {
   const list = build(sample)["/api/bases/list"];
   assert.deepEqual(list.map((b) => [b.base_id, b.name, b.base_type, b.owner, b.map, b.region, b.generators, b.pieces, b.placeables]), [
-    [1, "Windtrap Ridge", "Permanent base", "Test Wanderer", "Hagga Basin", "", 4, 612, 96],
-    [2, "Sietch Annex", "Permanent base", "Test Wanderer", "Hagga Basin", "", 2, 244, null]]);
+    [1, "Windtrap Ridge", "Permanent base", "Test Wanderer", "Hagga Basin", "Hagga Basin", 4, 612, 96],
+    [2, "Sietch Annex", "Permanent base", "Test Wanderer", "Hagga Basin", "Hagga Basin", 2, 244, null]]);
   for (const b of list) for (const k of fx.routes["/api/bases/list"].never) assert.ok(!(k in b), k);
 });
 
@@ -110,11 +110,14 @@ test("bases: a base that says it is someone else's is left out, a base with no n
   assert.deepEqual([list[0].generators, list[0].pieces, list[0].placeables], [null, null, null]);
 });
 
-test("location is a name: the Deep Desert is 'Deep Desert' and nothing finer, a region with a run of digits is dropped, a region of the data is kept", () => {
-  const dd = build(withPlayer({ bases: [{ name: "A", map: "DeepDesert_1", region: "Grid G5 (-1234, 5678)" }, { name: "B", map: "Deep Desert", region: "G5" }, { name: "C", map: "Hagga Basin", region: "Windtrap Basin" }, { name: "D", map: "Hagga Basin", region: "Near 12345, 6789" }],
-    vehicles: [{ type: "Buggy", map: "DeepDesert_1", region: "H7" }, { type: "Sandbike", map: "Hagga Basin", region: "Red Valley" }] }));
-  assert.deepEqual(dd["/api/bases/list"].map((b) => [b.map, b.region]), [["Deep Desert", "Deep Desert"], ["Deep Desert", "Deep Desert"], ["Hagga Basin", "Windtrap Basin"], ["Hagga Basin", ""]]);
-  assert.deepEqual(dd["/api/vehicles"].vehicles.map((v) => [v.map, v.region]), [["Deep Desert", "Deep Desert"], ["Hagga Basin", "Red Valley"]]);
+test("location is a name: the region of the data where it is a name, else the map's own name; the Deep Desert is 'Deep Desert' and nothing finer; a text with a digit is never shown", () => {
+  const dd = build(withPlayer({ bases: [{ name: "A", map: "DeepDesert_1", region: "Grid G5 (-1234, 5678)" }, { name: "B", map: "Deep Desert", region: "G5" }, { name: "C", map: "Hagga Basin", region: "Windtrap Basin" }, { name: "D", map: "Hagga Basin", region: "Near 12345, 6789" },
+    { name: "E", map: "HaggaBasin", region: "Hagga Rift" }, { name: "F", map: "HaggaBasin" }, { name: "G", map: "DeepDesert" }, { name: "H", map: "Arrakeen", region: "Arrakeen" }, { name: "I", map: "HarkoVillage" }, { name: "J", map: "Hagga Basin", region: "Rift 7" }, { name: "K" }],
+    vehicles: [{ type: "Buggy", map: "DeepDesert_1", region: "H7" }, { type: "Sandbike", map: "Hagga Basin", region: "Red Valley" }, { type: "Orni", map: "HaggaBasin", region: "Eastern Shield Wall" }, { type: "Truck", map: "PolarCap_1" }, { type: "Odd", map: "Map 12 x 7" }] }));
+  assert.deepEqual(dd["/api/bases/list"].map((b) => [b.map, b.region]), [["Deep Desert", "Deep Desert"], ["Deep Desert", "Deep Desert"], ["Hagga Basin", "Windtrap Basin"], ["Hagga Basin", "Hagga Basin"],
+    ["HaggaBasin", "Hagga Rift"], ["HaggaBasin", "Hagga Basin"], ["Deep Desert", "Deep Desert"], ["Arrakeen", "Arrakeen"], ["HarkoVillage", "Harko Village"], ["Hagga Basin", "Hagga Basin"], ["", ""]]);
+  assert.deepEqual(dd["/api/vehicles"].vehicles.map((v) => [v.map, v.region]), [["Deep Desert", "Deep Desert"], ["Hagga Basin", "Red Valley"], ["HaggaBasin", "Eastern Shield Wall"], ["PolarCap_1", "Polar Cap"], ["Map 12 x 7", ""]]);
+  for (const row of [...dd["/api/bases/list"], ...dd["/api/vehicles"].vehicles]) assert.doesNotMatch(row.region, /[0-9]/, "a region is a name, never a number");
 });
 
 test("power: one row of the totals the data has, drawn only where it has the generators and their fuel cells", () => {
@@ -186,8 +189,8 @@ test("vehicles: the character's own, with the durability of the data, no fuel am
   const v = build(sample)["/api/vehicles"];
   assert.deepEqual(v.stored, []);
   assert.deepEqual(v.vehicles.map((r) => [r.id, r.name, r.type, r.map, r.region, r.condition, r.fuel, r.components.length]), [
-    [1, "Buggy", "Buggy", "Hagga Basin", "", 20, null, 0], [2, "Sandbike", "Sandbike", "Hagga Basin", "", 90, null, 0], [3, "Ornithopter", "Ornithopter", "Hagga Basin", "", 100, null, 0],
-    [4, "BP_ContainerVehicle", "BP_ContainerVehicle", "Hagga Basin", "", 100, null, 0], [5, "BP_WaterContainerVehicle", "BP_WaterContainerVehicle", "Hagga Basin", "", 100, null, 0]]);
+    [1, "Buggy", "Buggy", "Hagga Basin", "Hagga Basin", 20, null, 0], [2, "Sandbike", "Sandbike", "Hagga Basin", "Hagga Basin", 90, null, 0], [3, "Ornithopter", "Ornithopter", "Hagga Basin", "Hagga Basin", 100, null, 0],
+    [4, "BP_ContainerVehicle", "BP_ContainerVehicle", "Hagga Basin", "Hagga Basin", 100, null, 0], [5, "BP_WaterContainerVehicle", "BP_WaterContainerVehicle", "Hagga Basin", "Hagga Basin", 100, null, 0]]);
   const [buggy, , orni, , water] = v.vehicles;
   assert.deepEqual(buggy.cargo, { inventory_id: 1, slots: 20, used: 17, noHold: false, items: [
     { id: 1, template_id: "IronIngot", stack_size: 400, quality_level: 0, position_index: null }, { id: 2, template_id: "CopperOre", stack_size: 900, quality_level: 0, position_index: null },
@@ -222,20 +225,24 @@ test("the notes say what each of these tabs leaves out, and only what is true of
   assert.deepEqual(Object.keys(n).sort(), ["bases", "buildingsets", "character", "crafting", "customizations", "journey", "landsraad", "research", "skills", "specialization", "vehicles"]);
   assert.match(n.character, /one group/);
   assert.match(n.bases, /^Only the bases this character owns are listed\./);
-  assert.match(n.bases, /region of a base is not in the portal's data yet/);
+  assert.match(n.bases, /Where the data gives no region for a base, the name of its map is shown/, "the sample has maps and no regions");
+  assert.doesNotMatch(n.bases, /region of a base is not in the portal's data yet/, "a base with a map is never left blank");
   assert.match(n.bases, /no row where the fuel cells are not in the data/, "the second base has generators and no fuel cells");
   assert.match(n.bases, /listed under Storage/, "the sample's containers of the second base have no kind");
   assert.match(n.bases, /capacity of a container is "not recorded"/);
   assert.match(n.vehicles, /^Only the vehicles this character owns are listed\./);
   assert.match(n.vehicles, /Fuel shows a dash/);
-  assert.match(n.vehicles, /region of a vehicle/);
+  assert.match(n.vehicles, /Where the data gives no region for a vehicle, the name of its map is shown/);
   assert.doesNotMatch(n.vehicles, /estimate/);
   const full = build(withPlayer({ overview: {}, bases: [{ name: "B", map: "Hagga Basin", region: "Red Valley", generatorCount: 1, fuelCells: 3 }],
     storage: { bases: [{ name: "B", containers: [{ name: "c", type: "Chest", maxSlots: 20 }] }] }, vehicles: [{ type: "Buggy", region: "Red Valley", condition_estimated: true }, { type: "Bike", condition_estimated: true, region: "Red Valley" }] }))["/api/portal/notes"];
-  assert.doesNotMatch(full.bases, /region of a base|no row where|listed under Storage|not recorded/);
+  assert.doesNotMatch(full.bases, /region of a base|no region for a base|no row where|listed under Storage|not recorded/);
   assert.match(full.bases, /Slots used counts stacks/);
   assert.match(full.vehicles, /durability of 2 of them is an estimate/);
-  assert.doesNotMatch(full.vehicles, /region of a vehicle/);
+  assert.doesNotMatch(full.vehicles, /region of a vehicle|no region for a vehicle/);
+  const blank = build(withPlayer({ bases: [{ name: "B" }], vehicles: [{ type: "Buggy" }] }))["/api/portal/notes"];
+  assert.match(blank.bases, /region of a base is not in the portal's data yet, so it is left blank/, "no region and no map: blank, and the tab says so");
+  assert.match(blank.vehicles, /region of a vehicle is not in the portal's data yet, so it is left blank/);
   assert.match(build({ player: { bases: [{ name: "B" }] } })["/api/portal/notes"].bases, /no storage data, so no container is listed/);
 });
 
@@ -250,7 +257,7 @@ function walk(v, visit, path = "") {
 const JOIN_KEYS = new Set(["baseid", "inventoryid", "id"]);
 const NAME_KEYS = new Set(["templateid"]);
 const SEEDS = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: "76561198000000001", funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337,
-  base_id: 777001, baseId: 777002, inventory_id: 777003, inventoryId: 777004, actor_id: 777005, partition_id: 777006, vehicle_id: 777007, entity_id: 777008, totemId: 777009, position: { x: 1, y: 2, z: 3 }, location: [1, 2, 3], coords: "98765,43210" };
+  region: "Grid G5 near 98765, 43210", base_id: 777001, baseId: 777002, inventory_id: 777003, inventoryId: 777004, actor_id: 777005, partition_id: 777006, vehicle_id: 777007, entity_id: 777008, totemId: 777009, position: { x: 1, y: 2, z: 3 }, location: [1, 2, 3], coords: "98765,43210" };
 const NEEDLES = ["76561198000000001", "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "7770", "98000", "45000.25", "1234.5", "98765", "43210"];
 
 // every section of the data that these routes read gets every kind of id and coordinate: the sample's bases, their water containers, storage bases, containers and items, vehicles and cargo
