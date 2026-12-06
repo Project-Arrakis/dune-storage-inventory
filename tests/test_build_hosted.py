@@ -2,7 +2,7 @@
 
 Every marker below is built from parts so that no public-safety scan reads it as real.
 """
-import contextlib, copy, io, json, os, secrets, shutil, sys, tempfile, unittest
+import contextlib, copy, io, json, os, re, secrets, shutil, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -846,7 +846,10 @@ class Allowlist(unittest.TestCase):
             with open(os.path.join(ROOT, "portal", "sample", "d%d.json" % n), encoding="utf-8") as f:
                 data = json.load(f)
             found = [p for p in build_hosted.forbidden_keys(data) if "members" not in p.lower() and not p.startswith("person")]
-            self.assertEqual(found, [], "sample d%d" % n)
+            # The classic page's own Live Map tests still draw the positions of these invented samples (the page side is issue 125; the hosted server never serves the
+            # samples). Exactly those keys are excused here and no others: a position anywhere else in a sample, or a position key of another name, fails.
+            classic = [p for p in found if re.fullmatch(r"player\.(overview|vehicles\[[0-9]+\]|bases\[[0-9]+\])\.[xy]", p)]
+            self.assertEqual([p for p in found if p not in classic], [], "sample d%d" % n)
 
 
 if __name__ == "__main__":
