@@ -17,7 +17,7 @@
     {"name": "secret assigned a literal", "pattern": "[\"']?(api[_-]?key|secret|token|password|passwd|authorization|cookie|session[_-]?id)[\"']?\\s*[:=]\\s*[\"'][A-Za-z0-9+/=_.-]{16,}[\"']", "flags": "i"},
     {"name": "session cookie value", "pattern": "(session|sid)=[A-Za-z0-9_%-]{16,}", "flags": "i"},
     {"name": "hex string of 32 or more digits (a token, a hash)", "pattern": "(?<![0-9a-fA-F])[0-9a-fA-F]{32,}(?![0-9a-fA-F])"},
-    {"name": "mixed-case token of 40 or more characters", "pattern": "(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_-]*[A-Z])(?=[A-Za-z0-9+/_-]*[a-z])(?=[A-Za-z0-9+/_-]*[0-9])[A-Za-z0-9+/_-]{40,}(?![A-Za-z0-9+/_=-])"},
+    {"name": "mixed-case token of 40 or more characters (letters, digits, + and /: a snake_case game name is not one)", "pattern": "(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*[0-9])[A-Za-z0-9+/]{40,}(?![A-Za-z0-9+/_=-])"},
     {"name": "Windows path", "pattern": "[A-Za-z]:[\\\\/]+(Users|Windows|Program Files|Documents and Settings|ProgramData)", "flags": "i", "binary": true},
     {"name": "Unix home or system path", "pattern": "(?<![A-Za-z0-9_.:/-])/(home|Users|root|var|tmp|etc|opt|srv|mnt|proc)/[A-Za-z0-9_.-]+", "binary": true},
     {"name": "file URL", "pattern": "file:///", "flags": "i", "binary": true},

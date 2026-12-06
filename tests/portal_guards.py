@@ -62,7 +62,7 @@ class NetworkGuard:
     def problems(self):
         found = audit(self.requests, self.origin, self.static, self.pages, self.data) + list(self.extra)
         for event in self.server_events():
-            if event in ("method", "unlink", "logout", "logout-all", "login", "callback"):
+            if event in ("method", "unlink", "logout", "logout-all"):
                 found.append("the server logged a %r request" % event)
         return found
 

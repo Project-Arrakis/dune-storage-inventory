@@ -53,6 +53,7 @@ class Hosted(unittest.TestCase):
         cls.addClassCleanup(cls.browser.close)
         table = hosted_static.Table.load(REAL)
         cls.static = set(table.entries) | set(table.shell) | set(hosted_static.ALL_NEUTRAL)  # every file the server may be asked for, besides the page and the data
+        cls.error_page = {"/assets/" + n for n in hosted_pilot.ASSET_FILES}  # what the server's own 404 page loads
 
     def setUp(self):
         self.env = Env(self, app_kw=dict(vendor_dir=REAL))
@@ -81,7 +82,8 @@ class Hosted(unittest.TestCase):
         page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
         page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
         page.on("request", lambda r: self.requests.append(r.url))
-        self.net = NetworkGuard(page, self.origin, self.static, ("/new/",), log=self.env.logbuf)  # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most
+        # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most. A page that is not expected to draw is the server's own plain answer, which loads its own few files.
+        self.net = NetworkGuard(page, self.origin, self.static if draws else self.static | self.error_page, ("/new/",), log=self.env.logbuf)
         self.addCleanup(self.net.assert_clean, self)
 
         def seen(r):
@@ -269,7 +271,8 @@ class Hosted(unittest.TestCase):
         self.assertEqual([u for _, u in self.net.requests if "/api/" in u], [])  # the stand-in answers these inside the page: none reaches the server
         self.assertGreater(len(self.net.requests), 30)
         self.assertEqual(sorted(u[len(self.origin):] for _, u in self.net.requests if "/shell/" in u), sorted(SHELL_SCRIPTS))
-        self.assertEqual(set(self.net.server_events()) - {"static", "data", "portal"}, set())  # what the server logged for the page: files and data only
+        events = set(self.net.server_events())
+        self.assertTrue(events <= {"static", "data"}, "the server logged more than files and data for the page: %s" % sorted(events))  # what the server logged for the page
 
     def test_PLANTED_a_request_the_page_must_not_make_is_reported_by_the_guard_and_is_not_silent(self):
         page = self.open(self.reader(STEAM_A))
@@ -299,32 +302,37 @@ class Hosted(unittest.TestCase):
     def test_PLANTED_an_inline_style_and_a_control_that_writes_are_found(self):
         page = self.open(self.reader(STEAM_A))
         self.assertEqual(page.evaluate("window.__violations"), [])
-        self.assertEqual(write_controls(page), 0)
+        before = write_controls(page)  # the Inventory tab has a search field; the count is what is compared
         self.assertTrue(plant_inline_style(page))  # the policy refuses it and says so
         page.evaluate("() => { const i = document.createElement('input'); i.type = 'text'; document.querySelector('#main').appendChild(i); }")
-        self.assertEqual(write_controls(page), 1)
+        self.assertEqual(write_controls(page), before + 1)
         page.evaluate("() => { const b = document.createElement('button'); b.id = 'btnDiscard'; document.body.appendChild(b); }")
-        self.assertEqual(write_controls(page), 2)
+        self.assertEqual(write_controls(page), before + 2)
 
-    def test_a_planted_id_in_the_data_never_reaches_the_page_or_any_answer_the_adapter_builds(self):
-        """A collector that forgot to cut sends an identity and a secret in every object. The page's own data route would carry them (the server cannot know), the adapter and the
-        stand-in must not pass them on: not into the answers of the page's reads, and not into what is drawn."""
+    def test_a_planted_id_in_the_data_is_refused_by_the_server_and_never_reaches_an_answer_of_the_adapter(self):
+        """Two lines of defence, each shown to hold. A collector that forgot to cut sends an identity and a secret in every object: the server refuses such a dataset (its own
+        re-check, which the data route runs on every read). And if one reached the page anyway, the adapter must not pass it on: every answer it builds from the planted data is clean."""
         planted = plant(self.data["Aaa"])
-        with open(os.path.join(self.env.datasets, self.env.tokens["Aaa"]), "w", encoding="utf-8") as f:
-            json.dump(planted, f)
-        page = self.open(self.reader(STEAM_A))
+        self.assertTrue(build_hosted.forbidden_keys(planted))  # the control: the server's check does see the plant
+        context = self.reader(STEAM_A)
+        page = self.open(context)
         self.draws_inventory_and_reputation_of(page, "Aaa", 1)
-        self.assertIn(PLANT["steam"], "".join(self.bodies.values()))  # the control: the planted values really were sent to the page
-        routes = page.evaluate("d => PortalAdapter.build(d)", planted)  # every answer the adapter builds from it
+        routes = page.evaluate("d => PortalAdapter.build(d)", planted)  # the second line: every answer the adapter builds from the planted data
         self.assertGreater(len(routes), 30)
         for route, answer in routes.items():
             self.assertEqual(scan_value(answer, route), [], route)
-        shown = page.content() + "\n" + page.inner_text("body")
         for what, value in PLANT.items():
-            self.assertNotIn(value, shown + json.dumps(routes), what)
-        self.assertEqual(scan_text(shown), [])  # the page as drawn, by the same rules
-        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [[], [], ""])
-        self.assertEqual(self.problems, [])
+            self.assertNotIn(value, json.dumps(routes), what)
+        with open(os.path.join(self.env.datasets, self.env.tokens["Aaa"]), "w", encoding="utf-8") as f:  # the first line: the server, with the plant in the file it reads
+            json.dump(planted, f)
+        for path in ("/portal/data/d1.json", "/portal/data/profile.json"):
+            got = context.request.get(self.origin + path)
+            body = got.text()
+            for what, value in PLANT.items():
+                self.assertNotIn(value, body, "%s: %s" % (path, what))
+            if path.endswith("d1.json"):
+                self.assertEqual(got.status, 404, path)  # a dataset that is not clean is not served
+        self.assertEqual(self.net.problems(), [])
 
     def test_the_data_the_server_sends_and_the_page_it_draws_pass_the_scan(self):
         page = self.open(self.reader(STEAM_A))

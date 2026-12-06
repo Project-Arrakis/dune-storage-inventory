@@ -15,7 +15,7 @@ const sample = (n) => JSON.parse(read(`../sample/d${n}.json`));
 
 // What is planted, made at run time from pieces so that no file of the repository holds a real-looking value.
 const PLANT = {
-  steam: "7656" + "1190" + "0000" + "000001",
+  steam: "7656" + "1190" + "0000" + "00001",
   handle: "Plant" + "#" + "12345",
   uuid: ["0a1b2c3d", "4e5f", "6789", "abcd", "ef0123456789"].join("-"),
   hex: "ab12".repeat(10),

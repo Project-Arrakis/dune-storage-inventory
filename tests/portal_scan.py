@@ -71,7 +71,7 @@ def scan_value(value, where="$"):
 
 # What the planted-failure tests put into data and answers. Made at run time from pieces, so that no file of the repository holds a value that looks like a real one.
 PLANT = {
-    "steam": "7656" + "1190" + "0000" + "000001",
+    "steam": "7656" + "1190" + "0000" + "00001",
     "handle": "Plant" + "#" + "12345",
     "uuid": "-".join(["0a1b2c3d", "4e5f", "6789", "abcd", "ef0123456789"]),
     "hex": "ab12" * 10,
