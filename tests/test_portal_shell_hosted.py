@@ -17,7 +17,7 @@ from test_build_hosted import feed  # noqa: E402
 from test_hosted_pilot import Browser, Env, STEAM_A, STEAM_B  # noqa: E402
 from test_hosted_static import REAL, switch  # noqa: E402
 from portal_scan import PLANT, plant, scan_text, scan_value  # noqa: E402
-from portal_guards import DATA_ROUTES, SHELL_SCRIPTS, NetworkGuard, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
+from portal_guards import DATA_ROUTES, SHELL_SCRIPTS, NetworkGuard, asset_kind, load_budgets, over_budget, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
 
 
 def dataset(tag, n):
@@ -256,6 +256,43 @@ class Hosted(unittest.TestCase):
         self.assertEqual(got, [409, "read_only"])
         self.assertEqual(self.env.logbuf.getvalue(), before)  # the stand-in refused it before the network
         self.assertEqual(self.problems, [])
+
+    # ---- the budgets (issue 134): what one boot asks for, and how soon the first tab is drawn
+
+    def boot_measure(self, page, drawn_ms):
+        """The numbers a boot is held to: requests and bytes by kind (the data answers are counted as requests, not as bytes: their size is the reader's own), and the time to the first drawn tab."""
+        size = {"page": 0, "script": 0, "style": 0, "font": 0, "image": 0, "other": 0}
+        mine = [(u[len(self.origin):], h) for u, s, h in self.responses if u.startswith(self.origin)]
+        for path, headers in mine:
+            kind = asset_kind(path.split("?", 1)[0])
+            if kind == "data":
+                continue
+            self.assertIn("content-length", headers, path)  # the server sends the length of every file it serves; a missing one would let a file slip past the byte count
+            size[kind] += int(headers["content-length"])
+        return {"requests": len(mine), "total bytes": sum(size.values()), "script bytes": size["script"], "style bytes": size["style"],
+                "font bytes": size["font"], "image bytes": size["image"], "draw ms": drawn_ms}
+
+    def test_one_boot_stays_inside_the_request_byte_and_first_draw_budgets(self):
+        """Requests and bytes of a boot are exact for a given tree, so they are held tightly (the limit is the measured value plus a margin). The time to the first drawn tab depends on the machine, so it is
+        only a hang catcher with a wide margin (the page is drawn within a second on a CI runner); the real first-paint guard is what holds the paint up (the static budget of the render-blocking files)."""
+        context = self.reader(STEAM_A)
+        context.add_init_script("window.__drawn = null; new MutationObserver(() => { if (window.__drawn === null && document.querySelector('#sumcard')) window.__drawn = performance.now(); }).observe(document, {childList: true, subtree: true});")
+        page = self.open(context)
+        page.wait_for_function("() => window.__drawn !== null", timeout=10000)  # an arrow function: the page's policy forbids evaluating a string
+        measured = self.boot_measure(page, round(page.evaluate("window.__drawn")))
+        self.assertEqual(over_budget(measured, load_budgets()["runtime"]), [], "measured: %s" % measured)
+        self.assertEqual(self.problems, [])
+
+    def test_the_budget_rule_reports_each_kind_of_growth_of_a_boot(self):
+        """Planted failures of the check above: a boot that asks for one more file, a bigger script, a slow first draw, and a limit that nothing measures."""
+        limits = load_budgets()["runtime"]
+        self.assertTrue(limits, "the runtime budgets are set")
+        fine = dict(limits)  # a boot exactly at every limit is inside the budget
+        self.assertEqual(over_budget(fine, limits), [])
+        for key in limits:
+            grown = dict(fine, **{key: limits[key] + 1})
+            self.assertEqual([p.split(":")[0] for p in over_budget(grown, limits)], [key], key)
+        self.assertEqual(len(over_budget({}, limits)), len(limits))
 
     # ---- the test layer (issue 134): what the guards watch, and the proof that each one fires
 

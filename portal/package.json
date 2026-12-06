@@ -1,5 +1,9 @@
 {
+  "name": "player-portal-pages",
   "private": true,
   "type": "module",
-  "description": "Private Player Portal pages. No dependencies and no build step; `node --test tests/*.test.mjs` runs the tests."
+  "description": "Private Player Portal pages. Nothing here is shipped or served with a dependency and there is no build step; `node --test tests/*.test.mjs` runs the tests. The one package, linkedom, is a development dependency of the tests only (run `npm ci --ignore-scripts` in this folder first).",
+  "devDependencies": {
+    "linkedom": "0.18.15"
+  }
 }

@@ -122,3 +122,32 @@ test("the Landsraad, Skills and Specializations tabs have no write control and n
     }
   }
 });
+
+// ---- the new shell page's own scripts (portal/shell/, issue 134): the same rules, read from the source. The markup of the shell page is held in shell-page.test.mjs (it needs the DOM library);
+// the editor's vendored files are held by the vendor drift check and the script network inventory (tests/test_portal_scan.py), not by these rules.
+const shellFiles = readdirSync(new URL("shell/", root)).filter((f) => f.endsWith(".js")).map((f) => `shell/${f}`);
+
+test("the shell's scripts are the five the page loads, and each is held to the rules below", () => {
+  assert.deepEqual(shellFiles.sort(), ["shell/adapter.js", "shell/livemap-stub.js", "shell/readonly.js", "shell/source.js", "shell/standin.js"]);
+});
+
+test("shell scripts: no way to run feed content (no HTML strings, eval or document.write) and no style set from script", () => {
+  for (const f of shellFiles) {
+    const src = code(f);
+    for (const bad of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\s*\(/, /new Function/, /setTimeout\s*\(\s*["'`]/, /srcdoc/, /\.style\b|setProperty|cssText|adoptedStyleSheets|insertRule/]) {
+      assert.ok(!bad.test(src), `${f} uses ${bad}`);
+    }
+  }
+});
+
+test("shell scripts: the only requests are the stand-in's pass-through and the one data read; no write, socket, beacon, worker, storage or cookie; no outside address", () => {
+  for (const f of shellFiles) {
+    const src = code(f);
+    for (const bad of [/XMLHttpRequest/, /sendBeacon/, /WebSocket/, /EventSource/, /new Worker|SharedWorker|serviceWorker/, /method\s*:\s*["'](?!GET)/i, /localStorage/, /sessionStorage/, /indexedDB/, /document\.cookie/, /import\s*\(/, /window\.open|\.submit\(/, /https?:\/\//]) {
+      assert.ok(!bad.test(src), `${f} uses ${bad}`);
+    }
+  }
+  // only the data source and the stand-in touch the browser's fetch (the exact counts are pinned in fixtures/script-network-inventory.json)
+  for (const f of shellFiles) if (!["shell/source.js", "shell/standin.js"].includes(f)) assert.ok(!/\bfetch\b/.test(code(f)), `${f} uses fetch`);
+  for (const m of code("shell/source.js").matchAll(/real\([^)]*\{[^}]*\}\)/g)) assert.match(m[0], /credentials\s*:\s*["']same-origin["']/); // each read of the data source sends the cookie of this server only
+});
