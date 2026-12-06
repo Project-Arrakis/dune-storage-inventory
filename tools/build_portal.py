@@ -29,7 +29,8 @@ ALLOW = {
                  "lastSeen": True, "homeSietch": {"name": True}, "map": True, "x": True, "y": True},
     "wallet": {"solaris": True, "intel": True},
     "specializations": {"unspentSkillPoints": True, "unspentPoints": True, "spentSkillPoints": True,
-                        "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],
+                        "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True,
+                                    "keystoneList": [{"name": True, "owned": True}]}],
                         "skills": [{"name": True, "type": True, "module": True, "rank": True, "maxRank": True, "specialization": True, "pointsSpent": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
     # What the character carries and its faction standing (console_api.player_inventory and player_reputation); no id of any kind.
@@ -54,14 +55,14 @@ ALLOW = {
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
                   "fuel_percent": True, "map": True, "x": True, "y": True,
                   # fuel held, tank size, the game's state, when stored, and the parts (the part's key is carried as item)
-                  "fuel": True, "max_fuel": True, "lifecycle_state": True, "stored_at": True,
+                  "fuel": True, "max_fuel": True, "lifecycle_state": True, "stored_at": True, "stored_reason": True,
                   "modules": [{"item": True, "name": True, "condition": True, "max_condition": True, "condition_percent": True, "estimated": True}],
                   "cargo": {"maxSlots": True, "usedSlots": True, "maxVolume": True, "currentVolume": True, "volumeComplete": True,
                             "items": [{"templateId": True, "qualityLevel": True, "quantity": True, "stackCount": True,
                                        "lowestDurabilityPercent": True, "augmentCount": True, "slots": [True]}]}}],
     "bases": [{"name": True, "type": True, "ownership": True, "map": True, "x": True, "y": True, "buildingCount": True,
                "placeableCount": True, "generatorCount": True, "fuelCells": True, "generatorRuntimeSeconds": True,
-               "generatorUnstockedCount": True, "waterStored": True, "waterCapacity": True,
+               "generatorFuelCapacity": True, "generatorFuelCapacityComplete": True, "generatorUnstockedCount": True, "waterStored": True, "waterCapacity": True,
                "waterContainers": [{"stored": True, "capacity": True, "percent": True, "type": True, "count": True}]}],
     # Other members' names, roles, levels and status are what the portal itself shows the player; nothing else
     # about them (no id, last seen, position) is read.
@@ -99,8 +100,16 @@ LANDSRAAD_RAW = {
                "completed": True, "winning_faction": True, "sysselraad": True}],
     "rewards": [{"task_id": True, "threshold": True, "template_id": True, "amount": True}],
     "contributions": [{"taskId": True, "task_id": True, "amount": True}],
+    # earlier terms, the decree pool and the rotation (the console's terms and decrees routes): names and numbers, no id
+    "terms": [{"number": True, "current": True, "startsAt": True, "endsAt": True, "reigningFaction": True, "activeDecree": True,
+               "electedDecree": True, "winningFaction": True, "houseCount": True, "housesCompleted": True,
+               "factions": [{"name": True, "progress": True, "housesWon": True}],
+               "houses": [{"name": True, "completed": True, "winningFaction": True}]}],
+    "decreePool": [{"name": True, "weight": True, "disabled": True, "inRotation": True, "active": True, "elected": True}],
+    "rotation": [True],
 }
 MAX_HOUSES = 100
+MAX_TERMS = 12
 
 
 MARKET_RAW = {
@@ -212,11 +221,19 @@ def landsraad_view(raw):
                        "mine": (given.get(key, 0) if known else None),
                        "tiers": sorted(({k: v for k, v in x.items() if v is not None} for x in tiers.get(key, [])),
                                        key=lambda x: x.get("threshold", 0) if isinstance(x.get("threshold"), (int, float)) else 0)[:20]})
-    return {"term": {"number": term.get("term_id") if term.get("term_id") is not None else term.get("termId"),
+    view = {"term": {"number": term.get("term_id") if term.get("term_id") is not None else term.get("termId"),
                      "startsAt": term.get("start_time"), "endsAt": term.get("end_time"),
                      "reigningFaction": term.get("reigning_faction") or None, "activeDecree": term.get("active_decree") or None,
                      "electedDecree": term.get("elected_decree") or None, "winningFaction": term.get("winning_faction") or None},
             "houses": houses, "contributionsKnown": known}
+    # kept only when the source sent them; an empty list is not kept (it says nothing was read)
+    if board.get("terms"):
+        view["terms"] = board["terms"][:MAX_TERMS]
+    if board.get("decreePool"):
+        view["decreePool"] = board["decreePool"]
+    if board.get("rotation"):
+        view["rotation"] = board["rotation"]
+    return view
 
 
 def scrub(value, spec):
