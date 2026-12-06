@@ -159,6 +159,32 @@ def forbidden_keys(value, path="", found=None):
     return found
 
 
+def scrub_positions(value):
+    """(a copy of a dataset with every position key taken out at any depth, how many keys were taken out). Used once by the collector on the
+    datasets an earlier version of it built (they still carry x and y), so that the forbidden-key lock does not leave the players of those
+    datasets with nothing until each one is built again. Nothing is added or changed but `mapEnabled`, which is set to false when a position
+    was taken out (a page that still asks for the map is told there is none)."""
+    removed = [0]
+
+    def walk(v):
+        if isinstance(v, dict):
+            out = {}
+            for key, inner in v.items():
+                if _norm(key) in POSITION_KEYS:
+                    removed[0] += 1
+                else:
+                    out[key] = walk(inner)
+            return out
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        return v
+
+    clean = walk(value)
+    if removed[0] and isinstance(clean, dict) and "mapEnabled" in clean:
+        clean["mapEnabled"] = False
+    return clean, removed[0]
+
+
 def count_members(feed):
     """The feed with the guild's member count filled in from its member list when it carried none, so cutting the list
     away does not lose the count. Returns a copy; the feed is not changed."""

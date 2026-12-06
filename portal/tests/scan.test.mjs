@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { livemap } from "../js/livemap.js";
 import { RULES, keyRule, scanAnswer, valueFindings, positionFindings, plantPosition, POSITION_SENTINELS } from "./helpers/scan.mjs";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -146,4 +147,13 @@ test("PLANTED: a position planted in every object of the data never reaches an a
     const text = JSON.stringify(answers);
     for (const sentinel of POSITION_SENTINELS) assert.ok(!text.includes(sentinel), `${name}: the planted position ${sentinel} is in an answer`);
   }
+});
+
+test("a dataset the collector builds now (no x, no y, a region name) draws no Live Map on the classic page, and the shell's Help text about the position is true of it", () => {
+  const player = { overview: { characterName: "A", map: "HaggaBasin" },
+    bases: [{ name: "B", map: "HaggaBasin", region: "Hagga Rift" }], vehicles: [{ type: "Buggy", name: "V", map: "DeepDesert_1", region: "Deep Desert" }] };
+  assert.deepEqual(positionFindings({ mapEnabled: false, player }), []);
+  const m = livemap(player);
+  assert.ok(m === null || (m.maps.length === 0 && m.unplaced.bases === 1 && m.unplaced.vehicles === 1), "the page plots nothing: no position, no point");
+  assert.match(read("../shell/adapter.js"), /its position on the map, is not in the snapshot and so is not here/); // the sentence the Help tab says
 });

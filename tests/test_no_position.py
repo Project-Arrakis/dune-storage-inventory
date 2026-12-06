@@ -15,7 +15,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
 
-import build_hosted, build_portal, regions  # noqa: E402
+import build_hosted, build_portal, hosted_pilot, regions  # noqa: E402
 from portal_scan import POSITION_SENTINELS, RULES, norm, plant_position, position_findings  # noqa: E402
 from test_collector_group_a import Setup  # noqa: E402
 from test_hosted_collector import SID_A, Rig, vehicle_row  # noqa: E402
@@ -211,6 +211,89 @@ class Through(unittest.TestCase):
         self.assertEqual([v["region"] for v in data["player"]["vehicles"]], ["Hagga Rift"])
         self.assertIs(data["mapEnabled"], False)
         self.assertFalse([p for _, p in rig.fake.requests if "/position" in p], "the console's position route was read")
+
+
+class Scrub(unittest.TestCase):
+    """Datasets an earlier collector built still carry x and y. The server's lock refuses them, and opening the page cannot repair that (the collector rebuilds
+    on its refresh schedule only), so the collector cleans them in place at its first pass after a start, without the console."""
+
+    def served(self, rig):
+        app = hosted_pilot.Pilot(rig.datasets, rig.links, rig.state, "https://portal.example.test")  # a new one: no cached answer
+        (body,) = app.player_datasets(app.player_for(SID_A))
+        return body
+
+    def old_dataset(self, rig):
+        """The dataset the collector built, with the positions an earlier version put in it."""
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, encoding="utf-8") as f:
+            clean = json.load(f)
+        old = json.loads(json.dumps(clean))
+        old["mapEnabled"] = True
+        old["player"]["overview"].update({"x": 1000.5, "y": -2000})
+        for part in ("bases", "vehicles"):
+            for item in old["player"][part]:
+                item.update({"x": 5000.5, "y": 6000})
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(old, f, indent=1)
+        return path, clean
+
+    def test_the_server_refuses_an_old_dataset_and_one_pass_of_a_restarted_collector_makes_it_servable_again_without_the_console(self):
+        rig = Rig(self)
+        path, clean = self.old_dataset(rig)
+        self.assertIsNone(self.served(rig))  # the lock: an old file with positions is not served
+        reads = len(rig.fake.requests)
+        rig.collector.scrubbed = False  # as at the start of a new process
+        rig.run()  # the first pass of a start
+        self.assertIn("event=scrubbed count=1", rig.logbuf.getvalue())
+        self.assertEqual(len(rig.fake.requests), reads)  # no console read for it
+        with open(path, encoding="utf-8") as f:
+            after = json.load(f)
+        self.assertEqual(after, clean)  # exactly what a new build says: the positions are gone and nothing else changed
+        self.assertEqual(position_findings(after), [])
+        self.assertIs(after["mapEnabled"], False)
+        self.assertIsNotNone(self.served(rig))
+        if os.name != "nt":
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+
+    def test_a_second_pass_does_not_read_the_files_again(self):
+        rig = Rig(self)
+        self.old_dataset(rig)
+        rig.collector.scrubbed = False  # as at the start of a new process
+        with mock.patch.object(rig.collector, "scrub_old_datasets", wraps=rig.collector.scrub_old_datasets) as spy:
+            rig.run()
+            rig.run()
+            rig.run()
+        self.assertEqual(spy.call_count, 1)  # once per start, not once per pass (the files can be large and the pass runs every minute)
+
+    def test_a_file_that_is_not_clean_for_another_reason_is_left_as_it_is(self):
+        rig = Rig(self)
+        path, _ = self.old_dataset(rig)
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+        old["player"]["guild"] = {"members": ["Someone"]}  # a forbidden key that is not a position
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(old, f, indent=1)
+        with open(path, "rb") as f:
+            before = f.read()
+        rig.collector.scrubbed = False  # as at the start of a new process
+        rig.run()
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertNotIn("event=scrubbed", rig.logbuf.getvalue())
+
+    def test_the_scrub_takes_a_position_key_out_at_any_depth_and_touches_nothing_else(self):
+        data = {"mapEnabled": True, "player": {"overview": {"map": "HaggaBasin", "x": 1, "y": 2},
+                                               "bases": [{"name": "B", "region": "Hagga Rift", "position": {"x": 1, "y": 2}, "coordinates": [1, 2]}]}}
+        keep = json.loads(json.dumps(data))
+        clean, removed = build_hosted.scrub_positions(data)
+        self.assertEqual(data, keep)  # the input is not changed
+        self.assertEqual(removed, 4)  # x, y, position (with its two inside it is one key), coordinates
+        self.assertEqual(clean, {"mapEnabled": False, "player": {"overview": {"map": "HaggaBasin"}, "bases": [{"name": "B", "region": "Hagga Rift"}]}})
+        again, none = build_hosted.scrub_positions(clean)
+        self.assertEqual((again, none), (clean, 0))
 
 
 if __name__ == "__main__":
