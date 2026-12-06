@@ -40,7 +40,8 @@ What it does (threat model sections 5 to 12):
     hash of the Steam id) is recorded too (so the same person is not served under a NEW token either), and every session ends.
   * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
     shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
-  * a connection lives at most REQUEST_DEADLINE seconds and at most MAX_CONNECTIONS are served at once; a timer sweeps revoked
+  * a connection lives at most REQUEST_DEADLINE seconds (HEADER_DEADLINE of them for the request line and headers), at most MAX_CONNECTIONS
+    are served at once and one client has at most MAX_PER_CLIENT in flight once its headers are read; a timer sweeps revoked
     files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
@@ -132,6 +133,8 @@ MAX_CONNECTIONS = 256        # connections served at the same time; the next one
 STATIC_MAX_ACTIVE = 192      # of those, at most this many may be sending a static file at one moment: the rest are kept for the data and the pages
 TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake (only when --tls-cert is used)
 REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
+HEADER_DEADLINE = 10         # of those, seconds a client gets to finish the request line and headers: no address is known before that, so a slow start must not hold a place for the whole 30
+MAX_PER_CLIENT = 48          # connections one client (the limiter's key) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json)
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns the vendored page's files on; anything else, or no file, is off
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
@@ -1189,19 +1192,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
-        self.finished, self.timer = False, None
+        self.finished, self.timer, self.header_timer, self.headers_done, self.client_key, self.cutoff = False, None, None, False, None, False
         deadline = getattr(self.server, "deadline", None)
         if deadline:  # one timer per connection, from accept: a client that sends a byte at a time cannot hold the thread
             self.timer = threading.Timer(deadline, self.cut)
             self.timer.daemon = True
             self.timer.start()
+            head = getattr(self.server, "header_deadline", None)
+            if head and head < deadline:  # and a shorter one until the request line and headers are complete (see dispatch)
+                self.header_timer = threading.Timer(head, self.cut_headers)
+                self.header_timer.daemon = True
+                self.header_timer.start()
 
-    def cut(self):
+    def cut(self, err="Deadline"):
         """The deadline passed before the answer was sent: shut the connection down, which ends the read the thread is stuck in."""
         if self.finished:
             return
+        self.cutoff = True  # a request that was cut off while its headers were still arriving is not run afterwards (see dispatch)
         try:
-            self.server.app.log.emit("deadline", 408, secrets.token_hex(4), None, "Deadline", 0)
+            self.server.app.log.emit("deadline", 408, secrets.token_hex(4), None, err, 0)
         except Exception:
             pass
         try:
@@ -1209,10 +1218,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass
 
+    def cut_headers(self):
+        if not self.headers_done:
+            self.cut("Headers")
+
     def finish(self):
         self.finished = True
-        if self.timer is not None:
-            self.timer.cancel()
+        for timer in (self.timer, self.header_timer):
+            if timer is not None:
+                timer.cancel()
+        if self.client_key is not None:
+            self.server.leave_client(self.client_key)  # the place is given back when the exchange is over, answered or not
+            self.client_key = None
         super().finish()
 
     def log_message(self, *args):  # the standard log lines hold the address and the whole path: never
@@ -1243,8 +1260,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if header and self.app.trusts(peer):
             lines = self.headers.get_all(header) or []  # a proxy appends: the last line and its last value are the proxy's own
             value = lines[-1].split(",")[-1].strip() if lines else ""
-            if value:
+            try:
+                ipaddress.ip_address(value[:64])  # fail closed: a missing value, or one that is not an address, is the proxy's own address
                 return value[:64]
+            except ValueError:
+                pass
         return peer
 
     def cookies(self):
@@ -1325,8 +1345,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def dispatch(self, method):
         self.started, self.rid, self.logged = time.monotonic(), secrets.token_hex(4), False
         self.status, self.event, self.ref, self.err = 500, "request", None, None
+        if self.cutoff:
+            return
+        self.headers_done = True  # the request line and headers are in: the header deadline is over, the whole-connection one runs on
+        if self.header_timer is not None:
+            self.header_timer.cancel()
         try:
-            self.route(method)
+            key = self.app.limiter.who(self.address())
+            if not self.server.enter_client(key):  # one client may not hold more than its share of the places (every route, signed in or not)
+                self.event, self.err = "limited", "Busy"
+                self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
+            else:
+                self.client_key = key
+                self.route(method)
         except Exception as e:  # nothing about the failure reaches the browser or the log but its class
             self.err = type(e).__name__[:40]
             try:
@@ -1566,10 +1597,13 @@ class Server(http.server.ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
     BUSY_LOG_EVERY = 10  # seconds: a flood of refused connections leaves one line per this long, not one per connection
 
-    def __init__(self, address, app, deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, tls=None):
+    def __init__(self, address, app, deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, tls=None,
+                 header_deadline=HEADER_DEADLINE, per_client=MAX_PER_CLIENT):
         self.app = app
         self.tls = tls  # an ssl.SSLContext, or None for plain http (see load_tls)
         self.deadline = deadline  # seconds from accept to the end of the answer, per connection (see Handler.setup)
+        self.header_deadline = header_deadline  # seconds from accept until the request line and headers are complete
+        self.per_client, self.in_flight, self.peak_client = per_client, {}, 0  # in-flight connections by limiter key; the most one client had at once
         self.slots = threading.BoundedSemaphore(max_connections)
         self.active, self.refused, self.slot_lock, self.last_busy, self.last_tls = 0, 0, threading.Lock(), None, None
         self.peak = 0  # the most connections served at one moment since the start (the load test reports it)
@@ -1631,6 +1665,25 @@ class Server(http.server.ThreadingHTTPServer):
         with self.slot_lock:
             self.active -= 1
         self.slots.release()
+
+    def enter_client(self, key):
+        """Take one in-flight place for a client (its limiter key, known only once its headers are read). False when it already
+        holds per_client of them: the rest of the places stay for everybody else."""
+        with self.slot_lock:
+            n = self.in_flight.get(key, 0)
+            if n >= self.per_client:
+                return False
+            self.in_flight[key] = n + 1
+            self.peak_client = max(self.peak_client, n + 1)
+            return True
+
+    def leave_client(self, key):
+        with self.slot_lock:
+            n = self.in_flight.get(key, 0) - 1
+            if n > 0:
+                self.in_flight[key] = n
+            else:
+                self.in_flight.pop(key, None)
 
     def refuse(self, request):
         self.shutdown_request(request)
@@ -1703,7 +1756,7 @@ def tokens_in(folder):
 
 
 def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=None, allow_network=False, init_state=False,
-                deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, sweep_interval=SWEEP_INTERVAL,
+                deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, sweep_interval=SWEEP_INTERVAL, header_deadline=HEADER_DEADLINE, per_client=MAX_PER_CLIENT,
                 tls_cert=None, tls_key=None, **kw):
     """The server, not yet serving. Listens on this computer unless allow_network, and then needs an https public_url.
 
@@ -1730,7 +1783,7 @@ def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=
         if wildcard or host in ("", "0"):  # a proxy is trusted by its address, so listen on ONE address, not on every interface
             raise ValueError("with --trusted-proxy, --host must be the one address the proxy connects to, not a wildcard")
     tls = load_tls(tls_cert, tls_key)
-    server = Server((host, port), None, deadline, max_connections, tls)
+    server = Server((host, port), None, deadline, max_connections, tls, header_deadline, per_client)
     try:
         if init_state:  # after every check above and the bind: a start that fails leaves nothing behind
             os.makedirs(os.path.dirname(os.path.abspath(state)), exist_ok=True)

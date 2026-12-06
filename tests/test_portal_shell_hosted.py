@@ -281,6 +281,10 @@ class Hosted(unittest.TestCase):
         page.wait_for_function("() => window.__drawn !== null", timeout=10000)  # an arrow function: the page's policy forbids evaluating a string
         measured = self.boot_measure(page, round(page.evaluate("window.__drawn")))
         self.assertEqual(over_budget(measured, load_budgets()["runtime"]), [], "measured: %s" % measured)
+        peak = self.env.server.peak_client  # a real browser opens a few connections at once; the cap per client is sized for a whole boot's requests at once (the front door may open that many)
+        print("BOOT: %d requests, most in flight at once from this one client %d, cap per client %d" % (measured["requests"], peak, hosted_pilot.MAX_PER_CLIENT))
+        self.assertLessEqual(peak, hosted_pilot.MAX_PER_CLIENT)
+        self.assertGreaterEqual(hosted_pilot.MAX_PER_CLIENT, measured["requests"])
         self.assertEqual(self.problems, [])
 
     def test_the_budget_rule_reports_each_kind_of_growth_of_a_boot(self):
