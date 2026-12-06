@@ -945,6 +945,27 @@ def _own(rows):
     return [r for r in rows if str(r.get("relationship", "")).casefold() == "owner"]
 
 
+STORED_STATES = ("vehiclebackup", "vehiclerecovery")  # the game's lifecycle states of a vehicle that is kept, not standing in the world
+
+
+def is_stored(vehicle):
+    return str(vehicle.get("lifecycle_state", "")).strip().casefold() in STORED_STATES
+
+
+def keystone_list(rows):
+    """The keystones of one specialization track as [{name, owned}] (the game's keystone names), or None when the console sent no list.
+
+    A name shaped like a platform id is dropped here, at the source."""
+    if not isinstance(rows, list):
+        return None
+    out = []
+    for k in rows[:100]:
+        name = _label(k.get("name"), 80) if isinstance(k, dict) else None
+        if name:
+            out.append({"name": name, "owned": k.get("owned") is True})
+    return out
+
+
 def portal_player(console, character, progress=lambda text: None):
     """The character's own overview, bases, vehicles, skills, specializations and guild from the console, in the
     shape of a Player Portal feed ({"observedAt", "playtimeSeconds", "player": {...}}), or None.
@@ -985,8 +1006,12 @@ def portal_player(console, character, progress=lambda text: None):
         specs = _read_capable(console, base + "/specs", "specs")
         if specs:
             tracks = [{"name": _text(t.get("track_type"), 40), "level": _num(t.get("level")), "xp": _num(t.get("xp_amount")),
-                       "keystones": _num(t.get("keystone_count")), "keystoneTotal": _num(t.get("keystone_total"))}
+                       "keystones": _num(t.get("keystone_count")), "keystoneTotal": _num(t.get("keystone_total")),
+                       "keystoneList": keystone_list(t.get("keystones"))}
                       for t in specs.get("rows") or [] if isinstance(t, dict) and _text(t.get("track_type"), 40)]
+            for track in tracks:  # a console that does not send the list says nothing about it: the key is left out, never an empty list
+                if track["keystoneList"] is None:
+                    del track["keystoneList"]
             skills = []
             modules = [m for m in specs.get("skillModules") or [] if isinstance(m, dict)]
             spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_num(m.get("skill_points_spent")))
@@ -1033,16 +1058,21 @@ def portal_player(console, character, progress=lambda text: None):
                                    # vehicle (Travel, VehicleBackup, VehicleRecovery ...), when it was stored, and its parts
                                    "fuel": _amount(v.get("current_fuel", v.get("fuel"))), "max_fuel": _amount(v.get("max_fuel")),
                                    "lifecycle_state": _tag(v.get("lifecycle_state"), 40), "stored_at": _iso(v.get("stored_at")),
+                                   # why a recovery vehicle is stored (the console says it only for those); a vehicle that is stored has no position
+                                   "stored_reason": _label(v.get("stored_reason"), 60),
                                    "modules": vehicle_modules(v.get("modules"))}
                                   for v in mine]
             for shown in player["vehicles"]:  # a figure the console did not give is left out, never 0; the key is dropped
-                for key in ("fuel", "max_fuel", "lifecycle_state", "stored_at"):
+                for key in ("fuel", "max_fuel", "lifecycle_state", "stored_at", "stored_reason"):
                     if shown[key] is None:
                         del shown[key]
                 if not shown["modules"]:
                     del shown["modules"]
             blind = 0
-            for shown, v in zip(player["vehicles"], mine):  # one read per own vehicle; a failure leaves only that cargo out
+            for shown, v in zip(player["vehicles"], mine):  # one read per standing own vehicle; a failure leaves only that cargo out
+                if is_stored(v):
+                    shown.pop("x", None), shown.pop("y", None)  # a stored vehicle is in the backup or recovery list, not in the world: no position, no cargo read
+                    continue
                 try:
                     cargo = vehicle_cargo(console, str(v.get("id", "")))
                 except ConsoleError:
@@ -1052,7 +1082,7 @@ def portal_player(console, character, progress=lambda text: None):
                 else:
                     blind += 1
             if blind:
-                progress("  Character tabs: cargo could not be read for %d of %d vehicles" % (blind, len(mine)))
+                progress("  Character tabs: cargo could not be read for %d of %d vehicles" % (blind, len([v for v in mine if not is_stored(v)])))
         else:
             progress("  Character tabs: vehicles could not be read")
 
@@ -1082,6 +1112,9 @@ def portal_player(console, character, progress=lambda text: None):
                                 "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
                                 "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
                                 "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds")),
+                                # the most fuel the generators hold; false below means a floor (a generator with no cap is not counted)
+                                "generatorFuelCapacity": _amount(b.get("generatorFuelCapacity")),
+                                "generatorFuelCapacityComplete": b["generatorFuelCapacityComplete"] if isinstance(b.get("generatorFuelCapacityComplete"), bool) else None,
                                 "generatorUnstockedCount": _num(b.get("generatorUnstockedCount")),
                                 "waterStored": (totals.get(str(b["base_id"])) or (None, None))[0],
                                 "waterCapacity": (totals.get(str(b["base_id"])) or (None, None))[1],
@@ -1216,7 +1249,73 @@ def _landsraad(console):
                 "amount": _num(r.get("amount"))}
                for r in (data["rewards"] if isinstance(data.get("rewards"), list) else [])[:2000]
                if isinstance(r, dict) and is_id(r.get("task_id"))]
-    return {"term": {k: v for k, v in out_term.items() if v}, "tasks": tasks, "rewards": rewards}
+    board = {"term": {k: v for k, v in out_term.items() if v}, "tasks": tasks, "rewards": rewards}
+    for read in (_landsraad_terms, _landsraad_decrees):
+        try:  # each optional on its own: a console without these routes leaves only its own part out
+            part = read(console)
+        except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+            part = None
+        if part:
+            board.update(part)
+    return board
+
+
+def _name(value):
+    """A faction, house or decree name for people to read; "None" (the game's word for no faction) and empty are no name."""
+    text = _label(value, 80)
+    return text if text and text.casefold() != "none" else None
+
+
+def _flag(value):
+    return value if isinstance(value, bool) else None
+
+
+def _landsraad_terms(console):
+    """The earlier terms of the Landsraad from the console's terms route: who reigned and won, the decrees, how many houses were
+    taken, each faction's progress and the houses. Newest first, at most 12. Names and numbers only; the route's keys carry no id."""
+    data = _read_capable(console, "/api/admin/landsraad/terms", "terms", {"limit": 12})
+    rows = data.get("terms") if data else None
+    if not isinstance(rows, list):
+        return None
+    terms = []
+    for t in rows[:12]:
+        number = _num(t.get("number")) if isinstance(t, dict) else None
+        if number is None or number < 0:
+            continue
+        out = {"number": number, "current": _flag(t.get("current")), "startsAt": _iso(t.get("startTime")), "endsAt": _iso(t.get("endTime")),
+               "reigningFaction": _name(t.get("reigningFaction")), "activeDecree": _name(t.get("activeDecree")),
+               "electedDecree": _name(t.get("electedDecree")), "winningFaction": _name(t.get("winningFaction")),
+               "houseCount": _amount(t.get("houseCount")), "housesCompleted": _amount(t.get("housesCompleted"))}
+        factions = [{"name": _name(f.get("name")), "progress": _amount(f.get("progress")), "housesWon": _amount(f.get("housesWon"))}
+                    for f in (t["factions"] if isinstance(t.get("factions"), list) else [])[:12] if isinstance(f, dict)]
+        houses = [{"name": _name(h.get("name")), "completed": _flag(h.get("completed")), "winningFaction": _name(h.get("winningFaction"))}
+                  for h in (t["houses"] if isinstance(t.get("houses"), list) else [])[:40] if isinstance(h, dict)]
+        out["factions"] = [{k: v for k, v in f.items() if v is not None} for f in factions if f["name"]]
+        out["houses"] = [{k: v for k, v in h.items() if v is not None} for h in houses if h["name"]]
+        terms.append({k: v for k, v in out.items() if v is not None})
+    return {"terms": terms} if terms else None
+
+
+def _landsraad_decrees(console):
+    """The decree pool and the rotation from the console's decrees route: each decree's weight and whether it is switched off, in
+    the rotation, active or elected, and the names the rotation holds."""
+    data = _read_capable(console, "/api/admin/landsraad/decrees", "decrees")
+    if not data:
+        return None
+    pool = []
+    for d in (data["decrees"] if isinstance(data.get("decrees"), list) else [])[:100]:
+        name = _name(d.get("name")) if isinstance(d, dict) else None
+        if name:
+            row = {"name": name, "weight": _amount(d.get("weight")), "disabled": _flag(d.get("disabled")),
+                   "inRotation": _flag(d.get("inRotation")), "active": _flag(d.get("active")), "elected": _flag(d.get("elected"))}
+            pool.append({k: v for k, v in row.items() if v is not None})
+    rotation = [n for n in (_name(x) for x in (data["rotation"] if isinstance(data.get("rotation"), list) else [])[:100]) if n]
+    out = {}
+    if pool:
+        out["decreePool"] = pool
+    if rotation:
+        out["rotation"] = rotation
+    return out or None
 
 
 def _guild(console, name, progress):
