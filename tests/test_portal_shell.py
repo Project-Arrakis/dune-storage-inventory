@@ -123,8 +123,8 @@ class PortalShell(unittest.TestCase):
 
     def open(self, dataset=None, viewport=None):
         """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
-        the sample (the browser answers the request for the first dataset with it)."""
-        self.context = self.browser.new_context(viewport={"width": 1400, "height": 1000})
+        the sample (the browser answers the request for the first dataset with it). `viewport` sets the window (default 1400 x 1000)."""
+        self.context = self.browser.new_context(viewport=viewport or {"width": 1400, "height": 1000})
         self.addCleanup(self.context.close)
         page = self.context.new_page()
         self.problems, self.requests = [], []
