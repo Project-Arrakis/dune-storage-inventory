@@ -159,7 +159,7 @@ test("the notes say what these two tabs leave out, and only what is true of the 
   assert.match(n.skills, /^Only the skills the portal's data holds are listed \(12\)\./);
   assert.match(n.skills, /trees of a school and the cost of a rank are not in the portal's data yet, so "to max" counts show 0 pts/);
   assert.match(n.skills, /1 skill has no school in the data and is listed under "School not reported"/);
-  assert.match(n.skills, /no picture until the data carries its module tag/);
+  assert.match(n.skills, /12 skills have no picture: the portal could not tell which of the game's skills they are/);
   assert.doesNotMatch(n.skills, /Rank unknown|key rows|point total/);
   assert.match(n.specialization, /keystone list .* is not in the portal's data yet: only how many are earned of how many is drawn/);
   assert.doesNotMatch(n.specialization, /of the five specializations/, "the sample has all five tracks");
