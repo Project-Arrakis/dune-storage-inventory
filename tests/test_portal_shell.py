@@ -14,6 +14,8 @@ PORTAL = os.path.join(ROOT, "portal")
 sys.path[:0] = [os.path.join(ROOT, "tools")]
 
 import hosted_static  # noqa: E402  (only for NEUTRAL: the category pictures' addresses, which the real server answers with an empty 200, issue 142)
+sys.path[:0] = [HERE]
+from portal_guards import NetworkGuard, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
@@ -117,6 +119,7 @@ class PortalShell(unittest.TestCase):
         cls.addClassCleanup(server.server_close)
         cls.addClassCleanup(server.shutdown)
         cls.origin = "http://127.0.0.1:%d" % server.server_port
+        cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL)  # every file this server may be asked for, besides the page and the data
 
     def open(self, dataset=None):
         """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
@@ -129,6 +132,8 @@ class PortalShell(unittest.TestCase):
         page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
         page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
         page.on("request", lambda r: self.requests.append(r.url))
+        self.net = NetworkGuard(page, self.origin, self.static, ("/", "/index.html"))  # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most
+        self.addCleanup(self.net.assert_clean, self)
         if dataset is not None:
             body = json.dumps(dataset)
             page.route("**/portal/data/d1.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
@@ -186,9 +191,7 @@ class PortalShell(unittest.TestCase):
         self.assertTrue(all(status < 400 for _, _, status in Handler.log), [e for e in Handler.log if e[2] >= 400])
         self.assertEqual(page.evaluate("window.TAU_READ_ONLY"), True)
         # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
-        page.evaluate("document.body.insertAdjacentHTML('beforeend', '<i id=ctl style=\"color:red\">c</i>')")
-        page.wait_for_timeout(300)
-        self.assertTrue(page.evaluate("window.__violations"))  # one or two events, by directive; not none
+        self.assertTrue(plant_inline_style(page))  # one or two events, by directive; not none
 
     def test_nothing_is_written_to_cookies_or_browser_storage(self):
         page = self.open()
@@ -199,8 +202,7 @@ class PortalShell(unittest.TestCase):
     def test_no_editor_control_that_writes_is_drawn_on_the_first_tab(self):
         page = self.open()
         self.open_reputation(page)
-        self.assertEqual(page.locator("#main input:not([type=checkbox]), #main select, #main textarea, #main [data-faction]").count(), 0)
-        self.assertEqual(page.locator("#pending, #btnDiscard, #autorefresh, #savename").count(), 0)
+        self.assertEqual(write_controls(page), 0)
         self.assertNotIn("Account and database ids", page.inner_text("body"))
 
     # ---- the stand-in, in the real browser
