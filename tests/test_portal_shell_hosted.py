@@ -371,6 +371,75 @@ class Hosted(unittest.TestCase):
                 self.assertEqual(got.status, 404, path)  # a dataset that is not clean is not served
         self.assertEqual(self.net.problems(), [])
 
+    # ---- the Notices page (issue 186)
+
+    NOTICES = ("Game artwork", "Your data", "Unlink and delete")
+
+    def check_notices_page(self, page):
+        """What the Notices page must show and must not be: the three notices, the art notice's lists, no control, no script of the shell, no storage, no data."""
+        page.wait_for_selector("h2:text-is('Notices')", timeout=10000)
+        self.assertEqual(page.title(), "Notices - Player Portal")
+        self.assertEqual([h.strip() for h in page.eval_on_selector_all("main h3", "hs => hs.map(h => h.textContent)")], list(self.NOTICES))
+        text = page.inner_text("main")
+        for words in ("The artwork belongs to Funcom", "Pictures shown", "Pictures not shown", "Hagga Basin and Deep Desert map pictures", "taken out",
+                      "Nothing you do here changes your game, your character or your data", "Unlink and delete my data", "never by coordinates"):
+            self.assertIn(words.lower(), text.lower().replace("\n", " "), words)
+        self.assertEqual(page.locator("form, input, button, select, textarea, img, iframe").count(), 0)  # no control of any kind, and no picture
+        self.assertEqual(write_controls(page), 0)
+        self.assertEqual(page.eval_on_selector_all("script", "s => s.map(x => x.getAttribute('src'))"), ["/look-boot.js"])  # none of the shell's scripts, nothing inline
+        self.assertEqual(page.eval_on_selector_all("a", "a => a.map(x => x.getAttribute('href'))"), ["/new/", "/"])
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage)]"), [[], []])
+        # no player's data: neither reader's character, guild, base or numbers, and nothing the scan rules know
+        for word in ("CharAaa", "CharBbb", "GuildAaa", "GuildBbb", "BaseAaa", "BaseBbb", "VehAaa", "VehBbb", "Literjon", "5001", "5002", "76561"):
+            self.assertNotIn(word, text + page.content(), word)
+        self.assertEqual(scan_text(page.content() + "\n" + text), [])
+
+    def test_the_notices_page_is_one_click_from_the_portal_page_shows_the_notices_and_asks_for_nothing_else(self):
+        page = self.open(self.reader(STEAM_A))
+        self.assertEqual(page.get_attribute("#notices-link", "href"), "/new/notices")
+        self.assertEqual(self.net.take(), [])
+        before = len(self.requests)
+        page.click("#notices-link")
+        page.wait_for_url(self.origin + "/new/notices")
+        page.wait_for_load_state("networkidle")
+        self.check_notices_page(page)
+        asked = [u[len(self.origin):] for u in self.requests[before:]]
+        self.assertIn("/new/notices", asked)
+        self.assertEqual([p for p in asked if p.startswith(("/portal/", "/api/", "/shell/"))], [])  # no data read, no stand-in, no script of the shell
+        for url in self.requests[before:]:
+            self.assertTrue(url.startswith(self.origin + "/") or url.startswith("data:"), url)
+        self.assertEqual(self.net.problems(), [])  # every request: this server, GET, a file of the table
+        self.assertEqual(self.problems, [])
+        # the policy and the headers of the page itself are the static ones
+        headers = [h for u, s, h in self.responses if u == self.origin + "/new/notices"][0]
+        self.assertEqual(headers.get("content-security-policy"), hosted_static.STATIC_POLICY)
+        self.assertEqual((headers.get("x-content-type-options"), headers.get("cache-control"), headers.get("vary")), ("nosniff", "private, no-cache", "Cookie"))
+        self.assertTrue(plant_inline_style(page))  # the control: the policy would refuse an inline style, so the silence above is not a blind spot
+        # the way back is a link, and the portal page draws again from the reader's own data
+        page.click("#back-link")
+        page.wait_for_url(self.origin + "/new/")
+        page.wait_for_selector("#sumcard", timeout=10000)
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+
+    def test_the_notices_page_opened_directly_is_the_same_page_for_every_reader_and_holds_no_one_s_data(self):
+        for steam_id in (STEAM_A, STEAM_B):
+            context = self.reader(steam_id)
+            page = self.open(context, "/new/notices", draws=False)
+            self.check_notices_page(page)
+            self.assertEqual([u for u in self.requests if "/portal/" in u or "/api/" in u], [])
+            self.assertEqual(self.problems, [])
+            self.assertEqual(self.net.problems(), [])
+            with open(os.path.join(ROOT, "portal", "shell", "notices.html"), "rb") as f:
+                self.assertEqual(context.request.get(self.origin + "/new/notices").body(), f.read())  # byte for byte the committed file, the same for both readers
+
+    def test_a_visitor_with_no_session_gets_no_notices_page(self):
+        context = self.browser.new_context()
+        self.addCleanup(context.close)
+        got = context.request.get(self.origin + "/new/notices")
+        self.assertEqual(got.status, 404)
+        self.assertNotIn("Funcom", got.text())
+
     def test_the_data_the_server_sends_and_the_page_it_draws_pass_the_scan(self):
         page = self.open(self.reader(STEAM_A))
         self.draws_inventory_and_reputation_of(page, "Aaa", 1)

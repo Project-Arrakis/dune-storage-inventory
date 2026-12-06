@@ -47,7 +47,7 @@ What it does (threat model sections 5 to 12):
   * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
   * the vendored page's files (tools/hosted_static.py, from portal/vendor/MANIFEST.json) are served only while the switch file says "on": exactly
     the manifest's addresses, to a signed-in player only, `private` with an ETag (a picture named by its own hash may be cached for a year),
-    in static buckets of their own, never charging the data route's. The shell page (/new/) and its five scripts (/shell/<name>) are in the same
+    in static buckets of their own, never charging the data route's. The shell page (/new/), its Notices page (/new/notices) and its five scripts (/shell/<name>) are in the same
     table, pinned by portal/shell/MANIFEST.json, and behind the same switch. The classic pages are also kept at /classic/ (the same pages and data
     routes as /portal/). Threat model section 11a.
 """

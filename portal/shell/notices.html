@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<title>Notices - Player Portal</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<!-- The Notices page of the new page (served at /new/notices): static text only, no data, no request of its own. It loads the same design files as the shell page, in the same order, so the look and the theme the
+     reader chose (look-boot.js reads it) are the same; it loads no editor page script and none of the shell's. The wording is held to the editor's art notice and to the deployment notes by portal/tests/notices-page.test.mjs. -->
+<link rel="stylesheet" href="/design/tokens-fremen.css">
+<link rel="stylesheet" href="/design/components-fremen.css">
+<link rel="stylesheet" href="/design/components.css">
+<link rel="stylesheet" href="/design/motion.css">
+<link rel="stylesheet" href="/design/palettes.css">
+<link rel="stylesheet" href="/app.css">
+<script src="/look-boot.js"></script>
+</head>
+<body>
+<header class="d-bar">
+  <svg class="mark" viewBox="0 0 24 24" role="presentation"><path d="M16.5 4.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 1 0 0-6.4zM1.5 18.5c3.6-5.4 7.4-5.6 10.4-2.4 2.4 2.5 5.8 2.7 10.6-1.6v7H1.5z"/></svg>
+  <h1>Player Portal</h1><span class="mut d-pill">Read-only view</span>
+  <a class="d-btn sm" id="back-link" href="/new/">Back to the portal</a>
+</header>
+<main id="main">
+  <h2>Notices</h2>
+  <p>This site shows your own Dune: Awakening data, read only. It is an unofficial fan project and is not affiliated with or endorsed by Funcom. Dune: Awakening and its names belong to their owners.</p>
+
+  <section class="card d-panel" id="art-notice">
+    <h3 class="d-head">Game artwork</h3>
+    <p>The pictures on this site are Dune: Awakening artwork. The artwork belongs to Funcom. It is not licensed by this project and is not covered by the MIT licence of this project's code.</p>
+    <p>The pictures are shown only to players who are signed in, and only so that you can tell which item, skill, house, category or place a row of your own data means. They are served unchanged from this site's own address, with no request to any other site. No picture from a companion app or from any other third party is used.</p>
+    <h4>Pictures shown</h4>
+    <ul class="tight">
+      <li>Item pictures, beside the items in your inventories, the building sets and the customizations.</li>
+      <li>Research and crafting entry pictures, and the Water Discipline research cards and tab picture.</li>
+      <li>Skill, school and school banner pictures, on the Skills page.</li>
+      <li>The 25 House symbols, and the Landsraad and Specialization pictures (mission lanes, specialization banners and emblems, decrees and faction crests).</li>
+      <li>Two map pictures, Arrakeen and Harko Village, only in the quick peek of a House's place in the Landsraad.</li>
+    </ul>
+    <h4>Pictures not shown</h4>
+    <ul class="tight">
+      <li>The Hagga Basin and Deep Desert map pictures, which are held back until they are replaced by renders of the game's own data.</li>
+      <li>The category pictures of the Research and Crafting lists, and the Landsraad reward item pictures, which are held back until the rights are confirmed in writing. Where one is held back, the page shows the name or a plain tile.</li>
+      <li>The two cloth-standard pictures of the Landsraad plaque, the map of the far north and the map marker icons.</li>
+    </ul>
+    <p>If you hold the rights to a picture and want it taken out, open an issue on the Tau repository on GitHub (Project-Arrakis/tabr-tau) and it will be taken out.</p>
+  </section>
+
+  <section class="card d-panel" id="data-notice">
+    <h3 class="d-head">Your data</h3>
+    <h4>Read only</h4>
+    <p>This page only shows what has been read. Nothing you do here changes your game, your character or your data.</p>
+    <h4>What it reads</h4>
+    <p>Your own character's data, read from the game server's admin console by the operator, or by a read-only helper the operator runs when you sign in and have no data yet (it is then asked with your Steam id and the time, nothing more). It never touches your game or your Steam account.</p>
+    <h4>What it shows</h4>
+    <p>Only your own data. Of the other members of your guild only the number of members is shown, with your own role. A base or a vehicle is shown by the name of a region (for example Hagga Rift or Deep Desert), never by coordinates.</p>
+    <h4>Who can see it</h4>
+    <p>You, after you sign in with Steam, and the operator. Steam tells this site that you are you, and nothing else.</p>
+    <h4>How long it is kept</h4>
+    <p>Until you delete it or the operator removes it. Nothing is sold or shared. The site's own logs are kept for 14 days and hold no name, Steam id, position or data of yours; the web server in front of the site may also log your network address, for the same 14 days. A deleted player is gone from backups within 30 days.</p>
+    <h4>Cookies and storage</h4>
+    <p>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. No tracking, no ads, nothing loaded from other sites. Your choices about the look of the page, and which tab was open last, are kept in this browser only and are never sent to the site.</p>
+  </section>
+
+  <section class="card d-panel" id="delete-notice">
+    <h3 class="d-head">Unlink and delete</h3>
+    <p>Sign in and press "Unlink and delete my data" on the start page. Your character data is deleted from this site at once and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it, and a one-way marker of your Steam id is kept so your data is never shown again.</p>
+    <p>For anything else about your data, ask the operator.</p>
+    <p><a class="d-btn" id="start-link" href="/">Go to the start page</a></p>
+  </section>
+</main>
+</body>
+</html>
