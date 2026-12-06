@@ -5,6 +5,8 @@ scripts, or one of the two data routes. `audit` is the pure rule behind it, so t
 /api/ reads inside the page, so a request to /api/ that reaches the network at all is a failure. The helpers below it are the planted failures' tools: an inline style written as
 text (the content security policy must refuse it), a control that writes (must be found), the scan of a page's text and answers (tests/portal_scan.py).
 """
+import json
+import os
 import re
 from urllib.parse import urlsplit
 
@@ -89,3 +91,32 @@ def plant_inline_style(page):
 def write_controls(page):
     """How many controls that write are drawn: a text field, a choice, a text area, the editor's own save and discard buttons. A read-only page draws none."""
     return page.locator(WRITE_CONTROLS).count()
+
+
+# ---- the budgets (issue 134): how big the page is and how much one boot asks for, limits in portal/tests/fixtures/shell-budgets.json
+
+def load_budgets():
+    """The limits of portal/tests/fixtures/shell-budgets.json ('static' for the node test over the files, 'runtime' for a boot in the browser)."""
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "portal", "tests", "fixtures", "shell-budgets.json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def asset_kind(path):
+    """What a requested path is, for the budget's byte counts: page, script, style, font, image, data or other."""
+    if path.startswith("/portal/data/"):
+        return "data"
+    ext = os.path.splitext(path)[1].lower()
+    return {".html": "page", "": "page", ".js": "script", ".css": "style", ".ttf": "font", ".woff": "font", ".woff2": "font",
+            ".png": "image", ".webp": "image", ".jpg": "image", ".svg": "image", ".json": "data"}.get(ext, "other")
+
+
+def over_budget(measured, limits):
+    """The problems in a measurement against its limits, as plain sentences: a number over its limit, or a limit with nothing measured. The same rule as overBudget in portal/tests/helpers/shell-page.mjs."""
+    problems = []
+    for key, limit in limits.items():
+        if key not in measured:
+            problems.append("%s: has a limit (%s) but is not measured" % (key, limit))
+        elif measured[key] > limit:
+            problems.append("%s: %s is over its limit %s" % (key, measured[key], limit))
+    return problems

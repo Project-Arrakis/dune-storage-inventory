@@ -28,7 +28,11 @@ jobs:
           REQUIRE_PAGE_TESTS: "1" # the page tests fail, not skip, without a browser
         run: '"$RUNNER_TEMP/venv/bin/python" -I -m unittest discover -s tests -v'
 
-      - name: portal page tests (no packages needed)
+      # The tests' one development dependency (a DOM parser, pinned with integrity hashes in portal/package-lock.json). Lifecycle scripts are off. Nothing from it is served or shipped.
+      - name: install the portal tests' development dependency
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix portal
+
+      - name: portal page tests
         run: node --test portal/tests/*.test.mjs
 
       - name: test the public-safety check

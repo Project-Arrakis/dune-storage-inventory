@@ -125,5 +125,6 @@ Letting other players link their Steam id and see only their own data needs a ho
 
 ```sh
 python3 -I -m unittest discover -s tests          # includes build_portal, serving and the leak test
-node --test portal/tests/*.test.mjs                # the page's own code; needs Node 20 or later, no packages
+(cd portal && npm ci --ignore-scripts)             # once: the tests' one development dependency (linkedom), never shipped
+node --test portal/tests/*.test.mjs                # the page's own code; needs Node 20.19 or later. Without the install only the DOM-based files are skipped (in CI a missing install fails)
 ```

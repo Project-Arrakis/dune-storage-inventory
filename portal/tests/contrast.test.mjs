@@ -126,3 +126,64 @@ test("the smallest text sizes are not below 12px", () => {
   assert.ok(Number(css.match(/--t-xs:\s*(\d+)px/)[1]) >= 12);
   assert.ok(Number(css.match(/--t-sm:\s*(\d+)px/)[1]) >= 12);
 });
+
+// ---- the new shell page (portal/shell/, issue 134) ----
+// The shell page does not use tokens.css or themes.css: it loads the vendored design module (portal/vendor/design/assets/tokens-fremen.css, the Fremen look, dark "stillsuit night" and light
+// Dayside) and the module's eighteen palettes (palettes.css), which the page's theme menu offers. The module promises its text colours 4.5:1 on the four surfaces and the edge of a control and the
+// focus ring 3:1; this holds the vendored files to that promise, so a vendor sync that moves a colour cannot quietly break it. The colour maths are the ones above.
+const designDir = new URL("../vendor/design/assets/", import.meta.url);
+const tokensFremen = readFileSync(fileURLToPath(new URL("tokens-fremen.css", designDir)), "utf8");
+const palettesCss = readFileSync(fileURLToPath(new URL("palettes.css", designDir)), "utf8");
+const blockAt = (text, header) => {
+  const at = text.indexOf(header + " {");
+  assert.ok(at >= 0, `${header} is a block of the file`);
+  return text.slice(at, text.indexOf("\n}", at));
+};
+const FREMEN = { dark: blockAt(tokensFremen, ":root"), light: blockAt(tokensFremen, ':root[data-theme="light"]') };
+const PALETTES = {};
+for (const m of palettesCss.matchAll(/^:root\[data-palette="([a-z0-9-]+)"\]\[data-theme="(dark|light)"\] \{([^}]*)\}/gm)) PALETTES[`${m[1]} (${m[2]})`] = m[3];
+const hexOf = (text, name) => text.match(new RegExp(String.raw`${name}:\s*(#[0-9a-fA-F]{6})\b`))?.[1];
+const SURFACE4 = ["--c-ground", "--c-panel", "--c-raised", "--c-sunken"];
+const TEXTS = ["--c-text", "--c-dim", "--c-spice", "--c-gold", "--c-ok", "--c-warn", "--c-bad"];
+// Every promise of the module for one theme or palette, as sentences (empty = kept).
+const fremenShortfalls = (text) => {
+  const found = [];
+  const c = (name) => hexOf(text, name) ?? (found.push(`${name} is not a six-digit colour`), null);
+  const need = (fg, bg, floor, what) => {
+    const a = c(fg), b = c(bg);
+    if (a && b && ratio(a, b) < floor) found.push(`${what ?? fg} on ${bg} is ${ratio(a, b).toFixed(2)}:1 (needs ${floor}:1)`);
+  };
+  for (const t of TEXTS) for (const s of SURFACE4) need(t, s, 4.5);
+  for (const t of ["--c-rule", "--c-focus"]) for (const s of ["--c-panel", "--c-raised"]) need(t, s, 3);
+  need("--c-on-spice", "--c-spice", 4.5);
+  need("--c-on-blue", "--c-blue", 4.5);
+  return found;
+};
+
+test("the Fremen look's dark and light themes keep the module's contrast promise (text 4.5:1 on the four surfaces; control edge and focus ring 3:1)", () => {
+  for (const [theme, text] of Object.entries(FREMEN)) assert.deepEqual(fremenShortfalls(text), [], theme + ": " + JSON.stringify(fremenShortfalls(text)));
+});
+
+test("every palette the theme menu offers keeps the same promise in its own theme", () => {
+  assert.ok(Object.keys(PALETTES).length >= 18, `palettes.css holds the eighteen palettes (found ${Object.keys(PALETTES).length})`);
+  const failed = {};
+  for (const [id, text] of Object.entries(PALETTES)) {
+    const s = fremenShortfalls(text);
+    if (s.length) failed[id] = s;
+  }
+  assert.deepEqual(failed, {}, JSON.stringify(failed, null, 1));
+});
+
+test("the light colours are written twice in the Fremen tokens (the system setting and the forced theme) and the two agree", () => {
+  const media = tokensFremen.slice(tokensFremen.indexOf("@media (prefers-color-scheme: light)"), tokensFremen.indexOf(':root[data-theme="light"]'));
+  const names = (t) => Object.fromEntries([...t.matchAll(/(--c-[a-z0-9-]+):\s*(#[0-9a-fA-F]{6}|rgba?\([^)]*\))/g)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(names(media), names(FREMEN.light));
+});
+
+test("the colour check fires: a planted grey text, a weak focus ring and a washed label are each reported", () => {
+  const swap = (text, name, to) => text.replace(new RegExp(String.raw`${name}:\s*#[0-9a-fA-F]{6}`), `${name}: ${to}`);
+  assert.ok(fremenShortfalls(swap(FREMEN.dark, "--c-dim", "#4a4a4a")).some((s) => s.startsWith("--c-dim on")));
+  assert.ok(fremenShortfalls(swap(FREMEN.dark, "--c-focus", "#2a2928")).some((s) => s.startsWith("--c-focus on")));
+  assert.ok(fremenShortfalls(swap(FREMEN.light, "--c-on-blue", "#9a9a9a")).some((s) => s.startsWith("--c-on-blue on")));
+  assert.ok(fremenShortfalls("--c-text: red;").length > 0, "a block that holds no colour is reported, not skipped");
+});
