@@ -30,12 +30,12 @@ ALLOW = {
     "wallet": {"solaris": True, "intel": True},
     "specializations": {"unspentSkillPoints": True, "unspentPoints": True, "spentSkillPoints": True,
                         "tracks": [{"name": True, "level": True, "xp": True, "keystones": True, "keystoneTotal": True}],
-                        "skills": [{"name": True, "type": True, "rank": True, "maxRank": True, "specialization": True, "pointsSpent": True}]},
+                        "skills": [{"name": True, "type": True, "module": True, "rank": True, "maxRank": True, "specialization": True, "pointsSpent": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
     # What the character carries and its faction standing (console_api.player_inventory and player_reputation); no id of any kind.
     "inventory": {"maxSlots": True, "maxVolume": True, "truncated": True,
                   "rows": [{"item": True, "name": True, "category": True, "stacks": True, "quality": True, "slot": True,
-                            "kind": True, "durability": True, "maxDurability": True}]},
+                            "kind": True, "durability": True, "maxDurability": True, "augments": [True]}]},
     "reputation": [{"faction": True, "reputation": True, "rank": True, "rankLimit": True}],
     # The recipes and building sets the character has (the catalogs are only counted: total, and unlocked or owned).
     "crafting": {"total": True, "unlocked": True, "truncated": True,
@@ -53,12 +53,16 @@ ALLOW = {
                      "rows": [{"item": True, "name": True, "group": True, "status": True}]},
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
                   "fuel_percent": True, "map": True, "x": True, "y": True,
-                  "cargo": {"maxSlots": True, "usedSlots": True,
+                  # fuel held, tank size, the game's state, when stored, and the parts (the part's key is carried as item)
+                  "fuel": True, "max_fuel": True, "lifecycle_state": True, "stored_at": True,
+                  "modules": [{"item": True, "name": True, "condition": True, "max_condition": True, "condition_percent": True, "estimated": True}],
+                  "cargo": {"maxSlots": True, "usedSlots": True, "maxVolume": True, "currentVolume": True, "volumeComplete": True,
                             "items": [{"templateId": True, "qualityLevel": True, "quantity": True, "stackCount": True,
-                                       "lowestDurabilityPercent": True, "augmentCount": True}]}}],
+                                       "lowestDurabilityPercent": True, "augmentCount": True, "slots": [True]}]}}],
     "bases": [{"name": True, "type": True, "ownership": True, "map": True, "x": True, "y": True, "buildingCount": True,
                "placeableCount": True, "generatorCount": True, "fuelCells": True, "generatorRuntimeSeconds": True,
-               "waterContainers": [{"stored": True, "capacity": True, "percent": True}]}],
+               "generatorUnstockedCount": True, "waterStored": True, "waterCapacity": True,
+               "waterContainers": [{"stored": True, "capacity": True, "percent": True, "type": True, "count": True}]}],
     # Other members' names, roles, levels and status are what the portal itself shows the player; nothing else
     # about them (no id, last seen, position) is read.
     "guild": {"name": True, "role": True, "membershipCount": True,
@@ -81,7 +85,7 @@ ALLOW = {
 CONSOLE = {"xp": True, "level": True, "unspentSkillPoints": True, "totalSkillPoints": True, "maxIntel": True, "health": True, "maxHealth": True,
            "maxHealthEstimated": True, "hydration": True, "maxHydration": True, "spiceAddiction": True,
            "maxSpiceAddiction": True, "intel": True, "solarisWallet": True, "houseCredit": True,
-           "solarisBackpack": True, "iceBackpack": True, "coldLevel": True, "maxColdLevel": True, "maxColdLevelEstimated": True,
+           "solarisBackpack": True, "iceBackpack": True, "currencies": [{"label": True, "balance": True}], "coldLevel": True, "maxColdLevel": True, "maxColdLevelEstimated": True,
            "frostbiteStage": True, "frostbiteStageName": True, "frostbiteStacks": True, "frostbiteThresholds": [True],
            "heatExhaustion": True, "maxHeatExhaustion": True, "sunstroke": True, "observedAt": True}
 
