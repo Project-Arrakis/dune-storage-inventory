@@ -869,6 +869,7 @@ class PortalShell(unittest.TestCase):
 
     def test_on_a_phone_the_summary_is_compact_and_the_tab_starts_on_the_first_screen(self):
         page = self.open(viewport=self.PHONE)
+        page.wait_for_selector("#portal-note")  # the tab under the summary is drawn
         box = page.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect();
             return { summary: r('#sumcard').height, sub: r('#sumcard ~ .sub').top, note: r('#portal-note').top, tiles: document.querySelectorAll('#sumcard .kv').length,
                      grid: getComputedStyle(document.querySelector('#sumcard .grid')).gridTemplateRows.split(' ').length }; }""")
