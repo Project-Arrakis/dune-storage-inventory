@@ -12,7 +12,7 @@ sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
 
 import hosted_pilot, hosted_static  # noqa: E402
 from test_build_hosted import markers  # noqa: E402
-from test_hosted_pilot import Browser, Env, STEAM_A, STEAM_B  # noqa: E402
+from test_hosted_pilot import Browser, Env, STEAM_A, STEAM_B, in_flight, stall, wait_until  # noqa: E402
 
 REAL = os.path.join(ROOT, "portal", "vendor")
 # The policy of the issue, word for word; the server adds frame-ancestors 'none' (a further restriction).
@@ -639,6 +639,23 @@ class Answers(unittest.TestCase):
             site.a.get("/app.js")
             site.a.get("/app.js", headers={"If-None-Match": "*"})
         self.assertEqual(site.env.app.static_active, 0)  # every place was given back
+
+    def test_with_the_cap_per_client_the_static_share_and_the_data_reserve_still_hold(self):
+        site = Site(self, app_kw=dict(forwarded_header="X-Real", per_client=3))
+        env, app = site.env, site.env.app
+        for _ in range(3):
+            stall(self, env, "198.51.100.1")  # one client at its cap, on connections that carry no static request
+        self.assertTrue(wait_until(lambda: sum(env.server.in_flight.values()) == 3))
+        other = [("X-Real", "198.51.100.2")]
+        self.assertEqual(site.a.get("/app.js", headers=[("X-Real", "198.51.100.1")])[0], 503)  # the client at its cap: refused before any route
+        self.assertEqual(site.a.get("/app.js", headers=other)[0], 200)  # another client's static file is served
+        app.static_cap = 0  # and when every static place is taken ...
+        status, headers, _ = site.a.get("/app.js", headers=other)
+        self.assertEqual((status, headers["retry-after"]), (503, "1"))
+        self.assertEqual(site.a.get("/portal/data/d1.json", headers=other)[0], 200)  # ... the data route and the pages are still answered
+        self.assertEqual(site.a.get("/", headers=other)[0], 200)
+        app.static_cap = hosted_pilot.STATIC_MAX_ACTIVE
+        self.assertEqual(app.static_active, 0)
 
     def test_a_static_request_does_not_read_the_link_table_or_sweep_but_the_data_route_does(self):
         site = Site(self)

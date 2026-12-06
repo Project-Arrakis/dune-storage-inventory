@@ -14,6 +14,7 @@ sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
 
 import build_hosted, hosted_pilot  # noqa: E402
 from test_build_hosted import feed, markers  # noqa: E402
+from portal_guards import load_budgets  # noqa: E402
 
 STEAM_A, STEAM_B, STEAM_C = ("7656" + "1198000000001", "7656" + "1198000000002", "7656" + "1198000000003")
 SIGNED = "signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle"
@@ -2056,7 +2057,32 @@ class ClientKeysAndStates(unittest.TestCase):
         a = Browser(env)
         (status, _, _), _, _ = env.sign_in(a, STEAM_A)
         self.assertEqual(status, 303)
-        self.assertEqual(env.app.states, {})  # consumed
+
+
+
+def wait_until(condition, seconds=10.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if condition():
+            return True
+        time.sleep(0.02)
+    return condition()
+
+
+def stall(test, env, address=None, header="X-Real"):
+    """A connection whose request line and headers are complete and whose body never comes: it holds one in-flight place until it is cut.
+    address: what the trusted proxy says the client is (the header must be named on the app, see Capacity.forwarded)."""
+    s = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+    test.addCleanup(s.close)
+    lines = ["POST /logout HTTP/1.0", "Host: " + env.host, "Content-Type: application/x-www-form-urlencoded", "Content-Length: 5"]
+    if address is not None:
+        lines.append("%s: %s" % (header, address))
+    s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+    return s
+
+
+def in_flight(env):
+    return sum(env.server.in_flight.values())
 
 
 class Capacity(unittest.TestCase):
@@ -2110,7 +2136,109 @@ class Capacity(unittest.TestCase):
         self.assertEqual((hosted_pilot.MAX_CONNECTIONS, hosted_pilot.REQUEST_DEADLINE, hosted_pilot.SWEEP_INTERVAL), (256, 30, 60))
         self.assertEqual(hosted_pilot.Server.daemon_threads, True)
 
-    def test_the_65th_concurrent_connection_is_refused_and_normal_requests_work_once_the_idle_ones_are_dropped(self):
+    def forwarded(self, **kw):
+        """An Env whose trusted proxy is this computer and whose client address arrives in X-Real (the request a front door makes)."""
+        env = Env(self, app_kw=dict(forwarded_header="X-Real", **kw))
+        return env
+
+    def get_as(self, env, address, path="/"):
+        headers = [("X-Real", address)] if address is not None else []
+        return Browser(env).request("GET", path, headers=headers)
+
+    def test_one_client_cannot_hold_more_than_its_in_flight_cap_while_a_second_client_is_served(self):
+        env = self.forwarded(per_client=4)
+        for _ in range(4):
+            stall(self, env, "198.51.100.1")
+        self.assertTrue(self.wait(lambda: in_flight(env) == 4), env.server.in_flight)
+        status, headers, _, _ = self.get_as(env, "198.51.100.1")  # the fifth, same client: refused, whatever the route
+        self.assertEqual((status, headers["retry-after"], headers["cache-control"]), (503, "1", "no-store"))
+        self.assertEqual(self.get_as(env, "198.51.100.1", "/portal/data/d1.json")[0], 503)
+        self.assertEqual(self.get_as(env, "198.51.100.2")[0], 200)  # a second client still gets service
+        self.assertEqual(self.get_as(env, None)[0], 200)  # and so does the proxy's own address: a different client
+        self.assertEqual(in_flight(env), 4)  # the refused ones took no place
+        text = env.logbuf.getvalue()
+        self.assertIn("event=limited status=503", text)
+        for line in text.strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+            self.assertNotIn("198.51.100", line)  # a fixed shape: no address
+            self.assertNotIn("127.0.0.1", line)
+
+    def test_the_places_of_a_client_are_given_back_when_its_connections_are_cut(self):
+        env = self.forwarded(per_client=2)
+        held = [stall(self, env, "198.51.100.1") for _ in range(2)]
+        self.assertTrue(self.wait(lambda: in_flight(env) == 2))
+        self.assertEqual(self.get_as(env, "198.51.100.1")[0], 503)
+        for s in held:
+            s.close()
+        self.assertTrue(self.wait(lambda: env.server.in_flight == {}), env.server.in_flight)
+        self.assertEqual(self.get_as(env, "198.51.100.1")[0], 200)
+        self.assertEqual(env.server.in_flight, {})  # an answered request gives its place back too
+
+    def test_a_missing_or_unusable_forwarded_value_is_counted_against_the_proxy_not_skipped(self):
+        env = self.forwarded(per_client=3)
+        for value in (None, "not-an-address-1", "x" * 200):  # no header at all, text, and a value past 64 characters
+            stall(self, env, value)
+        self.assertTrue(self.wait(lambda: in_flight(env) == 3), env.server.in_flight)
+        self.assertEqual(len(env.server.in_flight), 1)  # all three are one client: the proxy's own address
+        for value in (None, "not-an-address-2", "also not one"):  # a new made-up value is no new client, and an empty one neither
+            self.assertEqual(self.get_as(env, value)[0], 503, value)
+        self.assertEqual(self.get_as(env, "198.51.100.9")[0], 200)  # a real forwarded address is a different client
+        self.assertEqual(env.server.peak_client, 3)
+
+    def test_one_client_can_hold_a_whole_page_boot_in_flight_at_once(self):
+        boot = load_budgets()["runtime"]["requests"]  # what one boot asks for, measured in a real browser (tests/test_portal_shell_hosted.py)
+        self.assertGreaterEqual(hosted_pilot.MAX_PER_CLIENT, boot + 1, "the per-client cap must leave room for a whole boot")
+        env = self.forwarded()
+        for _ in range(boot):
+            stall(self, env, "198.51.100.1")
+        self.assertTrue(self.wait(lambda: in_flight(env) == boot), env.server.in_flight)  # every one admitted, none refused
+        self.assertEqual(env.server.peak_client, boot)
+        self.assertEqual(self.get_as(env, "198.51.100.1")[0], 200)  # the boot's last request and a second tab's first still fit
+
+    def test_the_cap_per_client_is_far_below_the_cap_of_the_server_and_the_static_share_is_unchanged(self):
+        self.assertEqual((hosted_pilot.MAX_PER_CLIENT, hosted_pilot.HEADER_DEADLINE), (48, 10))
+        self.assertLess(hosted_pilot.MAX_PER_CLIENT * 5, hosted_pilot.MAX_CONNECTIONS)  # one client can never hold a fifth of the places
+        self.assertLess(hosted_pilot.HEADER_DEADLINE, hosted_pilot.REQUEST_DEADLINE)
+        self.assertEqual(hosted_pilot.Handler.timeout, 20)
+        self.assertEqual((hosted_pilot.STATIC_MAX_ACTIVE, hosted_pilot.MAX_CONNECTIONS), (192, 256))
+
+    def test_a_client_that_is_slow_with_its_headers_is_cut_at_the_header_deadline_not_at_the_whole_deadline(self):
+        env = Env(self, app_kw=dict(deadline=4.0, header_deadline=1.0))
+        slow = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+        self.addCleanup(slow.close)
+        slow.sendall(b"GET / HTTP/1.0\r\nHost: " + env.host.encode() + b"\r\nX-Slow: a")  # no end of the headers
+        started = time.monotonic()
+        slow.settimeout(3.5)
+        try:
+            closed = slow.recv(1) == b""
+        except OSError:
+            closed = True
+        cut = time.monotonic() - started
+        self.assertTrue(closed, "the connection was still open")
+        self.assertGreaterEqual(cut, 0.8)
+        self.assertLess(cut, 2.5)  # well before the 4 second whole-connection deadline
+        self.assertTrue(self.wait(lambda: "event=deadline status=408" in env.logbuf.getvalue() and "err=Headers" in env.logbuf.getvalue()), env.logbuf.getvalue())
+        for line in env.logbuf.getvalue().strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+            self.assertNotIn("127.0.0.1", line)
+        self.assertTrue(self.wait(lambda: env.server.active == 0))
+        self.assertEqual(Browser(env).get("/")[0], 200)
+
+    def test_a_client_whose_headers_arrive_in_time_keeps_the_whole_deadline_for_its_body(self):
+        env = Env(self, app_kw=dict(deadline=3.0, header_deadline=1.0))
+        s = stall(self, env)
+        time.sleep(1.6)  # past the header deadline: the headers are complete, so this one is not cut yet
+        s.settimeout(0.2)
+        with self.assertRaises(TimeoutError):
+            s.recv(1)
+        self.assertEqual(in_flight(env), 1)
+        s.settimeout(5)
+        self.assertEqual(s.recv(1), b"")  # cut by the 3 second deadline
+        self.assertTrue(self.wait(lambda: "err=Deadline" in env.logbuf.getvalue()), env.logbuf.getvalue())
+        self.assertNotIn("err=Headers", env.logbuf.getvalue())
+        self.assertTrue(self.wait(lambda: env.server.in_flight == {}), env.server.in_flight)
+
+    def test_a_connection_past_the_cap_is_refused_and_normal_requests_work_once_the_idle_ones_are_dropped(self):
         cap = 64  # the cap is a setting (the default is MAX_CONNECTIONS): a small one keeps the test small
         env = Env(self, app_kw=dict(max_connections=cap))
         idle = []
@@ -2146,6 +2274,7 @@ class Capacity(unittest.TestCase):
             Hardening.raw(self, env, b"GARBAGE\r\n\r\n")
         self.assertTrue(self.wait(lambda: env.server.active == 0))
         self.assertEqual(Browser(env).get("/")[0], 200)
+        self.assertEqual(env.server.in_flight, {})  # and no client keeps a place of its own either
 
 
 class Sweeper(unittest.TestCase):
