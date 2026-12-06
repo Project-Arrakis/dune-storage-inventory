@@ -53,14 +53,14 @@ ALLOW = {
     "buildingSets": {"total": True, "owned": True, "pending": True, "truncated": True,
                      "rows": [{"item": True, "name": True, "group": True, "status": True}]},
     "vehicles": [{"type": True, "name": True, "condition_percent": True, "condition_estimated": True,
-                  "fuel_percent": True, "map": True, "x": True, "y": True,
+                  "fuel_percent": True, "map": True, "x": True, "y": True, "region": True,  # region: a name only (tools/regions.py)
                   # fuel held, tank size, the game's state, when stored, and the parts (the part's key is carried as item)
                   "fuel": True, "max_fuel": True, "lifecycle_state": True, "stored_at": True, "stored_reason": True,
                   "modules": [{"item": True, "name": True, "condition": True, "max_condition": True, "condition_percent": True, "estimated": True}],
                   "cargo": {"maxSlots": True, "usedSlots": True, "maxVolume": True, "currentVolume": True, "volumeComplete": True,
                             "items": [{"templateId": True, "qualityLevel": True, "quantity": True, "stackCount": True,
                                        "lowestDurabilityPercent": True, "augmentCount": True, "slots": [True]}]}}],
-    "bases": [{"name": True, "type": True, "ownership": True, "map": True, "x": True, "y": True, "buildingCount": True,
+    "bases": [{"name": True, "type": True, "ownership": True, "map": True, "x": True, "y": True, "region": True, "buildingCount": True,
                "placeableCount": True, "generatorCount": True, "fuelCells": True, "generatorRuntimeSeconds": True,
                "generatorFuelCapacity": True, "generatorFuelCapacityComplete": True, "generatorUnstockedCount": True, "waterStored": True, "waterCapacity": True,
                "waterContainers": [{"stored": True, "capacity": True, "percent": True, "type": True, "count": True}]}],
