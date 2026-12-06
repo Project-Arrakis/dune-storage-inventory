@@ -14,6 +14,9 @@
 // join a row to its list (a base, a container, a vehicle) are positions in the answer, never a number of the game's database. Four routes take one number in their query
 // (the base or the container): build() holds one answer per number, under the key routeKey() gives for the path and the query.
 //
+// Group (d), issue 149: the Landsraad board (one answer, /api/landsraad): the 25 houses, their tiers and the character's own contribution, the term and its two decrees, and the place of
+// each house's representative joined by the house's name from a fixed table. Houses, terms and decrees are numbered by their position in the answer, and what other players gave is never carried.
+//
 // What the snapshot does not hold stays out of the answer (never made up), and notes() says so in words for the page to show on the tab. The snapshot keeps only the rows the
 // character has (its recipes, its research entries, the sets it owns, the steps it has started); the editor's own tables fill the rest of its lists (group f), so until then a
 // list here is the character's own and nothing else.
@@ -303,6 +306,7 @@
       buildingsets: 'Only the building sets this character owns or has waiting are listed' + (nBs ? ' (' + nBs.toLocaleString('en-US') + of(nBs, bs.total) + ')' : '') + '. The sets it does not have, which sets are experimental and the new buildable pieces are not in the portal\'s data yet.' + cut(bs),
       journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
       ...notesB(player),
+      ...groupD.notesD(player),
       ...notesC(player),
     };
   }
@@ -337,6 +341,152 @@
     };
   }
 
+  // ---- group (d), issue 149: the Landsraad. The answer shape is the editor's own (tests/fixtures/tau-answers-group-d.json). Houses are numbered by their position in the answer, never by a
+  // number of the game's database, and nothing about another player is carried (the editor's rows of who gave what). The editor's two factions have the editor's own numbers 1 and 2.
+  // (kept in its own function so its names cannot clash with those of another group)
+  const groupD = (function () {
+    const FACTION_IDS = { atreides: 1, harkonnen: 2 };
+    // The specialization line each house raises (a reference table of the portal, portal/js/reference.js houseLine: the test of this group keeps the two the same). The key is the house's name in lower case.
+    const HOUSE_LINE = {
+      imota: 'Combat', mikkarol: 'Combat', moritani: 'Combat', novebruns: 'Combat', thorvald: 'Combat',
+      alexin: 'Crafting', ecaz: 'Crafting', hagal: 'Crafting', lindaren: 'Crafting', maros: 'Crafting',
+      argosaz: 'Exploration', hurata: 'Exploration', taligari: 'Exploration', varota: 'Exploration', wallach: 'Exploration',
+      dyvetz: 'Gathering', kenola: 'Gathering', sor: 'Gathering', tseida: 'Gathering', wayku: 'Gathering',
+      mutelli: 'Sabotage', richese: 'Sabotage', spinette: 'Sabotage', vernius: 'Sabotage', wydras: 'Sabotage',
+    };
+    // The fixed place of each house's representative, the same in every game and for every player: [map, area, place, grid cell, pin across, pin down]. The pin is a fraction of the editor's picture of
+    // the map and is given only for the two maps whose picture the portal vendors (Arrakeen and Harko Village); the Hagga Basin and Deep Desert pictures are held back, so those houses have a place as
+    // text only. A place with words in the third column is from public guides and not confirmed in the game (the editor says so). The areas of the Hagga Basin are the game's own names.
+    const HAGGA = 'Hagga Basin', DEEP_MAP = 'Deep Desert', ARRAKEEN = 'Arrakeen', HARKO = 'Harko Village';
+    const PLACES = {
+      argosaz: [HAGGA, 'Hagga Basin South'], dyvetz: [HAGGA, 'Hagga Rift'], ecaz: [HAGGA, 'Hagga Rift'], hagal: [HAGGA, 'Eastern Shield Wall'], hurata: [HAGGA, 'Eastern Vermillius Gap'],
+      imota: [HAGGA, 'Jabal Eifrit Al-sharq'], kenola: [HAGGA, 'Mysa Tarill'], lindaren: [HAGGA, 'Western Shield Wall'], mikkarol: [HAGGA, 'Jabal Eifrit Al-janub'], moritani: [HAGGA, 'Hagga Rift'],
+      novebruns: [HAGGA, 'Western Vermillius Gap'], richese: [HAGGA, 'Eastern Shield Wall'], sor: [HAGGA, 'Jabal Eifrit Al-gharb'], taligari: [HAGGA, 'Mysa Tarill'], thorvald: [HAGGA, 'Hagga Rift'],
+      tseida: [HAGGA, 'Eastern Vermillius Gap', 'The Anvil Tradepost'], vernius: [HAGGA, 'Eastern Shield Wall'], wydras: [HAGGA, 'Sheol'],
+      mutelli: [ARRAKEEN, ARRAKEEN, '', '', 0.6966, 0.3783], varota: [ARRAKEEN, ARRAKEEN, '', '', 0.4178, 0.1899], wallach: [ARRAKEEN, ARRAKEEN, '', '', 0.0013, 0.6189],
+      alexin: [HARKO, HARKO, '', '', 0.5842, 0.5672], spinette: [HARKO, HARKO, '', '', 0.471, 0.532],
+      maros: [DEEP_MAP, DEEP_MAP, '', 'B8'], wayku: [DEEP_MAP, DEEP_MAP, '', 'A2'],
+    };
+    const MAP_KEYS = { [ARRAKEEN]: 'Arrakeen', [HARKO]: 'HarkoVillage' };
+    const houseKey = (name) => str(name).trim().toLowerCase().replace(/^da_house/, '').replace(/^house\s+/, '').replace(/^mikarrol$/, 'mikkarol');
+    const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    function placeOf(name) {
+      const k = houseKey(name);
+      if (!own(PLACES, k)) return { known: false };
+      const [map, area, place, cell, px, py] = PLACES[k];
+      const loc = { known: true, map, area, place: place || '', cell: cell || '', unconfirmed: !!place, map_key: '' };
+      if (num(px) !== null && num(py) !== null) { loc.map_key = MAP_KEYS[map]; loc.x = px; loc.y = py; }
+      return loc;
+    }
+    // The names and effect lines the game shows for each decree (the same table as portal/js/reference.js, kept the same by the test): [name, variant, effect], by the decree's name in lower case.
+    const DECREES = {
+      experiencerateincrease: ['Scholarly Collaboration', '', 'Experience gain is increased by 50%'],
+      rangeddamageincreased: ['In Honor of the Fallen', 'Ranged', 'Ranged weapon damage increased by 33%'],
+      meleedamageincreased: ['In Honor of the Fallen', 'Melee', 'Melee weapon damage increased by 33%'],
+      craftingcostreduced: ['CHOAM Production Contract', '', 'Crafting costs are reduced by 25%'],
+      dropinventoryondefeatactive: ['The Right of Salvage', '', 'All items are dropped and can be looted by anyone when defeated in PVP zones in the Deep Desert'],
+      repairandrefiningtimes: ['CHOAM Refining Contract', '', 'Repair costs and refining times are reduced by 75%'],
+      specialvendoractive_vehicles: ['Exclusive Vehicle Import Rights', '', 'Access to a Landsraad Vehicle Vendor'],
+      specialvendoractive_weapons: ['Exclusive Weapon Import Rights', '', 'Access to a Landsraad Weapon Vendor'],
+      specialvendoractive_armor: ['Exclusive Armor Import Rights', '', 'Access to a Landsraad Armor Vendor'],
+      specialvendoractive_utilities: ['Exclusive Tool Import Rights', '', 'Access to a Landsraad Tool Vendor'],
+      dampeningcontrollersremoved: ['Dampening Controllers Removed', '', 'Double Sandcrawler Spice Yield, but 50% more Sandcrawler Worm Threat.'],
+      favoredsurvivors: ['Favored Survivors', '', '+2 Heat Protection and +50 Cold Protection'],
+      waterrationseased: ['Water Rations Eased', '', 'Water costs in fabrication and refining are reduced by 70%'],
+      stolengoodsrecovery: ['Notice: Stolen Goods Recovery', '', 'Increased chances for higher grade equipment'],
+      increasedcompetitiondirective: ['CHOAM Increased Competition Directive', '', 'Increases the chance for better stats by 15% when crafting augments'],
+    };
+    function decreeRow(id, name, active, elected) {
+      const k = name.toLowerCase(), row = { id, decree_name: name, active, elected, in_rotation: false, name_known: own(DECREES, k) };
+      if (own(DECREES, k)) { const [n, variant, effect] = DECREES[k]; row.display_name = variant ? n + ' (' + variant + ')' : n; row.effect = effect; row.variant = variant; }
+      return row;
+    }
+    const decreeName = (v) => (typeof v === 'string' ? v.trim().slice(0, 80) : '');
+
+    // The contribution of the character is known only where the collector could read it (contributionsKnown); where it could not, every house has none of it and the tab says so.
+    // A house the data gives no readable board position or name still goes in: the editor's own checks then say the board is not usable.
+    function landsraad(player, observedAt) {
+      const L = obj(player.landsraad), known = L.contributionsKnown === true;
+      const term = isObj(L.term) ? L.term : null;
+      const names = [];
+      const factionId = (name) => {
+        const k = str(name).trim().toLowerCase();
+        if (!k) return null;
+        if (own(FACTION_IDS, k)) return FACTION_IDS[k];
+        if (!names.includes(k)) names.push(k);
+        return 3 + names.indexOf(k);
+      };
+      const labelOf = {}; // the faction's name as the data writes it, by its number
+      const idOf = (name) => { const id = factionId(name); if (id !== null && id > 2) labelOf[id] = str(name).trim().slice(0, 80); return id; };
+      const sorted = list(L.houses).map((h, i) => ({ h, i })).sort((a, b) => {
+        const x = num(a.h.board), y = num(b.h.board);
+        return (x === null) - (y === null) || (x !== null && y !== null && x - y) || a.i - b.i;
+      }).map((e) => e.h);
+      const tasks = sorted.map((h, i) => {
+        const name = str(h.name).trim().slice(0, 80), board = num(h.board), winner = idOf(h.winner);
+        const mine = known && num(h.mine) !== null && h.mine >= 0 ? h.mine : 0;
+        const tiers = list(h.tiers).filter((t) => num(t.threshold) !== null && num(t.amount) !== null && typeof t.item === 'string' && t.item).sort((a, b) => a.threshold - b.threshold);
+        const progress = num(h.progress);
+        return {
+          id: i + 1, board_index: board !== null && Number.isInteger(board) ? board : null, house_name: name,
+          goal_amount: num(h.goal), completed: typeof h.completed === 'boolean' ? (h.completed ? 1 : 0) : null, winning_faction_id: winner,
+          // one number for the whole house is all the data holds: it is the winner's, where there is a winner; for an open house it cannot be given to a faction
+          contributions: winner !== null && progress !== null && progress >= 0 ? [{ faction_id: winner, amount: progress }] : [],
+          my_contribution: mine, my_recorded: known && mine > 0,
+          rewards: tiers.map((t) => { const reached = mine >= t.threshold; return { threshold: t.threshold, amount: t.amount, template_id: t.item, shown_amount: t.amount, shown_template_id: t.item, swatch: false, reached, reward_state: reached ? 'no_row' : 'not_reached' }; }),
+          location: placeOf(name), line: own(HOUSE_LINE, houseKey(name)) ? HOUSE_LINE[houseKey(name)] : '',
+        };
+      });
+
+      // the term, and the two decrees it names (numbered by their place in this answer)
+      const decrees = [];
+      let termOut = null, clock;
+      if (term) {
+        const active = decreeName(term.activeDecree), elected = decreeName(term.electedDecree);
+        if (active) decrees.push(decreeRow(decrees.length + 1, active, true, active === elected));
+        if (elected && elected !== active) decrees.push(decreeRow(decrees.length + 1, elected, false, true));
+        const number = typeof term.number === 'string' ? term.number.trim() : term.number;
+        const reigning = idOf(term.reigningFaction);
+        termOut = { term_id: /^[0-9]{1,6}$/.test(String(number)) ? Number(number) : null, reigning_faction_id: reigning,
+          active_decree_id: active ? 1 : null, elected_decree_id: elected ? (elected === active ? 1 : decrees.length) : null };
+        // The editor counts the time left on the game's play clock. The data holds the term's end as a date and the time it was read, so the clock here starts at that time: "Ends in" is the
+        // time left as of the data, never from now.
+        const end = Date.parse(str(term.endsAt)), seen = Date.parse(str(observedAt));
+        if (Number.isFinite(end) && Number.isFinite(seen) && end - seen < 9e7 * 1000) { termOut.end_time = Math.max(0, Math.floor((end - seen) / 1000)); clock = { play_seconds: 0, saved_at: Math.floor(seen / 1000) }; }
+      }
+      const factions = [{ id: 1, name: 'Atreides' }, { id: 2, name: 'Harkonnen' }, ...Object.keys(labelOf).map(Number).sort((a, b) => a - b).map((id) => ({ id, name: labelOf[id] }))];
+      const o = obj(player.overview), mineFaction = own(FACTION_IDS, str(o.faction).trim().toLowerCase()) ? FACTION_IDS[str(o.faction).trim().toLowerCase()] : null;
+      const out = { term: termOut, tasks, decrees, rotation: [], factions, character: { name: str(o.characterName), faction_id: mineFaction } };
+      if (clock) out.clock = clock;
+      // the character's level on each specialization line, so the board can say Level N (the editor's own key and spelling)
+      const levels = {};
+      for (const t of list(obj(player.specializations).tracks)) if (typeof t.name === 'string' && Number.isInteger(t.level) && t.level >= 0 && t.name.trim()) levels[t.name.trim()] = t.level;
+      if (Object.keys(levels).length) out.specialization_levels = levels;
+      return out;
+    }
+    // The names of the reward items for the page's item catalogue, as the words of the id (the whole catalogue from the editor's game data is group (f)); an item already in the catalogue keeps its entry.
+    const idWords = (id) => String(id).replace(/^BP_/i, '').replace(/_C(_\d+)?$/i, '').replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/([0-9])([A-Z][a-z])/g, '$1 $2').trim();
+    function withRewardItems(items, player) {
+      const seen = new Set(items.map((e) => e.id));
+      for (const h of list(obj(player.landsraad).houses)) for (const t of list(h.tiers)) {
+        if (typeof t.item !== 'string' || !t.item || seen.has(t.item)) continue;
+        seen.add(t.item); items.push({ id: t.item, name: idWords(t.item) || t.item, category: '', group: '' });
+      }
+      return items;
+    }
+    // What the Landsraad tab does not show, in words for the page.
+    function notesD(player) {
+      const L = obj(player.landsraad);
+      return { landsraad: [
+        'The houses, goals, tiers and the places of the houses are shown; the places are fixed game facts and not read from the save.',
+        ...(L.contributionsKnown === true ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it and the filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
+        'Each faction\'s own progress, whether a reward was collected, earlier terms and the decree rotation are not in the portal\'s data yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded, and the decree list holds only the decrees the term names.',
+        'Ends in is the time left as of the data, not from now.',
+        'The map pictures of the Hagga Basin and the Deep Desert are not shown: those places are text only.',
+      ].join(' ') };
+    }
+    return { landsraad, withRewardItems, notesD };
+  })();
   // ---- group (c), issue 148: Skills and Specialization. Both read the snapshot's `specializations` part (the five tracks, the skills) and the point totals. The answer shapes are the
   // editor's own (tests/fixtures/tau-answers-group-c.json). What the snapshot lacks stays out: no skill the character has not learned (the editor's catalogue, group f), no tree, no
   // cost of a rank, no keystone list; the page then shows no picture where the data has no module tag, "Rank unknown" where it has no rank, and counts only (never a list) of keystones.
@@ -430,7 +580,7 @@
   const COUNTS = () => ({ holdingOther: 0, notFull: 0, total: 0, unknown: 0 });
 
   function build(dataset) {
-    const player = obj(obj(dataset).player);
+    const player = obj(obj(dataset).player), observedAt = obj(dataset).observedAt;
     return {
       '/api/save/state': SAVE_STATE(),
       '/api/autopass/launch': LAUNCH(),
@@ -441,7 +591,7 @@
       '/api/player/blood-sacks': COUNTS(),
       '/api/player/factions': factions(player),
       '/api/player/inventory': inventory(player),
-      '/api/catalog/items': catalog(player),
+      '/api/catalog/items': groupD.withRewardItems(catalog(player), player),
       '/api/player/research': research(player),
       '/api/player/crafting': crafting(player),
       '/api/player/building-sets': buildingSets(player),
@@ -449,6 +599,7 @@
       '/api/player/tags': [],
       ...basesRoutes(player),
       '/api/vehicles': vehicles(player),
+      '/api/landsraad': groupD.landsraad(player, observedAt),
       '/api/player/skills': skillsAnswer(player),
       '/api/player/specs': specsAnswer(player),
       '/api/portal/notes': notes(player),

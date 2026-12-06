@@ -2,7 +2,7 @@
 // as it was before the stand-in took its place, shapes it with the adapter, and answers the page's reads from that. These are the only requests the shell makes beyond
 // its own files. A route that takes a number in its query (/api/bases/power?base=2) is answered from the adapter's answer for that number.
 // After the stand-in is installed it also asks it once for /api/portal/notes (the adapter's own answer, not a route of the editor's page) and shows, above each tab
-// that lists only what the character has, one line saying what that tab does not show. The folder is named by <meta name="portal-data"> in the page (a plain path under this server); a profile entry is taken only if it is a plain file name.
+// that lists only what the character has (and above the Landsraad board), one line saying what that tab does not show. The folder is named by <meta name="portal-data"> in the page (a plain path under this server); a profile entry is taken only if it is a plain file name.
 (function (win) {
   'use strict';
   const real = win.fetch.bind(win);
@@ -37,10 +37,12 @@
     const draw = () => {
       if (!notes) return;
       const on = main.querySelector('button[data-sub^="player:"].on');
-      const key = on ? String(on.getAttribute('data-sub')).slice('player:'.length) : '';
+      const top = win.document.querySelector('#nav button[data-tab].on'); // a tab of the top row that is not a Player page (the Landsraad) has its line at the head of the work area
+      const lone = top && top.getAttribute('data-tab') === 'landsraad';
+      const key = lone ? 'landsraad' : on ? String(on.getAttribute('data-sub')).slice('player:'.length) : '';
       const text = Object.prototype.hasOwnProperty.call(notes, key) && typeof notes[key] === 'string' ? notes[key] : '';
       let line = main.querySelector('#portal-note');
-      const body = main.querySelector('#pbody');
+      const body = lone ? main : main.querySelector('#pbody');
       if (!text) { if (line) line.remove(); return; }
       if (!body) return;
       if (line && line.textContent === text && line.parentNode === body && body.firstChild === line) return;

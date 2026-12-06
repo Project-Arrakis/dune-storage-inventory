@@ -118,7 +118,7 @@ test("the adapter answers the start-up reads and the tabs it has so far from the
   const { win } = make();
   const routes = plain(win.PortalAdapter.build(sample));
   // the routes with no number in their query, and then the answers per base and per container (group (b): /api/bases/power?base=1 ...)
-  assert.deepEqual(Object.keys(routes).filter((k) => !k.includes("?")).sort(), ["/api/about", "/api/autopass/launch", "/api/bases/list", "/api/catalog/items", "/api/player", "/api/player/blood-sacks", "/api/player/building-sets", "/api/player/crafting", "/api/player/factions",
+  assert.deepEqual(Object.keys(routes).filter((k) => !k.includes("?")).sort(), ["/api/about", "/api/autopass/launch", "/api/bases/list", "/api/catalog/items", "/api/landsraad", "/api/player", "/api/player/blood-sacks", "/api/player/building-sets", "/api/player/crafting", "/api/player/factions",
     "/api/player/inventory", "/api/player/journey/browse", "/api/player/liquids", "/api/player/research", "/api/player/skills", "/api/player/specs", "/api/player/summary", "/api/player/tags", "/api/portal/notes", "/api/save/state", "/api/vehicles"]);
   assert.ok(["/api/bases/power?base=1", "/api/bases/water?base=2", "/api/bases/inventory?base=1", "/api/bases/storage/items?inventory=9"].every((k) => k in routes));
   assert.deepEqual(routes["/api/player/factions"], [
@@ -131,8 +131,10 @@ test("the adapter answers the start-up reads and the tabs it has so far from the
   assert.equal(s.vitals.cold, 41.5);
   assert.equal(routes["/api/player"].solari, 5200);
   assert.deepEqual(routes["/api/player"].journey, { done: 10, total: 27 });
-  const text = JSON.stringify(routes);
+  const { "/api/landsraad": board, ...others } = routes; // the Landsraad answer holds the pin of a house's representative on a map picture (fixed game facts, adapter-group-d.test.mjs checks it)
+  const text = JSON.stringify(others);
   assert.ok(!/"(x|y|z)":/.test(text), "no position");
+  assert.ok(!/"(x|y|z)":/.test(JSON.stringify(board.tasks.map((t) => ({ ...t, location: undefined })))), "no position outside a house's place");
   assert.ok(!text.includes(String(sample.player.overview.x)) && !text.includes(String(sample.player.overview.y)));
   assert.ok(!/platform|funcom|fls|identity|"ids"|accountId|controllerId/i.test(text), "no identity");
   assert.equal(routes["/api/save/state"].path, "", "no file path of anyone's machine");
@@ -164,7 +166,7 @@ test("the adapter files each inventory row under the editor's type, names an ite
   assert.deepEqual(names.ProcessedIce, ["Processed Ice", "resources"]);
   assert.deepEqual(names.SandbikeEngine, ["SandbikeEngine", "vehicle parts"], "a row with no name is named by its id");
   assert.equal(names.JourneyUniqueSchematic[1], "schematics");
-  assert.equal(routes["/api/catalog/items"].length, 6);
+  assert.equal(routes["/api/catalog/items"].length, 9, "the six items of the inventory and the three reward items of the Landsraad (group (d))");
 });
 
 test("an inventory row of a kind the page has no group for is left out, not guessed", () => {

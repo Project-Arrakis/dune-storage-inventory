@@ -19,6 +19,8 @@ Nothing here opens a socket. tools/hosted_pilot.py asks this module for an answe
     notice does not offer them for the hosted use). Each of those 28 exact addresses (NEUTRAL, a fixed list) is answered with an empty 200 of type
     image/png instead of a 404: the browser cannot decode it, the page's own error handler puts the category's name on the button (the same
     fallback as a 404), and no console error is written. No file stands behind it, nothing is vendored, and any other name under /categories/ stays a 404.
+  * THE TWO STANDARDS (issue 149): the Landsraad plaque asks for two cloth-standard pictures under /lcc/art/standards/ that are not vendored either. Those 2 exact
+    addresses (NEUTRAL_STANDARDS) are answered the same way, with an empty 200 of type image/png; any other name under that folder stays a 404.
   * WHAT is left out: the editor's own index.html and locked.html (the portal serves its own shell page instead), the design module's
     notes and licence files, and the notices (the Notices page serves those later, by name, not as a folder).
 
@@ -46,6 +48,13 @@ NEUTRAL_NAMES = ("all_categories_icon.png", "all_categories_selected.png") + tup
         "essentials", "water_discipline", "combat", "construction", "exploration", "vehicles", "augmentations", "uniques", "trooper",
         "swordmaster", "bene_gesserit", "mentat", "planetologist") for suffix in ("", "_selected"))
 NEUTRAL = tuple(CATEGORY_PREFIX + name for name in NEUTRAL_NAMES)
+
+# The two cloth-standard pictures of the Landsraad board's plaque (issue 149): the editor's art notice does not offer `lcc/art/standards/` for the hosted use, so they are not
+# vendored, and the board asks for each once. Answered the same way as the category pictures (an empty 200 of type image/png: the page's own error handler hides the picture).
+# The list is fixed here; tests/test_hosted_static.py compares it with TIP_FILES in the vendored lcc.js.
+STANDARD_PREFIX = "/lcc/art/standards/"
+NEUTRAL_STANDARDS = (STANDARD_PREFIX + "atreides-tip.png", STANDARD_PREFIX + "harkonnen-tip.png")
+ALL_NEUTRAL = NEUTRAL + NEUTRAL_STANDARDS  # every address that is answered with an empty 200
 
 # manifest tree -> (folder inside the tree that is served, address prefix). The editor's server answers its own page at the root and its
 # design module under /design/ (the module's `assets/` folder), so the vendored page asks for exactly these addresses.
@@ -112,7 +121,7 @@ class Table:
     def __init__(self):
         self.entries = {}
         self.shell = {}  # the shell page and its scripts (SHELL_FILES), kept apart from the vendored files
-        self.neutral = {}  # the category pictures' addresses (NEUTRAL), each an empty answer, kept apart too
+        self.neutral = {}  # the category pictures' and the two standards' addresses (ALL_NEUTRAL), each an empty answer, kept apart too
 
     def get(self, url):
         return self.entries.get(url) or self.shell.get(url) or self.neutral.get(url)
@@ -149,8 +158,8 @@ class Table:
         self.shell[url] = Entry(url, body, content_type, kind, False, hashlib.sha256(body).hexdigest())
 
     def add_neutral(self, url):
-        """Put one category picture's address in the table: an empty 200 of type image/png. Never an address that is not in NEUTRAL."""
-        if url not in NEUTRAL:
+        """Put one picture's address in the table: an empty 200 of type image/png. Never an address that is not in ALL_NEUTRAL."""
+        if url not in ALL_NEUTRAL:
             raise ValueError("%s is not one of the category pictures' addresses" % url)
         if url in self.neutral:
             raise ValueError("%s is in the table twice" % url)
@@ -202,7 +211,7 @@ class Table:
         if shell_dir is not None:
             for name, body in read_shell(shell_dir).items():
                 table.add_shell(name, body)
-        for url in NEUTRAL:
+        for url in ALL_NEUTRAL:
             table.add_neutral(url)
         return table
 

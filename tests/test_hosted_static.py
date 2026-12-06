@@ -390,7 +390,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(set(hosted_static.NEUTRAL), asked)  # a re-pin that adds or renames a picture fails here, not in a reader's console
         self.assertEqual(len(hosted_static.NEUTRAL), len(set(hosted_static.NEUTRAL)))
         table = hosted_static.Table.load(REAL)
-        self.assertEqual(sorted(table.neutral), sorted(asked))
+        self.assertEqual(sorted(table.neutral.keys() - set(hosted_static.NEUTRAL_STANDARDS)), sorted(asked))  # the 28, and the two standards of issue 149 beside them
         self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
         self.assertFalse(any(u.startswith("/categories/") for u in table.entries))
         for url in ("/categories/", "/categories", "/categories/combat_icon.PNG", "/categories/Combat_icon.png", "/categories/combat_icon.png/",
@@ -400,6 +400,29 @@ class Answers(unittest.TestCase):
         for url in asked:
             entry = table.get(url)
             self.assertEqual((entry.body, entry.content_type, entry.kind, entry.cache), (b"", "image/png", "neutral", REVALIDATE), url)
+
+    def test_the_two_standard_addresses_are_the_ones_the_vendored_board_asks_for_and_each_is_an_empty_200(self):
+        with open(os.path.join(REAL, "tau", "lcc", "lcc.js"), encoding="utf-8") as f:
+            source = f.read()
+        block = re.search(r"const TIP_FILES = Object\.freeze\(\{(.*?)\}\)", source, re.S).group(1)
+        asked = {"/lcc/art/standards/" + name + ".png" for name in re.findall(r"'([a-z-]+)'", block)}
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(set(hosted_static.NEUTRAL_STANDARDS), asked)  # a re-pin that adds or renames a standard fails here, not in a reader's console
+        table = hosted_static.Table.load(REAL)
+        self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
+        self.assertFalse(any(u.startswith("/lcc/art/standards/") for u in table.entries))
+        for url in ("/lcc/art/standards/", "/lcc/art/standards", "/lcc/art/standards/atreides-tip.PNG", "/lcc/art/standards/atreides-tip.png/", "/lcc/art/standards/other.png",
+                    "/lcc/art/standards/atreides-tip.webp", "/lcc/art/standards/../lcc.js", "/lcc/art/standards//atreides-tip.png"):
+            self.assertIsNone(table.get(url), url)
+        site = Site(self, vendor=REAL)
+        for url in sorted(asked):
+            entry = table.get(url)
+            self.assertEqual((entry.body, entry.content_type, entry.kind, entry.cache), (b"", "image/png", "neutral", REVALIDATE), url)
+            status, headers, body = site.a.get(url)
+            self.assertEqual((status, body, headers["content-type"], headers["content-length"], headers["cache-control"]), (200, b"", "image/png", "0", REVALIDATE), url)
+            self.check_security(headers, url)
+        self.assertEqual(site.a.get("/lcc/art/standards/other.png")[0], 404)
+        self.assertEqual(Browser(site.env).get(sorted(asked)[0])[0], 404)  # no session, no answer
 
     def test_a_category_address_is_an_empty_200_with_every_header_of_a_static_answer_and_a_304_on_repeat(self):
         site = Site(self, vendor=REAL)
