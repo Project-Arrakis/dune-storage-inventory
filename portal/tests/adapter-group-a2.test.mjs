@@ -232,7 +232,8 @@ test("power: no capacity, a capacity that is not a number, zero or below what is
   }
   assert.equal(power({ generatorFuelCapacity: 100, generatorFuelCapacityComplete: true }).types[0].capacity, 100, "a full tank is a capacity equal to what is held");
   assert.deepEqual(power({ generatorCount: 0, generatorFuelCapacity: 5 }).types, []);
-  assert.deepEqual(power({ fuelCells: undefined, generatorFuelCapacity: 5 }).types, []);
+  const noCells = power({ fuelCells: undefined, generatorFuelCapacity: 5 }).types;
+  assert.deepEqual(noCells.map((t) => [t.queued, t.capacity]), [[null, 5]], "no fuel cells in the data: a row with Holds null (the page draws a dash), not a 0; the capacity is still the data's");
 });
 
 test("power: the bases note names the capacity and the floor only where the data has a capacity", () => {
