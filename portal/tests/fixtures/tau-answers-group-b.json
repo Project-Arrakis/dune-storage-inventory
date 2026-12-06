@@ -1,6 +1,6 @@
 {
   "about": "The answer shapes of the editor's own server for the routes of issue 145 (group (b) of issue 133: bases, base containers, vehicles), and example answers taken from the editor's own tests. Same notation as tau-answers.json: a key starting with ? may be left out; a type is string, number, boolean, object or array, with |null where the editor sends null (or where the adapter sends null for a value the data lacks: a blank cell, never a zero). Examples are the editor's own test rows, values unchanged except where a line says otherwise.",
-  "pin": "6a29059201d8e5c964f972567b8cc3326fe72755",
+  "pin": "59f351d8a8467a609bba0ddaedbf60cbe12f6e1e",
   "routes": {
     "/api/bases/list": {
       "from": "internal/ops/baseview.go (BaseList, baseListRows); read by basesView in app.js",
@@ -14,9 +14,9 @@
     },
     "/api/bases/power": {
       "from": "internal/ops/baseview.go (BasePower); read by basesView (the Power tab) in app.js",
-      "shape": {"types": [{"kind": "string", "name": "string", "fuel": "string", "devices": "number", "queued": "number", "?empty": "number", "capacity": "number", "?refillable": "boolean"}]},
+      "shape": {"types": [{"kind": "string", "name": "string", "fuel": "string", "devices": "number", "queued": "number|null", "?empty": "number", "capacity": "number", "?refillable": "boolean"}]},
       "never": [],
-      "differs": "the data holds the totals of a base, not the table by kind of building: one row of totals, only where the data has the count and the fuel cells. empty and refillable are not in the data, so they are left out.",
+      "differs": "the data holds the totals of a base, not the table by kind of building: one row of totals, where the data has the generators; queued is null where the data has no fuel cells (the page draws a dash). empty and refillable are not in the data, so they are left out.",
       "example": {"types": [
         {"kind": "generator_placeable", "name": "Generator", "fuel": "Oil", "devices": 5, "queued": 2484, "capacity": 2500, "empty": 0, "refillable": true},
         {"kind": "windtrap_placeable", "name": "Windtrap", "fuel": "", "devices": 6, "queued": 0, "capacity": 0, "empty": 6, "refillable": false}]},
@@ -33,9 +33,9 @@
     "/api/bases/inventory": {
       "from": "internal/ops/storage.go (BaseInventory, baseContainers); read by basesView (the Inventory tab) in app.js",
       "shape": {"groups": [{"id": "string", "label": "string", "count": "number"}],
-        "containers": [{"?actor_id": "number", "base_id": "number", "?building_type": "string", "inventory_id": "number", "group": "string", "type": "string", "name": "string", "items": "number", "max_item_count": "number|string"}]},
+        "containers": [{"?actor_id": "number", "base_id": "number", "?building_type": "string", "inventory_id": "number", "group": "string", "type": "string", "name": "string", "items": "number", "max_item_count": "number|null"}]},
       "never": ["actor_id", "building_type"],
-      "differs": "max_item_count is a number where the data holds the container's capacity, and the words 'not recorded' where it does not: the page writes it into a sentence ('3 of 20'), and a number made up would be a false capacity.",
+      "differs": "max_item_count is a number where the data holds the container's capacity, and null where it does not (the page then writes the slots used alone, not '3 of 20'; a number made up would be a false capacity).",
       "example": {"groups": [{"count": 1, "id": "storage", "label": "Storage"}, {"count": 0, "id": "refining", "label": "Refining"}, {"count": 0, "id": "crafting", "label": "Crafting"}, {"count": 1, "id": "other", "label": "Other"}],
         "containers": [
           {"actor_id": 1, "base_id": 7, "building_type": "GenericContainer_Placeable", "group": "storage", "inventory_id": 1, "items": 3, "max_item_count": 20, "name": "Chest", "type": "Chest"},

@@ -2517,7 +2517,7 @@ async function basesView() {
       const pw = await api('/api/bases/power?base=' + id);
       const prefs = RO ? null : await api('/api/settings');
       h.push(html`<div class="card d-panel"><h3 class="d-head">Power</h3>${pw.types.length ? tbl([{ k: 'name', label: 'Building' }, { k: 'devices', label: 'Built' },
-        { k: 'queued', label: 'Holds', f: (r) => Number(r.queued).toLocaleString() + (r.fuel ? ' ' + itemName(r.fuel) : '') }, { k: 'capacity', label: 'Full', f: (r) => (r.capacity ? Number(r.capacity).toLocaleString() : '-') }, { k: 'empty', label: 'Empty' }], pw.types) : html`<p class="mut">No generators, wind turbines or windtraps built at this base.</p>`}
+        { k: 'queued', label: 'Holds', f: (r) => (r.queued == null ? '-' : Number(r.queued).toLocaleString() + (r.fuel ? ' ' + itemName(r.fuel) : '')) }, { k: 'capacity', label: 'Full', f: (r) => (r.capacity ? Number(r.capacity).toLocaleString() : '-') }, { k: 'empty', label: 'Empty' }], pw.types) : html`<p class="mut">No generators, wind turbines or windtraps built at this base.</p>`}
         <div class="row">${tip('gentip', 'Tops up Fuel-Powered and Spice-Powered Generators (499), Omnidirectional Wind Turbines (Low-grade Lubricant) and Directional Wind Turbines (Industrial-grade Lubricant), five stacks of 100 and 499 in all, and Windtraps and Large Windtraps (5 filters, always the best filter for the machine). Buildings that are only placeholders are left alone.', html`<button class="b d-btn primary" data-act="refillGen" aria-describedby="gentip">Refill power (every base)</button>`)}</div></div>
     ${RO ? '' : autoRefillCard(prefs)}`);
     } else if (bsTab == 'water') {
@@ -2538,7 +2538,7 @@ async function basesView() {
         else { try { open = await baseInvCard({ id: c.inventory_id, name: c.name }); } catch (e) { bsInvOpen = null; } }
       }
       h.push(html`<div class="card d-panel"><h3 class="d-head">Inventory</h3><div class="sub">${inv.groups.map((g) => html`<button data-bsgrp="${g.id}" class="${grp == g.id ? 'on' : ''}">${g.label} (${g.count})</button>`)}</div>
-        ${tbl([{ k: 'name', label: 'Container' }, { k: 'type', label: 'Type' }, { k: 'items', label: 'Items' }, { k: 'max_item_count', label: 'Slots used', f: (r) => `${r.items} of ${r.max_item_count}` }], rows,
+        ${tbl([{ k: 'name', label: 'Container' }, { k: 'type', label: 'Type' }, { k: 'items', label: 'Items' }, { k: 'max_item_count', label: 'Slots used', f: (r) => (r.max_item_count == null ? `${r.items}` : `${r.items} of ${r.max_item_count}`) }], rows,
         { actions: (r) => html`<button class="b sec sm d-btn sm" data-act="openInv" data-id="${r.inventory_id}" data-name="${r.name}">Open</button>`, empty: 'No containers in this group.' })}
         ${about('bases.inventory', 'Inventory', html`<p class="mut">Only containers that belong to this base are listed.</p>`)}</div><div id="inv">${open}</div>`);
     } else if (bsTab == 'structures') {

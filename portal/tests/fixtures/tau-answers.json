@@ -1,6 +1,6 @@
 {
   "about": "The answer shapes of the editor's own server for the routes of issue 139, and example answers taken from the editor's own tests. A key starting with ? may be left out; a type is string, number, boolean, object or array, with |null where the editor sends null. Examples are built the way the editor's web tests build them (its own row factories, values unchanged), so the shapes here are checked against what the editor itself feeds its page.",
-  "pin": "6a29059201d8e5c964f972567b8cc3326fe72755",
+  "pin": "59f351d8a8467a609bba0ddaedbf60cbe12f6e1e",
   "routes": {
     "/api/player/summary": {
       "from": "internal/ops/summary.go (Summary); read by summaryBody in app.js",

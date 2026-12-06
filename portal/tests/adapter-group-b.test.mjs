@@ -120,13 +120,15 @@ test("location is a name: the region of the data where it is a name, else the ma
   for (const row of [...dd["/api/bases/list"], ...dd["/api/vehicles"].vehicles]) assert.doesNotMatch(row.region, /[0-9]/, "a region is a name, never a number");
 });
 
-test("power: one row of the totals the data has, drawn only where it has the generators and their fuel cells", () => {
+test("power: one row of the totals the data has, drawn where it has the generators; no fuel cells in the data is a null, never a made-up 0", () => {
   const r = build(sample);
   assert.deepEqual(r["/api/bases/power?base=1"], { types: [{ kind: "generators", name: "Generators (fuel for at least 5 h 40 min)", fuel: "", devices: 4, queued: 1996, capacity: 0, refillable: false }] });
-  assert.deepEqual(r["/api/bases/power?base=2"], { types: [] }, "no fuel cells in the data: no row, not a row that holds 0");
+  assert.deepEqual(r["/api/bases/power?base=2"], { types: [{ kind: "generators", name: "Generators (fuel for at least 4.9 days)", fuel: "", devices: 2, queued: null, capacity: 0, refillable: false }] }, "no fuel cells in the data: the row is there and Holds is null (the page draws a dash), not a 0");
   const mk = (b) => build(withPlayer({ bases: [b] }))["/api/bases/power?base=1"].types;
   assert.deepEqual(mk({ name: "x", generatorCount: 0, fuelCells: 0 }), []);
   assert.deepEqual(mk({ name: "x", generatorCount: 3, fuelCells: 0 }).map((t) => [t.name, t.devices, t.queued]), [["Generators", 3, 0]], "a stocked-out generator really holds 0 and the runtime is not said");
+  assert.deepEqual(mk({ name: "x", generatorCount: 3 }).map((t) => [t.name, t.devices, t.queued, t.capacity]), [["Generators", 3, null, 0]], "no fuel cells and no runtime: a row that holds a null");
+  assert.deepEqual(mk({ name: "x", generatorCount: 3, generatorFuelCapacity: 900 }).map((t) => [t.queued, t.capacity]), [[null, 900]], "the most they can hold is still said where the data has it");
   assert.equal(mk({ name: "x", generatorCount: 1, fuelCells: 5, generatorRuntimeSeconds: 3600 })[0].name, "Generators (fuel for at least 1 h)");
   assert.equal(mk({ name: "x", generatorCount: 1, fuelCells: 5, generatorRuntimeSeconds: 2700 })[0].name, "Generators (fuel for at least 45 min)");
 });
@@ -146,13 +148,13 @@ test("base inventory: the containers by group, with their kind, the slots their 
   const inv = build(sample)["/api/bases/inventory?base=1"];
   assert.deepEqual(inv.groups, [{ id: "storage", label: "Storage", count: 4 }, { id: "refining", label: "Refining", count: 1 }, { id: "crafting", label: "Crafting", count: 1 }, { id: "other", label: "Other", count: 1 }]);
   assert.deepEqual(inv.containers.map((c) => [c.inventory_id, c.base_id, c.group, c.type, c.name, c.items, c.max_item_count]), [
-    [1, 1, "storage", "Storage Container", "Spice store", 12, "not recorded"],
-    [2, 1, "storage", "Chest", "Main chest", 0, "not recorded"],
-    [3, 1, "storage", "Mineral Vault", "Ore vault", 21, "not recorded"],
-    [4, 1, "refining", "Medium Ore Refinery", "Refinery east", 2, "not recorded"],
-    [5, 1, "other", "Recycler", "Recycler", 1, "not recorded"],
-    [6, 1, "crafting", "Survival Fabricator", "Fabricator", 2, "not recorded"],
-    [7, 1, "storage", "Quantum Locker", "Quantum cache", 1, "not recorded"]]);
+    [1, 1, "storage", "Storage Container", "Spice store", 12, null],
+    [2, 1, "storage", "Chest", "Main chest", 0, null],
+    [3, 1, "storage", "Mineral Vault", "Ore vault", 21, null],
+    [4, 1, "refining", "Medium Ore Refinery", "Refinery east", 2, null],
+    [5, 1, "other", "Recycler", "Recycler", 1, null],
+    [6, 1, "crafting", "Survival Fabricator", "Fabricator", 2, null],
+    [7, 1, "storage", "Quantum Locker", "Quantum cache", 1, null]]);
   const second = build(sample)["/api/bases/inventory?base=2"];
   assert.deepEqual(second.containers.map((c) => [c.inventory_id, c.base_id, c.group, c.type]), [[8, 2, "storage", ""], [9, 2, "storage", ""]], "the second base's containers go on from the first's: no two share a number");
   for (const k of fx.routes["/api/bases/inventory"].never) for (const c of inv.containers) assert.ok(!(k in c), k);
@@ -162,7 +164,7 @@ test("base inventory: a group or a capacity the data carries is used, a base wit
   const mk = (containers, extra = {}) => build(withPlayer({ bases: [{ name: "B", map: "M" }], storage: { bases: [{ name: "B", map: "M", containers }, { name: "Other", containers: [{ name: "x" }] }] }, ...extra }));
   const r = mk([{ name: "A", group: "crafting", maxSlots: 30, items: [{ item: "X", stacks: 2, quantity: 10 }] }, { name: "B", group: "nonsense", type: "Chest" }, { name: "C", type: "recycler" }, { type: "Unheard Of Box" }]);
   const inv = r["/api/bases/inventory?base=1"];
-  assert.deepEqual(inv.containers.map((c) => [c.name, c.group, c.items, c.max_item_count]), [["A", "crafting", 2, 30], ["B", "storage", 0, "not recorded"], ["C", "other", 0, "not recorded"], ["Unheard Of Box", "storage", 0, "not recorded"]]);
+  assert.deepEqual(inv.containers.map((c) => [c.name, c.group, c.items, c.max_item_count]), [["A", "crafting", 2, 30], ["B", "storage", 0, null], ["C", "other", 0, null], ["Unheard Of Box", "storage", 0, null]]);
   assert.equal(Object.keys(r).filter((k) => k.startsWith("/api/bases/inventory")).length, 1);
   const none = build(withPlayer({ bases: [{ name: "B" }] }))["/api/bases/inventory?base=1"];
   assert.deepEqual(none.containers, []);
@@ -227,16 +229,16 @@ test("the notes say what each of these tabs leaves out, and only what is true of
   assert.match(n.bases, /^Only the bases this character owns are listed\./);
   assert.match(n.bases, /Where the data gives no region for a base, the name of its map is shown/, "the sample has maps and no regions");
   assert.doesNotMatch(n.bases, /region of a base is not in the portal's data yet/, "a base with a map is never left blank");
-  assert.match(n.bases, /no row where the fuel cells are not in the data/, "the second base has generators and no fuel cells");
+  assert.match(n.bases, /a dash for what they hold where the fuel cells are not in the data/, "the second base has generators and no fuel cells");
   assert.match(n.bases, /listed under Storage/, "the sample's containers of the second base have no kind");
-  assert.match(n.bases, /capacity of a container is "not recorded"/);
+  assert.match(n.bases, /no capacity for a container, only the slots it uses are shown/);
   assert.match(n.vehicles, /^Only the vehicles this character owns are listed\./);
   assert.match(n.vehicles, /Fuel shows a dash/);
   assert.match(n.vehicles, /Where the data gives no region for a vehicle, the name of its map is shown/);
   assert.doesNotMatch(n.vehicles, /estimate/);
   const full = build(withPlayer({ overview: {}, bases: [{ name: "B", map: "Hagga Basin", region: "Red Valley", generatorCount: 1, fuelCells: 3 }],
     storage: { bases: [{ name: "B", containers: [{ name: "c", type: "Chest", maxSlots: 20 }] }] }, vehicles: [{ type: "Buggy", region: "Red Valley", condition_estimated: true }, { type: "Bike", condition_estimated: true, region: "Red Valley" }] }))["/api/portal/notes"];
-  assert.doesNotMatch(full.bases, /region of a base|no region for a base|no row where|listed under Storage|not recorded/);
+  assert.doesNotMatch(full.bases, /region of a base|no region for a base|a dash for what they hold|listed under Storage|no capacity for a container/);
   assert.match(full.bases, /Slots used counts stacks/);
   assert.match(full.vehicles, /durability of 2 of them is an estimate/);
   assert.doesNotMatch(full.vehicles, /region of a vehicle|no region for a vehicle/);
