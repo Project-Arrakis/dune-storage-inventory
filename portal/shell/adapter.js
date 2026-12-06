@@ -98,6 +98,23 @@
   // The words of an item's game name (BP_IronIngot_C -> Iron Ingot): the name the portal gives an item that the snapshot does not name. The editor's own catalogue of item names is part of the
   // editor's program, not of the files the portal serves, so this is the portal's stand-in for it (a later step may serve that catalogue: see the catalogue issue).
   const idWords = (id) => String(id).replace(/^BP_/i, '').replace(/_C(_\d+)?$/i, '').replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/([0-9])([A-Z][a-z])/g, '$1 $2').trim();
+  // The name of a row of a list that the snapshot may not name (a recipe, a research entry, a building set, a cosmetic, a journey step). The data's own name is used where it has one. Where it has none
+  // (the editor's catalogue of names is not served yet, see the catalogue issue) the row is named by the words of its game id, without the kind of the id ("Recipe_FoundationBasic" -> "Foundation Basic"), and a
+  // name that is itself a raw id is read the same way. An id that gives no words is called "Name not reported". The id stays in its own column of the page, and in the row's tooltip.
+  const NAME_NOT_REPORTED = 'Name not reported';
+  const ID_KIND = /^(?:Recipe|Research|RCP|BLD|Customization|Customisation|BuildingSet|Story|Contract|Codex|Tutorial|Journey)_+/i;
+  const looksLikeId = (s) => /^(?:BP|Recipe|Research|RCP|BLD|Customization|Customisation|BuildingSet|Story|Contract|Codex|Tutorial|Journey)_\S+$/i.test(s);
+  function rowWords(id) {
+    const w = idWords(String(id).trim().replace(/^BP_/i, '').replace(ID_KIND, '').slice(0, 120));
+    return w && w === w.toLowerCase() ? w.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : w;
+  }
+  const hasName = (v) => { const n = str(v).trim(); return n !== '' && !looksLikeId(n); };
+  const rowName = (name, id) => (hasName(name) ? str(name).trim().slice(0, 120) : rowWords(str(name).trim() || id) || rowWords(id) || NAME_NOT_REPORTED);
+  // How many rows have no name of the data's own, said once above the tab (the names shown for them are made from their ids).
+  const unnamedNote = (rows, one, many) => {
+    const n = rows.filter((r) => !hasName(r.name)).length;
+    return n ? ' ' + n.toLocaleString('en-US') + ' ' + (n === 1 ? one + ' has' : many + ' have') + ' no name in the portal\'s data yet and ' + (n === 1 ? 'is' : 'are') + ' shown by the words of ' + (n === 1 ? 'its' : 'their') + ' id.' : '';
+  };
   // The item catalogue: the page names an item from it. Here it is the items of this snapshot: the inventory's items as the snapshot names them, then the items of the base containers and
   // the vehicle holds (the snapshot gives those by id only) named by the words of the id. An id that gives no words is left out and the page shows the id.
   function catalog(player) {
@@ -135,7 +152,7 @@
       if (!key) continue;
       const state = str(r.state) || 'Unknown', kind = unlockKind(key), purchased = state === 'Purchased';
       const unlocked = flag(r.unlocked) !== null ? r.unlocked : purchased;
-      rows.push({ itemKey: key, name: str(r.name) || key, category: str(r.category), productGroup: str(r.group), type: str(r.type), state, unlockKind: kind,
+      rows.push({ itemKey: key, name: rowName(r.name, key), category: str(r.category), productGroup: str(r.group), type: str(r.type), state, unlockKind: kind,
         purchased, unlocked, needsRepair: kind !== 'group' && purchased && !unlocked, locked: kind !== 'group' && !buyable(state), actionable: kind !== 'group' && buyable(state) });
     }
     rows.sort((a, b) => (a.itemKey < b.itemKey ? -1 : a.itemKey > b.itemKey ? 1 : 0));
@@ -148,7 +165,7 @@
     for (const r of rowsOf(player.crafting)) {
       const id = str(r.recipe) || str(r.name);
       if (!id) continue;
-      rows.push({ recipeId: id, name: str(r.name) || id, category: str(r.category), source: str(r.source) || 'Known', known: true });
+      rows.push({ recipeId: id, name: rowName(r.name, id), category: str(r.category), source: str(r.source) || 'Known', known: true });
     }
     rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.recipeId < b.recipeId ? -1 : a.recipeId > b.recipeId ? 1 : 0));
     return { rows };
@@ -161,7 +178,7 @@
     for (const r of rowsOf(player.buildingSets)) {
       const id = str(r.item) || str(r.name);
       if (!id || (r.status !== 'Owned' && r.status !== 'Pending')) continue;
-      const row = { id, name: str(r.name) || id, group: str(r.group), learned: r.status === 'Owned', inInventory: r.status === 'Pending', inCatalog: false };
+      const row = { id, name: rowName(r.name, id), group: str(r.group), learned: r.status === 'Owned', inInventory: r.status === 'Pending', inCatalog: false };
       if (row.group === 'Experimental') row.experimental = true;
       rows.push(row);
     }
@@ -177,7 +194,7 @@
     for (const [group, category] of JOURNEY) {
       out[group] = rowsOf(j[group]).map((r) => {
         const id = str(r.key) || str(r.name), status = str(r.status);
-        return { id, name: str(r.name) || id, category, depth: num(r.depth) !== null ? r.depth : 0, status, complete: status === 'Complete', revealed: status === 'Revealed', pendingReward: r.pendingReward === true, actionable: false };
+        return { id, name: rowName(r.name, id), category, depth: num(r.depth) !== null ? r.depth : 0, status, complete: status === 'Complete', revealed: status === 'Revealed', pendingReward: r.pendingReward === true, actionable: false };
       }).filter((r) => r.id);
     }
     return out;
@@ -327,11 +344,32 @@
   // A vehicle the game keeps in the backup or the recovery list is not standing in the world: it goes to the page's list of stored vehicles (its own card), never to the list of vehicles.
   const isStored = (r) => ['vehiclebackup', 'vehiclerecovery'].includes(str(r.lifecycle_state).trim().toLowerCase());
   const epoch = (v) => { const t = Date.parse(str(v)); return Number.isFinite(t) ? Math.floor(t / 1000) : null; };
+  // The names of a vehicle: the classic portal's own rule (portal/js/rules.js: vehicleKind and vehicleLabel, which keeps its table of the game's names for the blueprint keys), written out here because the
+  // adapter is one plain script with no imports; a test (portal/tests/adapter-names.test.mjs) holds the two the same. The console names some vehicles by their blueprint ("BP_ContainerVehicle"): that key is
+  // never shown, the game's name is (Carrier Ornithopter Cargo Container), else the words of the blueprint. A name somebody gave the vehicle stays as typed.
+  const VEHICLE_NAMES = { containervehicle: 'Carrier Ornithopter Cargo Container', watercontainervehicle: 'Carrier Ornithopter Water Container' };
+  const vtext = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
+  const vkind = (t) => vtext(t).replace(/^BP_/i, '').replace(/_/g, ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2').trim();
+  const vstrip = (t) => vtext(t).replace(/_C(_\d+)?$/i, '');
+  const vkey = (t) => vstrip(t).replace(/^BP_/i, '').replace(/[\s_]/g, '').toLowerCase();
+  const vehicleKind = (t) => {
+    const s = vtext(t);
+    if (!s) return '';
+    const k = vkey(s);
+    return Object.prototype.hasOwnProperty.call(VEHICLE_NAMES, k) ? VEHICLE_NAMES[k] : vkind(vstrip(s));
+  };
+  const vehicleLabel = (v) => {
+    const type = vtext(v.type), sameType = (n) => type !== '' && vkey(n) === vkey(type);
+    const own = [vtext(v.name), vtext(v.custom_name)].find((n) => n && !/^BP_/i.test(n) && !sameType(n));
+    if (own) return own;
+    const source = [type, vtext(v.name), vtext(v.custom_name)].find((n) => n && n.toLowerCase() !== 'vehicle');
+    return vehicleKind(source) || 'Vehicle';
+  };
   function vehicles(player) {
     const hold = { n: 0 }, items = { n: 0 };
     const all = mine(player.vehicles), standing = all.filter((r) => !isStored(r));
     const rows = standing.map((r, i) => {
-      const w = where(r), row = { id: i + 1, name: str(r.name) || str(r.type), type: str(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: num(r.fuel) !== null && r.fuel >= 0 ? r.fuel : null, components: components(r.modules), cargo: null };
+      const w = where(r), row = { id: i + 1, name: vehicleLabel(r), type: vehicleKind(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: num(r.fuel) !== null && r.fuel >= 0 ? r.fuel : null, components: components(r.modules), cargo: null };
       if (num(r.max_fuel) !== null && r.max_fuel > 0 && row.fuel !== null) row.fuelMax = r.max_fuel;
       if (num(r.fuel_percent) !== null && row.fuel !== null && row.fuelMax !== undefined) row.fuelPercent = r.fuel_percent;
       if (isObj(r.cargo)) {
@@ -349,7 +387,7 @@
     // The page's own numbers for the stored ones follow those of the list, so none is the number of a vehicle that is in it. Only a recovery vehicle has a time; the chassis durability is not in the data.
     const stored = all.filter(isStored).map((r, i) => {
       const recovery = str(r.lifecycle_state).trim().toLowerCase() === 'vehiclerecovery';
-      return { vehicle_id: rows.length + i + 1, type: str(r.type) || str(r.name), kind: recovery ? 'recovery' : 'backup', label: recovery ? 'Waiting for recovery' : 'Backup', chassis_durability: null, time_stored: epoch(r.stored_at) };
+      return { vehicle_id: rows.length + i + 1, type: vehicleKind(r.type) || vehicleKind(r.name), kind: recovery ? 'recovery' : 'backup', label: recovery ? 'Waiting for recovery' : 'Backup', chassis_durability: null, time_stored: epoch(r.stored_at) };
     });
     return { vehicles: rows, stored };
   }
@@ -363,10 +401,10 @@
     const nCr = crafting(player).rows.length, nRs = research(player).rows.length, nBs = buildingSets(player).rows.length;
     const steps = JOURNEY.map(([g]) => journey(player)[g].length).reduce((a, b) => a + b, 0);
     return {
-      crafting: 'Only the recipes this character knows are listed' + (nCr ? ' (' + nCr.toLocaleString('en-US') + of(nCr, cr.total) + ')' : '') + '. The recipes it could still learn, which recipes are limited-use and how often they were used are not in the portal\'s data yet.' + cut(cr),
-      research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the portal\'s data yet.' + cut(rs),
-      buildingsets: 'Only the building sets this character owns or has waiting are listed' + (nBs ? ' (' + nBs.toLocaleString('en-US') + of(nBs, bs.total) + ')' : '') + '. The sets it does not have, which sets are experimental and the new buildable pieces are not in the portal\'s data yet.' + cut(bs),
-      journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
+      crafting: 'Only the recipes this character knows are listed' + (nCr ? ' (' + nCr.toLocaleString('en-US') + of(nCr, cr.total) + ')' : '') + '. The recipes it could still learn, which recipes are limited-use and how often they were used are not in the portal\'s data yet.' + unnamedNote(rowsOf(cr).filter((r) => str(r.recipe) || str(r.name)), 'recipe', 'recipes') + cut(cr),
+      research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the portal\'s data yet.' + unnamedNote(rowsOf(rs).filter((r) => str(r.key) || str(r.name)), 'entry', 'entries') + cut(rs),
+      buildingsets: 'Only the building sets this character owns or has waiting are listed' + (nBs ? ' (' + nBs.toLocaleString('en-US') + of(nBs, bs.total) + ')' : '') + '. The sets it does not have, which sets are experimental and the new buildable pieces are not in the portal\'s data yet.' + unnamedNote(rowsOf(bs).filter((r) => (str(r.item) || str(r.name)) && (r.status === 'Owned' || r.status === 'Pending')), 'set', 'sets') + cut(bs),
+      journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + unnamedNote(JOURNEY.flatMap(([g]) => rowsOf(jn[g])).filter((r) => str(r.key) || str(r.name)), 'step', 'steps') + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
       ...notesB(player),
       ...groupD.notesD(player),
       ...notesC(player, ids),
@@ -714,7 +752,7 @@
         if (!id || seen.has(id) || (r.status !== 'Unlocked' && r.status !== 'Pending')) continue;
         seen.add(id);
         const group = str(r.group).trim().slice(0, 60) || 'Other';
-        rows.push({ id, name: str(r.name).slice(0, 120) || idWords(id) || id, group, groupId: slug(group), learned: false, inInventory: r.status === 'Pending', inCatalog: false, unlocked: r.status === 'Unlocked' });
+        rows.push({ id, name: rowName(r.name, id), group, groupId: slug(group), learned: false, inInventory: r.status === 'Pending', inCatalog: false, unlocked: r.status === 'Unlocked' });
       }
       rows.sort((a, b) => (a.group < b.group ? -1 : a.group > b.group ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       const groups = new Map();
@@ -758,7 +796,7 @@
     function notesEF(player) {
       const c = customizations(player), n = c.rows.length, k = obj(player.customizations);
       return { customizations: c.libraryAvailable
-        ? 'Only the cosmetics this character has unlocked or has waiting are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. Each set shows how many of its cosmetics the character has, out of all the set holds; the ones it does not have are not in the portal\'s data, so the Not owned view is empty and the sets\' requirements are not shown.' + (k.truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '')
+        ? 'Only the cosmetics this character has unlocked or has waiting are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. Each set shows how many of its cosmetics the character has, out of all the set holds; the ones it does not have are not in the portal\'s data, so the Not owned view is empty and the sets\' requirements are not shown.' + unnamedNote(rowsOf(k).filter((r) => (str(r.item) || str(r.name)) && (r.status === 'Unlocked' || r.status === 'Pending')), 'cosmetic', 'cosmetics') + (k.truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '')
         : 'The portal\'s data has no customization record for this character, so nothing is listed. The message below about a missing library describes the data, not the character.' };
     }
     return { customizations, help, notesEF };
