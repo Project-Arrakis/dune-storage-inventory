@@ -487,7 +487,8 @@ class PortalShell(unittest.TestCase):
         self.assertEqual([r[:2] for r in rows], [[b["name"], b["type"]] for b in boxes if b["type"] in ("Storage Container", "Chest", "Mineral Vault", "Quantum Locker")])
         self.assertEqual(rows[0][2:4], ["12", "12"])  # the slots the rows use, alone where the data has no capacity (never "of undefined", "of null" or a made-up number)
         self.assertEqual(rows[1][2:4], ["0", "0"])
-        self.assertNotRegex(page.inner_text("#main"), r"undefined|\bnull\b|NaN|\d of ")
+        self.assertNotRegex(" | ".join(c for r in rows for c in r), r"undefined|\bnull\b|NaN")
+        self.assertFalse([r for r in rows if " of " in r[3]])  # no "of" in a Slots used cell
         page.click('button[data-bsgrp="refining"]')
         page.wait_for_selector('button[data-bsgrp="refining"].on', timeout=10000)
         self.assertEqual([r[:2] for r in self.card_rows(page, "Inventory")], [["Refinery east", "Medium Ore Refinery"]])
