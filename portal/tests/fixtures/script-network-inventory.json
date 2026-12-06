@@ -1,0 +1,37 @@
+{
+ "about": "What the served scripts can ask the network for, counted per file (tests/test_portal_scan.py): fetch calls, browser storage, and the web addresses in the files (only an XML namespace). The shell's two fetches are the data read and the stand-in's pass-through; the editor's fetches go through the stand-in, which answers /api/ in the page and refuses any write. A re-pin that brings another way to the network changes this file in the same pull request, so a person reads it.",
+ "hosts": {
+  "www.w3.org": [
+   "/app.js",
+   "/design/grain.svg",
+   "/design/icons.svg",
+   "/favicon.svg",
+   "/lcc/art/decrees/fallback.svg",
+   "/lcc/lcc-board.js",
+   "/lcc/lcc.js",
+   "/skin-studio.js",
+   "/theme-menu.js"
+  ]
+ },
+ "kinds": {
+  "/app.js": {
+   "fetch": 7,
+   "storage": 11
+  },
+  "/look-boot.js": {
+   "storage": 3
+  },
+  "/motion-boot.js": {
+   "storage": 2
+  },
+  "/shell/source.js": {
+   "fetch": 1
+  },
+  "/shell/standin.js": {
+   "fetch": 1
+  },
+  "/skin-boot.js": {
+   "storage": 3
+  }
+ }
+}

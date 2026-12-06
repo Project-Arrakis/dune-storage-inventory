@@ -1,0 +1,33 @@
+{
+ "about": "The names of identity fields that the vendored page code mentions, counted per file (tests/test_portal_scan.py). The editor's code (vendored, never edited here) draws its own identity fields in a panel the read-only page does not draw and reads a player number for the Landsraad. A re-pin or an edit that names another one changes this file in the same pull request, so a person reads it.",
+ "files": {
+  "/app.js": {
+   "flsId": 3,
+   "funcomId": 3,
+   "identity": 4,
+   "ids": 68,
+   "platformId": 3,
+   "rowid": 4
+  },
+  "/lcc/lcc-board.js": {
+   "identity": 1,
+   "ids": 7
+  },
+  "/lcc/lcc-model.js": {
+   "ids": 2,
+   "player_id": 1
+  },
+  "/lcc/lcc.js": {
+   "uid": 3
+  },
+  "/livemap.js": {
+   "ids": 2
+  },
+  "/look-boot.js": {
+   "ids": 2
+  },
+  "/skin-boot.js": {
+   "ids": 6
+  }
+ }
+}

@@ -16,6 +16,8 @@ import build_hosted, hosted_pilot, hosted_static  # noqa: E402
 from test_build_hosted import feed  # noqa: E402
 from test_hosted_pilot import Browser, Env, STEAM_A, STEAM_B  # noqa: E402
 from test_hosted_static import REAL, switch  # noqa: E402
+from portal_scan import PLANT, plant, scan_text, scan_value  # noqa: E402
+from portal_guards import DATA_ROUTES, SHELL_SCRIPTS, NetworkGuard, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
 
 
 def dataset(tag, n):
@@ -49,6 +51,9 @@ class Hosted(unittest.TestCase):
                 raise
             raise unittest.SkipTest("no headless browser: %s" % str(e).strip().split("\n")[0])
         cls.addClassCleanup(cls.browser.close)
+        table = hosted_static.Table.load(REAL)
+        cls.static = set(table.entries) | set(table.shell) | set(hosted_static.ALL_NEUTRAL)  # every file the server may be asked for, besides the page and the data
+        cls.error_page = {"/assets/" + n for n in hosted_pilot.ASSET_FILES}  # what the server's own 404 page loads
 
     def setUp(self):
         self.env = Env(self, app_kw=dict(vendor_dir=REAL))
@@ -77,6 +82,9 @@ class Hosted(unittest.TestCase):
         page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
         page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
         page.on("request", lambda r: self.requests.append(r.url))
+        # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most. A page that is not expected to draw is the server's own plain answer, which loads its own few files.
+        self.net = NetworkGuard(page, self.origin, self.static if draws else self.static | self.error_page, ("/new/",), log=self.env.logbuf)
+        self.addCleanup(self.net.assert_clean, self)
 
         def seen(r):
             self.responses.append((r.url, r.status, {k.lower(): v for k, v in r.headers.items()}))
@@ -128,9 +136,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
         # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
-        page.evaluate("document.body.insertAdjacentHTML('beforeend', '<i id=ctl style=\"color:red\">c</i>')")
-        page.wait_for_timeout(300)
-        self.assertTrue(page.evaluate("window.__violations"))
+        self.assertTrue(plant_inline_style(page))
         # the other reader's values are nowhere in the page, in what it asked for, or in what the server sent it
         everything = page.content() + "\n".join(self.bodies.values()) + "\n".join(self.requests)
         for word in ("CharBbb", "GuildBbb", "Literjon Bbb", "Ice Bbb", "Suit Bbb", "MateABbb", "BaseBbb", "VehBbb"):
@@ -250,6 +256,91 @@ class Hosted(unittest.TestCase):
         self.assertEqual(got, [409, "read_only"])
         self.assertEqual(self.env.logbuf.getvalue(), before)  # the stand-in refused it before the network
         self.assertEqual(self.problems, [])
+
+    # ---- the test layer (issue 134): what the guards watch, and the proof that each one fires
+
+    def test_every_request_of_a_boot_and_two_tabs_is_a_get_of_the_manifest_and_only_the_two_data_routes_are_read(self):
+        page = self.open(self.reader(STEAM_A))
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+        page.click('button[data-sub="player:crafting"]')
+        page.wait_for_selector("#crout tbody tr", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(self.net.problems(), [])
+        self.assertEqual(self.net.reads(), sorted(DATA_ROUTES))  # the profile, then the first dataset it names: nothing else is ever read
+        self.assertTrue(all(method == "GET" for method, _ in self.net.requests))
+        self.assertEqual([u for _, u in self.net.requests if "/api/" in u], [])  # the stand-in answers these inside the page: none reaches the server
+        self.assertGreater(len(self.net.requests), 30)
+        self.assertEqual(sorted(u[len(self.origin):] for _, u in self.net.requests if "/shell/" in u), sorted(SHELL_SCRIPTS))
+        events = set(self.net.server_events())
+        self.assertTrue(events <= {"static", "data", "vendored"}, "the server logged more than files and data for the page: %s" % sorted(events))  # what the server logged for the page
+
+    def test_PLANTED_a_request_the_page_must_not_make_is_reported_by_the_guard_and_is_not_silent(self):
+        page = self.open(self.reader(STEAM_A))
+        self.assertEqual(self.net.take(), [])  # clean to begin with
+        planted = {
+            "an /api/ read that reaches the network": ("() => { new Image().src = '/api/planted.png'; }", "/api/ request reached the network"),
+            "a write (a beacon)": ("() => navigator.sendBeacon('/planted-beacon', 'x=1')", "is a write"),
+            "a GET of a file that is not in the manifest": ("() => { new Image().src = '/planted-not-in-the-manifest.png'; }", "is not in the manifest"),
+            "a data route that is not the page's": ("() => fetch('/portal/data/d2.json').then(r => r.status)", "data route the page may not read"),
+            "a data route with a query": ("() => fetch('/portal/data/d1.json?planted=1').then(r => r.status)", "carries a query"),
+        }
+        for what, (script, words) in planted.items():
+            page.evaluate(script)
+            page.wait_for_load_state("networkidle")
+            page.wait_for_timeout(200)
+            found = self.net.take()
+            self.assertTrue(any(words in f for f in found), "%s was not reported: %s" % (what, found))
+        # a write that the stand-in refuses never leaves the page: the guard sees nothing, and that is the stand-in's doing
+        self.assertEqual(page.evaluate("fetch('/unlink', {method: 'POST', body: 'x'}).then(r => r.status)"), 409)
+        self.assertEqual(self.net.take(), [])
+        # another host is stopped by the page's policy (a violation) or, failing that, seen by the guard: one of the two layers fires
+        page.evaluate("() => { new Image().src = 'http://127.0.0.1:1/planted-other-host.png'; }")
+        page.wait_for_timeout(500)
+        self.assertTrue(page.evaluate("window.__violations.length > 0") or self.net.take(), "another host was neither refused by the policy nor seen by the guard")
+        self.net.take()
+
+    def test_PLANTED_an_inline_style_and_a_control_that_writes_are_found(self):
+        page = self.open(self.reader(STEAM_A))
+        self.assertEqual(page.evaluate("window.__violations"), [])
+        before = write_controls(page)  # the Inventory tab has a search field; the count is what is compared
+        self.assertTrue(plant_inline_style(page))  # the policy refuses it and says so
+        page.evaluate("() => { const i = document.createElement('input'); i.type = 'text'; document.querySelector('#main').appendChild(i); }")
+        self.assertEqual(write_controls(page), before + 1)
+        page.evaluate("() => { const b = document.createElement('button'); b.id = 'btnDiscard'; document.body.appendChild(b); }")
+        self.assertEqual(write_controls(page), before + 2)
+
+    def test_a_planted_id_in_the_data_is_refused_by_the_server_and_never_reaches_an_answer_of_the_adapter(self):
+        """Two lines of defence, each shown to hold. A collector that forgot to cut sends an identity and a secret in every object: the server refuses such a dataset (its own
+        re-check, which the data route runs on every read). And if one reached the page anyway, the adapter must not pass it on: every answer it builds from the planted data is clean."""
+        planted = plant(self.data["Aaa"])
+        self.assertTrue(build_hosted.forbidden_keys(planted))  # the control: the server's check does see the plant
+        context = self.reader(STEAM_A)
+        page = self.open(context)
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+        routes = page.evaluate("d => PortalAdapter.build(d)", planted)  # the second line: every answer the adapter builds from the planted data
+        self.assertGreater(len(routes), 15)
+        for route, answer in routes.items():
+            self.assertEqual(scan_value(answer, route), [], route)
+        for what, value in PLANT.items():
+            self.assertNotIn(value, json.dumps(routes), what)
+        with open(os.path.join(self.env.datasets, self.env.tokens["Aaa"]), "w", encoding="utf-8") as f:  # the first line: the server, with the plant in the file it reads
+            json.dump(planted, f)
+        for path in ("/portal/data/d1.json", "/portal/data/profile.json"):
+            got = context.request.get(self.origin + path)
+            body = got.text()
+            for what, value in PLANT.items():
+                self.assertNotIn(value, body, "%s: %s" % (path, what))
+            if path.endswith("d1.json"):
+                self.assertEqual(got.status, 404, path)  # a dataset that is not clean is not served
+        self.assertEqual(self.net.problems(), [])
+
+    def test_the_data_the_server_sends_and_the_page_it_draws_pass_the_scan(self):
+        page = self.open(self.reader(STEAM_A))
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+        for url, body in self.bodies.items():
+            self.assertEqual(scan_value(json.loads(body), url[len(self.origin):]), [], url)
+        self.assertEqual(scan_text(page.content() + "\n" + page.inner_text("body")), [])
+        self.assertEqual(self.net.reads(), sorted(DATA_ROUTES))
 
 
 if __name__ == "__main__":
