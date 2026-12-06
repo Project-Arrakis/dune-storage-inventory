@@ -703,6 +703,91 @@ class PortalShell(unittest.TestCase):
             self.assertNotIn(c, text)
         self.assertEqual([e for e in Handler.log if e[2] >= 400], [])
 
+    # ---- group (c) of issue 133 (issue 148): Skills and Specialization
+
+    def test_skills_draw_the_skills_of_the_data_by_school_and_say_what_is_left_out(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]
+        spec, level = sample["specializations"], sample["console"]
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        # the three point totals are the data's (earned, spent in skills, unspent)
+        stats = page.eval_on_selector_all("#skpts .sk-stat", "ns => ns.map(n => [n.querySelector('b').innerText.trim(), n.querySelector('span').innerText.trim()])")
+        self.assertEqual([[n, w.lower()] for n, w in stats], [[str(level["totalSkillPoints"]), "earned in total"], [str(spec["spentSkillPoints"]), "spent in skills"], [str(spec["unspentSkillPoints"]), "unspent"]])  # the style sets the words in capitals
+        # the rail: the schools the data has a skill of, then the skills with no school
+        tabs = page.eval_on_selector_all("#skhead .sk-tab", "ts => ts.map(t => t.innerText)")
+        for label in ("Trooper", "Mentat", "Planetologist", "Bene Gesserit", "Swordmaster", "School not reported"):
+            self.assertTrue(any(label.lower() in t.lower() for t in tabs), (label, tabs))
+        self.assertEqual(len(tabs), 6)
+        def rows():
+            return page.eval_on_selector_all("#skout .sk-row", "rs => rs.map(r => [r.querySelector('.sk-nm').innerText.trim(), r.querySelector('.sk-chip').innerText.trim(), r.querySelector('.sk-rk').innerText.trim(), r.querySelectorAll('.sk-pip').length])")
+        trooper = sorted([k for k in spec["skills"] if k.get("school") == "Trooper"], key=lambda k: k["name"])
+        self.assertEqual([r[0].lower() for r in rows()], [k["name"].lower() for k in trooper])
+        self.assertEqual([r[2] for r in rows()], ["%d/%d" % (k["rank"], k["maxRank"]) for k in trooper])
+        self.assertEqual([r[3] for r in rows()], [k["maxRank"] + 1 for k in trooper])  # a pip for each rank and one for rank 0
+        self.assertEqual(dict((r[0].lower(), r[1].lower()) for r in rows())["suspensor efficiency"], "passive")  # the game's kind Attribute is the chip Passive
+        self.assertRegex(re.sub(r"\s+", " ", page.inner_text("#skschool")), r"%d / %d" % (len(trooper), len(trooper)))
+        self.assertIn(str(sum(k["pointsSpent"] for k in trooper)), page.inner_text("#skschool"))
+        self.assertEqual(page.locator("#skout button.sk-pip, #skout [role=radio], #main [data-act=skRank]").count(), 0)  # the pips show the rank, they do not change it
+        self.assertEqual(page.locator("#skpts input, #skbal input").count(), 0)  # no box for the unspent points, no Pay for changes
+        page.click('button[data-skgrp="Unplaced"]')
+        page.wait_for_selector('button[data-skgrp="Unplaced"][aria-selected="true"]', timeout=10000)
+        self.assertEqual([r[0].lower() for r in rows()], [k["name"].lower() for k in spec["skills"] if not k.get("school")])
+        page.fill("#skQ", "no such skill")
+        page.wait_for_selector("#skout .sk-nomatch", timeout=10000)
+        note = page.inner_text("#portal-note")
+        self.assertIn("Only the skills the portal's data holds are listed (%d)" % len(spec["skills"]), note)
+        self.assertIn('listed under "School not reported"', note)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_specialization_draws_the_five_tracks_of_the_data_with_the_keystone_counts_and_no_list(self):
+        page = self.open()
+        sample = read_json("sample", "d1.json")["player"]["specializations"]
+        self.open_player_tab(page, "specialization", "#lcs-root .lcc-sp-lane")
+        tracks = {t["name"]: t for t in sample["tracks"]}
+        lanes = page.eval_on_selector_all("#lcs-root .lcc-sp-lane", "ls => ls.map(l => [l.getAttribute('data-track'), l.querySelector('.lcc-sp-lane-nums').innerText.trim()])")
+        self.assertEqual(sorted(l[0] for l in lanes), sorted(n.lower() for n in tracks))
+        for key, nums in lanes:
+            t = tracks[key.capitalize()]
+            self.assertEqual(nums.lower(), "{:,} xp \u00b7 {}/{} keystones".format(t["xp"], t["keystones"], t["keystoneTotal"]))
+        self.assertEqual([l[0] for l in lanes], ["crafting", "gathering", "exploration", "combat", "sabotage"])  # the page's own order
+        owned, total = sum(t["keystones"] for t in tracks.values()), sum(t["keystoneTotal"] for t in tracks.values())
+        self.assertIn("%d / %d" % (owned, total), page.inner_text("#lcs-keycount"))
+        self.assertEqual(page.inner_text("#lcs-xp").split("/")[1].strip(), "44,182")  # the highest XP of a specialization is the editor's
+        self.assertEqual(page.locator("#lcs-keylist").count(), 0)  # the list of keystones is not in the data: no list is drawn, the counts say how many
+        page.click('[data-lcs-lane="combat"]')
+        page.wait_for_selector('[data-lcs-lane="combat"][aria-pressed="true"]', timeout=10000)
+        self.assertIn("{:,}".format(tracks["Combat"]["xp"]), page.inner_text("#lcs-xp"))
+        self.assertEqual(page.locator("#lcs-root [data-act]").count(), 0)  # no Add XP, no Grant, no Reset
+        self.assertEqual(page.locator("#lcs-root input, #lcs-root select").count(), 0)
+        note = page.inner_text("#portal-note")
+        self.assertIn("keystone list", note)
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assert_clean()
+        self.assertEqual(page.evaluate("window.__violations"), [])
+
+    def test_no_answer_of_the_skills_and_specialization_tabs_carries_an_id_or_a_position(self):
+        page = self.open()
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        self.open_player_tab(page, "specialization", "#lcs-root .lcc-sp-lane")
+        stats = page.evaluate("PortalStandin.stats()")
+        for path in ("/api/player/skills", "/api/player/specs", "/api/portal/notes"):
+            self.assertIn(path, stats["paths"])
+            self.assertNotIn(path, stats["unknown"], path)
+        sample = read_json("sample", "d1.json")["player"]
+        coords = {str(sample["overview"]["x"]), str(sample["overview"]["y"])}
+        for url in ("/api/player/skills", "/api/player/specs"):
+            text = self.answer(page, url)["text"]
+            self.assertNotEqual(text, "{}", url)
+            self.assertNotRegex(text, r"(?i)platform_?id|funcom_?id|fls_?id|account_?id|controller_?id|module_?id|track_?id|keystone_?id|\"ids\"|\"identity\"", url)
+            self.assertNotRegex(text, r'"(x|y|z|place|position|location)":', url)
+            for c in coords:
+                self.assertNotIn(c, text, url)
+        for m in json.loads(self.answer(page, "/api/player/skills")["text"])["modules"]:
+            self.assertRegex(m["id"], r"^(Skills\.[A-Za-z0-9_.]+|skill-[0-9]{1,3})$")  # a tag of the game, or a position
+        self.assert_clean()
+
 
 if __name__ == "__main__":
     unittest.main()

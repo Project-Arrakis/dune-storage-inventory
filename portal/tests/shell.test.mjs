@@ -119,7 +119,7 @@ test("the adapter answers the start-up reads and the tabs it has so far from the
   const routes = plain(win.PortalAdapter.build(sample));
   // the routes with no number in their query, and then the answers per base and per container (group (b): /api/bases/power?base=1 ...)
   assert.deepEqual(Object.keys(routes).filter((k) => !k.includes("?")).sort(), ["/api/about", "/api/autopass/launch", "/api/bases/list", "/api/catalog/items", "/api/landsraad", "/api/player", "/api/player/blood-sacks", "/api/player/building-sets", "/api/player/crafting", "/api/player/factions",
-    "/api/player/inventory", "/api/player/journey/browse", "/api/player/liquids", "/api/player/research", "/api/player/summary", "/api/player/tags", "/api/portal/notes", "/api/save/state", "/api/vehicles"]);
+    "/api/player/inventory", "/api/player/journey/browse", "/api/player/liquids", "/api/player/research", "/api/player/skills", "/api/player/specs", "/api/player/summary", "/api/player/tags", "/api/portal/notes", "/api/save/state", "/api/vehicles"]);
   assert.ok(["/api/bases/power?base=1", "/api/bases/water?base=2", "/api/bases/inventory?base=1", "/api/bases/storage/items?inventory=9"].every((k) => k in routes));
   assert.deepEqual(routes["/api/player/factions"], [
     { name: "Atreides", reputation: 8450 }, { name: "Harkonnen", reputation: 120 }, { name: "Smugglers", reputation: null }, { name: "Fremen", reputation: 0 }]);
