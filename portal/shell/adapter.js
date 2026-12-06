@@ -36,6 +36,11 @@
     add('Solari in backpack', c.solarisBackpack);
     add('Ice in backpack', c.iceBackpack);
     add('House credit in wallet', c.houseCredit);
+    // every other currency the console lists (its own label and balance); the two the lines above name are not drawn twice
+    for (const x of Array.isArray(c.currencies) ? c.currencies.slice(0, 40) : []) {
+      const label = str(obj(x).label).trim();
+      if (label && !/solari|house/i.test(label) && label.length <= 40) add(label, obj(x).balance);
+    }
     const body = {
       name: str(o.characterName),
       status: o.online === true ? 'Online' : o.online === false ? 'Offline' : '',
@@ -251,11 +256,17 @@
   }
   // Water: the data holds one entry per water container (stored, capacity, percent), without the kind of building, so the tab has one row for all of them. A container with no
   // number for either is not counted into the sums.
+  // Where the data has the base's own sums (the cisterns and towers: windtraps make water and are not counted) they are the stored and the capacity; else the sums of every container.
+  const WATER_STORES = ['watercistern', 'mediumwatercistern', 'largewatercistern', 'watertower'];
   function baseWater(m) {
     const tanks = list(m.src.waterContainers).filter((t) => num(t.stored) !== null && num(t.capacity) !== null);
-    if (!tanks.length) return { types: [] };
-    const stored = tanks.reduce((a, t) => a + t.stored, 0), capacity = tanks.reduce((a, t) => a + t.capacity, 0);
-    const row = { kind: 'water', name: 'Water containers', devices: tanks.length, stored, capacity, known: capacity > 0 };
+    const sums = num(m.src.waterStored) !== null && num(m.src.waterCapacity) !== null && m.src.waterStored >= 0 && m.src.waterCapacity >= 0;
+    if (!tanks.length && !sums) return { types: [] };
+    const held = tanks.filter((t) => WATER_STORES.includes(str(t.type).toLowerCase().replace(/[^a-z]/g, '')));
+    const counted = sums ? held : tanks;
+    const stored = sums ? m.src.waterStored : tanks.reduce((a, t) => a + t.stored, 0), capacity = sums ? m.src.waterCapacity : tanks.reduce((a, t) => a + t.capacity, 0);
+    const devices = counted.reduce((a, t) => a + (num(t.count) !== null && t.count >= 0 ? t.count : 1), 0);
+    const row = { kind: 'water', name: 'Water containers', devices, stored, capacity, known: capacity > 0 };
     if (capacity > 0) row.fillPercent = (stored * 100) / capacity;
     return { types: [row] };
   }
@@ -289,16 +300,28 @@
     return out;
   }
 
-  // Vehicles: the character's own, in the snapshot's order. The fuel is a dash: the data holds the percentage only, and the page's column wants the amount and the tank size. The parts
-  // and the stored and waiting vehicles are not in the data. The cargo hold has the slots the data holds and its items, one row to an item and grade: its quantity is the total
+  // Vehicles: the character's own, in the snapshot's order. The fuel is the amount (and the tank size) where the data holds them, else a dash: the page cannot draw a percentage alone.
+  // The stored and waiting vehicles are not in the data. The cargo hold has the slots the data holds and its items, one row to an item and grade: its quantity is the total
   // of its stacks, and the slot of an item is not known.
+  // The parts of a vehicle, as the page lists them (the part's key, its durability and the most it can have). A part with no key is not listed.
+  function components(value) {
+    return list(value).filter((p) => typeof p.item === 'string' && p.item).map((p) => ({ template_id: p.item, current: num(p.condition), max: num(p.max_condition), percent: num(p.condition_percent) }));
+  }
   function vehicles(player) {
     const hold = { n: 0 }, items = { n: 0 };
     const rows = mine(player.vehicles).map((r, i) => {
-      const w = where(r), row = { id: i + 1, name: str(r.name) || str(r.type), type: str(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: null, components: [], cargo: null };
+      const w = where(r), row = { id: i + 1, name: str(r.name) || str(r.type), type: str(r.type), map: w.map, region: w.region, condition: num(r.condition_percent), fuel: num(r.fuel) !== null && r.fuel >= 0 ? r.fuel : null, components: components(r.modules), cargo: null };
+      if (num(r.max_fuel) !== null && r.max_fuel > 0 && row.fuel !== null) row.fuelMax = r.max_fuel;
+      if (num(r.fuel_percent) !== null && row.fuel !== null && row.fuelMax !== undefined) row.fuelPercent = r.fuel_percent;
       if (isObj(r.cargo)) {
         const slots = num(r.cargo.maxSlots);
         row.cargo = { inventory_id: ++hold.n, slots, used: num(r.cargo.usedSlots), noHold: slots === 0, items: rowsOfItems(r.cargo.items, items) };
+        // the hold's volume: the page draws it when it has both numbers; a sum that is not complete (an item of unknown volume) is "at least"
+        if (num(r.cargo.maxVolume) !== null && r.cargo.maxVolume > 0 && num(r.cargo.currentVolume) !== null && r.cargo.currentVolume >= 0) {
+          row.cargo.volume = r.cargo.maxVolume;
+          row.cargo.volumeUsed = r.cargo.currentVolume;
+          if (r.cargo.volumeComplete === false) row.cargo.volumeUnknown = 1;
+        }
       }
       return row;
     });
@@ -346,9 +369,11 @@
       ].join(' '),
       vehicles: [
         'Only the vehicles this character owns are listed.',
-        'Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.',
-        'The parts of a vehicle, and the vehicles that are stored or waiting for recovery, are not in the portal\'s data yet.',
-        'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank and the volume is not in the data.',
+        ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.']
+          : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a dash where the portal\'s data has no fuel amount.')),
+        cars.some((r) => list(r.modules).length) ? 'The vehicles that are stored or waiting for recovery are not in the portal\'s data yet.'
+          : 'The parts of a vehicle, and the vehicles that are stored or waiting for recovery, are not in the portal\'s data yet.',
+        'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank' + (cars.some((r) => isObj(r.cargo) && num(r.cargo.maxVolume) !== null) ? '.' : ' and the volume is not in the data.'),
         ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
         ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
       ].join(' '),

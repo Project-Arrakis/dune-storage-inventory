@@ -19,6 +19,10 @@ MAX_RECIPE_ROWS = 1500   # unlocked recipes kept (the answer lists the whole cat
 MAX_RESEARCH_ROWS = 1500  # research entries kept that the character has (not "Missing")
 MAX_JOURNEY_ROWS = 2000  # journey nodes kept per group (story, contract, codex, tutorial) that the character has progressed
 MAX_CUSTOMIZATION_ROWS = 400  # unlocked or waiting cosmetics kept (the console lists about 70)
+MAX_CURRENCIES = 40  # currencies kept (the console lists a handful)
+MAX_VEHICLE_MODULES = 80  # parts kept per vehicle
+MAX_CARGO_SLOTS = 100  # slot numbers kept per cargo row
+WATER_STORES = {"watercistern", "mediumwatercistern", "largewatercistern", "watertower"}  # the water buildings that hold water; windtraps and blood purifiers make or convert it
 MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
 INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
@@ -259,9 +263,10 @@ def in_game(base):
 
 
 def base_water(console, base_id):
-    """The water tanks of one base as [{"stored", "capacity", "percent"}], or None when the console cannot say (a console
-    without the route, a key that may not read it, or an answer that is not a list of numbers). An empty list is None too:
-    a base with no tank is "not reported", never zero. GET only; only the three numbers are kept."""
+    """The water tanks of one base as [{"stored", "capacity", "percent", "type"?, "count"?}], or None when the console cannot say (a
+    console without the route, a key that may not read it, or an answer that is not a list of numbers). An empty list is None too:
+    a base with no tank is "not reported", never zero. GET only; the three numbers are kept, with the kind of building (the console's
+    own name for it) and how many there are, where the console gives them."""
     status, data = console.get("/api/bases/%s/water" % base_id)
     if status != 200 or not isinstance(data, dict) or data.get("supported") is not True or not isinstance(data.get("containers"), list):
         return None
@@ -275,8 +280,20 @@ def base_water(console, base_id):
         percent = _num(entry.get("percent"))
         if percent is None and capacity > 0:
             percent = round(stored / capacity * 100, 1)
-        tanks.append({"stored": stored, "capacity": capacity, "percent": percent})
+        count = _num(entry.get("count"))
+        tanks.append({"stored": stored, "capacity": capacity, "percent": percent, "type": _tag(entry.get("type"), 40),
+                      "count": count if count is not None and count >= 0 else None})
     return [{k: v for k, v in t.items() if v is not None} for t in tanks] or None
+
+
+def water_totals(tanks):
+    """(stored, capacity) added up over the buildings that hold water (cisterns and towers) of one base's water answer, or None when the
+    answer names none of them. Windtraps make water and blood purifiers convert it: they are left out of the sums, and so is a kind this
+    code does not know (a made-up total would be worse than none)."""
+    held = [t for t in tanks or [] if re.sub(r"[^a-z]", "", str(t.get("type") or "").casefold()) in WATER_STORES]
+    if not held:
+        return None
+    return sum(t["stored"] for t in held), sum(t["capacity"] for t in held)
 
 
 def controller_ids(console, actor):
@@ -455,11 +472,27 @@ def stacks_by_grade(console, base_id, box_id, wear=None):
     return found
 
 
+def vehicle_modules(value):
+    """The parts of a vehicle from its list row, as [{item, name, condition, max_condition, condition_percent, estimated}] (at most 80). The part's
+    template key goes under item (the console's own key for it, templateId, ends in "id" and is refused); a part with no usable key is dropped."""
+    out = []
+    for m in value[:MAX_VEHICLE_MODULES] if isinstance(value, list) else []:
+        item = _tag(m.get("templateId", m.get("item")), 100) if isinstance(m, dict) else None
+        if not item:
+            continue
+        row = {"item": item, "name": _label(m.get("name"), 80), "condition": _amount(m.get("condition")), "max_condition": _amount(m.get("maxCondition")),
+               "condition_percent": _num(m.get("conditionPercent")), "estimated": m.get("maxInferred") if isinstance(m.get("maxInferred"), bool) else None}
+        out.append({k: v for k, v in row.items() if v is not None})
+    return out
+
+
 def vehicle_cargo(console, vehicle_id):
     """The cargo hold of one vehicle as {"maxSlots", "usedSlots", "items": [...]}, or None when the console cannot say (a
     key that may not read vehicles, an older console, a vehicle with no hold, an answer that is not a hold). An empty hold
     is an empty list, not None. Items are grouped like a box: one row per item and grade, with the lowest durability
-    percent and the number of applied augments. GET only; no item id or inventory id is kept."""
+    percent, the number of applied augments and the slot numbers the stacks sit in. The hold's volume (maxVolume, and currentVolume
+    with volumeComplete saying whether every item's volume was known) is carried when the console gives it. GET only; no item id or
+    inventory id is kept."""
     if not is_id(vehicle_id):
         return None
     status, data = console.get("/api/vehicles/%s/storage" % vehicle_id)
@@ -477,16 +510,28 @@ def vehicle_cargo(console, vehicle_id):
         row = groups.setdefault(key, {"templateId": key[0], "qualityLevel": key[1], "quantity": 0, "stackCount": 0})
         row["quantity"] += int(quantity)
         row["stackCount"] += 1
+        place = _num(slot.get("positionIndex"))
+        if place is not None and place >= 0 and place == int(place) and len(row.setdefault("slots", [])) < MAX_CARGO_SLOTS:
+            row["slots"].append(int(place))
         percent, augments = slot_wear(slot)
         if percent is not None and percent < row.get("lowestDurabilityPercent", 101):
             row["lowestDurabilityPercent"] = percent
         if augments:
             row["augmentCount"] = row.get("augmentCount", 0) + augments
+    for row in groups.values():
+        if "slots" in row:
+            row["slots"].sort()
     out = {"items": sorted(groups.values(), key=lambda r: (r["templateId"], r["qualityLevel"]))}
     for key in ("maxSlots", "usedSlots"):
         value = _num(data.get(key))
         if value is not None and value >= 0:
             out[key] = int(value)
+    for key in ("maxVolume", "currentVolume"):
+        value = _amount(data.get(key))
+        if value is not None and value >= 0:
+            out[key] = value
+    if "maxVolume" in out and isinstance(data.get("volumeComplete"), bool):
+        out["volumeComplete"] = data["volumeComplete"]
     return out
 
 
@@ -622,7 +667,7 @@ def player_status(console, character, progress=lambda text: None):
             out["iceBackpack"] = _num(ice.get("total"))
         wallet = console.get(base + "currency")[1]
         rows = wallet.get("rows") if isinstance(wallet, dict) and isinstance(wallet.get("rows"), list) else []
-        labels = []
+        labels, wallet_rows = [], []
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -630,10 +675,15 @@ def player_status(console, character, progress=lambda text: None):
             labels.append(label[:40])
             if balance is None:
                 continue
+            # every currency the route lists, by its label and balance (the route's own currency key is not kept)
+            if _label(row.get("label"), 40) and _amount(balance) is not None and len(wallet_rows) < MAX_CURRENCIES:
+                wallet_rows.append({"label": _label(row.get("label"), 40), "balance": balance})
             if "house" in label:
                 out.setdefault("houseCredit", balance)
             elif "solari" in label:
                 out.setdefault("solarisWallet", balance)
+        if wallet_rows:
+            out["currencies"] = wallet_rows
         if "solarisWallet" not in out:
             progress("  Wallet: no Solari row found (the console names its rows: %s)" % (", ".join(labels) or "none"))
         out = {k: v for k, v in out.items() if v is not None}
@@ -653,6 +703,30 @@ def _text(value, limit=80):
     return value.strip()[:limit] if isinstance(value, str) else None
 
 
+STEAM_TEXT = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform id, wherever it hides in a text
+STEAM_LOW, STEAM_HIGH = 76561190000000000, 76561199999999999  # the same shape as a number
+TAG = re.compile(r"[A-Za-z0-9_.:-]{1,100}")  # a game's own name for a thing (a skill tag, an augment, a part, a state): one word, no spaces
+
+
+def _tag(value, limit=100):
+    """A game tag (Skills.Ability.AssaultSeeker, T1_Augment_X, VehicleBackup) as text, else None. A text shaped like a platform id is
+    never a tag: the hosted build would refuse the whole dataset for one, so it is left out here, at the source."""
+    text = value.strip() if isinstance(value, str) else ""
+    return text if text and len(text) <= limit and TAG.fullmatch(text) and not STEAM_TEXT.search(text) else None
+
+
+def _label(value, limit=80):
+    """A name for people to read (a currency, a part, a kind of building) as text, else None; never one shaped like a platform id."""
+    text = _text(value, limit)
+    return text if text and not STEAM_TEXT.search(text) else None
+
+
+def _amount(value):
+    """_num, but a number in the range of platform ids is no amount (the hosted build refuses the dataset that holds one)."""
+    n = _num(value)
+    return None if n is not None and STEAM_LOW <= n <= STEAM_HIGH else n
+
+
 def _iso(text):
     """The console's "2026-11-29 12:34:56.789+00" as "2026-11-29T12:34:56+00:00" (a browser cannot read the first), else None."""
     m = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[ T]([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?",
@@ -669,11 +743,22 @@ def _iso(text):
         return None
 
 
+def _augments(value):
+    """The names of the augments on an item, as a list of game tags (at most 20, no repeats), or [] (an entry that is not a tag is dropped)."""
+    out = []
+    for entry in value[:60] if isinstance(value, list) else []:
+        tag = _tag(entry)
+        if tag and tag not in out:
+            out.append(tag)
+    return out[:20]
+
+
 def player_inventory(console, base):
     """What the character carries ({"maxSlots", "maxVolume", "truncated", "rows"}) from GET <base>/inventory, or None.
 
     Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear
-    or Schematics), durability and maxDurability. The console's item, inventory and augment ids are not kept."""
+    or Schematics), durability, maxDurability and augments (the game's names of the augments applied, at most 20; none when the
+    console lists none). The console's item and inventory ids are not kept."""
     data = _read_capable(console, base + "/inventory", "inventory")
     rows = data.get("rows") if data else None
     if not isinstance(rows, list):
@@ -689,8 +774,8 @@ def player_inventory(console, base):
         row = {"item": item, "name": _text(r.get("item_name"), 120), "category": _text(r.get("category"), 60),
                "stacks": _num(r.get("stack_size")), "quality": _num(r.get("quality_level")), "slot": _num(r.get("position_index")),
                "kind": INVENTORY_KINDS.get(_num(r.get("inventory_type"))), "durability": _num(r.get("current_durability")),
-               "maxDurability": _num(r.get("max_durability"))}
-        out.append({k: v for k, v in row.items() if v not in (None, "")})
+               "maxDurability": _num(r.get("max_durability")), "augments": _augments(r.get("augments"))}
+        out.append({k: v for k, v in row.items() if v not in (None, "", [])})
     return {"maxSlots": _num(data.get("maxSlots")), "maxVolume": _num(data.get("maxVolume")),
             "truncated": cut, "rows": out}
 
@@ -907,9 +992,10 @@ def portal_player(console, character, progress=lambda text: None):
             spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_num(m.get("skill_points_spent")))
             for m in modules:
                 label = skill_label(m.get("module_id"))
-                if label:
-                    skills.append({"name": label[0], "type": label[1], "rank": _num(m.get("level")), "maxRank": _num(m.get("max_level")),
-                                   "pointsSpent": spent_of(m)})
+                if label and not STEAM_TEXT.search(str(m.get("module_id"))):
+                    # the console's key is module_id, which the hosted build refuses (a key that ends in "id"): carried as module
+                    skills.append({"name": label[0], "type": label[1], "module": _tag(m.get("module_id")), "rank": _num(m.get("level")),
+                                   "maxRank": _num(m.get("max_level")), "pointsSpent": spent_of(m)})
             # Skill points spent in skills, as the console stores them per module: given only when every module gives its number
             # (a missing one is not 0). It is not worked out from the earned and unspent points, which the game does not keep in step.
             spent = [spent_of(m) for m in modules]
@@ -942,8 +1028,19 @@ def portal_player(console, character, progress=lambda text: None):
                                    "condition_percent": _num(v.get("condition_percent")),
                                    "condition_estimated": v.get("condition_estimated") is True,
                                    "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map")),
-                                   "x": _num(v.get("x")), "y": _num(v.get("y"))}
+                                   "x": _num(v.get("x")), "y": _num(v.get("y")),
+                                   # fuel held and tank size (max_fuel is null when the console cannot tell the tank), the game's state for the
+                                   # vehicle (Travel, VehicleBackup, VehicleRecovery ...), when it was stored, and its parts
+                                   "fuel": _amount(v.get("current_fuel", v.get("fuel"))), "max_fuel": _amount(v.get("max_fuel")),
+                                   "lifecycle_state": _tag(v.get("lifecycle_state"), 40), "stored_at": _iso(v.get("stored_at")),
+                                   "modules": vehicle_modules(v.get("modules"))}
                                   for v in mine]
+            for shown in player["vehicles"]:  # a figure the console did not give is left out, never 0; the key is dropped
+                for key in ("fuel", "max_fuel", "lifecycle_state", "stored_at"):
+                    if shown[key] is None:
+                        del shown[key]
+                if not shown["modules"]:
+                    del shown["modules"]
             blind = 0
             for shown, v in zip(player["vehicles"], mine):  # one read per own vehicle; a failure leaves only that cargo out
                 try:
@@ -977,6 +1074,7 @@ def portal_player(console, character, progress=lambda text: None):
                     blind += 1
             if blind:
                 progress("  Character tabs: water could not be read for %d of %d bases" % (blind, len(live)))
+            totals = {k: water_totals(t) for k, t in water.items()}
             player["bases"] = [{"name": "Unnamed base %d" % unnamed[str(b["base_id"])] if str(b["base_id"]) in unnamed
                                 else _text(b.get("name"), 120),
                                 "type": _text(b.get("base_type")), "ownership": "Owned", "map": _text(b.get("map")),
@@ -984,6 +1082,9 @@ def portal_player(console, character, progress=lambda text: None):
                                 "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
                                 "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
                                 "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds")),
+                                "generatorUnstockedCount": _num(b.get("generatorUnstockedCount")),
+                                "waterStored": (totals.get(str(b["base_id"])) or (None, None))[0],
+                                "waterCapacity": (totals.get(str(b["base_id"])) or (None, None))[1],
                                 "waterContainers": water.get(str(b["base_id"]))} for b in live]
             player["bases"] = [{k: v for k, v in b.items() if v is not None} for b in player["bases"]]
         else:
@@ -1209,8 +1310,14 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
             else:
                 stacks = {(str(i["templateId"]), 0): [int(i["quantity"]), None] for i in items}
             label = box.get("name") or box.get("typeName") or "Storage"
-            containers.append({"id": box_id, "name": label, "map": b.get("map"), "baseId": base_id,
-                               "itemTypes": len(stacks), "totalQuantity": sum(q for q, _ in stacks.values())})
+            container = {"id": box_id, "name": label, "map": b.get("map"), "baseId": base_id,
+                         "itemTypes": len(stacks), "totalQuantity": sum(q for q, _ in stacks.values())}
+            # the kind of building, its group (storage, refining, crafting, other) and its room, where the console says them
+            for key, value in (("type", _label(box.get("typeName"), 80)), ("group", _tag(box.get("group"), 40)),
+                               ("maxSlots", _num(box.get("maxSlots")))):
+                if value is not None and not (key == "maxSlots" and value < 0):
+                    container[key] = value
+            containers.append(container)
             for (template, grade), (quantity, count) in sorted(stacks.items()):
                 row = {"containerId": box_id, "containerName": label, "map": b.get("map"),
                        "templateId": template, "qualityLevel": grade, "quantity": quantity,
