@@ -821,9 +821,9 @@ class PortalShell(unittest.TestCase):
     def test_help_draws_the_one_page_of_the_portal_with_no_link_and_nothing_written(self):
         page = self.open()
         page.click('#nav button[data-tab="help"]')
-        page.wait_for_selector("#helpbody h1", timeout=10000)
+        page.wait_for_selector("#helpbody h3", timeout=10000)
         page.wait_for_load_state("networkidle")
-        self.assertEqual(page.inner_text("#helpbody h1"), "The Player Portal")
+        self.assertEqual(page.inner_text("#helpbody h3").strip(), "The Player Portal")  # the page draws a page's first heading three levels down (base 3)
         body = page.inner_text("#helpbody").lower()
         self.assertIn("read-only", body)
         self.assertNotIn("could not be read", page.inner_text("#main").lower())

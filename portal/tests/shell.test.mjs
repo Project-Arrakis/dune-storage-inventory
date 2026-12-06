@@ -166,7 +166,7 @@ test("the adapter files each inventory row under the editor's type, names an ite
   assert.deepEqual(names.ProcessedIce, ["Processed Ice", "resources"]);
   assert.deepEqual(names.SandbikeEngine, ["SandbikeEngine", "vehicle parts"], "a row with no name is named by its id");
   assert.equal(names.JourneyUniqueSchematic[1], "schematics");
-  assert.equal(routes["/api/catalog/items"].length, 9, "the six items of the inventory and the three reward items of the Landsraad (group (d))");
+  assert.equal(routes["/api/catalog/items"].length, 16, "the six items of the inventory, the eight of the containers and the vehicle hold (one of them also a Landsraad reward) and the other two reward items of the Landsraad (groups (d) and (f))");
 });
 
 test("an inventory row of a kind the page has no group for is left out, not guessed", () => {
