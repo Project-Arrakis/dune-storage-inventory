@@ -123,7 +123,7 @@
             "?player_id": "number"
           }
         },
-        "?terms": [{"term_id": "number"}],
+        "?terms": [{"term_id": "number", "?start_time": "number|null", "?end_time": "number|null", "?reigning_faction_id": "number|null", "?active_decree_id": "number|null", "?elected_decree_id": "number|null"}],
         "?earlier_terms": "array",
         "?locations_from_markers": "boolean",
         "?clock": {
