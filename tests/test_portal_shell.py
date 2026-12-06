@@ -818,7 +818,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("#main [data-act^=ctUnlock], #main [data-act^=ctGrant], #main [data-act=ctGive]").count(), 0)
         self.assert_clean()
 
-    def test_help_draws_the_one_page_of_the_portal_with_no_link_and_nothing_written(self):
+    def test_help_draws_the_one_page_of_the_portal_with_no_link_and_no_stored_choice(self):
         page = self.open()
         page.click('#nav button[data-tab="help"]')
         page.wait_for_selector("#helpbody h3", timeout=10000)
@@ -829,7 +829,7 @@ class PortalShell(unittest.TestCase):
         self.assertNotIn("could not be read", page.inner_text("#main").lower())
         self.assertEqual(page.locator("#helpbody a, .helpgh").count(), 0)
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # the Help page has no control but its page buttons
-        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [[], [], ""])
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [["tab"], [], ""])  # only the editor's own note of the last top tab, as for the Landsraad: no page choice, no data
         self.assert_clean()
 
     def test_the_skills_the_data_names_get_their_pictures_from_the_vendored_table_and_nothing_else(self):
