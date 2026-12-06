@@ -2222,6 +2222,8 @@ class Capacity(unittest.TestCase):
             self.assertRegex(line, hosted_pilot.Log.LINE)
             self.assertNotIn("127.0.0.1", line)
         self.assertTrue(self.wait(lambda: env.server.active == 0))
+        self.assertNotIn("event=request", env.logbuf.getvalue())  # the half-sent request was cut, not run afterwards
+        self.assertEqual(env.server.in_flight, {})
         self.assertEqual(Browser(env).get("/")[0], 200)
 
     def test_a_client_whose_headers_arrive_in_time_keeps_the_whole_deadline_for_its_body(self):
