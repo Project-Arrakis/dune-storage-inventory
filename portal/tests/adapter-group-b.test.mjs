@@ -265,8 +265,7 @@ test("the notes of Bases, Vehicles and Landsraad are a short lead and the rest, 
   }
   assert.match(n.bases.split("\n")[0], /^Only the bases this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
   assert.match(n.vehicles.split("\n")[0], /^Only the vehicles this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
-  for (const key of ["crafting", "research", "skills", "specialization"]) assert.ok(!n[key].includes("
-"), key + " is one line of text, as before");
+  for (const key of ["crafting", "research", "skills", "specialization"]) assert.ok(!n[key].includes("\n"), key + " is one line of text, as before");
   const none = build({ player: { overview: {} } })["/api/portal/notes"];
   for (const key of ["bases", "vehicles", "landsraad"]) assert.ok(none[key].split("\n").length <= 2 && !/\n\s*$/.test(none[key]), key + " never ends in a bare line break");
 });
