@@ -56,7 +56,7 @@ class ShellTable(unittest.TestCase):
         self.assertEqual(table.get("/new/").content_type, "text/html; charset=utf-8")
         for url in URLS[1:]:
             self.assertEqual(table.get(url).content_type, "text/javascript; charset=utf-8" if url.endswith(".js") else "text/css; charset=utf-8")
-        self.assertEqual(len(table), len(table.entries) + 7 + len(hosted_static.ALL_NEUTRAL))  # the shell's seven (the page, five scripts and the style sheet), the category pictures' 28 empty answers (issue 142) and the two standards' (issue 149)
+        self.assertEqual(len(table), len(table.entries) + 7 + len(hosted_static.ALL_NEUTRAL) + len(hosted_static.REWARD_ADDRESSES))  # the shell's seven (the page, five scripts and the style sheet), the category pictures' 28 empty answers (issue 142), the two standards' (issue 149) and the 96 reward addresses (aliases of item pictures, issue 212)
         self.assertEqual([u for u in table.entries if u.startswith(("/shell", "/new"))], [])  # the vendored files never use these addresses
         for url in table.shell:
             self.assertFalse(hosted_static.reserved(url), url)

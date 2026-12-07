@@ -54,7 +54,7 @@ class Hosted(unittest.TestCase):
             raise unittest.SkipTest("no headless browser: %s" % str(e).strip().split("\n")[0])
         cls.addClassCleanup(cls.browser.close)
         table = hosted_static.Table.load(REAL)
-        cls.static = set(table.entries) | set(table.shell) | set(hosted_static.ALL_NEUTRAL)  # every file the server may be asked for, besides the page and the data
+        cls.static = set(table.entries) | set(table.shell) | set(hosted_static.ALL_NEUTRAL) | set(table.aliases)  # every file the server may be asked for, besides the page and the data
         cls.error_page = {"/assets/" + n for n in hosted_pilot.ASSET_FILES}  # what the server's own 404 page loads
 
     def setUp(self):

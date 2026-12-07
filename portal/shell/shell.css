@@ -17,6 +17,10 @@
 #chrome .d-seg { flex-wrap: wrap; }
 #chrome .d-seg button { white-space: normal; text-align: left; }
 
+/* Issue 212: the picture plate of a base container (put by source.js) sits inline before the name in a plain cell. */
+td > .boxpic { display: inline-flex; vertical-align: middle; margin-right: 10px; }
+tr:has(> td > .boxpic) > td { vertical-align: middle; }
+
 /* A tile of the Player summary may wrap between words, never inside one ("frostbite s / tacks"); a very long word still breaks rather than overflow. */
 #sumcard .kv span { word-break: normal; overflow-wrap: break-word; }
 

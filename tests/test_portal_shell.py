@@ -58,7 +58,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         target = self.file_for(path)
         status = 200
-        if path in hosted_static.ALL_NEUTRAL:  # what the hosted server does for the category pictures and the two standards: an empty 200 (no picture is vendored)
+        if path in hosted_static.ALL_NEUTRAL or path in hosted_static.REWARD_ADDRESSES:  # what the hosted server does for the category pictures and the two standards: an empty 200 (no picture is vendored); the reward pictures are item pictures there, here an empty 200 is enough
             target, body = "neutral.png", b""
         elif target is None or not os.path.isfile(target):
             status, body = 404, b"not found"
@@ -119,7 +119,7 @@ class PortalShell(unittest.TestCase):
         cls.addClassCleanup(server.server_close)
         cls.addClassCleanup(server.shutdown)
         cls.origin = "http://127.0.0.1:%d" % server.server_port
-        cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL)  # every file this server may be asked for, besides the page and the data
+        cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL) | set(hosted_static.REWARD_ADDRESSES)  # every file this server may be asked for, besides the page and the data
 
     def open(self, dataset=None, viewport=None, path="/", routes=(), clock=False, init=""):
         """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
@@ -663,6 +663,39 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("#inv input, #inv select, #inv [data-act=delItem], #inv [data-act=giveInv]").count(), 0)
         self.assertIn("listed under Storage", self.note_text(page))
         self.assert_clean()
+
+    def test_the_inventory_tab_of_a_base_draws_the_picture_of_each_container_type_that_has_one_and_nothing_for_the_others(self):
+        """Issue 212: the Type of a row is the building's name; a row whose type is on the shell's list gets the editor's row-picture plate with the picture of the building's item (from the item
+        picture table), at phone width too; Mineral Vault, Quantum Locker and Recycler (not on the list) get no slot at all; nothing is styled from script."""
+        pictures = {"Storage Container": "c1ea667cf8dd", "Chest": "7f9f20536cb8", "Medium Ore Refinery": "91bfbf77436e", "Survival Fabricator": "20267d2f2b1b"}
+        rows_js = ("() => [...[...document.querySelectorAll('#main table')].find(t => (t.querySelector('thead th') || {}).textContent === 'Container').querySelectorAll('tbody tr')].map(r => [r.children[1].innerText.trim(), [...r.children[0].querySelectorAll('.rowpic.boxpic img.rowimg')].map(i => i.getAttribute('src')),"
+                   " r.children[0].querySelectorAll('.boxpic').length, r.children[0].querySelectorAll('.boxpic.rowpic-wait').length])")
+        settled = "() => document.querySelectorAll('#main .boxpic').length > 0 && document.querySelectorAll('#main .boxpic.rowpic-wait').length === 0 && [...document.querySelectorAll('#main .boxpic img')].every(i => i.complete)"
+        for viewport in (None, {"width": 390, "height": 844}):
+            page = self.open(viewport=viewport)
+            self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+            self.open_base_tab(page, "inventory", "Inventory")
+            page.wait_for_function(settled, timeout=10000)
+            storage = page.evaluate(rows_js)
+            self.assertEqual([r[0] for r in storage], ["Storage Container", "Chest", "Mineral Vault", "Quantum Locker"])
+            self.assertEqual([r[1] for r in storage], [["/item-pictures/c1ea667cf8dd.png"], ["/item-pictures/7f9f20536cb8.png"], [], []])
+            self.assertEqual([r[2:] for r in storage], [[1, 0], [1, 0], [0, 0], [0, 0]])  # one slot where there is a picture; no slot, hidden or empty, where there is none
+            self.assertTrue(page.evaluate("() => [...document.querySelectorAll('#main .boxpic img')].every(i => i.naturalWidth > 0 && i.alt === '')"))  # the file decoded: a real picture, no alt text
+            self.assertTrue(page.evaluate("() => [...document.querySelectorAll('#main .boxpic')].every(s => s.offsetWidth > 0 && s.getAttribute('aria-hidden') === 'true')"))
+            self.assertEqual(page.locator("#main table [style]").count(), 0)  # no style attribute anywhere in the table
+            page.click('button[data-bsgrp="refining"]')
+            page.wait_for_selector('button[data-bsgrp="refining"].on', timeout=10000)
+            page.wait_for_function(settled, timeout=10000)
+            self.assertEqual([r[:2] for r in page.evaluate(rows_js)], [["Medium Ore Refinery", ["/item-pictures/%s.png" % pictures["Medium Ore Refinery"]]]])
+            page.click('button[data-bsgrp="crafting"]')
+            page.wait_for_selector('button[data-bsgrp="crafting"].on', timeout=10000)
+            page.wait_for_function(settled, timeout=10000)
+            self.assertEqual([r[:2] for r in page.evaluate(rows_js)], [["Survival Fabricator", ["/item-pictures/%s.png" % pictures["Survival Fabricator"]]]])
+            page.click('button[data-bsgrp="other"]')
+            page.wait_for_selector('button[data-bsgrp="other"].on', timeout=10000)
+            self.assertEqual([r[:1] + r[2:] for r in page.evaluate(rows_js)], [["Recycler", 0, 0]])  # a placeholder picture is not shown for a building it is not the picture of
+            self.assertEqual(page.evaluate("window.__violations"), [])
+            self.assert_clean()
 
     def test_vehicles_draw_the_durability_and_the_cargo_hold_of_the_data(self):
         page = self.open()
