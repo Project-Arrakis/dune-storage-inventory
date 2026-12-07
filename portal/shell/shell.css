@@ -37,12 +37,13 @@
 .lcc-bd-headlines::after { content: "Filled number = tier earned, delivery not recorded"; font: 700 12px/1.2 var(--lcc-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--lcc-dim); }
 
 /* The wide plaque (the page's artwork, from a plaque 940 px wide) sizes its words by the plaque's width and had nothing below 11 px: the words now stop at 12 px, the nameplates are a little tighter so
-   HOUSE HARKONNEN stays on its ribbon, and the heading of an empty banner fits the banner. */
+   HOUSE HARKONNEN stays on its ribbon, and the heading and the note of an empty banner fit the banner. */
 @container (min-width: 940px) {
   .lcc-plaque .lcc-pl-nameplate { font-size: clamp(12px, 1.1cqw, 24px); letter-spacing: 0; }
   .lcc-plaque .lcc-pl-effect { font-size: clamp(12px, 1.2cqw, 26px); }
   .lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h { padding: 0 .3%; }
   .lcc-plaque .lcc-pl-std-a .lcc-standard-h, .lcc-plaque .lcc-pl-std-h .lcc-standard-h { font-size: clamp(12px, .8cqw, 17px); letter-spacing: -.01em; }
+  .lcc-plaque .lcc-pl-std-a .lcc-standard-none, .lcc-plaque .lcc-pl-std-h .lcc-standard-none { padding-inline: 7%; }
   .lcc-plaque .lcc-standard-none::before { font-size: clamp(12px, 1.05cqw, 22px); }
   .lcc-plaque .lcc-standard-none::after { font-size: clamp(12px, 1.05cqw, 22px); }
 }

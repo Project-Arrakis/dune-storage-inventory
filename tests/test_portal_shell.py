@@ -1206,7 +1206,7 @@ class PortalShell(unittest.TestCase):
     PLAQUE_WIDTHS = (1920, 1440, 1280, 1100, 1000, 980, 960, 860, 721, 600, 430, 390, 360, 320)
     PLAQUE_LOOK = """() => { const p = document.querySelector('.lcc-plaque'), pr = p.getBoundingClientRect(), small = [], clipped = [], outside = [];
         for (const e of p.querySelectorAll('*')) { const cs = getComputedStyle(e), b = e.getBoundingClientRect(); if (cs.display === 'none' || cs.visibility === 'hidden' || b.width === 0) continue;
-            const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()); if (!own) continue;
+            const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()); if (!own || cs.fontSize === '0px') continue;  // a word set to 0 px is not drawn (the dash of an empty banner: its note is the ::after)
             const name = (e.className.baseVal === undefined ? e.className : '') || e.tagName;
             if (parseFloat(cs.fontSize) < 12) small.push([name, cs.fontSize, e.textContent.trim().slice(0, 24)]);
             if (cs.overflow !== 'visible' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)) clipped.push([name, e.scrollWidth, e.clientWidth, e.scrollHeight, e.clientHeight]);

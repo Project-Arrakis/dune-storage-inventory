@@ -76,6 +76,7 @@ export const PLAQUE_BLOCKS = {
     ".lcc-plaque .lcc-pl-effect",
     ".lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h",
     ".lcc-plaque .lcc-pl-std-a .lcc-standard-h, .lcc-plaque .lcc-pl-std-h .lcc-standard-h",
+    ".lcc-plaque .lcc-pl-std-a .lcc-standard-none, .lcc-plaque .lcc-pl-std-h .lcc-standard-none",
     ".lcc-plaque .lcc-standard-none::before",
     ".lcc-plaque .lcc-standard-none::after",
   ],
