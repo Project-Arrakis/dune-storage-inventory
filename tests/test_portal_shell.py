@@ -1292,7 +1292,7 @@ class PortalShell(unittest.TestCase):
                 self.assertNotEqual(page.evaluate("document.activeElement && document.activeElement.id"), "verlabel", size)
                 page.keyboard.press("Tab")
             self.assertEqual(page.evaluate("document.getElementById('ask').className"), "hide", size)
-            text = page.evaluate("document.body.innerText + ' ' + document.title")
+            text = page.evaluate("document.body.innerText")  # the tab's title is issue 253's
             for word in ("About Tabr Tau", "not recorded", "Tabr Tau"):
                 self.assertNotIn(word.lower(), text.lower(), (size, word))
             self.assertEqual(self.problems, [])
