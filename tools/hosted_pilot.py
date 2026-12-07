@@ -145,6 +145,7 @@ HEADER_DEADLINE = 10         # of those, seconds a client gets to finish the req
 MAX_PER_CLIENT = 48          # connections one client (the limiter's key) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json)
 ROWS_RETRY_EVERY = 3600      # seconds between the portal's own tries to remove the link rows of a player who deleted their data
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
+NEW_ENTRY = "/new/"          # the new page's one entry address: the only address that explains itself to a visitor with no session or while the switch is off
 SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns the vendored page's files on; anything else, or no file, is off
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
 # "static" (the vendored page's files) is counted per client and for everyone together, in buckets of its own: a static request charges
@@ -1605,6 +1606,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         app.check_switch()
         table = app.vendored
         entry = table.get(path) if table is not None and method == "GET" else None  # an exact match on the path as sent, nothing decoded
+        if path == NEW_ENTRY and method == "GET":  # the new page's entry address, and only it: a small page for a visitor with no session, and while the switch is off
+            return self.vendored(entry, app.limiter.who(self.address()), self.entry_signed_out, self.entry_switch_off)
         if entry is not None:  # a file of the vendored page: its own limits, no link table, no sweep (it carries no player data)
             return self.vendored(entry, app.limiter.who(self.address()))
         key = classic_key(path) if method == "GET" else None
@@ -1692,12 +1695,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.ref = app.session(new)["ref"]
         self.redirect("/", 303, clear + [self.cookie_text(app.cookie_session, new, ABSOLUTE_EXPIRY)])
 
-    def vendored(self, entry, who):
+    def vendored(self, entry, who, signed_out=None, switch_off=None):
         """A file of the vendored page, from the table. The client's own static limit comes first, then the shared static one: neither
-        is "read" or "all", which the data route spends. A visitor with no session gets the same 404 as any other path. A repeat is a
-        304 on the ETag; every answer carries nosniff and the static policy. At most static_cap files are being sent at one moment."""
+        is "read" or "all", which the data route spends. A visitor with no session gets the same 404 as any other path, except at the
+        entry address (signed_out says what it gets there). A repeat is a 304 on the ETag; every answer carries nosniff and the static
+        policy. At most static_cap files are being sent at one moment. entry None is the entry address while the switch is off
+        (switch_off answers it, to a signed-in player only: a visitor with no session never learns the state of the switch)."""
         self.event = "vendored"
-        return self.serve_static(who, lambda: entry, hosted_static.STATIC_POLICY)
+        return self.serve_static(who, lambda: entry, hosted_static.STATIC_POLICY, signed_out, switch_off)
 
     def classic(self, key, who, path):
         """A file of the classic page (build_classic), through the same gate as the vendored files: the static buckets, the session check, the cap on files
@@ -1708,7 +1713,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         home = path in ("/portal", "/portal/", "/classic/")
         return self.serve_static(who, lambda: self.app.classic().get(key), None, (lambda: self.redirect("/")) if home else None)
 
-    def serve_static(self, who, find, policy, signed_out=None):
+    def serve_static(self, who, find, policy, signed_out=None, switch_off=None):
         """The shared answer of a file from a static table. `find` gives the entry (None is a 404; ValueError is a changed page). A visitor with no session gets
         signed_out() or the plain 404, and never a 304."""
         app = self.app
@@ -1730,7 +1735,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.err = "PageChanged"
                 return self.plain(500, "Not available")
             if entry is None:
-                return self.plain(404, "Not found")
+                return switch_off() if switch_off else self.plain(404, "Not found")
             extra = [("ETag", entry.etag), ("Vary", "Cookie")]
             body = entry.body
             status = 200
@@ -1739,6 +1744,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=policy)
         finally:
             app.static_leave()
+
+    def entry_signed_out(self):
+        """The new page's entry address with no session (never signed in, signed out, or a session that ran out): a small page with the sign-in link. It names
+        no file and does not say whether the new page is on: a visitor sees the same page either way."""
+        return self.send(403, page("Sign in to see this page", "<p class=\"lead\">This page is for players who are signed in.</p><p>" + SIGN_IN + "</p>"
+                                   "<p class=\"dim\">Once you are signed in, open this page again.</p><p><a href=\"/\">Imperium home</a></p>"))
+
+    def entry_switch_off(self):
+        """The new page's entry address for a signed-in player while the switch is off (or its files cannot be served): it is temporarily off."""
+        self.err = "SwitchOff"
+        return self.send(503, page("Temporarily off", "<p class=\"lead\">The new page is temporarily off.</p><p>Please try again later.</p>"
+                                   "<p><a class=\"btn\" href=\"/\">Imperium home</a></p>"), extra=[("Retry-After", "300")])
 
     def data(self, path, session):
         """The profile of this session's own datasets, or one of them by its position (d1 is the first). Nothing in the request
