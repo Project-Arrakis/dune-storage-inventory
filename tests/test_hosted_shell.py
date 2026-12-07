@@ -13,7 +13,7 @@ sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
 
 import hosted_pilot, hosted_static  # noqa: E402
 from test_hosted_pilot import Browser, Env, STEAM_A  # noqa: E402
-from test_hosted_static import CSP, REVALIDATE, REAL, SYNTHETIC, Site, switch, write_tree  # noqa: E402
+from test_hosted_static import CSP, HASHED, REVALIDATE, REAL, SYNTHETIC, Site, switch, write_tree  # noqa: E402
 
 SHELL = os.path.join(ROOT, "portal", "shell")
 FILES = {"index.html": "/new/", "readonly.js": "/shell/readonly.js", "standin.js": "/shell/standin.js", "adapter.js": "/shell/adapter.js",
@@ -207,21 +207,22 @@ class ShellAnswers(unittest.TestCase):
 
         def answers():
             return [site.a.get(u)[0] for u in URLS]
-        self.assertEqual(answers(), [404] * len(URLS))  # no file
+        off = [503 if u == "/new/" else 404 for u in URLS]  # issue 256: the entry address says "temporarily off" to a signed-in player; every other name is the plain 404
+        self.assertEqual(answers(), off)  # no file
         self.assertIsNone(env.app.vendored)
         switch(env, "on\n")
         self.assertEqual(answers(), [200] * len(URLS))
         switch(env, "off\n")
-        self.assertEqual(answers(), [404] * len(URLS))
+        self.assertEqual(answers(), off)
         for text in ("ON", "yes", "1", "", "on please", "x" * 1000, b"\xff\xfe"):
             switch(env, text)
-            self.assertEqual(answers(), [404] * len(URLS), repr(text))
+            self.assertEqual(answers(), off, repr(text))
         switch(env, "on")
         self.assertEqual(answers(), [200] * len(URLS))
         switch(env, None)
-        self.assertEqual(answers(), [404] * len(URLS))
+        self.assertEqual(answers(), off)
         for url in URLS:  # off: not even a conditional answer
-            self.assertEqual(site.a.get(url, headers={"If-None-Match": "*"})[0], 404)
+            self.assertEqual(site.a.get(url, headers={"If-None-Match": "*"})[0], 503 if url == "/new/" else 404)
 
     def test_a_signed_out_request_gets_neither_the_page_nor_the_data(self):
         site = Site(self)
@@ -231,10 +232,18 @@ class ShellAnswers(unittest.TestCase):
         self.assertEqual(site.a.get("/portal/data/d1.json")[0], 200)
         for url in URLS:
             status, headers, body = visitor.get(url)
-            self.assertEqual((status, body), (404, nothing[2]), url)  # the same answer as for a name that is not there
+            if url == "/new/":  # issue 256: the entry address only: a small page with the sign-in link, and nothing of the page
+                self.assertEqual(status, 403, url)
+                self.assertIn(b'href="/login"', body)
+                self.assertNotIn(read("index.html")[:60], body)
+                for other in ("shell/", "readonly.js", "adapter.js", "vendor", "portal/", "app.js"):
+                    self.assertNotIn(other.encode(), body, other)  # no file is named
+            else:
+                self.assertEqual((status, body), (404, nothing[2]), url)  # the same answer as for a name that is not there
             self.assertEqual(headers["cache-control"], "no-store", url)
-            self.assertEqual(visitor.get(url, headers={"If-None-Match": "*"})[0], 404, url)  # never a 304
-            self.assertEqual(visitor.get(url, headers={"If-None-Match": site.a.get(url)[1]["etag"]})[0], 404, url)
+            self.assertNotIn("etag", headers, url)
+            self.assertEqual(visitor.get(url, headers={"If-None-Match": "*"})[0], 403 if url == "/new/" else 404, url)  # never a 304
+            self.assertEqual(visitor.get(url, headers={"If-None-Match": site.a.get(url)[1]["etag"]})[0], 403 if url == "/new/" else 404, url)
         for url in ("/portal/data/profile.json", "/portal/data/d1.json", "/portal/data/d2.json", "/classic/data/profile.json", "/classic/data/d1.json"):
             status, headers, body = visitor.get(url)
             self.assertEqual(status, 404, url)
@@ -243,8 +252,99 @@ class ShellAnswers(unittest.TestCase):
         self.assertEqual(site.a.get("/new/")[0], 200)
         site.a.post("/logout")
         for url in URLS:
-            self.assertEqual(site.a.get(url)[0], 404, url)
+            self.assertEqual(site.a.get(url)[0], 403 if url == "/new/" else 404, url)
         self.assertEqual(site.a.get("/portal/data/d1.json")[0], 404)
+
+    def test_the_entry_address_explains_itself_to_a_visitor_with_no_session_and_says_nothing_about_files(self):
+        """Issue 256: /new/ and only /new/ answers a visitor with no session (or an expired one) with a small page and the sign-in link."""
+        site = Site(self)
+        env = site.env
+        nothing = Browser(env).get("/not-in-the-table.js")
+        pages = []
+        for state in ("on", "off", None):  # the same page whatever the switch says: a visitor learns nothing about it
+            switch(env, state)
+            visitor = Browser(env)
+            for path in ("/new/", "/new/?c=2", "/new/?x=" + "a" * 20):
+                status, headers, body = visitor.get(path)
+                self.assertEqual(status, 403, (state, path))
+                self.assertIn(b'<a class="btn" href="/login">Sign in with Steam</a>', body)
+                self.assertIn(b"signed in", body)
+                self.assertEqual(headers["cache-control"], "no-store")
+                self.assertEqual(headers["x-content-type-options"], "nosniff")
+                self.assertIn("default-src 'none'", headers["content-security-policy"])
+                self.assertIn("form-action 'none'", headers["content-security-policy"])
+                self.assertNotIn("etag", headers)
+                self.assertNotIn("set-cookie", headers)
+                pages.append(body)
+            status, headers, body = visitor.request("HEAD", "/new/")[:3]
+            self.assertEqual((status, body), (403, b""))
+            self.assertEqual(visitor.get("/new/", headers={"If-None-Match": "*"})[0], 403)
+        self.assertEqual(len(set(pages)), 1)
+        text = pages[0].decode()
+        own = re.sub(r"/assets/[a-z.]+", "", text)  # the look of every page of the server (the same files the sign-in home loads)
+        for word in ("/shell/", "/portal/", "/classic/", "readonly.js", "adapter.js", "manifest", "switch", "vendor", "temporarily off", "app.js"):
+            self.assertNotIn(word, own, word)
+        # every other address is the plain 404 it was, with the switch on, off or missing: nothing about files is revealed
+        for state in ("on", "off", None):
+            switch(env, state)
+            visitor = Browser(env)
+            for url in URLS[1:] + ["/new", "/new/x", "/new//", "/new/index.html", "/NEW/", "/shell/", "/shell", "/app.js", "/page.html", HASHED, "/design/fonts/Face.ttf",
+                                   "/new/%2e", "/%6eew/"]:
+                status, headers, body = visitor.get(url)
+                self.assertEqual((status, body), (404, nothing[2]), (state, url))
+                self.assertEqual(visitor.get(url, headers={"If-None-Match": "*"})[0], 404, (state, url))
+            for method in ("POST", "PUT", "DELETE"):  # the entry address takes no write
+                self.assertIn(visitor.request(method, "/new/", b"x=1", {"Content-Type": "application/x-www-form-urlencoded"})[0], (403, 404, 405), method)
+        # a session that ran out is a visitor with no session
+        switch(env, "on\n")
+        self.assertEqual(site.a.get("/new/")[0], 200)
+        env.clock.now += hosted_pilot.ABSOLUTE_EXPIRY + 60
+        status, _, body = site.a.get("/new/")
+        self.assertEqual((status, body), (403, pages[0]))
+        for line in env.logbuf.getvalue().strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+            self.assertNotIn("/new", line)
+            self.assertNotIn("/shell", line)
+
+    def test_a_signed_in_player_is_told_the_new_page_is_temporarily_off_while_the_switch_is_off(self):
+        site = Site(self, on=False)
+        env = site.env
+        for state in (None, "off\n", "on please", b"\xff"):
+            switch(env, state)
+            status, headers, body = site.a.get("/new/")
+            self.assertEqual(status, 503, repr(state))
+            self.assertEqual(headers["retry-after"], "300")
+            self.assertEqual(headers["cache-control"], "no-store")
+            self.assertIn(b"temporarily off", body)
+            self.assertIn(b'href="/"', body)  # a way back to the home page
+            self.assertNotIn(b"/login", body)  # signed in already
+            self.assertNotIn(b"/shell/", body)
+            self.assertEqual(site.a.get("/shell/readonly.js")[0], 404)  # and no other file is hinted at
+        self.assertIn("err=SwitchOff", env.logbuf.getvalue())
+        switch(env, "on\n")
+        self.assertEqual(site.a.get("/new/")[0], 200)
+        # a table that cannot be built is off too
+        with open(os.path.join(site.vendor, "tau", "app.js"), "wb") as f:
+            f.write(b"tampered")
+        switch(env, "off\n")
+        switch(env, "on\n")
+        status, _, body = site.a.get("/new/")
+        self.assertEqual(status, 503)
+        self.assertIn(b"temporarily off", body)
+        self.assertNotIn(b"app.js", body)
+
+    def test_the_entry_address_pages_use_the_static_buckets_and_not_the_data_routes(self):
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), static=(5, 0.0001), static_all=(1000, 0.0001))
+        site = Site(self, limits=limits, on=False)
+        env = site.env
+        env.app.limiter.buckets.clear()
+        before = {k: v[0] for k, v in env.app.limiter.buckets.items()}
+        visitor = Browser(env)
+        codes = [visitor.get("/new/")[0] for _ in range(8)]
+        self.assertEqual(codes[:5], [403] * 5)
+        self.assertEqual(set(codes[5:]), {429})  # the same static limit as the page itself
+        self.assertEqual([k for k in env.app.limiter.buckets if k[0] in ("read", "all")], [k for k in before if k[0] in ("read", "all")])
+        self.assertEqual(site.a.get("/portal/data/d1.json")[0], 200)
 
     def test_a_player_with_no_linked_data_still_gets_the_page_and_no_data(self):
         # the page is the same for every signed-in reader; what is drawn comes only from the reader's own data route
@@ -317,7 +417,7 @@ class ShellAnswers(unittest.TestCase):
         switch(env, "off\n")
         switch(env, "on\n")
         for url in URLS + ["/app.js"]:
-            self.assertEqual(site.a.get(url)[0], 404, url)  # fail closed: the vendored files go too
+            self.assertEqual(site.a.get(url)[0], 503 if url == "/new/" else 404, url)  # fail closed: the vendored files go too (the entry address says "temporarily off")
         self.assertIsNone(env.app.vendored)
         self.assertIn("err=TableRefused", env.logbuf.getvalue())
         for line in env.logbuf.getvalue().strip().splitlines():
