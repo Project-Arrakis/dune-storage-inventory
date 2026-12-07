@@ -596,9 +596,10 @@
       const L = obj(player.landsraad);
       const known = L.contributionsKnown === true;
       return { landsraad: withMore([
-        'The houses, goals, tiers and the places of the houses are shown; the places are fixed game facts and not read from the save.',
+        'The houses, goals, tiers and decrees as of the last sync.',
         ...(known ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it.']),
       ], [
+        'The places of the houses are shown too; the places are fixed game facts and not read from the save.',
         ...(known ? [] : ['The filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
         ...landsraadGaps(L),
         'Ends in is the time left as of the data, not from now.',

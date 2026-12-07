@@ -24,16 +24,48 @@ tr:has(> td > .boxpic) > td { vertical-align: middle; }
 /* A tile of the Player summary may wrap between words, never inside one ("frostbite s / tacks"); a very long word still breaks rather than overflow. */
 #sumcard .kv span { word-break: normal; overflow-wrap: break-word; }
 
-/* Landsraad plaque. A banner with no contributor names (the portal never carries other players' names) said only a dash: the dash is hidden and the words "Names not shown" stand in its place
-   (the hover text of the banner is the page's own). The key to the board says what the "?" box of a tier means. */
+/* Landsraad (issues 192 and 208). The line above the board is a lead and a More button on one row. The portal never carries another player's name, so the two Top contributors banners are always
+   empty: they say "Names not shown" (the hover text of the banner is the page's own) and on a narrow plaque, where they were two boxes with nothing in them, they are one quiet line under the standing.
+   The tier boxes an earned tier with no delivery record draws as "?" show the number of the tier instead, filled like an earned tier; the key to the board says what that fill means. No word of the plaque is under 12 px. */
+#main > #portal-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 12px; }
+#main > #portal-note > p { margin: 0; }
+#main > #portal-note > p:first-child { flex: 1 1 18em; min-width: 0; }
+#main > #portal-note > button { flex: none; }
+#main > #portal-note > p:last-child:not(:first-child) { flex: 1 1 100%; }
 .lcc-plaque .lcc-standard-none { font-size: 0; line-height: 0; }
 .lcc-plaque .lcc-standard-none::after { content: "Names not shown"; display: block; font: italic 500 12px/1.3 var(--t-body, sans-serif); text-align: center; }
-.lcc-bd-headlines::after { content: "? = tier earned, delivery not recorded"; font: 700 12px/1.2 var(--lcc-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--lcc-dim); }
-/* The wide plaque draws the ribbons in its artwork and sizes the words by the plaque's width; HOUSE HARKONNEN ran past its ribbon, so both nameplates are a little smaller and a little tighter. */
+.lcc-hc-tiers { counter-reset: tier; }
+.lcc-hc-t { counter-increment: tier; }
+.lcc-hc-t.uncertain { font-size: 0; }
+.lcc-hc-t.uncertain::before { content: counter(tier); font: 800 12px/22px var(--lcc-sans); }
+.lcc-bd-headlines::after { content: "Filled number = tier earned, delivery not recorded"; font: 700 12px/1.2 var(--lcc-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--lcc-dim); }
+
+/* The wide plaque (the page's artwork, from a plaque 940 px wide) sizes its words by the plaque's width and had nothing below 11 px: the words now stop at 12 px, the nameplates are a little tighter so
+   HOUSE HARKONNEN stays on its ribbon, and the heading and the note of an empty banner fit the banner. */
 @container (min-width: 940px) {
-  .lcc-plaque .lcc-pl-nameplate { font-size: clamp(11px, 1.1cqw, 24px); letter-spacing: .02em; }
-  .lcc-plaque .lcc-standard-none::before { font-size: clamp(11px, 1.05cqw, 22px); }
-  .lcc-plaque .lcc-standard-none::after { font-size: clamp(11px, 1.05cqw, 22px); }
+  .lcc-plaque .lcc-pl-nameplate { font-size: clamp(12px, 1.1cqw, 24px); letter-spacing: 0; }
+  .lcc-plaque .lcc-pl-effect { font-size: clamp(12px, 1.2cqw, 26px); }
+  .lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h { padding: 0 .3%; }
+  .lcc-plaque .lcc-pl-std-a .lcc-standard-h, .lcc-plaque .lcc-pl-std-h .lcc-standard-h { font-size: clamp(12px, .8cqw, 17px); letter-spacing: -.01em; }
+  .lcc-plaque .lcc-pl-std-a .lcc-standard-none, .lcc-plaque .lcc-pl-std-h .lcc-standard-none { padding-inline: 7%; }
+  .lcc-plaque .lcc-standard-none::before { font-size: clamp(12px, 1.05cqw, 22px); }
+  .lcc-plaque .lcc-standard-none::after { font-size: clamp(12px, 1.05cqw, 22px); }
+}
+
+/* The narrow plaque (under 940 px, a phone and a small window): the same words in a column. Empty banners are not drawn; one line says so. Both nameplates have the same height and their counts stand level
+   whatever one name does; the line "held by" is one row. A plaque with names keeps its banners. */
+@container not (min-width: 940px) {
+  .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) :is(.lcc-pl-std-a, .lcc-pl-std-h) { display: none; }
+  .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) .lcc-pl-standing::after { content: "Top contributors: names not shown"; display: block; margin-top: 4px; font: italic 500 12px/1.3 var(--t-body, sans-serif); letter-spacing: 0; text-transform: none; color: var(--lcc-cream); opacity: .85; }
+  .lcc-plaque .lcc-pl-nameplate { font-size: 12px; letter-spacing: 0; padding: 4px 10px; align-self: start; }
+  .lcc-plaque .lcc-pl-faction { grid-template-rows: minmax(32px, 1fr) auto; }
+}
+@container (max-width: 520px) {
+  .lcc-plaque .lcc-pl-held { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 2px .7em; text-align: left; }
+}
+@container (min-width: 600px) and (max-width: 939px) {
+  .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) { grid-template-areas: "hd hd hd" "tk tk tk" "fa ss fh" "fa st fh" "bg bg bg"; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); }
+  .lcc-plaque .lcc-track { width: min(100%, 560px); justify-self: center; }
 }
 
 /* The width of the fade, and how it goes: the left edge fades in over the first 28 px of scrolling, the right edge fades out over the last 28 px, so a row that does not scroll has no fade at all. */
