@@ -390,7 +390,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(set(hosted_static.NEUTRAL), asked)  # a re-pin that adds or renames a picture fails here, not in a reader's console
         self.assertEqual(len(hosted_static.NEUTRAL), len(set(hosted_static.NEUTRAL)))
         table = hosted_static.Table.load(REAL)
-        self.assertEqual(sorted(table.neutral.keys() - set(hosted_static.NEUTRAL_STANDARDS) - set(hosted_static.NEUTRAL_ITEMS)), sorted(asked))  # the 28, and the two standards of issue 149 and the 96 reward pictures of issue 192 beside them
+        self.assertEqual(sorted(table.neutral.keys() - set(hosted_static.NEUTRAL_STANDARDS)), sorted(asked))  # the 28, and the two standards of issue 149 beside them (the 96 reward pictures of issue 192 are aliases since issue 212)
         self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
         self.assertFalse(any(u.startswith("/categories/") for u in table.entries))
         for url in ("/categories/", "/categories", "/categories/combat_icon.PNG", "/categories/Combat_icon.png", "/categories/combat_icon.png/",
@@ -424,31 +424,95 @@ class Answers(unittest.TestCase):
         self.assertEqual(site.a.get("/lcc/art/standards/other.png")[0], 404)
         self.assertEqual(Browser(site.env).get(sorted(asked)[0])[0], 404)  # no session, no answer
 
-    def test_the_96_reward_picture_addresses_are_the_ones_the_vendored_board_can_ask_for_and_each_is_an_empty_200(self):
+    def test_the_96_reward_picture_addresses_are_the_ones_the_vendored_board_can_ask_for_and_each_is_the_item_picture_it_names(self):
+        """Issue 212: each reward address is an alias of the vendored item picture of that item (no new bytes), found through the item table's own ids."""
         with open(os.path.join(REAL, "tau", "lcc", "lcc.js"), encoding="utf-8") as f:
             source = f.read()
         block = re.search(r"const ITEM_PICS = new Set\(\[(.*?)\]\);", source, re.S).group(1)
-        asked = {"/lcc/art/items/" + name + ".webp" for name in re.findall(r"'([A-Za-z0-9_]+)'", block)}
+        names = re.findall(r"'([A-Za-z0-9_]+)'", block)
+        asked = {"/lcc/art/items/" + name + ".webp" for name in names}
         self.assertEqual(len(asked), 96)
-        self.assertEqual(set(hosted_static.NEUTRAL_ITEMS), asked)  # a re-pin that adds or renames a reward picture fails here, not in a reader's console
-        self.assertEqual(len(hosted_static.NEUTRAL_ITEMS), len(set(hosted_static.NEUTRAL_ITEMS)))
+        self.assertEqual(set(hosted_static.REWARD_ADDRESSES), asked)  # a re-pin that adds or renames a reward picture fails here, not in a reader's console
+        self.assertEqual(len(hosted_static.REWARD_ADDRESSES), len(set(hosted_static.REWARD_ADDRESSES)))
         self.assertIn("/lcc/art/items/T6RangeFinder.webp", asked)  # the one the preview run asked for
         table = hosted_static.Table.load(REAL)
-        self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
+        self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing is vendored under the reward's own address
         self.assertFalse(any(u.startswith("/lcc/art/items/") for u in table.entries))
+        self.assertEqual(sorted(table.aliases), sorted(asked))  # every one resolved: none fell back to the empty answer
+        self.assertEqual(sorted(table.neutral.keys() & asked), [])
+        with open(os.path.join(REAL, "tau", "item-pictures", "map.json"), encoding="utf-8") as f:
+            item_map = json.load(f)
+        by_index = {n: t for t, n in item_map["textures"].items()}
+        files = set()
+        for name in names:
+            self.assertIn(name, item_map["ids"], name)  # the reward's name is an item id of the item table
+            index = item_map["ids"][name]
+            self.assertNotIn(index, item_map["generic"], name)  # an own texture, never one of the shared generic ones
+            target = "/item-pictures/%s.png" % by_index[index]
+            files.add(target)
+            entry, source_entry = table.get("/lcc/art/items/%s.webp" % name), table.entries[target]
+            self.assertIs(entry.body, source_entry.body, name)  # the same bytes: nothing was added
+            self.assertEqual((entry.content_type, entry.kind, entry.cache, entry.etag, entry.sha256), ("image/png", "alias", REVALIDATE, source_entry.etag, source_entry.sha256), name)
+            self.assertTrue(entry.body.startswith(b"\x89PNG\r\n\x1a\n") and entry.body, name)
+            self.assertEqual(digest(entry.body)[:12], by_index[index], name)  # and the file really is the one its hash name says
+        self.assertEqual(len(files), 92)  # 96 names, 92 distinct pictures (some rewards share one)
+        from portal_guards import load_budgets  # the picture block of the budgets file (issue 212): what the stage adds to what is served
+        pictures = load_budgets()["pictures"]
+        self.assertEqual(len(table.aliases), pictures["reward aliases"])
+        vendored = {id(e.body) for e in table.entries.values()}
+        self.assertEqual(sum(len(e.body) for e in table.aliases.values() if id(e.body) not in vendored), pictures["reward alias new bytes"])  # no byte that is not already served
+        self.assertEqual(pictures["new picture files"], 0)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "portal", "art")), "a picture file was added: raise 'new picture files' and add portal/art/MANIFEST.json")
         for url in ("/lcc/art/items/", "/lcc/art/items", "/lcc/art/items/T6RangeFinder.WEBP", "/lcc/art/items/t6rangefinder.webp", "/lcc/art/items/T6RangeFinder.webp/",
-                    "/lcc/art/items/T6RangeFinder.png", "/lcc/art/items/Other.webp", "/lcc/art/items/../lcc.js", "/lcc/art/items//T6RangeFinder.webp", "/lcc/art/items/manifest.json"):
-            self.assertIsNone(table.get(url), url)
+                    "/lcc/art/items/T6RangeFinder.png", "/lcc/art/items/Other.webp", "/lcc/art/items/../lcc.js", "/lcc/art/items//T6RangeFinder.webp", "/lcc/art/items/manifest.json",
+                    "/lcc/art/items/StorageContainer_Patent.webp", "/lcc/art/items/T6RangeFinder.webp%2e"):
+            self.assertIsNone(table.get(url), url)  # another item of the table is not a reward address: only the fixed 96 are
         site = Site(self, vendor=REAL)
-        for url in sorted(asked):
-            entry = table.get(url)
-            self.assertEqual((entry.body, entry.content_type, entry.kind, entry.cache), (b"", "image/png", "neutral", REVALIDATE), url)
         for url in ("/lcc/art/items/T6RangeFinder.webp", sorted(asked)[0], sorted(asked)[-1]):
+            entry = table.get(url)
             status, headers, body = site.a.get(url)
-            self.assertEqual((status, body, headers["content-type"], headers["content-length"], headers["cache-control"]), (200, b"", "image/png", "0", REVALIDATE), url)
+            self.assertEqual((status, body, headers["content-type"], headers["content-length"], headers["cache-control"], headers["etag"]),
+                             (200, entry.body, "image/png", str(len(entry.body)), REVALIDATE, entry.etag), url)
             self.check_security(headers, url)
+            status, headers, body = site.a.get(url, headers={"If-None-Match": entry.etag})
+            self.assertEqual((status, body), (304, b""), url)
+            self.check_security(headers, "304 " + url)
         self.assertEqual(site.a.get("/lcc/art/items/Other.webp")[0], 404)
-        self.assertEqual(Browser(site.env).get("/lcc/art/items/T6RangeFinder.webp")[0], 404)  # no session, no answer
+        visitor = Browser(site.env)
+        self.assertEqual(visitor.get("/lcc/art/items/T6RangeFinder.webp")[0], 404)  # no session, no answer
+        status, headers, _ = visitor.get("/lcc/art/items/T6RangeFinder.webp", headers={"If-None-Match": "*"})
+        self.assertEqual((status, headers["cache-control"]), (404, "no-store"))  # a 304 would tell a visitor which names exist
+        switch(site.env, "off\n")
+        self.assertEqual(site.a.get("/lcc/art/items/T6RangeFinder.webp")[0], 404)  # one switch, all or nothing
+        switch(site.env, "on\n")
+        self.assertEqual(site.a.get("/lcc/art/items/T6RangeFinder.webp")[0], 200)
+
+    def test_a_reward_address_whose_item_the_table_cannot_resolve_is_the_old_empty_200_and_a_bad_alias_is_refused(self):
+        table = hosted_static.Table()
+        self.assertIsNone(table.item_picture_for("T6RangeFinder"))  # no table at all
+        url = hosted_static.REWARD_ADDRESSES[0]
+        table.add_neutral(url)
+        self.assertEqual(table.get(url).body, b"")
+        t = hosted_static.Table()
+        t.add("/item-pictures/map.json", b'{"ids":{"T6RangeFinder":0,"Bad":1},"textures":{"%s":0,"zz":1}}' % digest(PIC)[:12].encode(), ".json")
+        t.add(HASHED, PIC, ".png", immutable=True)
+        t.add("/app.js", b"x", ".js")
+        self.assertEqual(t.item_picture_for("T6RangeFinder"), HASHED)
+        self.assertIsNone(t.item_picture_for("Bad"))  # a texture name that is not 12 hex digits is never an address
+        self.assertIsNone(t.item_picture_for("Nobody"))
+        self.assertIsNone(t.item_picture_for("__proto__"))
+        g = hosted_static.Table()
+        g.add("/item-pictures/map.json", b'{"ids":{"G":0,"Two":1},"textures":{"%s":0,"%s":1,"bbbbbbbbbbbb":1},"generic":[0]}' % (digest(PIC)[:12].encode(), digest(OTHER)[:12].encode()), ".json")
+        g.add(HASHED, PIC, ".png", immutable=True)
+        self.assertIsNone(g.item_picture_for("G"))  # the table's own picture is a shared generic texture: never a reward's or a building's picture
+        self.assertIsNone(g.item_picture_for("Two"))  # two textures claim one index: none (the page's script agrees)
+        reward = "/lcc/art/items/T6RangeFinder.webp"
+        t.add_alias(reward, HASHED)
+        self.assertEqual((t.get(reward).body, t.get(reward).kind), (PIC, "alias"))
+        for url, target in ((reward, HASHED), ("/lcc/art/items/Other.webp", HASHED), ("/categories/combat_icon.png", HASHED), ("/lcc/art/items/T6BladePart.webp", "/app.js"),
+                            ("/lcc/art/items/T6BladePart.webp", "/item-pictures/map.json"), ("/lcc/art/items/T6BladePart.webp", "/item-pictures/aaaaaaaaaaaa.png")):
+            with self.assertRaises(ValueError, msg=(url, target)):
+                t.add_alias(url, target)  # twice, not a reward address, not under /item-pictures/, not a picture, not in the table
 
     def test_a_category_address_is_an_empty_200_with_every_header_of_a_static_answer_and_a_304_on_repeat(self):
         site = Site(self, vendor=REAL)

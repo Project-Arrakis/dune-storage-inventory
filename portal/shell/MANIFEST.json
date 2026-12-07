@@ -23,13 +23,13 @@
     },
     {
       "path": "shell.css",
-      "size": 8061,
-      "sha256": "85187a0eb07ac9ff4a5c698a857ac9c3d12060977a6046d35ece20e02840e722"
+      "size": 8320,
+      "sha256": "bf64c56c84b5892ef23c1edf10b6a6111cccc0bf173af50ba73653a2b55507cc"
     },
     {
       "path": "source.js",
-      "size": 25734,
-      "sha256": "960dfb0abd9d4ad2aeba5d80043939b31f3a277416395c5b55f4eec9e45639ab"
+      "size": 30558,
+      "sha256": "5e5f9f5a62e65dbe9000cd4631aedce6f6c1b8e2718fa52f899829a6cc47dd19"
     },
     {
       "path": "standin.js",
