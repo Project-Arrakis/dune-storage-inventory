@@ -108,6 +108,7 @@ class ScanRules(unittest.TestCase):
 # ---- the files the server can serve for the new page
 
 MAPS = ("/item-pictures/map.json", "/row-pictures/map.json")
+PUBLIC_COMMITS = {"/notices/tau-HOSTED-NOTICES.txt": ("ca618636c97afe717a9c69a2317b6bb8b1e62af4",)}  # the one commit id a served file holds; any other 32-digit hex run in it is still a finding
 TEXT_TYPES = (".js", ".html", ".css", ".json", ".svg", ".txt", ".md")
 CODE_TYPES = (".js", ".html")
 
@@ -154,6 +155,9 @@ class ServedFiles(unittest.TestCase):
         for url, body in self.files:
             if is_text(url):
                 text = body.decode("utf-8", errors="replace")
+                for commit in PUBLIC_COMMITS.get(url, ()):  # the licence texts name the commit of a public repository whose notice they reproduce: 40 hex digits, a commit id and not a token
+                    self.assertIn(commit, text, url)
+                    text = text.replace(commit, "<commit id>")
                 found.extend((url, rule, sample) for rule, sample in scan_text(text) if not (url in MAPS and rule.startswith("mixed-case token")))  # a long CamelCase item name is not a token
             else:  # a picture or a font: the rules that make sense for bytes (a path or a name written into the metadata of a picture is the usual leak)
                 found.extend((url, rule, sample) for rule, sample in scan_bytes(body))

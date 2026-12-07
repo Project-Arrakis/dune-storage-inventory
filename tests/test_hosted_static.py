@@ -120,12 +120,12 @@ class Table(unittest.TestCase):
         table = hosted_static.Table.load(REAL)
         for url in ("/app.js", "/app.css", "/lcc/lcc.js", "/favicon.svg", "/design/tokens-fremen.css", "/design/components.css",
                     "/design/fonts/DuneRise.ttf", "/design/icons.svg", "/item-pictures/map.json", "/row-pictures/map.json",
-                    "/skill-pictures/map.json", "/maps/arrakeen.png", "/maps/harko-village.png"):
+                    "/skill-pictures/map.json", "/maps/arrakeen.png", "/maps/harko-village.png", "/notices/tau-HOSTED-NOTICES.txt"):
             self.assertIsNotNone(table.get(url), url)
         for url in ("/index.html", "/locked.html", "/", "/maps/hagga-basin.png", "/maps/deep-desert.png", "/maps/sink-basin.png",
                     "/maps/icons/Base.webp", "/design/CHANGELOG.md", "/design/LICENSE", "/design/NOTICE", "/design/VERSION",
                     "/design/PROVENANCE.md", "/design/fonts/DuneRise-OFL.txt", "/design/fonts/SHA256SUMS", "/design/assets/tokens.css",
-                    "/notices/tau-LICENSE", "/notices/tau-art-notice.md", "/notices/tau-HOSTED-NOTICES.txt", "/MANIFEST.json",
+                    "/notices/tau-LICENSE", "/notices/tau-art-notice.md", "/MANIFEST.json",
                     "/tau/app.js", "/design/assets/tokens-fremen.css"):
             self.assertIsNone(table.get(url), url)
 
