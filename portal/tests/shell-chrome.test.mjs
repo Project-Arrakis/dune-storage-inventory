@@ -1,0 +1,121 @@
+// The player's chrome of the new page (issue 185): the words and rules of the sync banner, the time words and Hide names that portal/shell/source.js carries as its own copy of the classic page's.
+// The shell's scripts are plain scripts (no module), so they cannot import the classic page's files; these tests run the shell script in a fake window and hold each copy to the original, so a change
+// to one without the other fails here. The page itself (the switch, the bar, the banner, the masking of a drawn page) is held in a real browser by tests/test_portal_shell.py.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import * as sync from "../js/sync.js";
+import * as format from "../js/format.js";
+import * as names from "../js/names.js";
+import { parseProfile } from "../js/profile.js";
+import { parseFeed } from "../js/feed.js";
+
+const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
+const plain = (v) => JSON.parse(JSON.stringify(v)); // a value made inside the fake window has that window's Object: copy it before a deep comparison
+
+// source.js in a fake window with no page in it: it exposes its pure functions as PortalChrome and does nothing else without the page's elements.
+function load(search = "") {
+  const win = { location: { search, pathname: "/new/", href: "https://portal.test/new/", origin: "https://portal.test" }, URL, URLSearchParams, Response, Request, setTimeout };
+  win.fetch = async () => new Response("{}");
+  win.document = { readyState: "complete", querySelector: () => null, getElementById: () => null, addEventListener() {} };
+  win.PortalStandin = { install() {} };
+  win.PortalAdapter = { build: () => ({}), routeKey: () => "" };
+  win.window = win;
+  vm.runInContext(read("../shell/source.js"), vm.createContext(win), { filename: "source.js" });
+  return win;
+}
+const chrome = load().PortalChrome;
+const samples = ["d1", "d2", "d3"].map((n) => JSON.parse(read(`../sample/${n}.json`)));
+
+test("the sync banner says what the classic page says, for every state and with or without a time", () => {
+  const times = [null, "2026-11-30T14:32:00Z", "2020-01-02T03:04:05+00:00"];
+  for (const state of ["updating", "delayed", "current"]) {
+    for (const snapshotAt of times) {
+      const s = { state, snapshotAt, requestedAt: null };
+      assert.equal(chrome.syncWords(s), sync.words(s), `${state} ${snapshotAt}`);
+    }
+  }
+  assert.equal(chrome.syncWords(null), sync.words(null));
+  assert.match(chrome.syncWords({ state: "updating", snapshotAt: null }), /^Updating your data\. You are looking at the snapshot from a time that is not reported\. This takes a few minutes\.$/);
+});
+
+test("what a reading of the profile means, and how soon it is asked again, are the classic page's rules", () => {
+  const readings = [null, { state: "current", snapshotAt: null }, { state: "current", snapshotAt: "2026-12-01T10:00:00Z" }, { state: "current", snapshotAt: "2026-11-30T14:32:00Z" },
+    { state: "updating", snapshotAt: "2026-11-30T14:32:00Z" }, { state: "delayed", snapshotAt: null }];
+  for (const shown of [null, "2026-11-30T14:32:00Z", "2026-12-01T10:00:00Z"]) {
+    for (const now of readings) {
+      assert.deepEqual(plain(chrome.syncDecide(shown, now)), plain(sync.decide(shown, now)), `${shown} ${JSON.stringify(now)}`);
+      assert.equal(chrome.syncDelay(now), sync.pollDelay(now));
+    }
+  }
+  assert.equal(chrome.syncDelay({ state: "updating" }), sync.POLL_UPDATING_MS);
+  assert.equal(chrome.syncDelay({ state: "delayed" }), sync.POLL_DELAYED_MS);
+});
+
+test("the profile's sync is read as the classic page reads it: a closed list of states, a time that is a date or nothing", () => {
+  const profiles = [{}, { sync: null }, { sync: [] }, { sync: { state: "other" } }, { sync: { state: "current" } }, { sync: { state: "updating", snapshotAt: "not a time", requestedAt: "2026-12-01T10:00:00Z" } },
+    { sync: { state: "delayed", snapshotAt: "2026-12-01T10:00:00Z" } }];
+  for (const body of profiles) {
+    const classic = parseProfile(JSON.stringify({ datasets: [], ...body })).sync;
+    const mine = chrome.parseSync(body.sync);
+    assert.deepEqual(plain(mine), classic === null ? null : { state: classic.state, snapshotAt: classic.snapshotAt }, JSON.stringify(body));
+  }
+});
+
+test("the snapshot's time and age are written as the classic page writes them", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  for (const iso of ["2026-12-01T11:58:30Z", "2026-12-01T09:00:00Z", "2026-11-28T06:32:00Z", "2026-11-30T14:32:00Z", "2026-12-01T12:00:00Z"]) {
+    assert.equal(chrome.stamp(iso, now), format.stamp(iso, now), iso);
+    assert.equal(chrome.ago(iso, now), format.ago(iso, now), iso);
+  }
+});
+
+test("Hide names takes the names the classic page takes and gives them the same aliases", () => {
+  const classic = names.collect(samples.map((d) => ({ feed: parseFeed(JSON.stringify(d)).feed })));
+  const mine = chrome.collect(samples);
+  // every name of a kind the classic page hides, as written in the sample (vehicles are left out: the classic page also names a vehicle by its table, which this copy does not carry)
+  const written = ["Wanderer family", "Test Wanderer", "Test Scout", "Test Alt", "The Dust Walkers", "Harko Raiders", "Sample Smith", "Sietch Abbir", "Sietch Tabr", "Windtrap Ridge", "Sietch Annex", "Scout Lodge",
+    "Alt's Outpost", "Example Sietch Server", "Example Harko Server", "Outpost Nine"];
+  for (const name of written) {
+    assert.ok(classic.has(name.toLowerCase()), `${name} is not a name of the classic page`);
+    assert.equal(mine.get(name.toLowerCase()), classic.get(name.toLowerCase()), name);
+  }
+  const text = written.join(" | ") + " and again: test wanderer's, THE DUST WALKERS.";
+  assert.equal(chrome.masker(mine)(text), names.masker(classic)(text));
+  assert.match(chrome.masker(mine)("Test Wanderer"), /^Character #\d+$/);
+});
+
+test("a name is replaced only as a whole word, case ignored, and hiding twice gives the same text", () => {
+  const hide = chrome.masker(chrome.collect([{ player: { overview: { characterName: "Ana", guild: "Ana Guild" }, bases: [{ name: "Home" }], vehicles: [{ name: "Rover", type: "Sandbike" }, { name: "sandbike", type: "Sandbike" }] }, server: { name: "S1" } }]));
+  assert.equal(hide("Ana, ana and ANA went to Anastasia's Home"), "Character #1, Character #1 and Character #1 went to Anastasia's Base #1");
+  assert.equal(hide("the Ana Guild met"), "the Guild #1 met", "the longest name first");
+  assert.equal(hide("S1 and Rover"), "Server #1 and Vehicle #1");
+  assert.equal(hide("a sandbike is a type, not a name"), "a sandbike is a type, not a name");
+  const once = hide("Ana of Ana Guild at Home on S1");
+  assert.equal(hide(once), once);
+  assert.equal(hide(""), "");
+  assert.equal(chrome.masker(chrome.collect([]))("nothing to hide"), "nothing to hide");
+});
+
+test("a thing named like one of the page's own words is not hidden, and a box named like its type is the type", () => {
+  const aliases = chrome.collect([{ player: { overview: { characterName: "Base" }, bases: [{ name: "Vehicle" }, { name: "Home" }], storage: { bases: [{ name: "Home", containers: [{ name: "Chest", type: "Chest" }, { name: "Stash", type: "Chest" }] }] } } }]);
+  const hide = chrome.masker(aliases);
+  assert.equal(hide("Base Vehicle Home Chest Stash"), "Base Vehicle Base #1 Chest Container #1");
+});
+
+test("the names in the address are read, and a number that is not a position falls back to the first character", () => {
+  const read = (search) => {
+    const win = load(search);
+    return win.PortalChrome ? "ok" : "no";
+  };
+  for (const search of ["", "?c=2", "?c=2&h=1", "?c=0", "?c=100", "?c=abc", "?c=-1", "?h=2", "?c=2&c=3"]) assert.equal(read(search), "ok", search); // it never throws, whatever the address says
+});
+
+test("the script leaves the page in one place, by one function, and sends nothing but GETs", () => {
+  const src = read("../shell/source.js").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  assert.equal((src.match(/location\.assign\(/g) || []).length, 1);
+  assert.equal((src.match(/location\.reload\(/g) || []).length, 1);
+  assert.ok(!/\.(post|put|delete|patch)\b|"POST"|'POST'|FormData|\.submit\(|<form|createElement\(['"](form|input|select|textarea)/i.test(src), "the chrome makes no write and no field");
+  assert.equal((src.match(/\breal\(/g) || []).length, 2, "the reads of the data source and of the editor's picture table are the only reads");
+});

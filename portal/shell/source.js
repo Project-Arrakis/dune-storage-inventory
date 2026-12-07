@@ -1,8 +1,12 @@
-// The portal's data source for the stand-in: reads the portal's own data from this same server (the profile, then the first dataset it names) with the browser's fetch
+// The portal's data source for the stand-in: reads the portal's own data from this same server (the profile, then the dataset the address asks for, the first by default) with the browser's fetch
 // as it was before the stand-in took its place, shapes it with the adapter, and answers the page's reads from that. These (and the editor's skill picture table, asked for once) are the only requests the shell makes beyond
 // its own files. A route that takes a number in its query (/api/bases/power?base=2) is answered from the adapter's answer for that number.
 // After the stand-in is installed it also asks it once for /api/portal/notes (the adapter's own answer, not a route of the editor's page) and shows, above each tab
 // that lists only what the character has (and above the Landsraad board), one line saying what that tab does not show. The folder is named by <meta name="portal-data"> in the page (a plain path under this server); a profile entry is taken only if it is a plain file name.
+// The player's chrome (issue 185) is drawn from the same reads, in the bar under the header (#chrome) and the time in the header (#synced): the character switch (a link to this page with the
+// position of another dataset in its address, so a switch is a new page, not a patched one), the sync banner with the classic page's words, the Hide names switch (the names of the
+// character's datasets are replaced in the page by aliases; the address keeps the choice, nothing is stored) and one link to the signed-in home, where Sign out and "Unlink and delete my data" are (they are POSTs
+// with a token and this page can send none). A dataset that is not the one shown is read only for its character and server name, one after the other, and not at all when there is only one.
 (function (win) {
   'use strict';
   const real = win.fetch.bind(win);
@@ -15,11 +19,245 @@
     if (!r.ok) throw new Error('portal data ' + r.status);
     return r.json();
   }
+  // ---- the player's chrome (issue 185)
+  const MAX_DATASETS = 50;
+  const HOME = '/'; // the signed-in home page of this server: Sign out, Sign out everywhere and "Unlink and delete my data" are there
+  const text = (v) => (typeof v === 'string' && v.trim() ? v.trim() : '');
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const query = new win.URLSearchParams(win.location.search);
+  const wantPos = /^[1-9][0-9]?$/.test(query.get('c') || '') ? Number(query.get('c')) : 1;
+  const hidden = query.get('h') === '1'; // Hide names, kept in the address only (nothing is stored): a reload keeps it, a link without it shows the names
+  const iso = (v) => (typeof v === 'string' && Number.isFinite(Date.parse(v)) ? v : null);
+
+  // Time words, the same as the classic page's (portal/js/format.js): "06:32" for today, "28 Nov 06:32" for an earlier day, "2 min ago".
+  const clock = (t) => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  function stamp(t, now = Date.now()) {
+    const d = new Date(t);
+    return d.toDateString() === new Date(now).toDateString() ? clock(t) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + clock(t);
+  }
+  function ago(t, now = Date.now()) {
+    const min = Math.max(0, Math.floor((now - new Date(t).getTime()) / 60000));
+    if (min < 1) return 'just now';
+    if (min < 60) return min + ' min ago';
+    const hours = Math.floor(min / 60);
+    return hours < 24 ? hours + ' h ago' : Math.floor(hours / 24) + ' d ago';
+  }
+  const isOld = (t, now = Date.now()) => now - new Date(t).getTime() > 24 * 3600 * 1000;
+
+  // The update banner's words and rules, as the classic page has them (portal/js/sync.js). The profile's `sync` is a state (current, updating or delayed) and the time of the snapshot.
+  const SYNC_STATES = ['current', 'updating', 'delayed'];
+  function parseSync(v) {
+    const s = obj(v);
+    return SYNC_STATES.includes(s.state) ? { state: s.state, snapshotAt: iso(s.snapshotAt) } : null;
+  }
+  const when = (t) => (t ? stamp(t) : 'a time that is not reported');
+  function syncWords(sync) {
+    if (!sync) return null;
+    if (sync.state === 'updating') return 'Updating your data. You are looking at the snapshot from ' + when(sync.snapshotAt) + '. This takes a few minutes.';
+    if (sync.state === 'delayed') return 'Your update is taking longer than expected. You are looking at the snapshot from ' + when(sync.snapshotAt) + '.';
+    return null;
+  }
+  // What a reading of the profile means for a page that shows the snapshot `shown`: a banner (an update is being made, or is late), "updated" (current, and newer than the one shown) or nothing.
+  function syncDecide(shown, now) {
+    if (!now) return { kind: 'none' };
+    if (now.state === 'updating' || now.state === 'delayed') return { kind: 'banner', sync: now };
+    const a = shown ? Date.parse(shown) : NaN, b = now.snapshotAt ? Date.parse(now.snapshotAt) : NaN;
+    return Number.isFinite(b) && (!Number.isFinite(a) || b > a) ? { kind: 'updated' } : { kind: 'none' };
+  }
+  const syncDelay = (sync) => (sync && sync.state === 'updating' ? 20000 : sync && sync.state === 'delayed' ? 60000 : null); // the collector's reads are rate limited: a moderate pace, slower when late
+
+  // Hide names. The names of the datasets (character, guild and its members, Sietch, bases, containers, vehicles, server) as { lower-case name: alias }, the first sight of a name deciding its alias.
+  // A thing named like one of the page's own words (a base called "Base") is not hidden: that would rewrite the page's text. A box named like its own type is just the type.
+  const KINDS = { person: 'Person', character: 'Character', guild: 'Guild', member: 'Member', sietch: 'Sietch', base: 'Base', container: 'Container', vehicle: 'Vehicle', server: 'Server' };
+  const GENERIC = new Set(['base', 'container', 'vehicle', 'you', 'server', 'character', 'guild', 'member', 'sietch', 'person']);
+  function collect(datasets) {
+    const aliases = new Map(), counts = {};
+    const add = (kind, value, own) => {
+      const name = text(value), key = name.toLowerCase();
+      if (!name || GENERIC.has(key) || key === own || aliases.has(key)) return;
+      let alias;
+      do { counts[kind] = (counts[kind] || 0) + 1; alias = KINDS[kind] + ' #' + counts[kind]; } while (aliases.has(alias.toLowerCase()));
+      aliases.set(key, alias);
+      aliases.set(alias.toLowerCase(), alias); // text that is hidden already is left as it is
+    };
+    for (const d of datasets) { add('person', obj(d).person); add('character', obj(obj(obj(d).player).overview).characterName); } // every character first, so one who is also in a guild roster stays a character
+    for (const d of datasets) {
+      const p = obj(obj(d).player), o = obj(p.overview), g = obj(p.guild);
+      add('server', obj(obj(d).server).name); add('server', obj(p.serverInfo).name);
+      add('guild', typeof o.guild === 'string' ? o.guild : null); add('guild', g.name);
+      for (const m of list(g.members)) add('member', obj(m).name);
+      for (const m of list(g.onlineMembers)) add('member', m);
+      add('sietch', obj(o.homeSietch).name);
+      for (const b of list(p.bases)) add('base', obj(b).name);
+      for (const b of list(obj(p.storage).bases)) {
+        add('base', obj(b).name); add('sietch', obj(b).sietch);
+        for (const c of list(obj(b).containers)) add('container', obj(c).name, text(obj(c).type).toLowerCase());
+      }
+      for (const v of list(p.vehicles)) add('vehicle', obj(v).name, text(obj(v).type).toLowerCase());
+    }
+    return aliases;
+  }
+  // A function that swaps each whole-word occurrence of a name for its alias (the longest name first, case ignored). It scans the text itself: no pattern is ever built from a name.
+  const WORD = /[\p{L}\p{N}_]/u;
+  function masker(aliases) {
+    const byFirst = new Map();
+    for (const k of [...aliases.keys()].sort((a, b) => b.length - a.length)) { if (!byFirst.has(k[0])) byFirst.set(k[0], []); byFirst.get(k[0]).push(k); }
+    return (input) => {
+      const s = String(input);
+      let out = '', i = 0;
+      while (i < s.length) {
+        let hit = null;
+        if (i === 0 || !WORD.test(s[i - 1])) {
+          for (const k of byFirst.get(s[i].toLowerCase()) || []) {
+            if (s.substr(i, k.length).toLowerCase() === k && !(i + k.length < s.length && WORD.test(s[i + k.length]))) { hit = k; break; }
+          }
+        }
+        if (hit) { out += aliases.get(hit); i += hit.length; } else { out += s[i]; i += 1; }
+      }
+      return out;
+    };
+  }
+  const MASKED_ATTRIBUTES = ['title', 'alt', 'placeholder', 'aria-label', 'aria-description', 'aria-valuetext'];
+  // Hides the names in the whole page, now and as the page draws more. The page never puts the real names back: to show them, load it without the switch.
+  function hideNames(aliases) {
+    const mask = masker(aliases);
+    const attributes = (el) => { for (const name of MASKED_ATTRIBUTES) { const v = el.getAttribute(name); if (v !== null) { const next = mask(v); if (next !== v) el.setAttribute(name, next); } } };
+    const visit = (n) => {
+      if (n.nodeType === 3) { const next = mask(n.nodeValue); if (next !== n.nodeValue) n.nodeValue = next; return; }
+      if (n.nodeType !== 1) return;
+      attributes(n);
+      for (const c of n.childNodes) visit(c);
+    };
+    const root = win.document.documentElement;
+    visit(root);
+    new win.MutationObserver((records) => {
+      for (const m of records) {
+        if (m.type === 'childList') m.addedNodes.forEach(visit);
+        else if (m.type === 'characterData') visit(m.target);
+        else attributes(m.target);
+      }
+    }).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: MASKED_ATTRIBUTES });
+  }
+  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago });
+
+  // What this page has read, for the chrome: the file names the profile lists, the position shown, the dataset shown, the profile's sync, and the label of each dataset read so far.
+  let state = null;
+  const link = (pos, hide) => {
+    const q = new win.URLSearchParams();
+    if (pos > 1) q.set('c', String(pos));
+    if (hide) q.set('h', '1');
+    const s = q.toString();
+    return win.location.pathname + (s ? '?' + s : '');
+  };
+  const go = (url) => win.location.assign(url); // the one place this script leaves the page: a GET of this page's own address, with another character or the switch for the names in its query
+  function el(tag, attrs, ...kids) {
+    const e = win.document.createElement(tag);
+    for (const k of Object.keys(attrs || {})) e.setAttribute(k, attrs[k]);
+    for (const kid of kids) e.append(kid);
+    return e;
+  }
+  // The label of a character in the switch: the character's name, then the server's.
+  function label(dataset, pos) {
+    const p = obj(dataset.player), name = text(obj(p.overview).characterName) || 'Character ' + pos, server = text(obj(dataset.server).name) || text(obj(p.serverInfo).name);
+    return { pos, text: server ? name + ' · ' + server : name };
+  }
+
+  // The time of the snapshot, in the header: one short pill (its title has the long form). A snapshot of more than a day is called old in words ("Old 28 Nov 06:32"), not only in colour.
+  function drawSynced() {
+    const pill = win.document.getElementById('synced'), at = iso(state.dataset.observedAt);
+    if (!pill) return;
+    if (!at) { pill.textContent = 'No snapshot time'; pill.setAttribute('title', 'Snapshot time not reported'); pill.hidden = false; return; }
+    pill.textContent = (isOld(at) ? 'Old ' : 'Synced ') + stamp(at); // short: on a phone the header is two rows, with the theme buttons
+    pill.setAttribute('datetime', at);
+    pill.setAttribute('title', (isOld(at) ? 'Old snapshot ' : 'Snapshot ') + stamp(at) + ', ' + ago(at));
+    pill.hidden = false;
+  }
+
+  // The update banner. It is shown while the profile says a newer snapshot is being made (or is late); the profile is asked again at a moderate pace (not while the page is hidden), and when a newer
+  // snapshot is ready one button loads this page again, which reads it. Nothing is stored; the only request is a GET of the profile at this server.
+  let watching = false;
+  function watchSync() {
+    const host = win.document.getElementById('sync');
+    if (!host || watching) return;
+    watching = true;
+    const shown = state.sync ? state.sync.snapshotAt : null;
+    let said = '', timer = null, delay = syncDelay(state.sync);
+    const paint = (d) => {
+      const message = d.kind === 'banner' ? syncWords(d.sync) : d.kind === 'updated' ? 'Updated. A newer snapshot of your data is ready.' : '';
+      if (message === said) return;
+      said = message;
+      if (!message) { host.replaceChildren(); return; }
+      const parts = [el('span', { class: 'd-pill' }, 'Update'), el('span', null, message)];
+      if (d.kind === 'updated') {
+        const button = el('button', { type: 'button', class: 'd-btn sm', id: 'sync-show' }, 'Show the new data');
+        button.addEventListener('click', () => win.location.reload());
+        parts.push(button);
+      }
+      host.replaceChildren(el('div', { class: 'd-alert info' }, ...parts));
+    };
+    const arm = (ms) => { if (ms !== null && timer === null) timer = win.setTimeout(tick, ms); };
+    async function tick() {
+      timer = null;
+      if (win.document.hidden) return arm(delay);
+      let got = null;
+      try { got = parseSync((await read('profile.json')).sync); } catch (e) { got = null; }
+      if (!got) return arm(delay); // a poll that failed changes nothing: the banner stays and the next one tries again
+      const d = syncDecide(shown, got);
+      paint(d);
+      if (d.kind === 'banner') { delay = syncDelay(got); arm(delay); } // an answer ends the polling
+    }
+    const first = syncDecide(shown, state.sync);
+    paint(first);
+    if (first.kind === 'banner') arm(delay);
+  }
+
+  // The bar under the header: the sync banner, then the character switch (only with more than one character), Hide names, and the link to the signed-in home.
+  function drawChrome() {
+    const bar = win.document.getElementById('chrome');
+    if (!bar || !state) return;
+    drawSynced();
+    if (!bar.querySelector('#sync')) { bar.replaceChildren(el('div', { id: 'sync', role: 'status' }), el('div', { class: 'row', id: 'chrome-row' })); bar.hidden = false; }
+    const parts = [];
+    if (state.labels.length > 1) {
+      const group = el('div', { class: 'd-seg', role: 'group', 'aria-label': 'Character' });
+      for (const n of state.labels) {
+        const b = el('button', { type: 'button', 'aria-pressed': String(n.pos === state.pos), 'data-pos': String(n.pos) }, n.text);
+        b.addEventListener('click', () => { if (n.pos !== state.pos) go(link(n.pos, hidden)); });
+        group.append(b);
+      }
+      parts.push(group);
+    }
+    const hide = el('button', { type: 'button', class: 'd-btn sm', id: 'hide-names', 'aria-pressed': String(hidden) }, 'Hide names');
+    hide.addEventListener('click', () => go(link(state.pos, !hidden)));
+    parts.push(hide, el('a', { class: 'd-btn sm quiet', id: 'home-link', href: HOME, title: 'Opens the Imperium home page, where Sign out, Sign out everywhere and Unlink and delete my data are' }, 'Sign out or delete data'));
+    bar.querySelector('#chrome-row').replaceChildren(...parts);
+    watchSync();
+  }
+
   async function load() {
     const profile = await read('profile.json');
-    const entry = (Array.isArray(profile.datasets) ? profile.datasets : []).find((d) => d && typeof d.file === 'string' && FILE.test(d.file) && d.file !== 'profile.json');
-    if (!entry) throw new Error('no dataset');
-    const dataset = await read(entry.file);
+    const files = [];
+    for (const d of list(profile.datasets)) if (d && typeof d.file === 'string' && FILE.test(d.file) && d.file !== 'profile.json' && !files.includes(d.file)) files.push(d.file);
+    if (!files.length) throw new Error('no dataset');
+    const names = files.slice(0, MAX_DATASETS), pos = wantPos <= names.length ? wantPos : 1;
+    const dataset = await read(names[pos - 1]);
+    const mine = { pos, dataset, sync: parseSync(profile.sync), labels: [label(dataset, pos)] };
+    state = mine;
+    // The other datasets, one after the other, for the switch and for the aliases; with one dataset nothing more is read. They are not waited for, unless the names are to be hidden: then
+    // the aliases of all of them are needed before anything is drawn.
+    const all = []; // by position, so the aliases do not depend on which character is shown
+    all[pos - 1] = dataset;
+    const rest = (async () => {
+      for (let n = 1; n <= names.length; n++) {
+        if (n === pos) continue;
+        try { const other = await read(names[n - 1]); all[n - 1] = other; mine.labels.push(label(other, n)); } catch (e) { /* a dataset that cannot be read now is left out of the switch */ }
+      }
+      mine.labels.sort((a, b) => a.pos - b.pos);
+    })();
+    if (hidden) { await rest; hideNames(collect(all.filter(Boolean))); }
+    drawChrome();
+    rest.then(() => { if (state === mine) drawChrome(); });
     return win.PortalAdapter.build(dataset, { skillIds: await skillIds() });
   }
   // The ids of the editor's skills, from its fixed picture table (the editor's own file, served by this same server and asked for once, as the page itself asks for it). The adapter uses them

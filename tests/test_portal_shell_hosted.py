@@ -7,6 +7,7 @@ data route. Two readers have different data, so "drawn from the reader's own dat
 Skipped when playwright or its browser is missing, unless REQUIRE_PAGE_TESTS is set: then it fails. CHROMIUM_NO_SANDBOX=1 starts the browser without its own sandbox.
 """
 import json, os, re, sys, unittest
+from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -17,7 +18,7 @@ from test_build_hosted import feed  # noqa: E402
 from test_hosted_pilot import Browser, Env, STEAM_A, STEAM_B  # noqa: E402
 from test_hosted_static import REAL, switch  # noqa: E402
 from portal_scan import PLANT, plant, scan_text, scan_value  # noqa: E402
-from portal_guards import DATA_ROUTES, SHELL_SCRIPTS, NetworkGuard, asset_kind, load_budgets, over_budget, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
+from portal_guards import DATA_ROUTES, SHELL_SCRIPTS, data_routes, NetworkGuard, asset_kind, load_budgets, over_budget, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
 
 
 def dataset(tag, n):
@@ -76,14 +77,14 @@ class Hosted(unittest.TestCase):
         context.add_cookies([{"name": self.env.app.cookie_session, "value": jar.sid(), "url": self.origin, "httpOnly": True}])
         return context
 
-    def open(self, context, path="/new/", draws=True):
+    def open(self, context, path="/new/", draws=True, data=DATA_ROUTES):
         page = context.new_page()
         self.problems, self.responses, self.requests, self.bodies = [], [], [], {}
         page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
         page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
         page.on("request", lambda r: self.requests.append(r.url))
         # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most. A page that is not expected to draw is the server's own plain answer, which loads its own few files.
-        self.net = NetworkGuard(page, self.origin, self.static if draws else self.static | self.error_page, ("/new/",), log=self.env.logbuf)
+        self.net = NetworkGuard(page, self.origin, self.static if draws else self.static | self.error_page, ("/new/",), data=data, log=self.env.logbuf)
         self.addCleanup(self.net.assert_clean, self)
 
         def seen(r):
@@ -193,6 +194,7 @@ class Hosted(unittest.TestCase):
         self.draws_inventory_and_reputation_of(a, "Aaa", 1)
         b = self.open(self.reader(STEAM_B))
         self.draws_inventory_and_reputation_of(b, "Bbb", 2)
+        self.assertEqual(b.locator("#chrome .d-seg").count(), 0)  # one character: no switch (issue 185)
         everything = b.content() + "\n".join(self.bodies.values())
         for word in ("CharAaa", "GuildAaa", "Literjon Aaa", "Ice Aaa", "Suit Aaa", "MateAAaa", "BaseAaa", "VehAaa"):
             self.assertNotIn(word, everything, word)
@@ -252,9 +254,11 @@ class Hosted(unittest.TestCase):
     def test_a_planted_write_from_the_page_is_refused_in_the_page_and_never_reaches_the_server(self):
         page = self.open(self.reader(STEAM_A))
         before = self.env.logbuf.getvalue()
-        got = page.evaluate("async () => { const r = await fetch('/unlink', {method: 'POST', body: 'confirm=delete'}); return [r.status, (await r.json()).code]; }")
-        self.assertEqual(got, [409, "read_only"])
-        self.assertEqual(self.env.logbuf.getvalue(), before)  # the stand-in refused it before the network
+        page.wait_for_selector("#home-link")  # the player's bar is drawn: its controls are the ones a planted write would imitate (issue 185)
+        for action in ("/unlink", "/logout", "/logout-all"):
+            got = page.evaluate("async (p) => { const r = await fetch(p, {method: 'POST', body: 'confirm=delete'}); return [r.status, (await r.json()).code]; }", action)
+            self.assertEqual(got, [409, "read_only"], action)
+        self.assertEqual(self.env.logbuf.getvalue(), before)  # the stand-in refused them before the network
         self.assertEqual(self.problems, [])
 
     # ---- the budgets (issue 134): what one boot asks for, and how soon the first tab is drawn
@@ -382,6 +386,76 @@ class Hosted(unittest.TestCase):
             self.assertEqual(scan_value(json.loads(body), url[len(self.origin):]), [], url)
         self.assertEqual(scan_text(page.content() + "\n" + page.inner_text("body")), [])
         self.assertEqual(self.net.reads(), sorted(DATA_ROUTES))
+
+    # ---- issue 185: the player's chrome against the real server
+
+    def two_characters(self):
+        """A reader with two characters: two datasets linked to one Steam id, which the server allows. Replaces the two readers of setUp."""
+        self.env = Env(self, players=(("Aaa", 1, STEAM_A), ("Bbb", 2, STEAM_A)), app_kw=dict(vendor_dir=REAL))
+        for tag, n in (("Aaa", 1), ("Bbb", 2)):
+            self.data[tag] = dataset(tag, n)
+            with open(os.path.join(self.env.datasets, self.env.tokens[tag]), "w", encoding="utf-8") as f:
+                json.dump(self.data[tag], f)
+        self.origin = "http://127.0.0.1:%d" % self.env.port
+        switch(self.env, "on\n")
+
+    def test_a_reader_with_two_characters_gets_a_switch_and_each_character_is_drawn_from_its_own_dataset(self):
+        self.two_characters()
+        page = self.open(self.reader(STEAM_A), data=data_routes(2))
+        page.wait_for_selector('#chrome .d-seg button[data-pos="2"]', timeout=10000)
+        labels = page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => [b.textContent, b.getAttribute('aria-pressed')])")
+        self.assertEqual([(t.split(" ")[0], p) for t, p in labels], [("CharAaa", "true"), ("CharBbb", "false")])
+        self.assertEqual(page.inner_text("#sync"), "")  # a current snapshot: no banner
+        self.assertTrue(page.text_content("header #synced").strip())
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+        page.click('#chrome .d-seg button[data-pos="2"]')
+        page.wait_for_function("() => location.search === '?c=2'", timeout=10000)
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.wait_for_selector('#chrome .d-seg button[data-pos="2"]', timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.getAttribute('aria-pressed'))"), ["false", "true"])
+        self.assertIn("charbbb", page.inner_text("#sumcard").lower())  # the second character, from its own dataset
+        self.assertNotIn("charaaa", page.inner_text("#sumcard").lower())
+        self.assertEqual(self.net.reads(), sorted(data_routes(2)))  # the profile and the reader's own two datasets, by position: nothing else
+        self.assertEqual(self.net.problems(), [])
+        self.assertEqual(self.problems, [])
+        # the whole second character, in a fresh browser (the page remembers the tab last looked at, and the first look moved it)
+        again = self.open(self.reader(STEAM_A), path="/new/?c=2", data=data_routes(2))
+        self.draws_inventory_and_reputation_of(again, "Bbb", 2)
+        self.assertEqual(self.problems, [])
+
+    def test_a_position_past_the_readers_datasets_shows_the_first_and_never_another_readers(self):
+        self.two_characters()
+        page = self.open(self.reader(STEAM_A), path="/new/?c=7", data=data_routes(2))
+        self.draws_inventory_and_reputation_of(page, "Aaa", 1)
+        self.assertEqual(self.problems, [])
+
+    def test_the_link_home_leads_to_the_home_page_where_sign_out_and_delete_are_and_the_page_never_reads_that_page(self):
+        context = self.reader(STEAM_A)
+        page = self.open(context)
+        page.wait_for_selector("#home-link")
+        page.click("#hide-names")
+        page.wait_for_function("() => location.search === '?h=1'", timeout=10000)
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.click("#hide-names")
+        page.wait_for_function("() => location.search === ''", timeout=10000)
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.wait_for_selector("#home-link")
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(self.net.problems(), [])
+        # the home page carries the token of its forms; the shell page never asks for it, so no script of the page can read it
+        self.assertEqual([u for _, u in self.net.requests if urlsplit(u).path == "/"], [])
+        self.assertEqual(page.get_attribute("#home-link", "href"), "/")
+        page.click("#home-link")
+        page.wait_for_url(self.origin + "/", timeout=10000)
+        body = page.inner_text("body")
+        for words in ("Sign out", "Sign out everywhere", "Unlink and delete my data"):
+            self.assertIn(words, body)
+        self.assertEqual(page.locator('form[action="/unlink"] input[name="confirm"]').count(), 1)  # the confirmation of the delete is the home page's own tick box
+        self.net.take()  # the home page is another page, with its own files
+        log = self.env.logbuf.getvalue()
+        self.assertEqual(re.findall(r" event=(logout|logout-all|unlink) ", log), [])  # nothing was signed out or deleted by getting there
+        self.assertEqual(context.request.get(self.origin + "/portal/data/profile.json").status, 200)  # still signed in, data still there
 
 
 if __name__ == "__main__":
