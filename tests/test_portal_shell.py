@@ -656,7 +656,7 @@ class PortalShell(unittest.TestCase):
         """Issue 212: the Type of a row is the building's name; a row whose type is on the shell's list gets the editor's row-picture plate with the picture of the building's item (from the item
         picture table), at phone width too; Mineral Vault, Quantum Locker and Recycler (not on the list) get no slot at all; nothing is styled from script."""
         pictures = {"Storage Container": "c1ea667cf8dd", "Chest": "7f9f20536cb8", "Medium Ore Refinery": "91bfbf77436e", "Survival Fabricator": "20267d2f2b1b"}
-        rows_js = ("() => [...document.querySelectorAll('#main table tbody tr')].map(r => [r.children[1].innerText.trim(), [...r.children[0].querySelectorAll('.rowpic.boxpic img.rowimg')].map(i => i.getAttribute('src')),"
+        rows_js = ("() => [...[...document.querySelectorAll('#main table')].find(t => (t.querySelector('thead th') || {}).textContent === 'Container').querySelectorAll('tbody tr')].map(r => [r.children[1].innerText.trim(), [...r.children[0].querySelectorAll('.rowpic.boxpic img.rowimg')].map(i => i.getAttribute('src')),"
                    " r.children[0].querySelectorAll('.boxpic').length, r.children[0].querySelectorAll('.boxpic.rowpic-wait').length])")
         settled = "() => document.querySelectorAll('#main .boxpic').length > 0 && document.querySelectorAll('#main .boxpic.rowpic-wait').length === 0 && [...document.querySelectorAll('#main .boxpic img')].every(i => i.complete)"
         for viewport in (None, {"width": 390, "height": 844}):

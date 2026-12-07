@@ -369,6 +369,8 @@
   // A row whose Type is on the list below gets the editor's own row-picture plate before the name, with the picture of the building's item from the editor's item picture table (read once, from this server,
   // the file name coming only from that table). A Type not on the list gets nothing (Developer Storage Container has no picture; Recycler and Repair Station only a lamp and a placeholder). Only classes
   // and attributes are set, the look is the style sheet's. The slot is hidden while the table is read, so the name does not jump, and is taken out again if the table has no picture for it.
+  // Each name is the Console's building type; its item is the Patent whose unlock set holds that building in the game's data (the four specialty fabricators' display names in the item names say
+  // "Advanced", which is wrong; the unlock sets pair each Patent with its own building). Sub-Fief Console and Advanced Sub-Fief share one picture (the game has one for both totems).
   const BOX_ITEMS = new Map(Object.entries({
     'Storage Container': 'StorageContainer_Patent', 'Medium Storage Container': 'MediumStorageContainer_Patent', 'Chest': 'BasicContainer_Patent', 'Small Storage Container': 'SpiceSilo_Patent',
     'Small Ore Refinery': 'SmallOreRefinery_Patent', 'Medium Ore Refinery': 'MediumOreRefinery_Patent', 'Large Ore Refinery': 'LargeOreRefinery_Patent',
@@ -385,7 +387,7 @@
     const files = new Map();
     try {
       const r = await real('/item-pictures/map.json', { credentials: 'same-origin' }), m = r.ok ? await r.json() : null, names = new Map();
-      for (const [t, n] of Object.entries(m.textures)) names.set(n, t);
+      for (const [t, n] of Object.entries(m.textures)) names.set(n, names.has(n) ? null : t); // two textures for one index: none
       for (const [type, id] of BOX_ITEMS) {
         if (!Object.prototype.hasOwnProperty.call(m.ids, id)) continue;
         const n = m.ids[id], t = names.get(n);

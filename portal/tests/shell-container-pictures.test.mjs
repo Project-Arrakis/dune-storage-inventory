@@ -50,6 +50,36 @@ const TYPES = [
 ];
 const PICTURED = TYPES.filter((t) => t[1]);
 
+// Which building each type is, pinned (issue 212 review): the Console's building type of each name, and the Patent whose unlock set holds that building in the game's data (each Patent unlocks exactly
+// that one building; the item names of the four specialty fabricators' Patents say "Advanced ...", which is wrong, so the identity is pinned here from the unlock sets, not from the names). The
+// picture of an item is its texture's, so the pin type -> building -> Patent -> texture -> file is the whole chain. Refineries and fabricators are all listed; the sizes of a specialty
+// fabricator's and an advanced one's placement boxes in the game's data differ (the advanced is the larger), as do the two pictures (the specialty one is the smaller neutral machine).
+const BUILDING = { // type: [the building (the Console's building type), the Patent that unlocks exactly that building]
+  "Storage Container": ["StorageContainer_Placeable", "StorageContainer_Patent"],
+  "Medium Storage Container": ["MediumStorageContainer_Placeable", "MediumStorageContainer_Patent"],
+  "Chest": ["GenericContainer_Placeable", "BasicContainer_Patent"],
+  "Small Storage Container": ["SpiceSilo_Placeable", "SpiceSilo_Patent"],
+  "Small Ore Refinery": ["SmallOreRefinery_Placeable", "SmallOreRefinery_Patent"],
+  "Medium Ore Refinery": ["MediumOreRefinery_Placeable", "MediumOreRefinery_Patent"],
+  "Large Ore Refinery": ["LargeOreRefinery_Placeable", "LargeOreRefinery_Patent"],
+  "Small Chemical Refinery": ["SmallChemicalRefinery_Placeable", "SmallChemicalRefinery"],
+  "Medium Chemical Refinery": ["MediumChemicalRefinery_Placeable", "MediumChemicalRefinery_Patent"],
+  "Spice Refinery": ["SpiceRefinery_Placeable", "SmallSpiceRefinery"],
+  "Medium Spice Refinery": ["MediumSpiceRefinery_Placeable", "MediumSpiceRefinery_Patent"],
+  "Large Spice Refinery": ["LargeSpiceRefinery_Placeable", "LargeSpiceRefinery_Patent"],
+  "Fabricator": ["Fabricator_Placeable", "BasicFabricator_Patent"],
+  "Survival Fabricator": ["SurvivalFabricator_Placeable", "SurvivalFabricator_Patent"],
+  "Vehicles Fabricator": ["VehiclesFabricator_Placeable", "VehicleFabricator_Patent"],
+  "Weapons Fabricator": ["WeaponsFabricator_Placeable", "WeaponsFabricator_Patent"],
+  "Garment Fabricator": ["WearablesFabricator_Placeable", "WearablesFabricator_Patent"],
+  "Advanced Survival Fabricator": ["Advanced_SurvivalFabricator_Placeable", "AdvancedSurvivalFabricator_Patent"],
+  "Advanced Vehicles Fabricator": ["Advanced_VehiclesFabricator_Placeable", "AdvancedVehiclesFabricator_Patent"],
+  "Advanced Weapons Fabricator": ["AdvancedWeaponsFabricator_Placeable", "AdvancedWeaponsFabricator_Patent"],
+  "Advanced Garment Fabricator": ["AdvancedWearablesFabricator_Placeable", "AdvancedWearablesFabricator_Patent"],
+  "Sub-Fief Console": ["Totem_Small_Placeable", "Totem_Small_Patent"],
+  "Advanced Sub-Fief": ["Totem_Placeable", "Totem_Patent"],
+};
+
 // source.js in a window made of linkedom's document: a MutationObserver that only records its callbacks (fire() is "the page drew something"), a fetch that answers the item picture table with `mapBody`
 // (or a function of the call), and a list of what was asked.
 function make({ mapBody = itemMapText, mapStatus = 200, hold = null } = {}) {
@@ -80,6 +110,10 @@ const rowsOf = (main) => [...main.querySelectorAll("tbody tr")].map((tr) => ({ t
 test("every type of the Console's 26 gets the picture pinned for it, from the item picture table, and the three with no right picture get nothing", { skip }, async () => {
   assert.equal(TYPES.length, 26);
   assert.equal(PICTURED.length, budgets["container types"]);
+  assert.deepEqual(Object.keys(BUILDING).sort(), PICTURED.map((t) => t[0]).sort()); // a building is pinned for every type that shows a picture
+  for (const [type, item] of PICTURED) assert.equal(BUILDING[type][1], item, `${type}: its picture is the item of another building`);
+  assert.equal(new Set(PICTURED.map((t) => t[1])).size, PICTURED.length); // no two types share an item; the two totems share a picture (one texture for both), not an item
+  assert.deepEqual(PICTURED.filter((t) => PICTURED.some((u) => u !== t && u[3] === t[3])).map((t) => t[0]), ["Sub-Fief Console", "Advanced Sub-Fief"]);
   const { main, asked, fire, settle } = make();
   main.innerHTML = table(TYPES.map(([type], i) => ["Box " + (i + 1), type]));
   fire();

@@ -226,7 +226,7 @@ class Table:
         self.aliases[url] = Entry(url, source.body, source.content_type, "alias", False, source.sha256)
 
     def item_picture_for(self, name):
-        """The address of the vendored picture of the item `name`, through the item picture table's own ids (the table is read once), or None when the table, the id or the file is not there."""
+        """The address of the vendored picture of the item `name`, through the item picture table's own ids (the table is read once), or None when the table, the id or the file is not there, the id's texture is one of the table's shared generic ones, or two textures claim one index."""
         if self._item_index is None:
             entry = self.entries.get(ITEM_MAP)
             try:
@@ -240,11 +240,12 @@ class Table:
                 for t, n in textures.items():
                     if type(n) is int and isinstance(t, str) and re.fullmatch(r"[0-9a-f]{12}", t):
                         by_index.setdefault(n, []).append(t)
-                self._item_index = ({k: v for k, v in ids.items() if type(v) is int}, by_index)
+                generic = data.get("generic")
+                self._item_index = ({k: v for k, v in ids.items() if type(v) is int}, by_index, {n for n in generic if type(n) is int} if isinstance(generic, list) else set())
             else:
-                self._item_index = ({}, {})
-        ids, by_index = self._item_index
-        found = by_index.get(ids.get(name), [])
+                self._item_index = ({}, {}, set())
+        ids, by_index, generic = self._item_index
+        found = [] if ids.get(name) in generic else by_index.get(ids.get(name), [])  # a shared generic texture is never a reward's or a building's own picture
         url = ITEM_FILE_PREFIX + found[0] + ".png" if len(found) == 1 else None
         return url if url in self.entries else None
 

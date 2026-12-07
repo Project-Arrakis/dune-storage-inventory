@@ -117,11 +117,12 @@ The vendored pictures are Dune: Awakening artwork that belongs to Funcom. They a
 not license them; they are used only where the editor's art notice offers them for a read-only viewer: the item, row, skill, research
 and house pictures, the Water Discipline glyph, the Landsraad and Specialization art (not its two contributor-cloth pictures), and two map pictures, `arrakeen.png` and `harko-village.png`, which are the editor's own renders of game
 data. Not copied: `hagga-basin.png` and `deep-desert.png` (the editor holds them back from hosted use until they are replaced by renders
-of game data), the other map picture and the map marker pictures, and the category icons. The new portal page shows two more things
-from the same vendored item pictures, no file added: the Landsraad reward pictures in a tier's tooltip (each reward's address answers with the item
-picture of that item) and a picture for each kind of base container in Bases > Inventory (the picture of the building's item, such as a storage
-container, a refinery or a fabricator; a kind with no picture of its own shows none). Pictures that are game textures exported from the installed
-game are used as files shown only, with a manifest and a line here (decision of 2026-12-02, `docs/HOSTED-PORTAL-DECISIONS.md`). The editor's art notice is copied as
+of game data), the other map picture and the map marker pictures, and the category icons. The new portal page also shows two things from the same vendored item pictures, with no file added: the Landsraad reward pictures in a tier's tooltip (each reward's
+address answers with the item picture of that item) and a picture for each kind of base container in Bases > Inventory (the picture of the building's item, such as a storage container, a
+refinery or a fabricator; a kind with no picture of its own shows none). These two uses are not covered by the editor's art notice, which offers the item pictures for inventory and list rows
+and marks its Landsraad item folder "not offered until confirmed"; they rest on the operator's decision of 2026-12-02 (`docs/HOSTED-PORTAL-DECISIONS.md`): textures exported from the
+installed game may be shown to signed-in players, as files shown only, and removed on request. No separate art manifest exists yet, because no picture file is added; the first change that adds one
+brings it with it. The editor's art notice is copied as
 `portal/vendor/notices/tau-art-notice.md`; its entry for each picture folder is the one that applies, and a picture is removed on request. This project is unofficial and not affiliated with or endorsed by Funcom.
 
 ## Dune: Awakening

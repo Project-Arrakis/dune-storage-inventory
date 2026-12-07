@@ -501,6 +501,11 @@ class Answers(unittest.TestCase):
         self.assertIsNone(t.item_picture_for("Bad"))  # a texture name that is not 12 hex digits is never an address
         self.assertIsNone(t.item_picture_for("Nobody"))
         self.assertIsNone(t.item_picture_for("__proto__"))
+        g = hosted_static.Table()
+        g.add("/item-pictures/map.json", b'{"ids":{"G":0,"Two":1},"textures":{"%s":0,"%s":1,"bbbbbbbbbbbb":1},"generic":[0]}' % (digest(PIC)[:12].encode(), digest(OTHER)[:12].encode()), ".json")
+        g.add(HASHED, PIC, ".png", immutable=True)
+        self.assertIsNone(g.item_picture_for("G"))  # the table's own picture is a shared generic texture: never a reward's or a building's picture
+        self.assertIsNone(g.item_picture_for("Two"))  # two textures claim one index: none (the page's script agrees)
         reward = "/lcc/art/items/T6RangeFinder.webp"
         t.add_alias(reward, HASHED)
         self.assertEqual((t.get(reward).body, t.get(reward).kind), (PIC, "alias"))
