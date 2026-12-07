@@ -58,12 +58,10 @@ export const AT_EVERY_WIDTH = [
   "#main > #portal-note > button",
   "#main > #portal-note > p:last-child:not(:first-child)",
   ".lcc-plaque .lcc-standard-none",
-  ".lcc-plaque .lcc-standard-none::after",
-  ".lcc-hc-tiers",
-  ".lcc-hc-t",
   ".lcc-hc-t.uncertain",
-  ".lcc-hc-t.uncertain::before",
-  ".lcc-bd-headlines::after",
+  ".lcc-bd-headlines .tier-key",
+  ".card h3, h2.d-head",
+  "details > summary",
   "#synced[hidden]",
   "#chrome",
   "#chrome .d-alert",
@@ -85,8 +83,6 @@ export const PLAQUE_BLOCKS = {
     ".lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h",
     ".lcc-plaque .lcc-pl-std-a .lcc-standard-h, .lcc-plaque .lcc-pl-std-h .lcc-standard-h",
     ".lcc-plaque .lcc-pl-std-a .lcc-standard-none, .lcc-plaque .lcc-pl-std-h .lcc-standard-none",
-    ".lcc-plaque .lcc-standard-none::before",
-    ".lcc-plaque .lcc-standard-none::after",
   ],
   "@container not (min-width: 940px)": [
     EMPTY_BANNERS + " :is(.lcc-pl-std-a, .lcc-pl-std-h)",
@@ -133,11 +129,12 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(rule("#sumcard .kv span"), /word-break:\s*normal/, "a summary tile does not break a word in two");
   assert.match(rule(".skip"), /position:\s*fixed[^}]*top:\s*-\d+px/, "the skip link is above the page until it has the focus");
   assert.match(rule(".skip:focus"), /top:\s*\d+px/, "and in view with it");
-  assert.match(rule(".lcc-plaque .lcc-standard-none"), /font-size:\s*0/, "the dash of an empty Top contributors banner is hidden");
-  assert.match(rule(".lcc-plaque .lcc-standard-none::after"), /content:\s*"Names not shown"/, "and says what is missing");
-  assert.match(rule(".lcc-bd-headlines::after"), /content:\s*"Filled number = tier earned, delivery not recorded"/, "the key to the board names the filled box that stands for the ? box");
-  assert.match(rule(".lcc-hc-t.uncertain"), /font-size:\s*0/, "the ? of an earned tier with no delivery record is not drawn (it stays in the page for a screen reader)");
-  assert.match(rule(".lcc-hc-t.uncertain::before"), /content:\s*counter\(tier\)[^}]*font:\s*800 12px/, "and the number of the tier is, at 12 px");
+  assert.match(rule(".lcc-plaque .lcc-standard-none"), /font:\s*italic 500 12px/, "an empty Top contributors banner says Names not shown in real text (source.js), at 12 px, not as generated words over a hidden dash (issue 261)");
+  assert.doesNotMatch(css, /font-size:\s*0\s*[;}]|content:\s*"(?!Top contributors)/, "no text is hidden with a zero font size or generated: the words are in the page (issue 261)");
+  assert.match(rule(".lcc-bd-headlines .tier-key"), /font:\s*700 12px/, "the key to the board is a real element, at 12 px");
+  assert.match(rule(".lcc-hc-t.uncertain"), /font:\s*800 12px/, "the number of an earned tier with no delivery record is real text, at 12 px");
+  assert.match(rule(".card h3, h2.d-head"), /font-size:\s*var\(--t-sm\)/, "a card's heading is 12 px, not the editor's 11");
+  assert.match(rule("details > summary"), /padding-block:\s*4px/, "an About row is a target of at least 24 px");
   assert.match(rule("#main > #portal-note"), /display:\s*flex/, "the lead and the More button of the Landsraad stand on one row");
   const plaque = statements(css).find((s) => s.head === "@container (min-width: 940px)");
   assert.ok(plaque, "the wide plaque block");
@@ -149,6 +146,9 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(phone, /#sumcard \.grid\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*auto\)[^}]*overflow-x:\s*auto/, "the summary is two rows that scroll sideways");
   assert.match(phone, /#nav, \.sub, \.scroll, #sumcard \.grid, #chrome \.d-seg\s*\{[^}]*mask-image:[^}]*var\(--fl\)[^}]*var\(--fr\)/, "a fade at the edge of every row and table that scrolls sideways");
   assert.match(phone, /position:\s*sticky;\s*right:\s*0/, "the action column of a table stays at the right edge");
+  assert.match(phone, /th\[aria-sort\]\s*\{[^}]*height:\s*var\(--hit\)/, "a sortable header is a finger size (issue 261)");
+  assert.match(phone, /\.lcc-bd-layout button, \.lcc-k-tab\s*\{[^}]*min-width:\s*var\(--hit\)/, "so are the Landsraad's Grid, List and All");
+  assert.match(phone, /html\[data-motion="off"\] :is\(#nav, \.sub, \.scroll, #sumcard \.grid, #chrome \.d-seg\)\s*\{[^}]*animation:[^}]*shell-cue-l[^}]*!important/, "the scroll fade is kept when Motion is Off");
 });
 
 test("issue 199: the Open button of the pinned column keeps its word, and the Top contributors cards close when the point's picture is hidden, both inside the phone block", () => {

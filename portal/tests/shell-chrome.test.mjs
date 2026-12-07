@@ -176,3 +176,19 @@ test("a header cell gets a column scope and a table with no name takes its card'
   win.PortalChrome.nameTables(main);
   assert.equal(main.innerHTML, once);
 });
+
+test("the words the style sheet used to draw over a hidden dash or question mark are real text: Names not shown, the tier number, the key to the board (issue 261)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  const { win, document } = inPage(`<main id="main"><p class="lcc-standard-none" title="Not in the save">—</p><p class="lcc-standard-none">Kept words</p>
+    <span class="lcc-hc-t uncertain" role="img" aria-label="House Atreides, tier 3, 5,000, earned, no delivery record">?</span><span class="lcc-hc-t uncertain" aria-label="no number here">?</span>
+    <span class="lcc-hc-t delivered">✓</span><div class="lcc-bd-headlines"><b>3</b></div></main>`);
+  const main = document.getElementById("main");
+  win.PortalChrome.realWords(main);
+  assert.deepEqual([...main.querySelectorAll(".lcc-standard-none")].map((p) => p.textContent), ["Names not shown", "Kept words"]);
+  assert.equal(main.querySelector(".lcc-standard-none").getAttribute("title"), "Not in the save", "the page's hover text stays");
+  assert.deepEqual([...main.querySelectorAll(".lcc-hc-t")].map((b) => b.textContent), ["3", "?", "✓"], "a box with no tier number in its name, and a delivered box, are left alone");
+  assert.equal(main.querySelectorAll(".lcc-bd-headlines .tier-key").length, 1);
+  assert.equal(main.querySelector(".tier-key").textContent, "Filled number = tier earned, delivery not recorded");
+  const once = main.innerHTML;
+  win.PortalChrome.realWords(main);
+  assert.equal(main.innerHTML, once, "doing it twice changes nothing");
+});
