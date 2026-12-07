@@ -1618,7 +1618,7 @@ class PortalShell(unittest.TestCase):
     def test_a_first_read_that_fails_says_so_once_in_the_portals_words_with_a_way_home_and_asks_slowly_at_both_widths(self):
         for size in (None, self.PHONE):
             page = self.open_unread(viewport=size)
-            main = page.inner_text("#main")
+            main = page.text_content("#main")  # the heading is drawn in capitals by the design module; the words are as written
             self.assertIn("Your data is not here yet", main)
             self.assertIn("The first snapshot can take a few minutes after you link your account. Try again, or come back later.", main)
             self.assertEqual(page.locator("#portal-empty").count(), 1)
@@ -1646,7 +1646,7 @@ class PortalShell(unittest.TestCase):
 
     def test_a_server_that_fails_with_retry_after_is_not_asked_before_that_time_and_the_message_says_it_could_not_be_read(self):
         page = self.open_unread(status=503, headers={"Retry-After": "120"})
-        self.assertIn("Your data could not be read", page.inner_text("#main"))
+        self.assertIn("Your data could not be read", page.text_content("#main"))
         self.assertEqual(page.locator("#empty-home").get_attribute("href"), "/")
         self.advance(page, 100000)
         self.assertEqual(self.profile_reads(), 1)  # the server said 120 s
@@ -1675,7 +1675,7 @@ class PortalShell(unittest.TestCase):
         for size in (None, self.PHONE):
             ctl = {"status": 200}
 
-            def handler(route, ctl=ctl):
+            def handler(route, _request=None):
                 if ctl["status"] == 200:
                     route.fulfill(status=200, content_type="application/json", body=self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))
                 else:

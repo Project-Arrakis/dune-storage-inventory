@@ -161,6 +161,7 @@ test("the player's chrome (issue 185) has the rules it needs and nothing that hi
   assert.match(rule("#chrome .d-seg button"), /white-space:\s*normal/);
   const phone = statements(css).find((s) => /720px/.test(s.head)).body;
   assert.match(phone, /#chrome \.d-btn, #chrome \.d-seg button\s*\{[^}]*min-height:\s*var\(--hit\)/, "the bar's buttons and links are 44 px on a phone (the editor's button.d-btn.sm rule is more specific than the page-wide one)");
+  assert.match(phone, /#portal-empty \.d-btn\s*\{[^}]*min-height:\s*var\(--hit\)/, "the two buttons of the message for a first read that failed are 44 px on a phone");
   assert.match(phone, /#chrome\s*\{[^}]*padding/);
   assert.match(phone, /#chrome \.row\s*\{[^}]*margin/, "the bar's rows are close together on a phone");
   assert.match(phone, /#chrome \.d-seg\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow-x:\s*auto/, "the switch is one row that scrolls sideways on a phone");
