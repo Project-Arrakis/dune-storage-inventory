@@ -1801,6 +1801,50 @@ class PortalShell(unittest.TestCase):
         self.assertFalse([e for e in Handler.log if e[0] != "GET"])
         self.assert_clean()
 
+    def arrived(self, page, words):
+        """The page that loads after a switch, Hide names or the new-data button: the focus is on the work area, the live line says what changed, and the mark in the address is gone."""
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.wait_for_function("w => document.getElementById('sr').textContent === w", arg=words, timeout=10000)
+        self.assertEqual(page.evaluate("document.activeElement.id"), "main")
+        self.assertEqual(page.evaluate("location.hash"), "")
+
+    def test_after_a_character_switch_hide_names_or_the_new_data_button_the_focus_is_on_the_work_area_and_the_change_is_said_at_both_widths(self):
+        """Issue 259: these load the page again; the focus no longer starts over at the top with nothing said."""
+        for viewport in (None, self.PHONE):
+            plain = self.open(viewport=viewport)
+            self.assertEqual((plain.evaluate("document.activeElement.localName"), plain.evaluate("document.getElementById('sr').textContent"), plain.evaluate("location.hash")), ("body", "", ""))  # an ordinary load says nothing and moves nothing
+            plain.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+            plain.click('#chrome .d-seg button[data-pos="2"]')
+            plain.wait_for_function("() => location.search === '?c=2'", timeout=10000)
+            self.arrived(plain, "Showing Test Scout · Example Harko Server")
+            plain.wait_for_selector("#hide-names", timeout=10000)
+            plain.click("#hide-names")
+            plain.wait_for_function("() => location.search === '?c=2&h=1'", timeout=10000)
+            self.arrived(plain, "Names hidden")
+            plain.click("#hide-names")
+            plain.wait_for_function("() => location.search === '?c=2'", timeout=10000)
+            self.arrived(plain, "Names shown")
+            self.assertEqual(self.problems, [])
+        state = {"sync": {"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00", "requestedAt": "2026-12-01T10:00:00+00:00"}}
+        page = self.open(routes=[self.profile_route(lambda: self.sample_profile(state["sync"]))], clock=True, viewport=self.PHONE)
+        page.wait_for_selector("#sync .d-alert", timeout=10000)
+        state["sync"] = {"state": "current", "snapshotAt": "2026-12-01T10:05:00+00:00"}
+        page.clock.fast_forward(21000)
+        page.wait_for_selector("#sync-show", timeout=10000)
+        page.click("#sync-show")
+        self.arrived(page, "Showing the new data")
+        self.assertEqual(self.problems, [])
+
+    def test_the_status_region_of_the_update_banner_is_there_empty_before_the_first_banner_is_put_in_it(self):
+        """Issue 259: a live region that is created and filled in one step is probably not announced."""
+        page = self.open(routes=[self.profile_route(lambda: self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00", "requestedAt": "2026-12-01T10:00:00+00:00"}))], clock=True,
+                         init="window.__sync = []; new MutationObserver(() => { const s = document.getElementById('sync'); if (s && !window.__sync.length) window.__sync.push(s.textContent); }).observe(document, { childList: true, subtree: true });")
+        page.wait_for_selector("#sync .d-alert", timeout=10000)
+        self.assertEqual(page.evaluate("window.__sync"), [""])  # empty when first seen, with the role already on it
+        self.assertEqual(page.get_attribute("#sync", "role"), "status")
+        self.assertIn("Updating your data", page.text_content("#sync"))
+        self.assertEqual(self.problems, [])
+
     def test_a_current_profile_that_is_no_newer_says_nothing_and_the_banner_is_polled_only_while_it_is_up(self):
         page = self.open(routes=[self.profile_route(lambda: self.sample_profile({"state": "current", "snapshotAt": "2026-11-30T14:32:00+00:00"}))], clock=True)
         page.wait_for_selector("#home-link", timeout=10000)

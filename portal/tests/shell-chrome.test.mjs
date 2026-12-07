@@ -204,3 +204,12 @@ test("on a phone the Player summary's box is a named region the keyboard can ent
   win.PortalChrome.reachSummary(main);
   assert.deepEqual([grid.hasAttribute("tabindex"), grid.hasAttribute("role"), grid.hasAttribute("aria-label")], [false, false, false]);
 });
+
+test("what is said after a character switch, Hide names or the new-data button is the change, and nothing for a mark it does not know (issue 259)", () => {
+  assert.equal(chrome.said("shown", "Test Scout · Example Server", false), "Showing Test Scout · Example Server");
+  assert.equal(chrome.said("shown", "", false), "Showing the character");
+  assert.equal(chrome.said("names", "x", true), "Names hidden");
+  assert.equal(chrome.said("names", "x", false), "Names shown");
+  assert.equal(chrome.said("new", "x", false), "Showing the new data");
+  for (const odd of ["", "constructor", "__proto__", "toString", undefined]) assert.equal(chrome.said(odd, "x", false), "", String(odd));
+});

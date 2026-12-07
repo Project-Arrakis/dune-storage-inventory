@@ -1,8 +1,6 @@
 // The portal's data source for the stand-in: reads the portal's own data from this server (the profile, then the dataset the address asks for), shapes it with the adapter and answers the page's reads from that.
-// These reads (and the editor's skill and item picture tables, asked for once) are the only requests the shell makes beyond its own files. It also shows, above each tab that lists only what the character has and
-// above the Landsraad board, one line saying what the tab does not show (the adapter's /api/portal/notes). The player's chrome (issue 185) is drawn from the same reads, in the bar under the header (#chrome) and
-// the time in the header (#synced): the character switch (a link to this page with the position in its address, so a switch is a new page), the sync banner, Hide names (names replaced by aliases; the address
-// keeps the choice, nothing is stored) and one link to the signed-in home, where Sign out and "Unlink and delete my data" are (POSTs with a token, which this page cannot send).
+// Those reads (and the editor's skill and item picture tables, asked for once) are the only requests the shell makes beyond its own files. It also shows the adapter's one-line note above each tab (/api/portal/notes)
+// and draws the player's chrome (issue 185): the bar under the header (#chrome: character switch, sync banner, Hide names, link home) and the snapshot's time (#synced). Nothing is stored.
 (function (win) {
   'use strict';
   const real = win.fetch.bind(win);
@@ -137,7 +135,7 @@
   // A read that fails is asked for again slowly (issues 255 and 256): the wait doubles from `base` to 5 min, longer if the server says Retry-After (up to 10 min).
   const OUT = 'out', LOST = 'The portal could not be reached to look for new data. It tries again.';
   const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
-  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported, nameTables, realWords, reachSummary });
+  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, said, sayNotReported, nameTables, realWords, reachSummary });
 
   // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page-specific part ("Player - Skills") is kept.
   const tabTitle = win.document.querySelector('title');
@@ -153,7 +151,8 @@
     const s = q.toString();
     return win.location.pathname + (s ? '?' + s : '');
   };
-  const reload = () => win.location.reload(); // this page's own address again: the new-data button, Try again, and a first read that works after it failed
+  // This page's own address again: the new-data button, Try again, and a first read that works after it failed. A word as `mark` goes into the address first (issue 259, below).
+  const reload = (mark) => { if (typeof mark === 'string') win.history.replaceState(null, '', win.location.pathname + win.location.search + '#' + mark); win.location.reload(); };
   const go = (url) => win.location.assign(url); // the one place this script leaves the page: a GET of this page's own address, with another character or the switch for the names in its query
   function el(tag, attrs, ...kids) {
     const e = win.document.createElement(tag);
@@ -202,7 +201,7 @@
       const parts = [el('span', { class: 'd-pill' }, 'Update'), el('span', null, message)];
       if (d.kind === 'updated') {
         const button = el('button', { type: 'button', class: 'd-btn sm', id: 'sync-show' }, 'Show the new data');
-        button.addEventListener('click', reload);
+        button.addEventListener('click', () => reload('new'));
         parts.push(button);
       }
       host.replaceChildren(el('div', { class: 'd-alert info' }, ...parts));
@@ -225,7 +224,7 @@
       if (d.kind === 'banner') { delay = syncDelay(got); arm(delay); } // an answer ends the polling
     }
     const first = syncDecide(shown, state.sync);
-    paint(first);
+    win.setTimeout(() => paint(first), 100); // the status region is there, empty, before it is filled, so a screen reader says the first banner too (issue 259)
     if (first.kind === 'banner') arm(delay);
   }
 
@@ -240,18 +239,27 @@
       const group = el('div', { class: 'd-seg', role: 'group', 'aria-label': 'Character' });
       for (const n of state.labels) {
         const b = el('button', { type: 'button', 'aria-pressed': String(n.pos === state.pos), 'data-pos': String(n.pos) }, n.text);
-        b.addEventListener('click', () => { if (n.pos !== state.pos) go(link(n.pos, hidden)); });
+        b.addEventListener('click', () => { if (n.pos !== state.pos) go(link(n.pos, hidden) + '#shown'); });
         group.append(b);
       }
       parts.push(group);
     }
     const hide = el('button', { type: 'button', class: 'd-btn sm', id: 'hide-names', 'aria-pressed': String(hidden) }, 'Hide names');
-    hide.addEventListener('click', () => go(link(state.pos, !hidden)));
+    hide.addEventListener('click', () => go(link(state.pos, !hidden) + '#names'));
     parts.push(hide, el('a', { class: 'd-btn sm quiet', id: 'home-link', href: HOME, title: 'Opens the Imperium home page, where Sign out, Sign out everywhere and Unlink and delete my data are' }, 'Account page: sign out or delete data'));
     bar.querySelector('#chrome-row').replaceChildren(...parts);
     watchSync();
   }
 
+  // Issue 259: a character, Hide names or "Show the new data" loads the page again; each marks the address with a fragment (not stored), and the page that loads with one focuses the work area, says what changed and clears the mark.
+  function said(kind, label, hide) { const t = { shown: 'Showing ' + (label || 'the character'), names: hide ? 'Names hidden' : 'Names shown', new: 'Showing the new data' }; return Object.hasOwn(t, kind) ? t[kind] : ''; }
+  function announce() {
+    const m = /^#(shown|names|new)$/.exec(win.location.hash), main = win.document.getElementById('main'), line = win.document.getElementById('sr'), mine = state.labels.find((n) => n.pos === state.pos);
+    if (!m) return;
+    win.history.replaceState(null, '', win.location.pathname + win.location.search);
+    if (main) main.focus({ preventScroll: true });
+    if (line) win.setTimeout(() => { line.textContent = said(m[1], mine && mine.text, hidden); }, 100);
+  }
   async function load() {
     const profile = await read('profile.json');
     const files = [];
@@ -261,8 +269,7 @@
     const dataset = await read(names[pos - 1]);
     const mine = { pos, dataset, sync: parseSync(profile.sync), labels: [label(dataset, pos)] };
     state = mine;
-    // The other datasets, one after the other, for the switch and for the aliases; with one dataset nothing more is read. They are not waited for, unless the names are to be hidden: then
-    // the aliases of all of them are needed before anything is drawn.
+    // The other datasets are read one after the other, for the switch and the aliases (not at all with one dataset); they are waited for only when the names are to be hidden.
     const all = []; // by position, so the aliases do not depend on which character is shown
     all[pos - 1] = dataset;
     const rest = (async () => {
@@ -274,6 +281,7 @@
     })();
     if (hidden) { await rest; hideNames(collect(all.filter(Boolean))); }
     drawChrome();
+    announce();
     rest.then(() => { if (state === mine) drawChrome(); });
     return win.PortalAdapter.build(dataset, { skillIds: await skillIds() });
   }
@@ -285,15 +293,15 @@
       return map && map.skills && typeof map.skills === 'object' ? Object.keys(map.skills).slice(0, 2000) : [];
     } catch (e) { return []; }
   }
-  // The first read fails (a new link with no snapshot yet, a stopped link, a server that is behind): the page says so in the portal's words with a link home, not with the editor's "did not answer" card. The page's own
-  // status poll asks every 5 s; the reads it causes are cut to one at 15 s, 30 s, 60 s, 2 min and 4 min, then none until the page is loaded again. A read that works after a failure loads the page again.
+  // The first read fails (a new link with no snapshot yet, a stopped link, a server that is behind): the page says so in the portal's words with a link home, not with the editor's "did not answer" card. The reads the
+  // page's own 5 s status poll causes are cut to one at 15 s, 30 s, 60 s, 2 min and 4 min, then none. A read that works after a failure loads the page again.
   const RETRY_MAX = 5;
   let miss = null; // { n, until, error }: failures in a row, when the next read may be made, and the error to give till then
   function showEmpty(e) {
     const main = win.document.getElementById('main'), warn = win.document.getElementById('gamewarn');
     if (!main || main.querySelector('#portal-empty')) return;
     const none = [404, 401, 403].includes(e && e.status), retry = el('button', { type: 'button', class: 'd-btn primary', id: 'empty-retry' }, 'Try again');
-    retry.addEventListener('click', reload);
+    retry.addEventListener('click', () => reload());
     main.replaceChildren(el('section', { id: 'portal-empty', class: 'card d-panel', role: 'status' },
       el('h2', { class: 'd-head' }, none ? 'Your data is not here yet' : 'Your data could not be read'),
       el('p', null, none ? 'The first snapshot can take a few minutes after you link your account. Try again, or come back later.' : 'Something went wrong while it was read. Try again in a moment, or come back later.'),
@@ -363,9 +371,8 @@
     win.fetch('/api/portal/notes').then((r) => r.json()).then((n) => { notes = n && typeof n === 'object' ? n : null; draw(); }, () => {});
   }
 
-  // Two places where the page's layout assumed something the portal does not have (only an attribute, an element and the words of a cell are set). The category rail of Research and Crafting asks for a picture per
-  // category, which the portal does not serve, so the page writes the name on each button. Once no picture is left in a rail, the box that repeats the chosen name is taken out (only where the chosen button shows
-  // its own name) and the rail is marked as text (its count attribute is then no number, so the wide layout, which keys on it, does not apply). A rail that still has a picture to load is left as drawn.
+  // The category rail of Research and Crafting asks for a picture per category, which the portal does not serve, so the page writes the name on each button. Once no picture is left in a rail, the box that repeats the
+  // chosen name is taken out and the rail is marked as text (its count attribute is then no number, so the wide layout, which keys on it, does not apply). A rail with a picture still to load is left as drawn.
   function fitRails(main) {
     for (const rail of main.querySelectorAll('.catrail')) {
       const buttons = [...rail.querySelectorAll('button.catbtn')];
@@ -401,14 +408,14 @@
       if (name) t.setAttribute('aria-label', name);
     }
   }
-  // Issue 261: words the style sheet used to draw over a hidden dash or "?" are real text: "Names not shown" in an empty Top contributors banner, the tier number in a tier box earned with no delivery record, the key to the board.
+  // Issue 261: real text for what the style sheet drew over a hidden dash or "?": "Names not shown", the tier number of a box earned with no delivery record, the key to the board.
   function realWords(main) {
     for (const p of main.querySelectorAll('.lcc-standard-none')) if (p.textContent === '—') p.textContent = 'Names not shown';
     for (const b of main.querySelectorAll('.lcc-hc-t.uncertain')) { const n = /, tier (\d+),/.exec(b.getAttribute('aria-label') || ''); if (n && b.textContent === '?') b.textContent = n[1]; }
     const key = main.querySelector('.lcc-bd-headlines');
     if (key && !key.querySelector('.tier-key')) key.append(el('span', { class: 'tier-key' }, 'Filled number = tier earned, delivery not recorded'));
   }
-  // Issue 260: on a phone the Player summary is a box that scrolls sideways with no scrollbar, so it is a named region the keyboard can enter (and scroll with the arrow keys) while the window is that narrow.
+  // Issue 260: on a phone the Player summary scrolls sideways with no scrollbar: it is a named region the keyboard can enter (arrow keys scroll it) while the window is that narrow.
   function reachSummary(main) {
     const narrow = !!win.matchMedia && win.matchMedia('(max-width: 720px)').matches;
     for (const grid of main.querySelectorAll('#sumcard .grid')) {
@@ -428,9 +435,9 @@
     const first = left ? main.querySelector('.sub button[data-sub="player:character"]') : null;
     if (first) first.click();
   }
-  // Pictures for the containers of Bases > Inventory (issue 212). The editor's table has no picture slot, and its Type is the building's name, not an item id. A row whose Type is on the list below gets the editor's
-  // row-picture plate before the name, with the picture of the building's item from the editor's item picture table (read once from this server). A Type not on the list gets nothing. Only classes and attributes are
-  // set; the slot is taken out if the table has no picture for it. Each item is the Patent whose unlock set holds that building in the game's data; the two sub-fief totems share one picture.
+  // Pictures for the containers of Bases > Inventory (issue 212). The editor's table has no picture slot and its Type is the building's name, not an item id. A row whose Type is on the list below gets the editor's
+  // row-picture plate with the picture of the building's item from the editor's item picture table (read once). A Type not on the list gets nothing. Only classes and attributes are set. Each item is the Patent whose
+  // unlock set holds that building in the game's data; the two sub-fief totems share one picture.
   const BOX_ITEMS = new Map(Object.entries({
     'Storage Container': 'StorageContainer_Patent', 'Medium Storage Container': 'MediumStorageContainer_Patent', 'Chest': 'BasicContainer_Patent', 'Small Storage Container': 'SpiceSilo_Patent',
     'Small Ore Refinery': 'SmallOreRefinery_Patent', 'Medium Ore Refinery': 'MediumOreRefinery_Patent', 'Large Ore Refinery': 'LargeOreRefinery_Patent',
