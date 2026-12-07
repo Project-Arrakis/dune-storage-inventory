@@ -390,7 +390,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(set(hosted_static.NEUTRAL), asked)  # a re-pin that adds or renames a picture fails here, not in a reader's console
         self.assertEqual(len(hosted_static.NEUTRAL), len(set(hosted_static.NEUTRAL)))
         table = hosted_static.Table.load(REAL)
-        self.assertEqual(sorted(table.neutral.keys() - set(hosted_static.NEUTRAL_STANDARDS)), sorted(asked))  # the 28, and the two standards of issue 149 beside them
+        self.assertEqual(sorted(table.neutral.keys() - set(hosted_static.NEUTRAL_STANDARDS) - set(hosted_static.NEUTRAL_ITEMS)), sorted(asked))  # the 28, and the two standards of issue 149 and the 96 reward pictures of issue 192 beside them
         self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
         self.assertFalse(any(u.startswith("/categories/") for u in table.entries))
         for url in ("/categories/", "/categories", "/categories/combat_icon.PNG", "/categories/Combat_icon.png", "/categories/combat_icon.png/",
@@ -423,6 +423,32 @@ class Answers(unittest.TestCase):
             self.check_security(headers, url)
         self.assertEqual(site.a.get("/lcc/art/standards/other.png")[0], 404)
         self.assertEqual(Browser(site.env).get(sorted(asked)[0])[0], 404)  # no session, no answer
+
+    def test_the_96_reward_picture_addresses_are_the_ones_the_vendored_board_can_ask_for_and_each_is_an_empty_200(self):
+        with open(os.path.join(REAL, "tau", "lcc", "lcc.js"), encoding="utf-8") as f:
+            source = f.read()
+        block = re.search(r"const ITEM_PICS = new Set\(\[(.*?)\]\);", source, re.S).group(1)
+        asked = {"/lcc/art/items/" + name + ".webp" for name in re.findall(r"'([A-Za-z0-9_]+)'", block)}
+        self.assertEqual(len(asked), 96)
+        self.assertEqual(set(hosted_static.NEUTRAL_ITEMS), asked)  # a re-pin that adds or renames a reward picture fails here, not in a reader's console
+        self.assertEqual(len(hosted_static.NEUTRAL_ITEMS), len(set(hosted_static.NEUTRAL_ITEMS)))
+        self.assertIn("/lcc/art/items/T6RangeFinder.webp", asked)  # the one the preview run asked for
+        table = hosted_static.Table.load(REAL)
+        self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
+        self.assertFalse(any(u.startswith("/lcc/art/items/") for u in table.entries))
+        for url in ("/lcc/art/items/", "/lcc/art/items", "/lcc/art/items/T6RangeFinder.WEBP", "/lcc/art/items/t6rangefinder.webp", "/lcc/art/items/T6RangeFinder.webp/",
+                    "/lcc/art/items/T6RangeFinder.png", "/lcc/art/items/Other.webp", "/lcc/art/items/../lcc.js", "/lcc/art/items//T6RangeFinder.webp", "/lcc/art/items/manifest.json"):
+            self.assertIsNone(table.get(url), url)
+        site = Site(self, vendor=REAL)
+        for url in sorted(asked):
+            entry = table.get(url)
+            self.assertEqual((entry.body, entry.content_type, entry.kind, entry.cache), (b"", "image/png", "neutral", REVALIDATE), url)
+        for url in ("/lcc/art/items/T6RangeFinder.webp", sorted(asked)[0], sorted(asked)[-1]):
+            status, headers, body = site.a.get(url)
+            self.assertEqual((status, body, headers["content-type"], headers["content-length"], headers["cache-control"]), (200, b"", "image/png", "0", REVALIDATE), url)
+            self.check_security(headers, url)
+        self.assertEqual(site.a.get("/lcc/art/items/Other.webp")[0], 404)
+        self.assertEqual(Browser(site.env).get("/lcc/art/items/T6RangeFinder.webp")[0], 404)  # no session, no answer
 
     def test_a_category_address_is_an_empty_200_with_every_header_of_a_static_answer_and_a_304_on_repeat(self):
         site = Site(self, vendor=REAL)
