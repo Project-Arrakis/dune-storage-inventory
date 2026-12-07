@@ -163,3 +163,16 @@ test("a cell or a summary tile with nothing in it, or a bare dash, says Not repo
   win.PortalChrome.sayNotReported(main);
   assert.equal(main.innerHTML, once, "doing it twice changes nothing");
 });
+
+test("a header cell gets a column scope and a table with no name takes its card's heading, and nothing a page already named is changed (issue 262)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  const { win, document } = inPage(`<main id="main"><div class="card"><h3> Power </h3><table><thead><tr><th>Building</th><th scope="colgroup">Held</th></tr></thead><tbody><tr><th>Row</th><td>1</td></tr></tbody></table></div>
+    <div class="card"><h3>Own</h3><table aria-label="Named by the page"></table></div><table id="loose"></table><div class="card"><table id="no-heading"></table></div></main>`);
+  const main = document.getElementById("main");
+  win.PortalChrome.nameTables(main);
+  assert.deepEqual([...main.querySelectorAll("thead th")].map((th) => th.getAttribute("scope")), ["col", "colgroup"]);
+  assert.equal(main.querySelector("tbody th").getAttribute("scope"), null, "a row's own header is left to the page");
+  assert.deepEqual([...main.querySelectorAll("table")].map((t) => t.getAttribute("aria-label")), ["Power", "Named by the page", null, null]);
+  const once = main.innerHTML;
+  win.PortalChrome.nameTables(main);
+  assert.equal(main.innerHTML, once);
+});

@@ -49,6 +49,8 @@ export function outsidePhone(source, allowed = [], containers = {}) {
 // The rules that hold at every width (issues 192 and 208), by selector. Anything else outside the phone block fails the check below, so a new rule here is a change to this list in the same pull request.
 export const AT_EVERY_WIDTH = [
   "#verlabel",
+  ".skip",
+  ".skip:focus",
   "#sumcard .kv span",
   "#main > #portal-note",
   "#main > #portal-note > p",
@@ -129,6 +131,8 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   const rule = (sel) => (wide.find((s) => s.head === sel) ?? assert.fail(sel + " is not a rule at every width")).body;
   assert.match(rule("#verlabel"), /display:\s*none/, "the editor's version button is never drawn: one Read-only pill at every width, and it is plain text");
   assert.match(rule("#sumcard .kv span"), /word-break:\s*normal/, "a summary tile does not break a word in two");
+  assert.match(rule(".skip"), /position:\s*fixed[^}]*top:\s*-\d+px/, "the skip link is above the page until it has the focus");
+  assert.match(rule(".skip:focus"), /top:\s*\d+px/, "and in view with it");
   assert.match(rule(".lcc-plaque .lcc-standard-none"), /font-size:\s*0/, "the dash of an empty Top contributors banner is hidden");
   assert.match(rule(".lcc-plaque .lcc-standard-none::after"), /content:\s*"Names not shown"/, "and says what is missing");
   assert.match(rule(".lcc-bd-headlines::after"), /content:\s*"Filled number = tier earned, delivery not recorded"/, "the key to the board names the filled box that stands for the ? box");
@@ -164,6 +168,7 @@ test("the player's chrome (issue 185) has the rules it needs and nothing that hi
   const phone = statements(css).find((s) => /720px/.test(s.head)).body;
   assert.match(phone, /#chrome \.d-btn, #chrome \.d-seg button\s*\{[^}]*min-height:\s*var\(--hit\)/, "the bar's buttons and links are 44 px on a phone (the editor's button.d-btn.sm rule is more specific than the page-wide one)");
   assert.match(phone, /#portal-empty \.d-btn\s*\{[^}]*min-height:\s*var\(--hit\)/, "the two buttons of the message for a first read that failed are 44 px on a phone");
+  assert.match(phone, /#home-link\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0/, "the link home shares the row with Hide names and wraps its words, so the bar is not a row taller (issue 262)");
   assert.match(phone, /#chrome\s*\{[^}]*padding/);
   assert.match(phone, /#chrome \.row\s*\{[^}]*margin/, "the bar's rows are close together on a phone");
   assert.match(phone, /#chrome \.d-seg\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow-x:\s*auto/, "the switch is one row that scrolls sideways on a phone");

@@ -140,7 +140,7 @@
   // A read that fails is asked for again slowly (issues 255 and 256): the wait doubles from `base` to 5 min, longer if the server says Retry-After (up to 10 min).
   const OUT = 'out', LOST = 'The portal could not be reached to look for new data. It tries again.';
   const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
-  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported });
+  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported, nameTables });
 
   // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page-specific part ("Player - Skills") is kept.
   const tabTitle = win.document.querySelector('title');
@@ -252,7 +252,7 @@
     }
     const hide = el('button', { type: 'button', class: 'd-btn sm', id: 'hide-names', 'aria-pressed': String(hidden) }, 'Hide names');
     hide.addEventListener('click', () => go(link(state.pos, !hidden)));
-    parts.push(hide, el('a', { class: 'd-btn sm quiet', id: 'home-link', href: HOME, title: 'Opens the Imperium home page, where Sign out, Sign out everywhere and Unlink and delete my data are' }, 'Sign out or delete data'));
+    parts.push(hide, el('a', { class: 'd-btn sm quiet', id: 'home-link', href: HOME, title: 'Opens the Imperium home page, where Sign out, Sign out everywhere and Unlink and delete my data are' }, 'Account page: sign out or delete data'));
     bar.querySelector('#chrome-row').replaceChildren(...parts);
     watchSync();
   }
@@ -291,9 +291,8 @@
       return map && map.skills && typeof map.skills === 'object' ? Object.keys(map.skills).slice(0, 2000) : [];
     } catch (e) { return []; }
   }
-  // The first read fails (a new link with no snapshot yet, a link that was stopped, a server that is behind): the page says so in the portal's words, with a link home, and not with the editor's "did not
-  // answer" card and its "Lost contact" banner (nothing was ever shown to be out of date). The page's own status poll asks every 5 s; the reads it causes are cut down to one at 15 s, 30 s, 60 s, 2 min and 4 min,
-  // then none until the page is loaded again. A read that works after a failure loads the page again, so the data shows without a button.
+  // The first read fails (a new link with no snapshot yet, a link that was stopped, a server that is behind): the page says so in the portal's words, with a link home, not with the editor's "did not answer" card.
+  // The page's own status poll asks every 5 s; the reads it causes are cut down to one at 15 s, 30 s, 60 s, 2 min and 4 min, then none until the page is loaded again. A read that works after a failure loads the page again.
   const RETRY_MAX = 5;
   let miss = null; // { n, until, error }: failures in a row, when the next read may be made, and the error to give till then
   function showEmpty(e) {
@@ -326,28 +325,24 @@
     },
   });
 
-  // The note above a tab (the first thing in the tab's body), set as text. The page draws the tab again whenever it reads its data, so the note is put back each time. A note is a lead (one or two
-  // sentences, always shown) and, after the first line break of the adapter's string, the rest: a real button (More / Less, aria-expanded) shows or hides it with the hidden attribute (no style is set
-  // from here; the 44 px of the button on a phone is the style sheet's). The rest stays in the page's text while it is hidden. A tab that was opened up stays open when the page draws it again; another tab starts closed.
+  // The note above a tab (the first thing in the tab's body), set as text and put back each time the page draws the tab. A note is a lead (always shown) and, after the first line break, the rest: a More / Less
+  // button (aria-expanded, aria-controls) shows or hides it with the hidden attribute. The rest stays in the page's text while hidden. An opened note stays open when the tab is drawn again; another tab starts closed.
   function showNotes() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    let notes = null, drawn = '', drawnKey = '', open = false;
+    let notes = null, drawn = '', drawnKey = '', open = false, held = false; // held: the More button had the focus when the page drew the tab again (issue 262: it is given back)
+    win.document.addEventListener('focusin', (e) => { held = e.target.id === 'portal-note-btn'; });
     const make = (tag, text) => { const e = win.document.createElement(tag); if (text) e.textContent = text; return e; };
     const build = (text) => {
       const line = make('div'), cut = text.indexOf('\n'), lead = cut < 0 ? text : text.slice(0, cut), more = cut < 0 ? '' : text.slice(cut + 1).trim();
-      line.id = 'portal-note'; line.className = 'mut'; line.setAttribute('role', 'note');
+      line.id = 'portal-note'; line.className = 'mut'; line.setAttribute('role', 'note'); line.setAttribute('aria-label', 'About this tab');
       line.appendChild(make('p', lead));
       if (!more) return line;
-      const button = make('button', open ? 'Less' : 'More'), rest = make('p', more);
-      button.type = 'button'; button.className = 'd-btn sm'; button.setAttribute('aria-expanded', open ? 'true' : 'false');
-      rest.hidden = !open;
-      button.addEventListener('click', () => {
-        open = !open;
-        button.textContent = open ? 'Less' : 'More';
-        button.setAttribute('aria-expanded', open ? 'true' : 'false');
-        rest.hidden = !open;
-      });
+      const button = make('button'), rest = make('p', more);
+      const say = () => { button.textContent = open ? 'Less' : 'More'; button.setAttribute('aria-label', button.textContent + ' about this tab'); button.setAttribute('aria-expanded', String(open)); rest.hidden = !open; };
+      button.type = 'button'; button.className = 'd-btn sm'; button.id = 'portal-note-btn'; rest.id = 'portal-note-more'; button.setAttribute('aria-controls', 'portal-note-more');
+      say();
+      button.addEventListener('click', () => { open = !open; say(); });
       line.appendChild(button); line.appendChild(rest);
       return line;
     };
@@ -368,17 +363,16 @@
       line = build(text);
       drawn = text; drawnKey = key;
       body.insertBefore(line, body.firstChild);
+      const more = line.querySelector('button');
+      if (held && more) more.focus();
     };
     new win.MutationObserver(draw).observe(main, { childList: true, subtree: true });
     win.fetch('/api/portal/notes').then((r) => r.json()).then((n) => { notes = n && typeof n === 'object' ? n : null; draw(); }, () => {});
   }
 
-  // Two places where the page's own layout assumed something the portal does not have (nothing is styled from here: only an attribute, an element and the words of a cell).
-  // The category rail of Research and Crafting asks for a picture per category, which the portal does not serve, so the page writes the name on each button instead. Two things in the rail were laid out
-  // for pictures: the box after the last button that repeats the chosen name (the button shows its own name now, so the box is a second "All categories", and in the wide layout its column is squeezed to
-  // one letter per line), and the wide layout itself, which counts pictures of 76 px and not boxes of text. Once no picture is left in a rail the repeat box is taken out (only where the chosen button
-  // shows its own name) and the rail is marked as text (its count attribute is then no number, so the page's wide layout, which keys on that number, does not apply and the buttons wrap and centre at any
-  // width). A rail that still has a picture to load is left as the page drew it. The Reputation table leaves a faction the data has no number for empty: it says so.
+  // Two places where the page's layout assumed something the portal does not have (only an attribute, an element and the words of a cell are set). The category rail of Research and Crafting asks for a picture per
+  // category, which the portal does not serve, so the page writes the name on each button. Once no picture is left in a rail, the box that repeats the chosen name is taken out (only where the chosen button shows
+  // its own name) and the rail is marked as text (its count attribute is then no number, so the wide layout, which keys on it, does not apply). A rail that still has a picture to load is left as drawn.
   function fitRails(main) {
     for (const rail of main.querySelectorAll('.catrail')) {
       const buttons = [...rail.querySelectorAll('button.catbtn')];
@@ -406,10 +400,16 @@
       cell.append(...(t ? [el('span', { 'aria-hidden': 'true' }, t)] : []), el('span', { class: 'sr' }, 'Not reported'));
     }
   }
-  // Three Player pages of the editor's page are not part of the portal (issue 206, the operator's decision): Building sets, Customizations and Journey. The page draws its row of Player pages
-  // from a list inside its own script, which is never edited here, so the shell takes the three buttons out of the row each time the page draws it, before the browser paints. Nothing else
-  // opens them (the page has no link to them), and no route answers for them. A page that was left on one of them (a view kept from before this change, which the page puts back after a
-  // refresh) is moved to the first page, Character, by pressing that page's own button.
+  // Issue 262: a header cell names its column (scope), and a table with no name takes the one of its card's heading.
+  function nameTables(main) {
+    for (const th of main.querySelectorAll('thead th:not([scope])')) th.setAttribute('scope', 'col');
+    for (const t of main.querySelectorAll('table:not([aria-label])')) {
+      const h = t.closest('.card'), n = h && h.querySelector('h2, h3'), name = n ? n.textContent.trim() : '';
+      if (name) t.setAttribute('aria-label', name);
+    }
+  }
+  // Three Player pages of the editor's page are not part of the portal (issue 206): Building sets, Customizations and Journey. The page draws its row of pages from a list in its own script (never edited here), so
+  // the shell takes the three buttons out each time the page draws it. A view kept on one of them is moved to Character by pressing that page's own button.
   const DROPPED_PAGES = ['buildingsets', 'customizations', 'journey'];
   function dropPages(main) {
     let left = false;
@@ -421,12 +421,10 @@
     const first = left ? main.querySelector('.sub button[data-sub="player:character"]') : null;
     if (first) first.click();
   }
-  // Pictures for the containers of Bases > Inventory (issue 212). The editor's table (Container, Type, Items, Slots used) has no picture slot, and its Type is the building's name, not an item id.
-  // A row whose Type is on the list below gets the editor's own row-picture plate before the name, with the picture of the building's item from the editor's item picture table (read once, from this server,
-  // the file name coming only from that table). A Type not on the list gets nothing (Developer Storage Container has no picture; Recycler and Repair Station only a lamp and a placeholder). Only classes
-  // and attributes are set, the look is the style sheet's. The slot is hidden while the table is read, so the name does not jump, and is taken out again if the table has no picture for it.
-  // Each name is the Console's building type; its item is the Patent whose unlock set holds that building in the game's data (the four specialty fabricators' display names in the item names say
-  // "Advanced", which is wrong; the unlock sets pair each Patent with its own building). Sub-Fief Console and Advanced Sub-Fief share one picture (the game has one for both totems).
+  // Pictures for the containers of Bases > Inventory (issue 212). The editor's table (Container, Type, Items, Slots used) has no picture slot, and its Type is the building's name, not an item id. A row whose Type is
+  // on the list below gets the editor's row-picture plate before the name, with the picture of the building's item from the editor's item picture table (read once from this server; the file name comes only from
+  // that table). A Type not on the list gets nothing. Only classes and attributes are set; the slot is hidden while the table is read and taken out if the table has no picture for it. Each item is the Patent whose
+  // unlock set holds that building in the game's data (the display names of the four specialty fabricators say "Advanced", which is wrong); the two sub-fief totems share one picture.
   const BOX_ITEMS = new Map(Object.entries({
     'Storage Container': 'StorageContainer_Patent', 'Medium Storage Container': 'MediumStorageContainer_Patent', 'Chest': 'BasicContainer_Patent', 'Small Storage Container': 'SpiceSilo_Patent',
     'Small Ore Refinery': 'SmallOreRefinery_Patent', 'Medium Ore Refinery': 'MediumOreRefinery_Patent', 'Large Ore Refinery': 'LargeOreRefinery_Patent',
@@ -480,7 +478,7 @@
   function tidy() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); boxPictures(main); boxMarks(main); boxReveal(main); skillPlates(main); };
+    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); nameTables(main); boxPictures(main); boxMarks(main); boxReveal(main); skillPlates(main); };
     new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
     boxClicks(main);
     run();
