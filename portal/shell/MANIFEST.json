@@ -8,13 +8,18 @@
     },
     {
       "path": "index.html",
-      "size": 3580,
-      "sha256": "fd86ef248621fc4c20e6b9568ff8079b1ff4d679110d1b65aa08062b3757e3b3"
+      "size": 3652,
+      "sha256": "3cf11122243d544693d8fe9e87ced50ca150d69e003e3c34b4db5852461c110b"
     },
     {
       "path": "livemap-stub.js",
       "size": 552,
       "sha256": "d38cd1365bb4013ad9eb804a17eae9382d7bd0eedec92aac2c83a689b0713e9b"
+    },
+    {
+      "path": "notices.html",
+      "size": 7462,
+      "sha256": "f1ef14e697a49066ce98f5e3c2c7f658400c2c0687c93929b4411593bbd43543"
     },
     {
       "path": "readonly.js",

@@ -12,8 +12,8 @@ Nothing here opens a socket. tools/hosted_pilot.py asks this module for an answe
     `private, max-age=31536000, immutable`, because new content is a new name; everything else (a font, a map picture, an SVG, a picture
     with an ordinary name) is `private, no-cache` with the ETag. Never `public`: the edge in front of the portal must not store a file for
     a visitor who has no session.
-  * THE SHELL: the portal's own page, its five scripts and its style sheet (portal/shell/), served beside the vendored files from a second fixed table: the page
-    at /new/ and the scripts at /shell/<name>. They are pinned the same way, by portal/shell/MANIFEST.json (size and SHA-256 of each),
+  * THE SHELL: the portal's own page, its five scripts, its style sheet and its Notices page (portal/shell/), served beside the vendored files from a second fixed table: the page
+    at /new/, the Notices page at /new/notices (issue 186: static text, no script of its own) and the scripts and the style sheet at /shell/<name>. They are pinned the same way, by portal/shell/MANIFEST.json (size and SHA-256 of each),
     and they are part of the same table: one switch, all or nothing. Any other name under /shell/ is not in the table, so it is a 404.
   * THE CATEGORY PICTURES (issue 142): the Research and Crafting rails ask for 28 small pictures under /categories/ that are not vendored (the art
     notice does not offer them for the hosted use). Each of those 28 exact addresses (NEUTRAL, a fixed list) is answered with an empty 200 of type
@@ -26,8 +26,10 @@ Nothing here opens a socket. tools/hosted_pilot.py asks this module for an answe
     already holds for that item: the same bytes as /item-pictures/<hash>.png, found through the item picture table's own ids (`/item-pictures/map.json`), served as image/png with
     `private, no-cache` and an ETag (the name is not a hash). No file is added. An address whose item the table cannot resolve is answered with an empty 200 of type image/png instead
     (the old answer: the tooltip's own error handler hides the picture); any other name under that folder stays a 404.
+  * THE LICENCE TEXTS (issue 186): one text file of the notices folder, `notices/tau-HOSTED-NOTICES.txt` of the vendor manifest (SERVED_TEXT), is served as text/plain at /notices/tau-HOSTED-NOTICES.txt, so the Notices
+    page can link to the licences of the work the site is built from. It is a manifest file like any other (size and SHA-256 checked); no other .txt file is ever served.
   * WHAT is left out: the editor's own index.html and locked.html (the portal serves its own shell page instead), the design module's
-    notes and licence files, and the notices (the Notices page serves those later, by name, not as a folder).
+    notes and licence files, and the rest of the notices (the art notice and the editor's own licence file are not served as files; the Notices page says what they say).
 
 Design: docs/HOSTED-PORTAL-THREAT-MODEL.md section 11a; the plan is issue 131.
 """
@@ -37,10 +39,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(os.path.dirname(HERE), "portal", "vendor")
 SHELL_DIR = os.path.join(os.path.dirname(HERE), "portal", "shell")
 
-# The shell page and its scripts: file in portal/shell/ -> address. These seven files are the whole of it; the manifest must name exactly these
+# The shell page, its Notices page, its scripts and its style sheet: file in portal/shell/ -> address. These eight files are the whole of it; the manifest must name exactly these
 # and nothing else is ever served under /shell/. The page is at /new/ (the classic pages are at /classic/).
 SHELL_FILES = {"index.html": "/new/", "readonly.js": "/shell/readonly.js", "standin.js": "/shell/standin.js", "adapter.js": "/shell/adapter.js",
-               "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js", "shell.css": "/shell/shell.css"}
+               "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js", "shell.css": "/shell/shell.css", "notices.html": "/new/notices"}
 SHELL_PREFIX = "/shell/"
 
 # The category pictures of the Research and Crafting rails (issue 142). These 28 addresses (the 14 categories of the editor's CATICONS table, each
@@ -104,13 +106,16 @@ ITEM_FILE_PREFIX = "/item-pictures/"
 
 # manifest tree -> (folder inside the tree that is served, address prefix). The editor's server answers its own page at the root and its
 # design module under /design/ (the module's `assets/` folder), so the vendored page asks for exactly these addresses.
-TREES = {"tau": ("", "/"), "design": ("assets/", "/design/")}
+TREES = {"tau": ("", "/"), "design": ("assets/", "/design/"), "notices": ("", "/notices/")}  # the notices tree only ever gives SERVED_TEXT: its other files have no served type
 
 # extension -> (Content-Type, kind). Only these are ever served; the kind picks the cache class.
 TYPES = {".js": ("text/javascript; charset=utf-8", "script"), ".css": ("text/css; charset=utf-8", "style"),
          ".html": ("text/html; charset=utf-8", "html"), ".json": ("application/json", "json"),
          ".svg": ("image/svg+xml", "other"), ".png": ("image/png", "picture"), ".webp": ("image/webp", "picture"),
-         ".ttf": ("font/ttf", "other")}
+         ".ttf": ("font/ttf", "other"), ".txt": ("text/plain; charset=utf-8", "text")}
+
+# The one .txt file that is served (the licence texts, issue 186): a .txt file of the manifest that is not on this list is left out, whatever tree it is in.
+SERVED_TEXT = ("notices/tau-HOSTED-NOTICES.txt",)
 
 # manifest files that are in the table's trees and of a served type, and still not served, with the reason
 NOT_SERVED = {"tau/index.html": "the editor's own page; the portal serves its shell page, which sets the read-only mode first",
@@ -196,7 +201,7 @@ class Table:
         self.entries[url] = Entry(url, body, content_type, kind, immutable, hashlib.sha256(body).hexdigest())
 
     def add_shell(self, name, body):
-        """Put one of the shell's seven files in the table, at its fixed address. Never a name that is not in SHELL_FILES."""
+        """Put one of the shell's eight files in the table, at its fixed address. Never a name that is not in SHELL_FILES."""
         url = SHELL_FILES.get(name)
         if url is None:
             raise ValueError("%s is not one of the shell's files" % name)
@@ -251,7 +256,7 @@ class Table:
 
     @classmethod
     def load(cls, vendor_dir=VENDOR_DIR, not_served=NOT_SERVED, shell_dir=SHELL_DIR):
-        """The table of every file the manifest names that may be served, and the shell's seven files. Raises ValueError (with a plain message)
+        """The table of every file the manifest names that may be served, and the shell's eight files. Raises ValueError (with a plain message)
         when a manifest is not what it should be or any file differs from it; the caller then serves nothing at all."""
         table = cls()
         try:
@@ -274,7 +279,7 @@ class Table:
             if tree not in TREES or not rest.startswith(TREES[tree][0]) or path in not_served:
                 continue
             ext = os.path.splitext(rest)[1].lower()
-            if ext not in TYPES:
+            if ext not in TYPES or (ext == ".txt" and path not in SERVED_TEXT):
                 continue
             real = os.path.realpath(os.path.join(root, *path.split("/")))
             if os.path.commonpath([root, real]) != root:
@@ -307,7 +312,7 @@ class Table:
 
 
 def read_shell(shell_dir=SHELL_DIR):
-    """The shell's files by name, each read and checked against portal/shell/MANIFEST.json (size and SHA-256). The manifest must name exactly the seven
+    """The shell's files by name, each read and checked against portal/shell/MANIFEST.json (size and SHA-256). The manifest must name exactly the eight
     files of SHELL_FILES. Raises ValueError with a plain message for anything else: a file that differs, a missing or extra row, a link out of the
     folder, a manifest that cannot be read."""
     try:

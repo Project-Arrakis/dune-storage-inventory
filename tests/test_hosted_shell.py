@@ -1,4 +1,4 @@
-"""The shell page and its five scripts behind the real hosted server (tools/hosted_static.py, tools/hosted_pilot.py), over real sockets.
+"""The shell page, its Notices page and its five scripts behind the real hosted server (tools/hosted_static.py, tools/hosted_pilot.py), over real sockets.
 
 The page is at /new/ and the scripts are at /shell/<name>: one fixed table pinned by portal/shell/MANIFEST.json, in the same table as the vendored
 files and behind the same switch. These tests cover the table, the headers, the 404 for every other name, the switch, the session, the rate buckets
@@ -17,7 +17,8 @@ from test_hosted_static import CSP, HASHED, REVALIDATE, REAL, SYNTHETIC, Site, s
 
 SHELL = os.path.join(ROOT, "portal", "shell")
 FILES = {"index.html": "/new/", "readonly.js": "/shell/readonly.js", "standin.js": "/shell/standin.js", "adapter.js": "/shell/adapter.js",
-         "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js", "shell.css": "/shell/shell.css"}
+         "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js", "shell.css": "/shell/shell.css",
+         "notices.html": "/new/notices"}
 URLS = sorted(FILES.values())
 
 
@@ -35,7 +36,7 @@ def copy_shell(test):
 
 
 class ShellTable(unittest.TestCase):
-    def test_the_manifest_names_exactly_the_seven_files_and_each_matches_its_hash(self):
+    def test_the_manifest_names_exactly_the_eight_files_and_each_matches_its_hash(self):
         with open(os.path.join(SHELL, "MANIFEST.json"), encoding="utf-8") as f:
             manifest = json.load(f)
         self.assertEqual(manifest["schema"], 1)
@@ -55,8 +56,9 @@ class ShellTable(unittest.TestCase):
             self.assertFalse(entry.immutable)
         self.assertEqual(table.get("/new/").content_type, "text/html; charset=utf-8")
         for url in URLS[1:]:
-            self.assertEqual(table.get(url).content_type, "text/javascript; charset=utf-8" if url.endswith(".js") else "text/css; charset=utf-8")
-        self.assertEqual(len(table), len(table.entries) + 7 + len(hosted_static.ALL_NEUTRAL) + len(hosted_static.REWARD_ADDRESSES))  # the shell's seven (the page, five scripts and the style sheet), the category pictures' 28 empty answers (issue 142), the two standards' (issue 149) and the 96 reward addresses (aliases of item pictures, issue 212)
+            want = "text/javascript; charset=utf-8" if url.endswith(".js") else "text/css; charset=utf-8" if url.endswith(".css") else "text/html; charset=utf-8"
+            self.assertEqual(table.get(url).content_type, want)
+        self.assertEqual(len(table), len(table.entries) + 8 + len(hosted_static.ALL_NEUTRAL) + len(hosted_static.REWARD_ADDRESSES))  # the shell's eight (the page, five scripts, the style sheet and the Notices page, issue 186), the category pictures' 28 empty answers (issue 142), the two standards' (issue 149) and the 96 reward addresses (aliases of item pictures, issue 212)
         self.assertEqual([u for u in table.entries if u.startswith(("/shell", "/new"))], [])  # the vendored files never use these addresses
         for url in table.shell:
             self.assertFalse(hosted_static.reserved(url), url)
@@ -81,7 +83,7 @@ class ShellTable(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hosted_static.Table.load(folder)  # a vendored folder that would shadow a shell script builds no table
         with self.assertRaises(ValueError):
-            hosted_static.Table().add_shell("MANIFEST.json", b"x")  # only the seven
+            hosted_static.Table().add_shell("MANIFEST.json", b"x")  # only the eight
         with self.assertRaises(ValueError):
             hosted_static.Table().add_shell("../app.js", b"x")
 
@@ -111,12 +113,13 @@ class ShellTable(unittest.TestCase):
         table_refused(edit("source.js", read("source.js").replace(b"same-origin", b"omit", 1)))  # same size is not needed: other bytes
         table_refused(edit("index.html", read("index.html") + b" "))
         table_refused(lambda d: os.remove(os.path.join(d, "standin.js")))  # in the manifest, not on disk
+        table_refused(lambda d: os.remove(os.path.join(d, "notices.html")))  # the Notices page too
         table_refused(lambda d: os.remove(os.path.join(d, "MANIFEST.json")))
         table_refused(edit("MANIFEST.json", b"not json"))
         table_refused(edit("MANIFEST.json", b"[]"))
         table_refused(manifest(lambda m: m.update(schema=2)))
         table_refused(manifest(lambda m: m["files"].pop()))  # one row short
-        table_refused(manifest(lambda m: m["files"].append(dict(m["files"][0], path="extra.js"))))  # a seventh
+        table_refused(manifest(lambda m: m["files"].append(dict(m["files"][0], path="extra.js"))))  # a ninth
         table_refused(manifest(lambda m: m["files"][0].update(path="../app.js")))
         table_refused(manifest(lambda m: m["files"][0].update(path="MANIFEST.json")))
         table_refused(manifest(lambda m: m["files"][0].update(sha256="0" * 64)))
@@ -186,7 +189,7 @@ class ShellAnswers(unittest.TestCase):
                   "/shell/READONLY.JS", "/shell/readonly.js.map", "/shell/readonly.jsx", "/shell/extra.js", "/shell/../app.js", "/shell/./readonly.js",
                   "/shell/%72eadonly.js", "/shell/%2e%2e/app.js", "/shell/a/readonly.js", "/shell//readonly.js", "/shell/readonly.js%00",
                   "/shell/readonly.js;x", "/shell/readonly.js%20", "/shell/%C3%A9.js", "/new", "/new/index.html", "/new//", "/new/x", "/new/shell/readonly.js",
-                  "/NEW/", "/New/", "/%6eew/", "/new%2f", "/new/%2e", "/new/."]
+                  "/NEW/", "/New/", "/%6eew/", "/new%2f", "/new/%2e", "/new/.", "/new/notices/", "/new/Notices", "/new/NOTICES", "/new/notices.html", "/new/notices%2f", "/new/%6eotices", "/shell/notices.html"]
         for url in others:
             for headers in ({}, {"If-None-Match": "*"}):
                 status, h, body = site.a.get(url, headers=headers)

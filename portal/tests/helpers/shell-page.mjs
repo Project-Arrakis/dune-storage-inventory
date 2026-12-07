@@ -18,14 +18,15 @@ export async function loadDom() {
 }
 export const SKIP_NO_DOM = "linkedom is not installed (run `npm ci --ignore-scripts` in portal/)";
 
-// URL path -> file under portal/, for every file the page may be given: the shell's own, and the vendored editor and design files the way the server lays them out
+// URL path -> file under portal/, for every file the page may be given: the shell's own (its two pages, /new/ and /new/notices, and its scripts), and the vendored editor and design files the way the server lays them out
 // (the editor's files at the root, the design module's assets under /design/). The page itself is /new/.
 export function routes() {
-  const table = new Map([["/new/", "shell/index.html"]]);
-  for (const f of JSON.parse(read("shell/MANIFEST.json")).files) table.set("/shell/" + f.path, "shell/" + f.path);
+  const table = new Map([["/new/", "shell/index.html"], ["/new/notices", "shell/notices.html"]]);
+  for (const f of JSON.parse(read("shell/MANIFEST.json")).files) if (!f.path.endsWith(".html")) table.set("/shell/" + f.path, "shell/" + f.path); // the two pages are at /new/ and /new/notices
   for (const f of JSON.parse(read("vendor/MANIFEST.json")).files) {
     if (f.path.startsWith("tau/")) table.set("/" + f.path.slice(4), "vendor/" + f.path);
     else if (f.path.startsWith("design/assets/")) table.set("/design/" + f.path.slice("design/assets/".length), "vendor/" + f.path);
+    else if (f.path === "notices/tau-HOSTED-NOTICES.txt") table.set("/" + f.path, "vendor/" + f.path); // the licence texts, the one file of the notices folder the server gives (SERVED_TEXT)
   }
   return table;
 }
