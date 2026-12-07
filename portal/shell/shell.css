@@ -89,6 +89,7 @@ tr.boxrow-on > td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
   #chrome { padding: 0 12px; }
   #chrome .row { margin: 2px 0; }
   #chrome .d-btn, #chrome .d-seg button { min-height: var(--hit); }
+  #portal-empty .d-btn { min-height: var(--hit); } /* the buttons of the message for a first read that failed (issue 255) */
   /* The character switch is one row that scrolls sideways (with the fade at its edge, below), so the bar stays two rows tall and the tab under it is still on the first screen. */
   #chrome .d-seg { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; width: 100%; }
   #chrome .d-seg button { flex: none; white-space: nowrap; }
