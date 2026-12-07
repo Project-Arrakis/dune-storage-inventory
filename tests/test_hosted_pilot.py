@@ -1021,8 +1021,9 @@ class Surface(unittest.TestCase):
         self.assertIn("form-action 'none'", out.get("/")[1]["content-security-policy"])
         # the notice says what unlink does and keeps (issue 223): the rows go, the marker stays, and it is a salted hash, not a one-way or keyed one
         self.assertNotIn("Everything linked to you", signed_in)
+        # issue 223: what unlink does and keeps
         self.assertNotIn("one-way", signed_in)
-        self.assertNotIn("keyed", signed_in)
+        self.assertEqual(signed_in.count("keyed"), 1)  # only the collector's in-memory hash of the ids it reads, never the marker
         self.assertNotIn("link record", signed_in)
         self.assertIn("taken out of the operator's link list when the unlink finishes", signed_in)
         self.assertIn("the operator is alerted and removes them", signed_in)
@@ -1031,6 +1032,69 @@ class Surface(unittest.TestCase):
         self.assertIn("a salted hash", signed_in)
         self.assertIn("within 30 days", signed_in)
         self.assertEqual(signed_in.count("a salted hash"), 1)
+        # issue 224: the lines say what the code does (the notice is pinned word for word in test_the_notice_is_true_line_by_line)
+        self.assertIn("lists the players on the server and reads each one's profile", signed_in)
+        self.assertIn("third-party service that ends the secure connection for the operator", signed_in)
+        self.assertNotIn("Cloudflare", signed_in)  # the notice describes the front and does not name it (operator, 2026-12-07)
+        self.assertIn("14 days", signed_in)
+        self.assertIn("up to 30 days", signed_in)
+        self.assertIn("local and session storage", signed_in)
+        self.assertEqual(out.get("/")[2].decode().count("<dt>"), signed_in.count("<dt>"))  # the same lines before and after sign-in
+
+    def test_the_notice_is_true_line_by_line(self):
+        """Issue 224: the notice pins each line to the code it describes, so a change of either side fails here until the other is corrected."""
+        notice = hosted_pilot.NOTICE
+        facts = dict(re.findall(r"<dt>([^<]+)</dt><dd>([^<]+)</dd>", notice))
+        self.assertEqual(list(facts), ["What it reads", "When it is read", "Who can see it", "How long it is kept", "Your choice", "Cookies and storage"])
+        # 1. what is read: every listed player's profile, and only a keyed hash in memory (the collector's own words)
+        self.assertIn("lists the players on the server and reads each one's profile to compare the Steam id", facts["What it reads"])
+        self.assertIn("players who have never signed in here are read in passing too", facts["What it reads"])
+        self.assertIn("keyed hash", facts["What it reads"])
+        self.assertIn("writes nothing down about anyone who has not signed in", facts["What it reads"])
+        self.assertNotIn("nothing more", facts["What it reads"])  # the old line said the helper is asked with the Steam id and the time only
+        # 2. when: the sign-in ask, the page-open ask (the code's own interval), the background refresh
+        self.assertIn("when you sign in and have no data yet", facts["When it is read"].lower())
+        self.assertIn("when you open your page", facts["When it is read"])
+        self.assertEqual(hosted_pilot.REFRESH_ASK_INTERVAL, 5 * 60)
+        self.assertIn("at most every five minutes", facts["When it is read"])
+        self.assertIn("every few hours", facts["When it is read"])
+        # 3. who: the operator and the third party that ends TLS (described, not named; the deployment page documents which front it is)
+        self.assertIn("third-party service that ends the secure connection for the operator", facts["Who can see it"])
+        self.assertIn("can technically see what is sent", facts["Who can see it"])
+        self.assertNotIn("Cloudflare", notice)
+        self.assertIn("return address of your Steam sign-in", facts["Who can see it"])
+        with open(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"), encoding="utf-8") as f:
+            deployment = f.read()
+        self.assertIn("Cloudflare Tunnel", deployment)  # the front the notice describes is the one the deployment page documents; if it is replaced, the notice changes with it
+        with open(os.path.join(ROOT, "docs", "HOSTED-PORTAL-THREAT-MODEL.md"), encoding="utf-8") as f:
+            threat = f.read()
+        with open(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DECISIONS.md"), encoding="utf-8") as f:
+            decisions = f.read()
+        # the reading of players who have not signed in is in the notice, the threat model and the decisions page alike; a Console lookup by platform id
+        # (issue 288) is to replace it, and the three change together (the decisions page says so)
+        self.assertIn("read in passing", notice)
+        self.assertIn("a player who never signs in **is read** in passing", threat)
+        self.assertIn("third-party front that ends TLS", threat)
+        self.assertIn("Players who never sign in are read in passing", decisions)
+        self.assertIn("This sentence is to change", decisions)
+        self.assertIn("issue 288", decisions)
+        self.assertIn("Recorded, not yet the operator's word", decisions)  # the basis for reading unlinked players is still the operator's to confirm
+        section = decisions.split("## Reading players who have not linked", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("Cloudflare", section)  # the sentences added for issue 224 describe the front and do not name it
+        self.assertNotIn("Cloudflare", threat[threat.index("Linking is **opt-in for what is kept**"):].split("\n- **Deletion on request", 1)[0])
+        # 4. how long: the two periods of the design (logs 14 days, the nightly copies 30 days), pinned to the code that enforces the second
+        self.assertIn("**14 days**", deployment)  # the operator's answer on log retention (deployment page, decision 8)
+        self.assertIn("kept for 14 days", facts["How long it is kept"])
+        self.assertIn("kept for up to 30 days", facts["How long it is kept"])
+        with open(os.path.join(ROOT, "deploy", "imperium", "imperium-backup.sh"), encoding="utf-8") as f:
+            self.assertIn('KEEP_DAYS="${IMPERIUM_KEEP_DAYS:-30}"', f.read())
+        # 5. storage: the display choices live in the browser, no player data
+        self.assertIn("theme, look, motion, open tab, scroll position", facts["Cookies and storage"])
+        self.assertIn("local and session storage", facts["Cookies and storage"])
+        self.assertIn("no player data is stored there", facts["Cookies and storage"])
+        self.assertIn("No tracking, no ads, nothing loaded from other sites", facts["Cookies and storage"])
+        # the notice names no id and no address of this system
+        self.assertNotRegex(notice, r"7656119[0-9]{10}|https?://[0-9]|/var/|/etc/")
 
     def test_the_signed_in_portal_page_says_imperium_and_nothing_local(self):
         env = Env(self)

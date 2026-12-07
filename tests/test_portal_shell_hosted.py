@@ -399,7 +399,9 @@ class Hosted(unittest.TestCase):
         self.assertEqual([h.strip() for h in page.eval_on_selector_all("main h3", "hs => hs.map(h => h.textContent)")], list(self.NOTICES))
         text = page.inner_text("main")
         for words in ("The artwork belongs to Funcom", "Pictures shown", "Pictures not shown", "Hagga Basin and Deep Desert map pictures", "taken out",
-                      "Nothing you do here changes your game, your character or your data", "Unlink and delete my data", "never by coordinates"):
+                      "Nothing you do here changes your game, your character or your data", "Unlink and delete my data", "never by coordinates",
+                      "are read in passing too", "a third-party service that ends the secure connection for the operator", "can technically see what is sent",
+                      "at most every five minutes", "kept for 14 days", "kept for up to 30 days", "local and session storage"):
             self.assertIn(words.lower(), text.lower().replace("\n", " "), words)
         self.assertEqual(page.locator("form, input, button, select, textarea, img, iframe").count(), 0)  # no control of any kind, and no picture
         self.assertEqual(write_controls(page), 0)

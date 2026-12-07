@@ -161,10 +161,13 @@ const decisions = read("../docs/HOSTED-PORTAL-DECISIONS.md");
 test("the data lines say what the notice of the hosted server says (read, who sees it, how long, cookies, unlink and delete)", { skip }, () => {
   const said = text();
   for (const sentence of [
-    "Your own character's data, read from the game server's admin console by the operator, or by a read-only helper the operator runs when you sign in and have no data yet (it is then asked with your Steam id and the time, nothing more). It never touches your game or your Steam account.",
-    "You, after you sign in with Steam, and the operator. Steam tells this site that you are you, and nothing else.",
+    "Your own character's data, read from the game server's admin console by the operator, or by a read-only helper the operator runs. To find your character the helper lists the players on the server and reads each one's profile to compare the Steam id, so players who have never signed in here are read in passing too: it keeps only a scrambled copy (a keyed hash) of each id, in memory, and writes nothing down about anyone who has not signed in. It never touches your game or your Steam account.",
+    "When you sign in and have no data yet; when you open your page (it asks for fresh data at most every five minutes); and in the background every few hours, at the operator's setting.",
+    "You, after you sign in with Steam, and the operator. Steam tells this site that you are you, and nothing else. The traffic to this site passes through a third-party service that ends the secure connection for the operator, so that service can technically see what is sent, including your pages and the return address of your Steam sign-in.",
     "Until you delete it or the operator removes it. Nothing is sold or shared.",
+    "Nightly copies of the operator's link list and deletion markers are kept for up to 30 days.",
     "Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. No tracking, no ads, nothing loaded from other sites.",
+    "The pages also keep your display choices (theme, look, motion, open tab, scroll position) in your browser's local and session storage; no player data is stored there.",
     "Sign in and press \"Unlink and delete my data\"",
     "Your character data is deleted from this site at once and is never shown again. Your Steam id and the operator's note are taken out of the operator's link list when the unlink finishes; if that step fails the operator is alerted and removes them, and you are still not shown meanwhile. One thing is kept so that you are not shown again: a scrambled copy of your Steam id (a salted hash). The salt is kept in the same file and Steam ids are easy to enumerate, so whoever holds that file can work your id out from it; it is readable only by the operator's own accounts. Nightly copies made before you deleted can still hold your link row until they expire, within 30 days, and the operator may hold copies of their own, which they delete by hand.",
   ]) {
@@ -174,7 +177,9 @@ test("the data lines say what the notice of the hosted server says (read, who se
   assert.match(decisions, /Logs 14 days/);
   assert.match(decisions, /backups 30 days/);
   assert.match(said, /logs are kept for 14 days/);
-  assert.match(said, /gone from backups within 30 days/);
+  assert.match(said, /kept for up to 30 days/);
+  assert.ok(!/Cloudflare/i.test(said), "the page names no third-party service");
+  assert.ok(!/Cloudflare/i.test(pilot.slice(pilot.indexOf("NOTICE = "), pilot.indexOf("SIGN_IN = "))), "nor does the hosted server's notice");
 });
 
 test("what the page says it shows is what the decisions and the threat model say: own data only, a guild's member count and the viewer's own role, a region name and no coordinates", { skip }, () => {

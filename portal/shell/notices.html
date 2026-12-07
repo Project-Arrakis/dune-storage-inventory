@@ -8,8 +8,8 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Notices - Player Portal</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<!-- The Notices page of the new page (served at /new/notices): static text only, no data, no request of its own. It loads the same design files as the shell page, in the same order, so the look and the theme the
-     reader chose (look-boot.js reads it) are the same; it loads no editor page script and none of the shell's. The wording is held to the editor's art notice and to the deployment notes by portal/tests/notices-page.test.mjs. -->
+<!-- Notices page (/new/notices): static text, no data, no request of its own; the shell's design files in the same order, none of its scripts.
+     Wording held to the art notice and the hosted notice by portal/tests/notices-page.test.mjs. -->
 <link rel="stylesheet" href="/design/tokens-fremen.css">
 <link rel="stylesheet" href="/design/components-fremen.css">
 <link rel="stylesheet" href="/design/components.css">
@@ -56,15 +56,17 @@
     <h4>Read only</h4>
     <p>This page only shows what has been read. Nothing you do here changes your game, your character or your data.</p>
     <h4>What it reads</h4>
-    <p>Your own character's data, read from the game server's admin console by the operator, or by a read-only helper the operator runs when you sign in and have no data yet (it is then asked with your Steam id and the time, nothing more). It never touches your game or your Steam account.</p>
+    <p>Your own character's data, read from the game server's admin console by the operator, or by a read-only helper the operator runs. To find your character the helper lists the players on the server and reads each one's profile to compare the Steam id, so players who have never signed in here are read in passing too: it keeps only a scrambled copy (a keyed hash) of each id, in memory, and writes nothing down about anyone who has not signed in. It never touches your game or your Steam account.</p>
+    <h4>When it is read</h4>
+    <p>When you sign in and have no data yet; when you open your page (it asks for fresh data at most every five minutes); and in the background every few hours, at the operator's setting.</p>
     <h4>What it shows</h4>
     <p>Only your own data. Of the other members of your guild only the number of members is shown, with your own role. A base or a vehicle is shown by the name of a region (for example Hagga Rift or Deep Desert), never by coordinates.</p>
     <h4>Who can see it</h4>
-    <p>You, after you sign in with Steam, and the operator. Steam tells this site that you are you, and nothing else.</p>
+    <p>You, after you sign in with Steam, and the operator. Steam tells this site that you are you, and nothing else. The traffic to this site passes through a third-party service that ends the secure connection for the operator, so that service can technically see what is sent, including your pages and the return address of your Steam sign-in.</p>
     <h4>How long it is kept</h4>
-    <p>Until you delete it or the operator removes it. Nothing is sold or shared. The site's own logs are kept for 14 days and hold no name, Steam id, position or data of yours; the web server in front of the site may also log your network address, for the same 14 days. A deleted player is gone from backups within 30 days.</p>
+    <p>Until you delete it or the operator removes it. Nothing is sold or shared. The site's own logs are kept for 14 days and hold no name, Steam id, position or data of yours; the web server in front of the site may also log your network address, for the same 14 days. Nightly copies of the operator's link list and deletion markers are kept for up to 30 days.</p>
     <h4>Cookies and storage</h4>
-    <p>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. No tracking, no ads, nothing loaded from other sites. Your choices about the look of the page, and which tab was open last, are kept in this browser only and are never sent to the site.</p>
+    <p>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. No tracking, no ads, nothing loaded from other sites. The pages also keep your display choices (theme, look, motion, open tab, scroll position) in your browser's local and session storage; no player data is stored there.</p>
   </section>
 
   <section class="card d-panel" id="delete-notice">
