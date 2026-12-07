@@ -151,7 +151,7 @@ class Budget(Exception):
 
 
 # The one word of a skipped refresh (issue 89): the log line `refresh-skipped why=<word>` names exactly one of these and nothing else.
-SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "NoBase", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten")
+SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten")
 
 
 class Unbuildable(Exception):
@@ -586,8 +586,12 @@ class Collector:
     # -- building ----------------------------------------------------------------------------------------------
     def build_dataset(self, reader, actor, aliases=()):
         """One character's hosted dataset (a dict) through the existing hosted allow-list, or raise Unbuildable. Every read is a
-        GET. The character is read under the actor id the profile named; a name that now points at someone else is refused."""
+        GET. The character is read under the actor id the Steam id matched; the name is only a search term (every per-character read goes to
+        an actor-id route or must show that same actor id), and a name that now points at someone else is refused."""
         name = self.listing[actor]
+        # Who the viewer is was settled by the Steam id (the profile's platform id, matched in read_profiles). The name is only a search
+        # term from here on: every read of this character goes to an actor-id route, and nothing is taken from a row of another actor.
+        # This one check only refuses (a stale listing: the console now has this name on someone else); it never decides whose data it is.
         found = console_api._find_player(reader, name, noop, "collector")
         if found is not None and found[0] != actor:
             raise Unbuildable("NameMoved")
@@ -604,14 +608,10 @@ class Collector:
             feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True,
                                      also_ids=ids)
             storage = build_hosted.storage_view(feed)  # before the console's tabs replace the bases (their ids are what joins boxes)
-            if found is None and not feed["player"]["bases"]:
-                # a name that other players share, and no base of this id: nothing here is provably the viewer's (the tabs are
-                # read by name, so they are skipped too). Not built; the old file, if any, stays.
-                raise Unbuildable("NoBase")
             if not feed["player"]["bases"]:
                 self.log.emit("built-without-bases")  # the dataset holds no storage: the console lists no base of this id
-            tabs = console_api.portal_player(reader, name, progress=noop) if found else None
-            status = console_api.player_status(reader, name, progress=noop) if found else None
+            tabs = console_api.portal_player(reader, name, progress=noop, actor_id=actor)
+            status = console_api.player_status(reader, name, progress=noop, actor_id=actor)
             feed = build_portal.with_console_parts(feed, tabs)
             data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status,
                                                storage=storage)
