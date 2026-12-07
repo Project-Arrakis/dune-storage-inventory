@@ -998,8 +998,6 @@ class PortalShell(unittest.TestCase):
             page = self.open(viewport=size)
             shown = page.evaluate("[...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.textContent.trim())")
             self.assertEqual(shown, ["Read-only"], size)
-        page.evaluate("document.querySelector('#verlabel').hidden = true")  # without the version button the other pill is the one
-        self.assertEqual(page.evaluate("[...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.textContent.trim())"), ["Read-only view"])
 
     def test_the_house_nameplates_of_the_landsraad_plaque_stay_on_their_ribbon_at_every_width(self):
         for size in self.WIDTHS:

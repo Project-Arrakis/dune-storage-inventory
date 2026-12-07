@@ -65,7 +65,7 @@ test("the shell style sheet is the last sheet of the page, after the editor page
 
 test("nothing in the shell style sheet reaches a window wider than 720 px except the rules listed for every width", () => {
   assert.deepEqual(outsidePhone(css, AT_EVERY_WIDTH, IN_THE_WIDE_PLAQUE), []);
-  assert.equal(outsidePhone(css).length, AT_EVERY_WIDTH.length + 1, "without the list, those rules and the wide plaque block are what the check reports");
+  assert.equal(outsidePhone(css).length, AT_EVERY_WIDTH.length + IN_THE_WIDE_PLAQUE.length, "without the lists, those rules and the rules of the wide plaque block are what the check reports");
   assert.ok(statements(css).some((s) => /^@media\s*\(\s*max-width\s*:\s*720px\s*\)$/.test(s.head)), "no phone block at all");
 });
 
