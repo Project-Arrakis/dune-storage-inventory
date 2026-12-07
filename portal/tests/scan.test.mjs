@@ -4,7 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { RULES, keyRule, scanAnswer, valueFindings } from "./helpers/scan.mjs";
+import { livemap } from "../js/livemap.js";
+import { RULES, keyRule, scanAnswer, valueFindings, positionFindings, plantPosition, POSITION_SENTINELS } from "./helpers/scan.mjs";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const ctx = vm.createContext({});
@@ -127,4 +128,32 @@ test("PLANTED: the scan fires when an adapter answer carries an id, a secret, a 
   const tampered = { ...answers, [routes[routes.length - 1]]: { ...answers[routes[routes.length - 1]], steamId: 1 } };
   const bad = Object.entries(tampered).filter(([r, a]) => scanAnswer(a, r).length > 0).map(([r]) => r);
   assert.deepEqual(bad, [routes[routes.length - 1]]);
+});
+
+// ---- the position rule: no position of any kind reaches an answer (decision 2026-12-03). The rules are the same file (positionKeys, positionValues).
+
+test("PLANTED: the position rule finds a position key and a coordinate-shaped text at any depth, and nothing a clean answer carries", () => {
+  for (const rule of RULES.positionValues) assert.doesNotThrow(() => new RegExp(rule.pattern, rule.flags || ""), rule.name);
+  for (const k of ["x", "Y", "z", "position", "Pos_X", "coordinates", "lat", "Longitude", "location", "yaw"]) assert.equal(positionFindings({ a: [{ b: { [k]: 1 } }] }).length, 1, k);
+  for (const t of ["-98000, 45000", "98,000 / 45,000", "1000.5;-2000", "x=12", "Y: -5", "at (987654, -876543)"]) assert.ok(positionFindings({ a: { name: t } }).length > 0, t);
+  assert.deepEqual(positionFindings({ a: { name: "Hagga Rift", map: "Hagga Basin", region: "Deep Desert", quantity: 4000, ratio: 0.5, version: "1.6.0.1", observedAt: "2026-12-02T10:00:00Z", text: "40 of 40, 12 of 30" } }), []);
+});
+
+test("PLANTED: a position planted in every object of the data never reaches an answer, by key, by shape or by value", () => {
+  for (const [name, data] of Object.entries(datasets)) {
+    const planted = plantPosition(data);
+    assert.ok(positionFindings(planted).length > 0 || name.startsWith("no "), `${name}: the plant is found in the data`);
+    const answers = build(planted);
+    const text = JSON.stringify(answers);
+    for (const sentinel of POSITION_SENTINELS) assert.ok(!text.includes(sentinel), `${name}: the planted position ${sentinel} is in an answer`);
+  }
+});
+
+test("a dataset the collector builds now (no x, no y, a region name) draws no Live Map on the classic page, and the shell's Help text about the position is true of it", () => {
+  const player = { overview: { characterName: "A", map: "HaggaBasin" },
+    bases: [{ name: "B", map: "HaggaBasin", region: "Hagga Rift" }], vehicles: [{ type: "Buggy", name: "V", map: "DeepDesert_1", region: "Deep Desert" }] };
+  assert.deepEqual(positionFindings({ mapEnabled: false, player }), []);
+  const m = livemap(player);
+  assert.ok(m === null || (m.maps.length === 0 && m.unplaced.bases === 1 && m.unplaced.vehicles === 1), "the page plots nothing: no position, no point");
+  assert.match(read("../shell/adapter.js"), /its position on the map, is not in the snapshot and so is not here/); // the sentence the Help tab says
 });

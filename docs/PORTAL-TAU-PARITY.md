@@ -10,7 +10,7 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 - No write control and no write route on these tabs. `portal/tests/hygiene.test.mjs` reads the three views' source and fails on a write word (set, fill, grant, restore, reset, max, pay) used as a control label or a `fetch` with a method, and `tests/test_portal_page.py` drives the tabs and fails on any request that is not a GET of the page's own files and pictures.
 - Nothing about other players: the Landsraad "top contributors" lists are other players, so they are left out (the banner says so). Other characters of the signed-in player are shown (the character switch). Server-wide Landsraad state (the 25 houses, who took them, the decree, the term) stays.
 - A figure the data does not carry says "Not reported", never 0.
-- Vehicle names are the game's, never a blueprint key: `BP_ContainerVehicle` shows as "Carrier Ornithopter Cargo Container" (the game's item table, via `vehicleKind` and `vehicleLabel` in `portal/js/rules.js`; fix in PR 105).
+- Vehicle names are the game's, never a blueprint key: `BP_ContainerVehicle` shows as "Carrier Ornithopter Cargo Container" (the game's item table, via `vehicleKind` and `vehicleLabel` in `portal/js/rules.js`; fix in PR 105). The new page (`/new/`) holds the adapter to the same rule: `portal/shell/adapter.js` carries a copy of that table and those two functions, and `portal/tests/adapter-names.test.mjs` fails if the copy drifts (issue 191). There, no row of any list is named by a raw id: a row the data does not name is shown by the words of its id ("Recipe_FoundationBasic" is "Foundation Basic"), or "Name not reported", and the line above the tab says how many; the real names come with the catalogue (issue 165).
 
 ## Landsraad
 

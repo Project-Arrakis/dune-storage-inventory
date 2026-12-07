@@ -285,6 +285,8 @@ class PortalShell(unittest.TestCase):
         for row, rep in zip(names, sample["reputation"]):
             if rep.get("reputation") is not None:
                 self.assertEqual(row[1].replace(",", ""), str(rep["reputation"]), row)
+            else:
+                self.assertEqual(row[1], "Not reported", row)  # a faction the data has no number for says so, it is not left blank (issue 191)
         self.assertIn("faction reputation", text.lower())  # the heading is set in capitals by the style, not in the text
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
@@ -321,9 +323,39 @@ class PortalShell(unittest.TestCase):
         for has_text_class, pictures, name in rail:
             self.assertEqual((has_text_class, pictures), (True, 0))
             self.assertTrue(name)
+        self.assert_rail_fits(page, head)
         asked = [e for e in Handler.log if e[1].startswith("/categories/")]
         self.assertTrue(asked)
         self.assertEqual([e for e in asked if e[1] not in hosted_static.NEUTRAL or e[2] != 200], [])
+
+    def assert_rail_fits(self, page, head):
+        """Without the category pictures the rail lays out as text (issue 191): it is marked as text, so the page's wide layout (made for 76 px pictures) does not apply; the box that repeated the
+        chosen name after the last button (a second "All categories", squeezed to one letter per line) is gone; and every button lies inside the rail, with no sideways scroll of the rail."""
+        page.wait_for_function("sel => { const r = document.querySelector(sel + ' .catrail'); return r && r.getAttribute('data-n') === 'text'; }", arg=head, timeout=10000)
+        got = page.evaluate("""sel => {
+            const rail = document.querySelector(sel + ' .catrail'), box = rail.getBoundingClientRect();
+            const buttons = [...rail.querySelectorAll('.catbtn')], on = buttons.filter((b) => b.getAttribute('aria-pressed') === 'true');
+            return { labels: rail.querySelectorAll('.catrail-label').length, chosen: on.length, chosenText: on.map((b) => b.classList.contains('cattext')),
+                     outside: buttons.filter((b) => { const r = b.getBoundingClientRect(); return r.left < box.left - 1 || r.right > box.right + 1; }).length,
+                     narrow: buttons.filter((b) => b.getBoundingClientRect().width < 60).length,
+                     scrolls: rail.scrollWidth > rail.clientWidth + 1 };
+        }""", head)
+        self.assertEqual(got["chosen"], 1)
+        self.assertEqual(got["labels"], 0, got)  # the chosen button shows its own name: no second box repeating it
+        self.assertEqual((got["outside"], got["narrow"], got["scrolls"]), (0, 0, False), got)
+
+    def test_the_category_rail_lays_out_as_text_on_a_phone_too_and_keeps_working_when_another_category_is_chosen(self):
+        page = self.open()
+        for tab, head, attr in (("research", "#rshead", "data-rscat"), ("crafting", "#crhead", "data-crcat")):
+            self.open_player_tab(page, tab, "%s .catbtn" % head)
+            self.assert_rail_shows_names(page, head)
+            page.set_viewport_size({"width": 390, "height": 844})
+            self.assert_rail_fits(page, head)
+            page.click("%s .catbtn[%s='Combat']" % (head, attr))
+            page.wait_for_selector("%s .catbtn[%s='Combat'][aria-pressed='true']" % (head, attr), timeout=10000)
+            self.assert_rail_fits(page, head)  # the page drew the rail again: it is fitted again
+            page.set_viewport_size({"width": 1400, "height": 1000})
+        self.assert_clean()
 
     def table(self, page, selector):
         return page.eval_on_selector_all(selector + " tbody tr", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
@@ -332,14 +364,17 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         sample = read_json("sample", "d1.json")["player"]["crafting"]
         self.open_player_tab(page, "crafting", "#crout tbody tr")
-        rows = sorted(sample["rows"], key=lambda r: (r.get("name") or r["recipe"], r["recipe"]))
+        shown = lambda r: r.get("name") or {"Recipe_FoundationBasic": "Foundation Basic"}[r["recipe"]]  # a recipe with no name is shown by the words of its id (issue 191), never by the id
+        rows = sorted(sample["rows"], key=lambda r: (shown(r), r["recipe"]))
         got = self.table(page, "#crout")
+        self.assertEqual([r[0] for r in got], [shown(r) for r in rows])
+        self.assertTrue(all(not re.search(r"Recipe_|BP_", r[0]) for r in got), got)
         self.assertEqual([r[1] for r in got], [r["recipe"] for r in rows])
         self.assertEqual([r[3] for r in got], [r["source"] for r in rows])
         self.assertEqual({r[4] for r in got}, {"Known"})
-        self.assertIn(rows[0]["name"], got[0][0])
         note = page.inner_text("#portal-note")
         self.assertIn("recipes this character knows", note)
+        self.assertIn("1 recipe has no name in the portal's data yet", note)
         self.assertIn("(%d of %d)" % (len(rows), sample["total"]), note)
         self.assertEqual(page.locator("#portal-note").count(), 1)
         self.assert_rail_shows_names(page, "#crhead")
@@ -354,6 +389,8 @@ class PortalShell(unittest.TestCase):
         self.assertEqual([r[1] for r in got], keys)
         by = {r[1]: r for r in got}
         self.assertIn("Stillsuit Mk1", by["Research_Stillsuit"][0])
+        self.assertEqual(by["Research_WaterSealing"][0], "Water Sealing")  # no name in the data: the words of the key, not the key (issue 191)
+        self.assertTrue(all(not re.search(r"Research_|RCP_|BLD_", r[0]) for r in got), got)
         self.assertEqual(by["Research_Stillsuit"][4], "Unlocked")
         self.assertIn("Purchased", by["Research_Sandbike"][4])
         self.assertIn("%d entries" % len(sample["rows"]), page.inner_text("#rshead"))
@@ -512,9 +549,11 @@ class PortalShell(unittest.TestCase):
         self.open_player_tab(page, "vehicles", "#main tr.vrow")
         rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
         self.assertEqual(len(rows), len(sample))
+        game = {"BP_ContainerVehicle": "Carrier Ornithopter Cargo Container", "BP_WaterContainerVehicle": "Carrier Ornithopter Water Container"}  # the classic portal's names for the blueprint keys (issue 191)
         for row, v in zip(rows, sample):
-            self.assertTrue(row[0].startswith(v.get("name") or v["type"]), row)
-            self.assertEqual(row[1:4], [v["type"], "%d%%" % v["condition_percent"], "-"])  # the fuel is a dash: the data has the percentage only
+            self.assertTrue(row[0].startswith(game.get(v.get("name") or v["type"], v.get("name") or v["type"])), row)
+            self.assertEqual(row[1:4], [game.get(v["type"], v["type"]), "%d%%" % v["condition_percent"], "-"])  # the fuel is a dash: the data has the percentage only
+            self.assertNotIn("BP_", " ".join(row))
             self.assertEqual(row[4], "Hagga Basin")  # no region in the data: the map's own name
         self.assertIn("your vehicles (%d)" % len(sample), page.inner_text("#main").lower())  # the heading is set in capitals by the style
         self.assertEqual(page.locator("#main th", has_text="Location").count(), 1)
