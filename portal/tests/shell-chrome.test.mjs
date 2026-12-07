@@ -134,9 +134,9 @@ test("a failed read is asked for again after a wait that doubles to five minutes
 
 // source.js in a fake window whose document is a real (parsed) one, for the functions that tidy a drawn table. The page's observers are not made (no MutationObserver in the fake window).
 const dom = await loadDom();
-function inPage(html) {
+function inPage(html, extra = {}) {
   const { document } = dom.parseHTML(html);
-  const win = { location: { search: "", pathname: "/new/", href: "https://portal.test/new/", origin: "https://portal.test" }, URL, URLSearchParams, Response, Request, setTimeout, document, PortalStandin: { install() {} }, PortalAdapter: { build: () => ({}), routeKey: () => "" } };
+  const win = { location: { search: "", pathname: "/new/", href: "https://portal.test/new/", origin: "https://portal.test" }, URL, URLSearchParams, Response, Request, setTimeout, document, PortalStandin: { install() {} }, PortalAdapter: { build: () => ({}), routeKey: () => "" }, ...extra };
   win.fetch = async () => new Response("{}");
   win.window = win;
   vm.runInContext(read("../shell/source.js"), vm.createContext(win), { filename: "source.js" });
@@ -191,4 +191,16 @@ test("the words the style sheet used to draw over a hidden dash or question mark
   const once = main.innerHTML;
   win.PortalChrome.realWords(main);
   assert.equal(main.innerHTML, once, "doing it twice changes nothing");
+});
+
+test("on a phone the Player summary's box is a named region the keyboard can enter, and above a phone it is a plain box again (issue 260)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  let narrow = true;
+  const { win, document } = inPage(`<main id="main"><div id="sumcard"><div class="card"><div class="grid"><div class="kv"><b>Level</b><span>12</span></div></div></div></div><div class="grid" id="elsewhere"></div></main>`, { matchMedia: () => ({ get matches() { return narrow; } }) });
+  const main = document.getElementById("main"), grid = main.querySelector("#sumcard .grid");
+  win.PortalChrome.reachSummary(main);
+  assert.deepEqual([grid.getAttribute("tabindex"), grid.getAttribute("role"), grid.getAttribute("aria-label")], ["0", "region", "Player summary tiles"]);
+  assert.equal(main.querySelector("#elsewhere").hasAttribute("tabindex"), false, "another grid is left alone");
+  narrow = false;
+  win.PortalChrome.reachSummary(main);
+  assert.deepEqual([grid.hasAttribute("tabindex"), grid.hasAttribute("role"), grid.hasAttribute("aria-label")], [false, false, false]);
 });

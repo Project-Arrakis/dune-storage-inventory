@@ -63,8 +63,7 @@
   }
   const syncDelay = (sync) => (sync && sync.state === 'updating' ? 20000 : sync && sync.state === 'delayed' ? 60000 : null); // the collector's reads are rate limited: a moderate pace, slower when late
 
-  // Hide names. The names of the datasets (character, guild and its members, Sietch, bases, containers, vehicles, server) as { lower-case name: alias }, the first sight of a name deciding its alias.
-  // A thing named like one of the page's own words (a base called "Base") is not hidden: that would rewrite the page's text. A box named like its own type is just the type.
+  // Hide names. The names of the datasets as { lower-case name: alias }, the first sight of a name deciding its alias. A thing named like one of the page's own words (a base called "Base") is not hidden.
   const KINDS = { person: 'Person', character: 'Character', guild: 'Guild', member: 'Member', sietch: 'Sietch', base: 'Base', container: 'Container', vehicle: 'Vehicle', server: 'Server' };
   const GENERIC = new Set(['base', 'container', 'vehicle', 'you', 'server', 'character', 'guild', 'member', 'sietch', 'person']);
   function collect(datasets) {
@@ -138,7 +137,7 @@
   // A read that fails is asked for again slowly (issues 255 and 256): the wait doubles from `base` to 5 min, longer if the server says Retry-After (up to 10 min).
   const OUT = 'out', LOST = 'The portal could not be reached to look for new data. It tries again.';
   const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
-  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported, nameTables, realWords });
+  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported, nameTables, realWords, reachSummary });
 
   // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page-specific part ("Player - Skills") is kept.
   const tabTitle = win.document.querySelector('title');
@@ -179,8 +178,7 @@
     pill.hidden = false;
   }
 
-  // The update banner. It is shown while the profile says a newer snapshot is being made (or is late); the profile is asked again at a moderate pace (not while the page is hidden), and when a newer
-  // snapshot is ready one button loads this page again, which reads it. Nothing is stored; the only request is a GET of the profile at this server.
+  // The update banner: shown while the profile says a newer snapshot is being made (or is late); the profile is asked again at a moderate pace (not while the page is hidden), and one button loads the page again when it is ready.
   let watching = false;
   function watchSync() {
     const host = win.document.getElementById('sync');
@@ -188,8 +186,7 @@
     watching = true;
     const shown = state.sync ? state.sync.snapshotAt : null;
     let said = '', timer = null, delay = syncDelay(state.sync), fails = 0, out = '', last = null;
-    // Three failed polls in a row (issue 256) say so in the bar: the session ended (the server answers a reader it does not know with 404, or 401 or 403), or the portal cannot be reached. The polls back off
-    // (doubling to 5 min, longer if the server says so) and stop after eight; a poll that works takes the line away.
+    // Three failed polls in a row (issue 256) say so in the bar: the session ended (404, 401 or 403) or the portal cannot be reached. The polls back off (doubling to 5 min) and stop after eight; one that works takes the line away.
     const paint = (d) => {
       last = d;
       const message = out || (d.kind === 'banner' ? syncWords(d.sync) : d.kind === 'updated' ? 'Updated. A newer snapshot of your data is ready.' : '');
@@ -280,8 +277,7 @@
     rest.then(() => { if (state === mine) drawChrome(); });
     return win.PortalAdapter.build(dataset, { skillIds: await skillIds() });
   }
-  // The ids of the editor's skills, from its fixed picture table (the editor's own file, served by this same server and asked for once, as the page itself asks for it). The adapter uses them
-  // only to tell which skill a name and type in the portal's data is; a table that cannot be read leaves every skill without a picture, as before.
+  // The ids of the editor's skills, from its fixed picture table (asked for once, as the page itself asks): the adapter uses them only to tell which skill a name and type is; if it cannot be read no skill has a picture.
   async function skillIds() {
     try {
       const r = await real('/skill-pictures/map.json', { credentials: 'same-origin' });
@@ -289,8 +285,8 @@
       return map && map.skills && typeof map.skills === 'object' ? Object.keys(map.skills).slice(0, 2000) : [];
     } catch (e) { return []; }
   }
-  // The first read fails (a new link with no snapshot yet, a link that was stopped, a server that is behind): the page says so in the portal's words, with a link home, not with the editor's "did not answer" card.
-  // The page's own status poll asks every 5 s; the reads it causes are cut down to one at 15 s, 30 s, 60 s, 2 min and 4 min, then none until the page is loaded again. A read that works after a failure loads the page again.
+  // The first read fails (a new link with no snapshot yet, a stopped link, a server that is behind): the page says so in the portal's words with a link home, not with the editor's "did not answer" card. The page's own
+  // status poll asks every 5 s; the reads it causes are cut to one at 15 s, 30 s, 60 s, 2 min and 4 min, then none until the page is loaded again. A read that works after a failure loads the page again.
   const RETRY_MAX = 5;
   let miss = null; // { n, until, error }: failures in a row, when the next read may be made, and the error to give till then
   function showEmpty(e) {
@@ -323,8 +319,7 @@
     },
   });
 
-  // The note above a tab (the first thing in the tab's body), set as text and put back each time the page draws the tab. A note is a lead (always shown) and, after the first line break, the rest: a More / Less
-  // button (aria-expanded, aria-controls) shows or hides it with the hidden attribute. The rest stays in the page's text while hidden. An opened note stays open when the tab is drawn again; another tab starts closed.
+  // The note above a tab (first in the tab's body), set as text and put back each time the page draws the tab: a lead and, after the first line break, the rest behind a More / Less button (aria-expanded, aria-controls). An opened note stays open when the tab is drawn again; another tab starts closed.
   function showNotes() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
@@ -406,16 +401,22 @@
       if (name) t.setAttribute('aria-label', name);
     }
   }
-  // Issue 261: words the style sheet used to draw over a hidden dash or "?" are real text now. An empty Top contributors banner says "Names not shown"; a tier box earned with no delivery record (a "?" in a box whose
-  // name says so) shows the number of its tier; the key to the board says what that filled number means.
+  // Issue 261: words the style sheet used to draw over a hidden dash or "?" are real text: "Names not shown" in an empty Top contributors banner, the tier number in a tier box earned with no delivery record, the key to the board.
   function realWords(main) {
     for (const p of main.querySelectorAll('.lcc-standard-none')) if (p.textContent === '—') p.textContent = 'Names not shown';
     for (const b of main.querySelectorAll('.lcc-hc-t.uncertain')) { const n = /, tier (\d+),/.exec(b.getAttribute('aria-label') || ''); if (n && b.textContent === '?') b.textContent = n[1]; }
     const key = main.querySelector('.lcc-bd-headlines');
     if (key && !key.querySelector('.tier-key')) key.append(el('span', { class: 'tier-key' }, 'Filled number = tier earned, delivery not recorded'));
   }
-  // Three Player pages of the editor's page are not part of the portal (issue 206): Building sets, Customizations and Journey. The page draws its row of pages from a list in its own script (never edited here), so
-  // the shell takes the three buttons out each time the page draws it. A view kept on one of them is moved to Character by pressing that page's own button.
+  // Issue 260: on a phone the Player summary is a box that scrolls sideways with no scrollbar, so it is a named region the keyboard can enter (and scroll with the arrow keys) while the window is that narrow.
+  function reachSummary(main) {
+    const narrow = !!win.matchMedia && win.matchMedia('(max-width: 720px)').matches;
+    for (const grid of main.querySelectorAll('#sumcard .grid')) {
+      if (narrow) { grid.setAttribute('tabindex', '0'); grid.setAttribute('role', 'region'); grid.setAttribute('aria-label', 'Player summary tiles'); }
+      else for (const a of ['tabindex', 'role', 'aria-label']) grid.removeAttribute(a);
+    }
+  }
+  // Three Player pages of the editor's page are not part of the portal (issue 206): Building sets, Customizations and Journey. The shell takes the three buttons out of the row each time the page draws it; a view kept on one of them is moved to Character.
   const DROPPED_PAGES = ['buildingsets', 'customizations', 'journey'];
   function dropPages(main) {
     let left = false;
@@ -427,10 +428,9 @@
     const first = left ? main.querySelector('.sub button[data-sub="player:character"]') : null;
     if (first) first.click();
   }
-  // Pictures for the containers of Bases > Inventory (issue 212). The editor's table (Container, Type, Items, Slots used) has no picture slot, and its Type is the building's name, not an item id. A row whose Type is
-  // on the list below gets the editor's row-picture plate before the name, with the picture of the building's item from the editor's item picture table (read once from this server; the file name comes only from
-  // that table). A Type not on the list gets nothing. Only classes and attributes are set; the slot is hidden while the table is read and taken out if the table has no picture for it. Each item is the Patent whose
-  // unlock set holds that building in the game's data (the display names of the four specialty fabricators say "Advanced", which is wrong); the two sub-fief totems share one picture.
+  // Pictures for the containers of Bases > Inventory (issue 212). The editor's table has no picture slot, and its Type is the building's name, not an item id. A row whose Type is on the list below gets the editor's
+  // row-picture plate before the name, with the picture of the building's item from the editor's item picture table (read once from this server). A Type not on the list gets nothing. Only classes and attributes are
+  // set; the slot is taken out if the table has no picture for it. Each item is the Patent whose unlock set holds that building in the game's data; the two sub-fief totems share one picture.
   const BOX_ITEMS = new Map(Object.entries({
     'Storage Container': 'StorageContainer_Patent', 'Medium Storage Container': 'MediumStorageContainer_Patent', 'Chest': 'BasicContainer_Patent', 'Small Storage Container': 'SpiceSilo_Patent',
     'Small Ore Refinery': 'SmallOreRefinery_Patent', 'Medium Ore Refinery': 'MediumOreRefinery_Patent', 'Large Ore Refinery': 'LargeOreRefinery_Patent',
@@ -484,13 +484,13 @@
   function tidy() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); nameTables(main); realWords(main); boxPictures(main); boxMarks(main); boxReveal(main); skillPlates(main); };
+    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); nameTables(main); realWords(main); reachSummary(main); boxPictures(main); boxMarks(main); boxReveal(main); skillPlates(main); };
     new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
     boxClicks(main);
+    if (win.matchMedia) win.matchMedia('(max-width: 720px)').addEventListener('change', run); // the window crosses the phone width
     run();
   }
-  // Issue 209: a container row opens its container, as its Open button does. A press on the row (not on a control) presses the row's Open button, so the editor's own handler runs; after either press the card the page
-  // draws under the table (#inv) is brought into view and its heading takes the focus (a phone showed no change). The open container's row is marked. Nothing is read or written; only classes and attributes are set.
+  // Issue 209: a press on a container row (not on a control) presses the row's own Open button; after either press the card the page draws under the table (#inv) is brought into view and its heading takes the focus. The open row is marked.
   let boxWant = null; // the container just asked for, until the card for it is drawn (or five seconds)
   const boxTable = (t) => { const h = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLowerCase()); return h.length === 5 && BOX_HEAD.every((x, i) => h[i] === x); };
   function boxReveal(main) {
@@ -520,8 +520,7 @@
       boxReveal(main);
     });
   }
-  // Issue 205: the Skills tab. A skill, or a school, with no picture is the editor's hatched empty square; here the plate is a plain one with the skill's initials (a school the data does not give: "?"), so no square is
-  // empty. And the data has no cost of a rank, so the page's "0 pts to max" in a card's line is never true: it is taken out. Only text, classes and attributes are set.
+  // Issue 205: a skill, or a school, with no picture is the editor's hatched empty square; here it is a plain plate with initials (a school the data does not give: "?"). The data has no cost of a rank, so the page's "0 pts to max" is taken out.
   function skillPlates(main) {
     for (const plate of main.querySelectorAll('.sk-ic.sk-ph:not([data-mono])')) {
       const at = plate.closest('.sk-row, .sk-tab, .sk-shead'), name = at && at.querySelector('.sk-nm, .sk-tt b, .sk-sname'), words = (name ? name.textContent : '').match(/[A-Za-z0-9]+/g) || [];
