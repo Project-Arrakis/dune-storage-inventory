@@ -114,7 +114,7 @@ test("nothing is written to or read from cookies or browser storage", async () =
   }
 });
 
-test("the adapter answers the start-up reads and the tabs it has so far from the portal's data, with no position and no id", () => {
+test("the adapter answers the start-up reads and the tabs it has so far from the snapshot, with no position and no id", () => {
   const { win } = make();
   const routes = plain(win.PortalAdapter.build(sample));
   // the routes with no number in their query, and then the answers per base and per container (group (b): /api/bases/power?base=1 ...)
