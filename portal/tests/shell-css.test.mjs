@@ -111,9 +111,10 @@ test("the check is shown to fire: a rule outside the phone block, another width,
   assert.equal(outsidePhone("@supports not (x: y) { a { b: c } }").length, 1);
   assert.deepEqual(outsidePhone("a { b: c }", ["a"]), [], "a listed selector is let through");
   assert.deepEqual(outsidePhone("a { b: c } d { e: f }", ["a"]), ["d"], "an unlisted one is not");
-  assert.deepEqual(outsidePhone("@container (min-width: 940px) { a { b: c } }", [], ["a"]), []);
-  assert.deepEqual(outsidePhone("@container (min-width: 940px) { d { e: f } }", [], ["a"]), ["inside @container (min-width: 940px): d"]);
-  assert.deepEqual(outsidePhone("@container (min-width: 500px) { a { b: c } }", [], ["a"]), ["@container (min-width: 500px)"], "another container width is not the wide plaque");
+  const wide = { "@container (min-width: 940px)": ["a"] };
+  assert.deepEqual(outsidePhone("@container (min-width: 940px) { a { b: c } }", [], wide), []);
+  assert.deepEqual(outsidePhone("@container (min-width: 940px) { d { e: f } }", [], wide), ["inside @container (min-width: 940px): d"]);
+  assert.deepEqual(outsidePhone("@container (min-width: 500px) { a { b: c } }", [], wide), ["@container (min-width: 500px)"], "another container condition is not one of the plaque's");
   assert.deepEqual(outsidePhone("@property --x { syntax: '<length>'; inherits: false; initial-value: 0px; } @media (max-width: 720px) { a { b: c } }"), []);
 });
 
@@ -128,9 +129,10 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(rule(".lcc-hc-t.uncertain"), /font-size:\s*0/, "the ? of an earned tier with no delivery record is not drawn (it stays in the page for a screen reader)");
   assert.match(rule(".lcc-hc-t.uncertain::before"), /content:\s*counter\(tier\)[^}]*font:\s*800 12px/, "and the number of the tier is, at 12 px");
   assert.match(rule("#main > #portal-note"), /display:\s*flex/, "the lead and the More button of the Landsraad stand on one row");
-  const plaque = statements(css).find((s) => /^@container\s*\(\s*min-width\s*:\s*940px\s*\)$/.test(s.head));
+  const plaque = statements(css).find((s) => s.head === "@container (min-width: 940px)");
   assert.ok(plaque, "the wide plaque block");
-  assert.match(plaque.body, /\.lcc-plaque \.lcc-pl-nameplate\s*\{[^}]*font-size:\s*clamp\(11px,\s*1\.1cqw,\s*24px\)/, "the house nameplates are smaller than the page's own 1.28cqw");
+  assert.match(plaque.body, /\.lcc-plaque \.lcc-pl-nameplate\s*\{[^}]*font-size:\s*clamp\(12px,\s*1\.1cqw,\s*24px\)/, "the house nameplates are smaller than the page's own 1.28cqw, and not under 12 px");
+  assert.doesNotMatch(plaque.body.replace(/\/\*[\s\S]*?\*\//g, ""), /clamp\(1[01]px|font-size:\s*(\d|10|11)px/, "no word of the wide plaque is under 12 px");
   const phone = statements(css).find((s) => /720px/.test(s.head)).body;
   assert.match(phone, /--hit:\s*44px/, "a 44 px hit size");
   assert.doesNotMatch(phone, /span\.d-pill/, "the one Read-only pill is a rule at every width now, not a phone rule");
