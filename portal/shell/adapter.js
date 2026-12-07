@@ -396,6 +396,8 @@
   }
 
   // What each of these tabs does not show, in words for the page (shown above the tab by the shell). Counts come from the snapshot where it has them.
+  // A note is a short lead (one or two sentences, always shown) and the rest, which the page keeps behind a More button: the two are one string, split at the first line break (source.js). No rest, no break.
+  const withMore = (lead, rest) => { const more = rest.filter((t) => t).join(' '); return more ? lead.join(' ') + '\n' + more : lead.join(' '); };
   const count = (v) => (num(v) !== null ? v : null);
   const of = (n, total) => (count(total) !== null && n <= total ? ' of ' + total.toLocaleString('en-US') : '');
   function notes(player, ids) {
@@ -425,8 +427,7 @@
     const hasRegion = (r) => { const t = str(r.region).trim(); return DEEP.test(str(r.map)) || DEEP.test(t) || (t !== '' && !/[0-9]/.test(t)); };
     return {
       character: 'Inventory: the worn gear and the loadout are one group in the portal\'s data and are listed under Character, and the room (slots) is known for the backpack only. Liquid levels and augments are not in the portal\'s data yet.',
-      bases: [
-        'Only the bases this character owns are listed.',
+      bases: withMore(['Only the bases this character owns are listed.', 'What the portal\'s data does not carry is left blank or shown as a dash.'], [
         ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
         ...sayIf(bases.some((m) => !hasRegion(m.src) && !noRegion(m.src)), 'Where the data gives no region for a base, the name of its map is shown.'),
         'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a dash for what they hold where the fuel cells are not in the data.' : '.'),
@@ -436,9 +437,8 @@
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
           ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'Where the data has no capacity for a container, only the slots it uses are shown.'),
           'Slots used counts stacks; the slot of an item is not in the data, and its quantity is the total of its stacks.']),
-      ].join(' '),
-      vehicles: [
-        'Only the vehicles this character owns are listed.',
+      ]),
+      vehicles: withMore(['Only the vehicles this character owns are listed.', 'What the portal\'s data does not carry is left blank or shown as a dash.'], [
         ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.']
           : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a dash where the portal\'s data has no fuel amount.')),
         ...(keptCars.length ? [keptCars.length + (keptCars.length === 1 ? ' vehicle is' : ' vehicles are') + ' stored or waiting for recovery and ' + (keptCars.length === 1 ? 'is' : 'are') + ' listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the portal\'s data for ' + (keptCars.length === 1 ? 'it' : 'them') + '.'] : []),
@@ -448,7 +448,7 @@
         ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
         ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
         ...sayIf(cars.some((r) => !hasRegion(r) && !noRegion(r)), 'Where the data gives no region for a vehicle, the name of its map is shown.'),
-      ].join(' '),
+      ]),
     };
   }
 
@@ -615,13 +615,16 @@
     // What the Landsraad tab does not show, in words for the page.
     function notesD(player) {
       const L = obj(player.landsraad);
-      return { landsraad: [
+      const known = L.contributionsKnown === true;
+      return { landsraad: withMore([
         'The houses, goals, tiers and the places of the houses are shown; the places are fixed game facts and not read from the save.',
-        ...(L.contributionsKnown === true ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it and the filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
+        ...(known ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it.']),
+      ], [
+        ...(known ? [] : ['The filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
         ...landsraadGaps(L),
         'Ends in is the time left as of the data, not from now.',
         'The map pictures of the Hagga Basin and the Deep Desert are not shown: those places are text only.',
-      ].join(' ') };
+      ]) };
     }
     return { landsraad, withRewardItems, notesD };
   })();
