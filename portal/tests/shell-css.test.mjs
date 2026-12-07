@@ -69,6 +69,8 @@ export const AT_EVERY_WIDTH = [
   "#chrome .d-seg button",
   "td > .boxpic",
   "tr:has(> td > .boxpic) > td",
+  "tr.boxrow",
+  "tr.boxrow-on > td:first-child",
 ];
 const EMPTY_BANNERS = ".lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none)";
 // The plaque's own container blocks: the wide one (from 940 px, the artwork), the narrow one (under 940 px), a phone-width one (up to 520 px) and the middle one (600 to 939 px).

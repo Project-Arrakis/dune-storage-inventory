@@ -23,6 +23,10 @@
 td > .boxpic { display: inline-flex; vertical-align: middle; margin-right: 10px; }
 tr:has(> td > .boxpic) > td { vertical-align: middle; }
 
+/* Issue 209: a container row opens its container when pressed (source.js presses its Open button); the row that is open is marked at its left edge. */
+tr.boxrow { cursor: pointer; }
+tr.boxrow-on > td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
+
 /* A tile of the Player summary may wrap between words, never inside one ("frostbite s / tacks"); a very long word still breaks rather than overflow. */
 #sumcard .kv span { word-break: normal; overflow-wrap: break-word; }
 
