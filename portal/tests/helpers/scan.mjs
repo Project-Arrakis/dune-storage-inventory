@@ -48,3 +48,39 @@ export function scanAnswer(value, where = "$") {
   visit(value, where);
   return out;
 }
+
+// ---- the position rule: a dataset keeps no position of any kind (decision 2026-12-03). Separate from scanAnswer: it is run over datasets, not over the adapter's answers (the Landsraad answer
+// carries the editor's fixed map pins of the Houses, which are facts of the map and not a player's place).
+const POS_KEYS = new Set(RULES.positionKeys);
+const posValues = RULES.positionValues.map((r) => ({ name: r.name, re: new RegExp(r.pattern, (r.flags || "").replace("g", "")) }));
+
+export function positionFindings(value, where = "$") {
+  const out = [];
+  const text = (t, at) => { for (const r of posValues) { const m = r.re.exec(t); if (m) out.push({ where: at, rule: r.name, sample: cut(m[0]) }); } };
+  const visit = (v, at) => {
+    if (Array.isArray(v)) return v.forEach((x, i) => visit(x, `${at}[${i}]`));
+    if (v && typeof v === "object") {
+      for (const k of Object.keys(v)) {
+        if (POS_KEYS.has(norm(k))) out.push({ where: `${at}.${k}`, rule: "position key", sample: cut(k) });
+        text(k, `${at}.${k} (the key)`);
+        visit(v[k], `${at}.${k}`);
+      }
+      return;
+    }
+    if (typeof v === "string") text(v, at);
+  };
+  visit(value, where);
+  return out;
+}
+
+// What the position tests plant: odd numbers that appear nowhere else, so a copy of one anywhere is found by value.
+export const POSITION_SENTINELS = ["987654", "876543", "765432"];
+export function plantPosition(v) {
+  if (Array.isArray(v)) return v.map(plantPosition);
+  if (v && typeof v === "object") {
+    const o = {};
+    for (const k of Object.keys(v)) o[k] = plantPosition(v[k]);
+    return Object.assign(o, { x: 987654.25, y: -876543.5, z: 765432.75, position: { x: 987654.25, y: -876543.5 }, coordinates: [987654.25, -876543.5], posX: 987654.25, lat: 765432.75, location: "987654, -876543" });
+  }
+  return v;
+}

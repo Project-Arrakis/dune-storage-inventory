@@ -96,3 +96,53 @@ def plant(v):
                   "address": PLANT["lan"], "contact": PLANT["mail"]})
         return o
     return v
+
+
+# ---- the position rule: a dataset keeps no position of any kind (decision 2026-12-03). Separate from the identity scan above: it runs over datasets and over what the collector writes,
+# not over the adapter's answers (the Landsraad answer carries the fixed map pins of the Houses, which are facts of the map).
+_POS_KEYS = set(RULES["positionKeys"])
+_POS_VALUES = [(r["name"], re.compile(r["pattern"], re.I if "i" in r.get("flags", "") else 0)) for r in RULES["positionValues"]]
+
+
+def position_findings(value, where="$"):
+    """Findings (where, rule, sample) for every key that names a position and every text that reads like coordinates, anywhere in a JSON value."""
+    out = []
+
+    def check_text(text, at):
+        for name, rx in _POS_VALUES:
+            m = rx.search(text)
+            if m:
+                out.append((at, name, _cut(m.group(0))))
+
+    def visit(v, at):
+        if isinstance(v, list):
+            for i, x in enumerate(v):
+                visit(x, "%s[%d]" % (at, i))
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                if norm(k) in _POS_KEYS:
+                    out.append(("%s.%s" % (at, k), "position key", _cut(str(k))))
+                check_text(str(k), "%s.%s (the key)" % (at, k))
+                visit(x, "%s.%s" % (at, k))
+        elif isinstance(v, str):
+            check_text(v, at)
+
+    visit(value, where)
+    return out
+
+
+# What the position tests plant: odd numbers that appear nowhere else, so a copy of one anywhere (in a key's value, a text, a log line, a file) is found by value.
+POSITION_PLANT = {"x": 987654.25, "y": -876543.5, "z": 765432.75}
+POSITION_SENTINELS = ("987654", "876543", "765432")
+
+
+def plant_position(v):
+    """A copy of a JSON value with a position of every shape added to every object in it, as a collector or a feed that forgot to cut would send it."""
+    if isinstance(v, list):
+        return [plant_position(x) for x in v]
+    if isinstance(v, dict):
+        o = {k: plant_position(x) for k, x in v.items()}
+        o.update({"x": POSITION_PLANT["x"], "y": POSITION_PLANT["y"], "z": POSITION_PLANT["z"], "position": {"x": 987654.25, "y": -876543.5},
+                  "coordinates": [987654.25, -876543.5], "posX": 987654.25, "lat": 765432.75, "location": "987654, -876543"})
+        return o
+    return v

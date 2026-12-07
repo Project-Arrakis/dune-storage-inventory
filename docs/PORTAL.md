@@ -30,9 +30,9 @@ A server folder keeps `feed.json` (its storage source, as before). An `api` serv
 | Server: message of the day, restart schedule, transfer rules | portal feed | not available | portal feed |
 | Activity: online now, last seen | portal feed | console (needs `players:read`) | portal feed |
 | Activity: care package history | portal feed | not available | portal feed |
-| Live Map: positions of the character, bases and vehicles | portal feed | console (same reads as Bases and Vehicles) | portal feed |
+| Live Map: positions of the character, bases and vehicles (no longer fed: no position is kept, the tab says there are none) | portal feed | none | portal feed |
 | Journeys | portal feed | not read yet (see "What the console fills") | portal feed |
-| Summary facts (faction, guild, online, map, position, last seen, playtime), Vehicles, Skills, Specializations, Guild | portal feed | console (needs `players:read`) | portal feed |
+| Summary facts (faction, guild, online, map, last seen, playtime), Vehicles, Skills, Specializations, Guild | portal feed | console (needs `players:read`) | portal feed |
 | Bases: buildings, generators, generator runtime | portal feed | console | portal feed |
 | Bases: water | portal feed | not available | portal feed |
 | Level, XP, Health, Hydration, Spice addiction, Intel, Solaris in wallet and backpack, House credit | console (needs `players:read`) | console (needs `players:read`) | not in the portal feed |
@@ -51,7 +51,6 @@ A server with only a console (an `api` server without a `portal` block) is fille
 | Tab or tile | Console route | What is kept |
 |---|---|---|
 | Summary: faction, guild, online, map, last seen, playtime | player profile and `/api/players/search` | the words and numbers only |
-| Summary: position | `/api/players/<id>/position` | map, x, y (never the height) |
 | Vehicles | `/vehicles?access=owner` | type, name, condition (and whether the console estimated it), fuel, map; only rows the console marks Owner |
 | Bases | `/bases?access=owner` | name, type, map, buildings, placeables, generators, fuel cells, generator runtime; only your Owner bases that are in a Sietch |
 | Specializations | `/specs` | your five tracks (level, XP, keystones) and unspent points |
@@ -66,7 +65,7 @@ What the console cannot say, and the page therefore shows as not reported, never
 - Journeys: the console counts four lists (story, contract, codex, tutorial) differently from the portal's done and left, so the tile is not filled from it.
 - Landsraad contributions: the console's Landsraad route (`/api/admin/landsraad`, GET) gives the world board (term, decree, the houses with goal and faction progress, reward tiers) but no route says what your character contributed. Two more routes on the same read scope (`/api/admin/landsraad/terms` and `/api/admin/landsraad/decrees`, GET) give the earlier terms (who reigned and won, the decrees, the houses taken, each faction's progress and houses won), the decree pool (weight, switched off, in the rotation, active, elected) and the rotation; they carry names and numbers only, and a console that does not have them leaves those parts out. The tab shows the board and says so, and does not show your contribution, tiers reached or rewards waiting, because they would be guesses. - Market: the console's exchange routes (`/api/exchange/stats`, `/api/exchange/items`, `/api/exchange/market`, all GET) give the exchange as a whole: listing counts, the first 250 items with listing count, units and lowest price, and the buyback bot's settings. They list by item and party (players or the market bot), never by seller, so no route says which listings are yours. The tab shows the exchange and says so, and shows no "Your listings" rather than an empty list. No template, order, seller or exchange id is kept. - Server: the console's server status route (`/api/server/status`, GET, already read for the server's name) is cut down to what a player sees: the overall word, region, mode, players online and capacity, and each map with its status and uptime. The address, battlegroup, listeners, containers and the rest of that route are never named, so they cannot reach a file. The console has no message of the day, restart schedule or transfer rules for players, so the tab says so.
 - Activity: online and last seen are in both sources. A console has no care package history for a character, so the tab says so rather than showing none.
-- Live Map: bases and vehicles now carry their `x` and `y` (never height or an id) from the same console reads as the Bases and Vehicles tabs. There is no map picture in the repository, so the tab plots the known positions on a plain grid, one plot per map, with the same points in a table; it is not turned to match the in-game map. A thing without a position is counted in a note and is never put at 0, 0. Journeys are not read yet.
+- Live Map: the tab plotted the known positions of bases and vehicles on a plain grid. No position is kept any more (see CHANGELOG), so a dataset the collector builds has none and the tab says "This copy has no positions for this character." Bases and vehicles carry the name of their region (`region`) instead. Journeys are not read yet.
 
 ## Characters and servers
 
@@ -76,7 +75,7 @@ One server folder is one character on one server; a second character on the same
 
 - The portal is served only to this computer. It ignores `--allow-network`: with that switch the Ledger is open to your network, the portal still is not. There is no save or export control, and nothing is uploaded.
 - A field reaches a dataset only if `ALLOW` in `tools/build_portal.py` names it. No id (player, account, base, vehicle, container), no permission list and no other player's data is copied, and a new field in a feed never gets in by itself. Each slice adds the fields its tab shows.
-- A position is kept as `x` and `y` only. The height (`z`) is neither read from the console nor allowed into a dataset, because no tab shows it.
+- No position is kept: not `x`, `y` or the height (`z`), for the character, a base or a vehicle. The collector reads a base's or a vehicle's map and position only to work out the region name and keeps the name alone.
 - The page makes GET requests to the portal's own address only (one `fetch` call, in `portal/js/load.js`, which `hygiene.test.mjs` checks), keeps one thing in the browser, the chosen theme's id (`light`, `dark` or one of the Console theme ids in `js/themetable.js`) under the key `imperium-theme` in `localStorage` (read, written and removed in `js/theme.js` alone, which `hygiene.test.mjs` checks; an id that is not in the closed list is ignored; no cookie, nothing else is stored, and it is never sent anywhere), and loads no font, script, picture or style from anywhere else.
 - Hide names (the page header) is for screenshots: it replaces the names it knows from the datasets, in text, labels, titles and plot markers, and the server's message of the day as a whole. It does not remove anything from the data files or from the page's memory (browser developer tools still show them), it does not hide coordinates, and a name it has never seen (typed by someone into the message of the day, for example) is only covered because that message is hidden whole. Check a screenshot before you share it.
 - `--hide-names` changes the Ledger only; the portal data is built unchanged (the portal has its own Hide names switch, below).

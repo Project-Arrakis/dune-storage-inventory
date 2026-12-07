@@ -175,9 +175,12 @@ class CharacterTabs(Base):
         saved = self.read(folder, "console-portal.json")
         player = saved["player"]
         self.assertEqual(saved["playtimeSeconds"], 7200)
-        self.assertEqual({k: player["overview"][k] for k in ("faction", "guild", "online", "map", "lastSeen", "x", "y")},
+        self.assertEqual({k: player["overview"][k] for k in ("faction", "guild", "online", "map", "lastSeen")},
                          {"faction": "Atreides", "guild": "Example Guild", "online": False, "map": "HaggaBasin",
-                          "lastSeen": "2026-11-29T12:34:56+00:00", "x": 1000.5, "y": -2000})
+                          "lastSeen": "2026-11-29T12:34:56+00:00"})
+        self.assertNotIn("x", player["overview"])  # no position is kept
+        self.assertNotIn("y", player["overview"])
+        self.assertFalse([p for _, p in self.fake.requests if "/position" in p])  # and the route is not even read
         self.assertNotIn("z", player["overview"])  # height is not read: no tab uses it
         self.assertEqual([v["name"] for v in player["vehicles"]], ["Sand Hopper"])  # the co-owned one is not mine
         self.assertEqual([v["ownership"] for v in player["vehicles"]], ["Owned"])  # the row says so itself, for the hosted build
@@ -359,15 +362,15 @@ class CharacterTabs(Base):
         self.assertNotIn("serverInfo", player)
         self.assertIn("vehicles", player)
 
-    def test_positions_of_bases_and_vehicles_are_kept_without_height(self):
+    def test_no_position_of_bases_or_vehicles_is_kept(self):
         folder = self.add("127.0.0.1", self.api())
         code, text = self.run_all()
         self.assertEqual(code, 0, text)
         player = self.read(os.path.join(self.work, "portal"), "d1.json")["player"]
-        self.assertEqual([(v["x"], v["y"]) for v in player["vehicles"]], [(5000.5, 6000)])
-        self.assertEqual((player["bases"][0]["x"], player["bases"][0]["y"]), (-98000.25, 45000))
-        self.assertNotIn("x", player["bases"][1])  # a base with no position says nothing, not 0
-        self.assertFalse(any("z" in item for item in player["vehicles"] + player["bases"]))  # height is not kept
+        for row in player["vehicles"] + player["bases"]:
+            for never in ("x", "y", "z"):
+                self.assertNotIn(never, row)
+        self.assertEqual(player["vehicles"][0]["map"], "HaggaBasin")  # which map stays, not where
 
     def test_a_key_that_may_not_read_landsraad_leaves_only_the_board_out(self):
         folder = self.add("127.0.0.1", self.api())
