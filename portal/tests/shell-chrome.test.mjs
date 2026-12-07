@@ -10,6 +10,7 @@ import * as format from "../js/format.js";
 import * as names from "../js/names.js";
 import { parseProfile } from "../js/profile.js";
 import { parseFeed } from "../js/feed.js";
+import { SKIP_NO_DOM, loadDom } from "./helpers/shell-page.mjs";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const plain = (v) => JSON.parse(JSON.stringify(v)); // a value made inside the fake window has that window's Object: copy it before a deep comparison
@@ -129,4 +130,36 @@ test("a failed read is asked for again after a wait that doubles to five minutes
   assert.equal(w(15000, 0, { retryAfter: 100000 }), 600000);
   for (const odd of [NaN, -5, 0, undefined, null]) assert.equal(w(15000, 1, { retryAfter: odd }), 30000, String(odd));
   assert.equal(w(15000, 1), 30000);
+});
+
+// source.js in a fake window whose document is a real (parsed) one, for the functions that tidy a drawn table. The page's observers are not made (no MutationObserver in the fake window).
+const dom = await loadDom();
+function inPage(html) {
+  const { document } = dom.parseHTML(html);
+  const win = { location: { search: "", pathname: "/new/", href: "https://portal.test/new/", origin: "https://portal.test" }, URL, URLSearchParams, Response, Request, setTimeout, document, PortalStandin: { install() {} }, PortalAdapter: { build: () => ({}), routeKey: () => "" } };
+  win.fetch = async () => new Response("{}");
+  win.window = win;
+  vm.runInContext(read("../shell/source.js"), vm.createContext(win), { filename: "source.js" });
+  return { win, document };
+}
+
+test("a cell or a summary tile with nothing in it, or a bare dash, says Not reported to a screen reader and keeps its dash for the eye (issue 257)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  const { win, document } = inPage(`<main id="main"><div id="sumcard"><div class="kv"><b>Funcom id</b><span>-</span></div><div class="kv"><b>Level</b><span>12</span></div></div>
+    <table><tbody><tr><td>Generators</td><td></td><td>-</td><td>–</td><td>0</td><td> </td><td><button>Open</button></td><td><img alt=""></td><td><span class="sr">Not reported</span></td></tr></tbody></table></main>`);
+  const main = document.getElementById("main");
+  win.PortalChrome.sayNotReported(main);
+  const cells = [...main.querySelectorAll("td")];
+  const heard = (c) => [...c.childNodes].map((n) => (n.nodeType === 3 ? n.textContent : n.getAttribute("aria-hidden") === "true" ? "" : n.textContent)).join("").trim();
+  assert.deepEqual(cells.map(heard), ["Generators", "Not reported", "Not reported", "Not reported", "0", "Not reported", "Open", "", "Not reported"]);
+  assert.deepEqual(cells.map((c) => c.textContent.replace("Not reported", "").trim()), ["Generators", "", "-", "–", "0", "", "Open", "", ""], "the eye still sees the dash, and a blank cell stays blank");
+  assert.equal(cells[1].querySelectorAll(".sr").length, 1);
+  assert.equal(cells[2].querySelector("[aria-hidden=true]").textContent, "-");
+  assert.equal(cells[6].querySelector(".sr"), null, "a cell with a control is left alone");
+  assert.equal(cells[8].querySelectorAll(".sr").length, 1, "a cell that says it already is not changed");
+  const tiles = [...main.querySelectorAll(".kv > span")];
+  assert.equal(tiles[0].querySelector(".sr").textContent, "Not reported");
+  assert.equal(tiles[1].querySelector(".sr"), null, "a tile with a value is left alone");
+  const once = main.innerHTML;
+  win.PortalChrome.sayNotReported(main);
+  assert.equal(main.innerHTML, once, "doing it twice changes nothing");
 });
