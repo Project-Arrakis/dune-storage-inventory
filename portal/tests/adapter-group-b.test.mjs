@@ -277,6 +277,20 @@ test("the notes say what each of these tabs leaves out, and only what is true of
   assert.match(build({ player: { bases: [{ name: "B" }] } })["/api/portal/notes"].bases, /no storage data, so no container is listed/);
 });
 
+// ---- issue 209: a container opens from its row (the page's own Open, answered from the portal's data); where the data cannot say what a container holds, the note says so.
+test("the contents of a container answer for its number, and the Bases note says where the data cannot say what a container holds", () => {
+  const two = withPlayer({ bases: [{ name: "B" }], storage: { bases: [{ name: "B", containers: [{ name: "a", type: "Chest", items: [{ item: "SpiceMelange", quantity: 5, stacks: 1 }] }, { name: "b", type: "Chest", items: [] }] }] } });
+  const r = build(two);
+  assert.deepEqual(r["/api/bases/inventory?base=1"].containers.map((c) => [c.inventory_id, c.name, c.items]), [[1, "a", 1], [2, "b", 0]]);
+  assert.deepEqual(r["/api/bases/storage/items?inventory=1"].map((x) => [x.template_id, x.stack_size]), [["SpiceMelange", 5]]);
+  assert.deepEqual(r["/api/bases/storage/items?inventory=2"], []);
+  const none = build(withPlayer({ bases: [{ name: "B" }], storage: { bases: [{ name: "B", containers: [{ name: "a", type: "Chest" }] }] } }))["/api/portal/notes"].bases;
+  assert.match(none, /gives no item list for opens as empty here; that does not mean it holds nothing/);
+  assert.doesNotMatch(build(two)["/api/portal/notes"].bases, /no item list|cut short/);
+  const cut = build(withPlayer({ bases: [{ name: "B" }], storage: { truncated: true, bases: [{ name: "B", containers: [{ name: "a", type: "Chest", items: [] }] }] } }))["/api/portal/notes"].bases;
+  assert.match(cut, /cut short, so a container may show fewer items than it holds/);
+});
+
 // ---- issue 198: on a phone the notes of these three tabs were 10 to 13 lines. A note is now a lead of one or two short sentences and, after one line break, the rest (the page keeps it behind a More button).
 test("the notes of Bases, Vehicles and Landsraad are a short lead and the rest, split at one line break, and nothing is lost to the split", () => {
   const n = build(sample)["/api/portal/notes"];
