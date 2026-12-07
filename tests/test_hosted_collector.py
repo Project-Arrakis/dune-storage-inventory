@@ -264,6 +264,114 @@ class Through(unittest.TestCase):
         self.assertEqual(rig.rows(), [])
 
 
+class Pinned(unittest.TestCase):
+    """The operator's rule: a character is the viewer's only through the Steam id the collector matched to its actor id; every later
+    read goes to that actor id (or must show it), and a name is only a search term."""
+
+    SID_OTHER = "7656119" + "0000000499"
+
+    def add_namesake(self, rig, steam=SID_C):
+        """A second character named Aaa (actor 103) with its own Steam id, base, vehicle and guild."""
+        rig.fake.players.append(("103", "Aaa"))
+        rig.fake.platforms["103"] = {"platform_id": steam, "platform_name": "Steam"}
+        rig.fake.bases.append({"base_id": 9, "name": "BaseCcc", "map": "HaggaBasin", "owner_name": "Aaa", "partition_id": 1,
+                               "partitionMap": "Survival_1"})
+        rig.fake.rosters[9] = [("103", 1)]
+        rig.fake.actor_tabs["103"] = tab("103", "Aaa", [base_row(9, "BaseCcc")], [vehicle_row("VehCcc")], guild="Other Guild")
+        patch = mock.patch.dict(fake_console.BOXES, {9: [{"placeableId": "987800", "name": "BoxCcc", "typeName": "Medium Storage",
+                                                         "items": [{"templateId": "OreCcc", "quantity": 3}]}]})
+        patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.dict(fake_console.SLOTS, {"987800": [{"templateId": "OreCcc", "quantity": 3, "qualityLevel": 0}]})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def actor_paths(self, rig):
+        return [p for _, p in rig.fake.requests if p.startswith("/api/players/") and not p.startswith("/api/players/search")]
+
+    def test_two_characters_of_one_name_and_different_steam_ids_never_cross(self):
+        rig = Rig(self)
+        self.add_namesake(rig)
+        rig.ask(SID_A, SID_C)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 2, rig.logbuf.getvalue())
+        texts = rig.dataset_texts()
+        self.assertEqual(sorted(texts), sorted([SID_A, SID_C]))
+        for sid, mine, other in ((SID_A, ("VehAaa", "BaseAaa", "OilAaa", "Example Guild"), ("VehCcc", "BaseCcc", "OreCcc", "Other Guild")),
+                                 (SID_C, ("VehCcc", "BaseCcc", "OreCcc", "Other Guild"), ("VehAaa", "BaseAaa", "OilAaa", "Example Guild"))):
+            for word in mine:
+                self.assertIn(word, texts[sid], word)
+            for word in other:
+                self.assertNotIn(word, texts[sid], word)
+
+    def test_a_later_lookup_that_answers_with_another_actor_of_the_same_name_changes_nothing(self):
+        """SRV-01: the second and third searches for the name (tabs, status) answer with the namesake's row only. The dataset stays
+        the viewer's, and nothing of the namesake is read."""
+        rig = Rig(self)
+        self.add_namesake(rig, steam=self.SID_OTHER)
+        real = hosted_collector.Reader.get
+        searches = []
+
+        def get(reader, path, params=None):
+            if path == "/api/players/search" and params and params.get("q") == "Aaa":
+                searches.append(1)
+                if len(searches) > 1:
+                    return 200, {"capabilities": {"players": True}, "rows": [
+                        {"actor_id": "103", "character_name": "Aaa", "online_status": "Online", "last_seen": "2030-01-01 00:00:00+00"}]}
+            return real(reader, path, params)
+
+        rig.ask(SID_A)
+        with mock.patch.object(hosted_collector.Reader, "get", get):
+            counts = rig.run()
+        self.assertGreaterEqual(len(searches), 3)  # the guard, the tabs and the status each searched
+        self.assertEqual(counts["built"], 1, rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        text = self.read(rig, row)
+        for word in ("VehAaa", "BaseAaa", "OilAaa"):
+            self.assertIn(word, text)
+        for word in ("VehCcc", "BaseCcc", "OreCcc", "Other Guild", "2030"):
+            self.assertNotIn(word, text)
+        self.assertEqual([p for p in self.actor_paths(rig) if p.count("/") > 3 and p.split("/")[3] not in ("101", "102")], [])  # no tab read for the namesake
+        self.assertNotIn('"online": true', text)  # the namesake's row said Online
+
+    def test_a_search_that_holds_only_the_namesake_gives_no_tabs_of_the_namesake(self):
+        """The same, at the console_api door: the row of another actor is never used, and the reads go to the pinned actor's routes."""
+        rig = Rig(self)
+        self.add_namesake(rig, steam=self.SID_OTHER)
+        rig.fake.players = [("103", "Aaa"), ("101", "Aaa")]  # both match; the pinned id is the one that counts
+        reader = console_api.Console(rig.fake.url, KEY, allow_http=True, sleep=lambda s: None)
+        mine = console_api.portal_player(reader, "Aaa", actor_id="101")["player"]
+        self.assertEqual([v["name"] for v in mine["vehicles"]], ["VehAaa"])
+        theirs = console_api.portal_player(reader, "Aaa", actor_id="103")["player"]
+        self.assertEqual([v["name"] for v in theirs["vehicles"]], ["VehCcc"])
+        self.assertIsNone(console_api.portal_player(reader, "Aaa"))  # without an id the shared name still reads nothing
+
+    def test_a_profile_answered_for_another_actor_is_not_used(self):
+        rig = Rig(self)
+        rig.fake.actor_tabs["101"][""]["player"]["actor_id"] = "103"
+        rig.fake.platforms = {}  # the fake would write the right id into the profile; leave the wrong one in place
+        reader = console_api.Console(rig.fake.url, KEY, allow_http=True, sleep=lambda s: None)
+        notes = []
+        self.assertIsNone(console_api.portal_player(reader, "Aaa", notes.append, actor_id="101"))
+        self.assertTrue(any("different character" in n for n in notes), notes)
+
+    def test_a_viewer_whose_steam_id_matches_no_profile_gets_no_dataset_though_their_name_exists(self):
+        rig = Rig(self)
+        self.add_namesake(rig, steam=self.SID_OTHER)  # a character named Aaa exists, with another Steam id
+        rig.fake.players.append(("104", "Ccc"))
+        rig.fake.platforms["104"] = {"platform_id": None, "platform_name": "Steam"}  # a profile that names no Steam id
+        rig.ask(SID_C)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (0, 1), rig.logbuf.getvalue())
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(os.listdir(rig.datasets), [])
+        self.assertEqual([p for p in self.actor_paths(rig) if p.count("/") > 3], [])  # no tab or status read for anyone
+
+    def read(self, rig, row):
+        with open(os.path.join(rig.datasets, row["dataset"]), encoding="utf-8") as f:
+            return f.read()
+
+
 class Listing(unittest.TestCase):
     """The console answers at most 50 rows per search and ignores paging: the list must still hold every player."""
 
@@ -935,8 +1043,9 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertNotIn("SpiceBbb", text)  # another player's storage never appears
         self.assertNotIn("BaseBbb", text)
 
-    def test_a_shared_name_with_no_base_of_this_id_is_not_built_and_an_old_file_is_kept(self):
-        """Issue 92 review: nothing is provably the viewer's then (the tabs are read by name), so the old file stays."""
+    def test_a_shared_name_with_no_base_of_this_id_is_built_from_the_pinned_reads_alone(self):
+        """Issue 92 review, redone for the Steam-id rule: the tabs are read by the matched actor id, so a name another player shares
+        no longer makes the viewer's data unprovable. The namesake's data is still never in the file."""
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
         rig.fake.players = [("101", "Aaa"), ("103", "Aaa"), ("102", "Bbb")]
@@ -945,10 +1054,12 @@ class RefreshWhenOpened(unittest.TestCase):
         rig.collector.profiles.clear()
         rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
         rig.ask(SID_A)
-        self.assertEqual(rig.run()["refreshed"], 0)
-        self.assertEqual(self.content(path), "{}")
-        self.assertIn("event=refresh-skipped why=NoBase", rig.logbuf.getvalue())
-        self.assertNotIn("event=built-without-bases", rig.logbuf.getvalue())
+        self.assertEqual(rig.run()["refreshed"], 1)
+        text = self.content(path)
+        self.assertIn("VehAaa", text)
+        self.assertNotIn("BaseBbb", text)
+        self.assertNotIn("refresh-skipped", rig.logbuf.getvalue())
+        self.assertIn("event=built-without-bases", rig.logbuf.getvalue())
 
     def test_a_built_dataset_carries_the_storage_of_the_viewers_bases_and_no_ids(self):
         """Issue 99: bases -> storage for the hosted Storage tab, from the same reads, with no base or box id."""
@@ -1018,7 +1129,7 @@ class RefreshWhenOpened(unittest.TestCase):
             "ConsoleAnswer": [mock.patch.object(console, "fetch", side_effect=console.ConsoleError("odd answer for Aaa 101"))],
             "Unusable": [mock.patch.object(console, "fetch", side_effect=KeyError("Aaa"))],
         }
-        self.assertEqual(set(cases) | {"NoBase", "Forgotten"}, set(hosted_collector.SKIP_REASONS))
+        self.assertEqual(set(cases) | {"Forgotten"}, set(hosted_collector.SKIP_REASONS))
         for why, patches in cases.items():
             with self.subTest(why):
                 rig, path, lines = self.gave_up(*patches)
