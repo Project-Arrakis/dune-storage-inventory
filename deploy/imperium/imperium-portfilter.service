@@ -1,0 +1,34 @@
+# Imperium portal: loads the port filter (imperium-portfilter.nft) at boot, before the portal starts. A TEMPLATE to review and copy by
+# hand: install as /etc/systemd/system/imperium-portfilter.service, then "systemctl enable --now imperium-portfilter". It changes the
+# firewall of the host, which is the operator's decision; nothing in this repository loads it.
+# Loading again replaces only the filter's own table (the file begins with add table and delete table), so a reload never leaves a gap
+# and never touches another service's rules. Stopping the unit removes the filter and, because imperium.service requires it, the portal.
+[Unit]
+Description=Imperium portal: port filter (only the front and this machine reach the portal's port)
+Documentation=https://github.com/Project-Arrakis/dune-storage-inventory/blob/main/docs/HOSTED-PORTAL-DEPLOYMENT.md
+Before=imperium.service network-pre.target shutdown.target
+Wants=network-pre.target
+DefaultDependencies=no
+After=local-fs.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/imperium/portfilter.nft
+ExecReload=/usr/sbin/nft -f /etc/imperium/portfilter.nft
+ExecStop=/usr/sbin/nft delete table inet imperium_portfilter
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# it must be able to change the firewall, and nothing else
+CapabilityBoundingSet=CAP_NET_ADMIN
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
