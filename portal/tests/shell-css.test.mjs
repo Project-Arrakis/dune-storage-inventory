@@ -110,7 +110,7 @@ test("issue 199: the Open button of the pinned column keeps its word, and the To
   const phone = statements(css).find((s) => /720px/.test(s.head)).body;
   assert.match(phone, /\.scroll:has\(th:last-child:empty\) td:last-child \.d-btn\s*\{[^}]*white-space:\s*nowrap[^}]*overflow-wrap:\s*normal/, "the button in the pinned column does not break inside its word");
   assert.match(phone, /\.lcc-standard-foot:has\(> img\[hidden\]\)\s*\{[^}]*display:\s*none/, "the empty foot of a banner whose picture is hidden is not drawn");
-  assert.match(phone, /\.lcc-standard:has\(> \.lcc-standard-foot > img\[hidden\]\) > \.lcc-standard-cloth\s*\{[^}]*border-bottom-width:\s*5px/, "and the cloth closes with its gold edge");
+  assert.match(phone, /\.lcc-standard:has\(\.lcc-standard-tip\[hidden\]\) > \.lcc-standard-cloth\s*\{[^}]*border-bottom-width:\s*5px/, "and the cloth closes with its gold edge");
   assert.equal(outsidePhone(css, AT_EVERY_WIDTH, IN_THE_WIDE_PLAQUE).length, 0, "neither rule reaches a window wider than 720 px");
 });
 
@@ -128,6 +128,6 @@ test("the player's chrome (issue 185) has the rules it needs and nothing that hi
 });
 
 test("the shell style sheet is small: it stays a few kilobytes and loads nothing", () => {
-  assert.ok(Buffer.byteLength(css) < 9200, `${Buffer.byteLength(css)} bytes`);
+  assert.ok(Buffer.byteLength(css) < 8500, `${Buffer.byteLength(css)} bytes`);
   assert.ok(!/@import|url\(/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")));
 });

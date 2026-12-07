@@ -4,7 +4,7 @@
    board for the "?" tier box, and the player's chrome (issue 185: the snapshot's time in the header, the bar under it).
    Second, the phone look. Nothing in it changes a window wider than 720 px (the editor page's own phone breakpoint): every rule that styles a part sits inside the one media block further down.
    Only the two registered values and the two keyframes are outside it, and they style nothing by themselves. It covers a touch-size hit area, a header of at most two rows, a Player summary of two
-   rows that scrolls sideways, a fade at the edge of every row or table that scrolls sideways, an Open button that keeps its word, and Top contributors cards that close. */
+   rows that scrolls sideways, and a fade at the edge of every row or table that scrolls sideways. */
 
 /* The version button says "Read-only"; the second pill ("Read-only view") says the same, so it goes while that button is shown, at every width. Without the button it is the one pill. */
 #verlabel:not([hidden]) ~ span.d-pill { display: none; }
@@ -77,13 +77,11 @@
   /* A table with an action column at its end (Bases: Open) keeps that column at the right edge while the other columns scroll under it. */
   .scroll:has(th:last-child:empty) { -webkit-mask-image: none; mask-image: none; animation: none; }
   .scroll th:last-child:empty, .scroll:has(th:last-child:empty) td:last-child { position: sticky; right: 0; background-color: var(--panel); box-shadow: -8px 0 8px -6px color-mix(in srgb, var(--acc) 45%, transparent); }
-  /* The button in that column keeps its word on one line (issue 199): the design module lets a button break anywhere, so the column shrank to one letter per line. The column stays pinned, as wide as the button. */
+  /* Issue 199: the Open button keeps its word (a design-module button breaks anywhere, so its column shrank to one letter). */
   .scroll:has(th:last-child:empty) td:last-child .d-btn { white-space: nowrap; overflow-wrap: normal; }
-
-  /* Landsraad plaque (issue 199): the picture of the banner's point is not served, so the page hides it and left an empty band under each Top contributors cloth, whose bottom edge is open. With the picture
-     hidden the point is not drawn and the cloth closes with its own gold edge. */
+  /* Issue 199: the banner point's picture is hidden (not served), leaving an empty band under the open-edged cloth; drop the band, close the cloth. */
   .lcc-standard-foot:has(> img[hidden]) { display: none; }
-  .lcc-standard:has(> .lcc-standard-foot > img[hidden]) > .lcc-standard-cloth { border-bottom-width: 5px; }
+  .lcc-standard:has(.lcc-standard-tip[hidden]) > .lcc-standard-cloth { border-bottom-width: 5px; }
 }
 
 /* A browser without scroll-linked animation (no fade that follows the scrolling): a fixed fade on the right edge of the same parts, which are the only ones that can scroll sideways. */
