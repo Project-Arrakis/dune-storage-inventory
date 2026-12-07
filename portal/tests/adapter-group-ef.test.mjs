@@ -91,6 +91,16 @@ test("skill tags: no table, a table of nothing, a bad table, a mismatch of type,
   assert.deepEqual(build(two, { skillIds: ["Skills.Ability.AssaultSeeker"] })[SKILLS].modules.map((m) => m.id), ["skill-1", "skill-2"], "two skills for one id: neither takes it");
 });
 
+test("skill tags (issue 205): the console's word for a type finds the game's kind (Technique is Perk, Spice effect is Spice, Passive is Attribute or Science), punctuation in a name does not matter, a different family still does", () => {
+  const ids = ["Skills.Perk.BodyShots", "Skills.Spice.SpiceVision", "Skills.Attribute.IronGrip", "Skills.Ability.PranaBinduStrikes", "Skills.Ability.Blindspot"];
+  const row = (name, type) => ({ name, type, rank: 1, maxRank: 2, school: "Trooper" });
+  const at = (rows) => build({ player: { specializations: { skills: rows } } }, { skillIds: ids })[SKILLS].modules.map((m) => m.id);
+  assert.deepEqual(at([row("Body Shots", "Technique"), row("Spice Vision", "Spice effect"), row("Iron Grip", "Passive"), row("Prana-Bindu Strikes", "Ability")]),
+    ["Skills.Perk.BodyShots", "Skills.Spice.SpiceVision", "Skills.Attribute.IronGrip", "Skills.Ability.PranaBinduStrikes"]);
+  assert.deepEqual(at([row("Body Shots", "Ability"), row("Blindspot", "Technique"), row("Blindspot", "")]), ["skill-1", "skill-2", "skill-3"], "a name under another family, or under no type, is not guessed");
+  assert.deepEqual(at([row("Body Shots", "Perk"), row("body  shots", "technique")]), ["skill-1", "skill-2"], "two skills for one id: neither takes it");
+});
+
 test("skill tags: a tag the data itself carries is kept, and the notes say how many skills have no picture", () => {
   const d = { player: { specializations: { skills: [{ name: "A", module: "Skills.Perk.BodyShots", rank: 1, maxRank: 2, school: "Trooper" }, { name: "Unknown skill", type: "Ability", rank: 1, maxRank: 2, school: "Trooper" }] } } };
   const a = build(d, { skillIds: IDS });
