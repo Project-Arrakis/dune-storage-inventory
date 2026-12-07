@@ -117,5 +117,5 @@ test("the script leaves the page in one place, by one function, and sends nothin
   assert.equal((src.match(/location\.assign\(/g) || []).length, 1);
   assert.equal((src.match(/location\.reload\(/g) || []).length, 1);
   assert.ok(!/\.(post|put|delete|patch)\b|"POST"|'POST'|FormData|\.submit\(|<form|createElement\(['"](form|input|select|textarea)/i.test(src), "the chrome makes no write and no field");
-  assert.equal((src.match(/\breal\(/g) || []).length, 2, "the reads of the data source and of the editor's picture table are the only reads");
+  assert.equal((src.match(/\breal\(/g) || []).length, 3, "the reads of the data source, of the editor's skill picture table and of its item picture table (container pictures, issue 212) are the only reads");
 });

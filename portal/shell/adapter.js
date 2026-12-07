@@ -44,7 +44,7 @@
     const body = {
       name: str(o.characterName),
       status: o.online === true ? 'Online' : o.online === false ? 'Offline' : '',
-      map: str(o.map),
+      map: mapLabel(o.map),
       faction: str(o.faction),
       level,
       xp: num(c.xp),
@@ -179,20 +179,32 @@
   // Where a thing stands is a name: its region where the data carries one (the collector works it out from the position and sends the name only), else the name of its map. The Deep Desert is
   // "Deep Desert" and nothing finer. A region text with a digit in it is not a name (it could be a position), so it is dropped. Never a number, never blank when the map is known.
   const DEEP = /deep[\s_-]*desert/i;
-  const MAP_WORDS = { haggabasin: 'Hagga Basin', arrakeen: 'Arrakeen', harkovillage: 'Harko Village' };
+  // The game's own ids of the maps that are not named like their place, as the Console words them for players (exact ids only; a name that is already words, or "HaggaBasin" and the like, is made readable below).
+  const MAP_NAMES = {
+    Survival_1: 'Hagga Basin', Overmap: 'Overland', SH_Arrakeen: 'Arrakeen', SH_HarkoVillage: 'Harko Village',
+    CB_Story_Hephaestus: 'Hephaestus', CB_Story_Ecolab_Carthag: 'Ecology Lab Carthag', CB_Story_WaterFatManor: 'Water Fat Manor', Story_ProcesVerbal: 'Proces Verbal',
+    DLC_Story_LostHarvest_EcolabA: 'Lost Harvest Ecology Lab A', DLC_Story_LostHarvest_EcolabB: 'Lost Harvest Ecology Lab B', DLC_Story_LostHarvest_ForgottenLab: 'Lost Harvest Forgotten Lab',
+    Story_ArtOfKanly: 'Art of Kanly', CB_Dungeon_Hephaestus: 'Hephaestus Dungeon', CB_Dungeon_OldCarthag: 'Old Carthag', Story_Faction_Outpost_Atre: 'Atreides Outpost', Story_Faction_Outpost_Hark: 'Harkonnen Outpost',
+    Story_HeighlinerDungeon: 'Heighliner Dungeon', CB_Dungeon_ThePit: 'The Pit', CB_Story_BanditFortress01: 'Bandit Fortress', CB_Story_DestroyedZanovar: 'Arrakeen Spaceport & Zanovar',
+    CB_Story_OrbitalMonitor: 'Sardaukar Orbital Monitor', CB_Arrakis_Story_Paranoid_PrayerRoom: 'Place of Contemplation', CB_Arrakis_Story_Glutton_DiningRoom: "The Glutton's Dining Room", CB_Arrakis_Generic_Sietch_Room: 'Sietch Talab',
+    CB_Ecolab_Bronze_Green_024: 'Bronze Green Ecology Lab 024', CB_Ecolab_Bronze_Green_089: 'Bronze Green Ecology Lab 089', CB_Ecolab_Bronze_Green_136: 'Bronze Green Ecology Lab 136',
+    CB_Ecolab_Bronze_Green_152: 'Bronze Green Ecology Lab 152', CB_Ecolab_Bronze_Green_195: 'Bronze Green Ecology Lab 195',
+    CB_Overland_M_01: 'Overland M-01', CB_Overland_S_04: 'Overland S-04', CB_Overland_S_06: 'Overland S-06', CB_Overland_S_07: 'Overland S-07', CB_Overland_S_08: 'Overland S-08',
+  };
   function mapName(text) {
     const t = str(text).trim().slice(0, 60);
-    const key = t.replace(/[\s_-]+/g, '').toLowerCase();
     if (!t || DEEP.test(t)) return t ? 'Deep Desert' : '';
-    if (Object.prototype.hasOwnProperty.call(MAP_WORDS, key)) return MAP_WORDS[key];
+    if (Object.prototype.hasOwnProperty.call(MAP_NAMES, t)) return MAP_NAMES[t];
     const stem = t.replace(/[\s_-]*[0-9]+$/, ''); // a trailing layout number is not part of the name
     if (!/^[A-Za-z][A-Za-z '_-]*$/.test(stem)) return '';
     return stem.replace(/[_-]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').split(/\s+/).filter(Boolean).join(' ');
   }
+  // The map as a player knows it: its name from the table above, else the words of its id, else (an id that cannot be made into words) the id unchanged. Never throws.
+  const mapLabel = (text) => { const t = str(text).trim().slice(0, 80); return mapName(t) || t; };
   function where(r) {
     const map = str(r.map).slice(0, 80), region = str(r.region).trim().slice(0, 80);
     if (DEEP.test(map) || DEEP.test(region)) return { map: 'Deep Desert', region: 'Deep Desert' };
-    return { map, region: region && !/[0-9]/.test(region) ? region : mapName(map) };
+    return { map: mapLabel(map), region: region && !/[0-9]/.test(region) ? region : mapName(map) };
   }
 
   // The editor files a base container by the kind of building (its own table, internal/ops/storage.go, containerGroups): the kind's name shown on the page decides the group.
@@ -584,9 +596,10 @@
       const L = obj(player.landsraad);
       const known = L.contributionsKnown === true;
       return { landsraad: withMore([
-        'The houses, goals, tiers and the places of the houses are shown; the places are fixed game facts and not read from the save.',
+        'The houses, goals, tiers and decrees as of the last sync.',
         ...(known ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it.']),
       ], [
+        'The places of the houses are shown too; the places are fixed game facts and not read from the save.',
         ...(known ? [] : ['The filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
         ...landsraadGaps(L),
         'Ends in is the time left as of the data, not from now.',

@@ -26,15 +26,19 @@ export function statements(source) {
 }
 
 // What breaks the rule that nothing changes above 720 px: a style rule outside a media block that is not one of `allowed` (the selectors of the rules that hold at every width), or a media block that
-// is not exactly the phone one (also inside `@supports`). A container block is allowed only when it is the plaque's wide layout (`wideBlock`) and every rule inside it is in `allowedWide`.
-export function outsidePhone(source, allowed = [], allowedWide = []) {
+// is not exactly the phone one (also inside `@supports`). A container block is allowed only when it is one of the plaque's own (`containers`: its condition, as written, to the selectors of the rules
+// it may hold), and every rule inside it is in that list.
+export function outsidePhone(source, allowed = [], containers = {}) {
   const bad = [];
   const phone = /^@media\s*\(\s*max-width\s*:\s*720px\s*\)$/;
-  const wideBlock = /^@container\s*\(\s*min-width\s*:\s*940px\s*\)$/;
   for (const s of statements(source)) {
     if (/^@(property|keyframes)\b/.test(s.head)) continue;
     if (phone.test(s.head)) continue;
-    if (wideBlock.test(s.head)) { for (const inner of statements(s.body)) if (!allowedWide.includes(inner.head)) bad.push(`inside ${s.head}: ${inner.head}`); continue; }
+    if (/^@container\b/.test(s.head)) {
+      if (!Object.prototype.hasOwnProperty.call(containers, s.head)) { bad.push(s.head); continue; }
+      for (const inner of statements(s.body)) if (!containers[s.head].includes(inner.head)) bad.push(`inside ${s.head}: ${inner.head}`);
+      continue;
+    }
     if (/^@supports\b/.test(s.head)) { for (const inner of statements(s.body)) if (!phone.test(inner.head)) bad.push(`inside ${s.head}: ${inner.head}`); continue; }
     if (allowed.includes(s.head)) continue;
     bad.push(s.head);
@@ -42,24 +46,51 @@ export function outsidePhone(source, allowed = [], allowedWide = []) {
   return bad;
 }
 
-// The rules that hold at every width (issue 192), by selector. Anything else outside the phone block fails the check below, so a new rule here is a change to this list in the same pull request.
+// The rules that hold at every width (issues 192 and 208), by selector. Anything else outside the phone block fails the check below, so a new rule here is a change to this list in the same pull request.
 export const AT_EVERY_WIDTH = [
   "#verlabel:not([hidden]) ~ span.d-pill",
   "#sumcard .kv span",
+  "#main > #portal-note",
+  "#main > #portal-note > p",
+  "#main > #portal-note > p:first-child",
+  "#main > #portal-note > button",
+  "#main > #portal-note > p:last-child:not(:first-child)",
   ".lcc-plaque .lcc-standard-none",
   ".lcc-plaque .lcc-standard-none::after",
+  ".lcc-hc-tiers",
+  ".lcc-hc-t",
+  ".lcc-hc-t.uncertain",
+  ".lcc-hc-t.uncertain::before",
   ".lcc-bd-headlines::after",
   "#synced[hidden]",
   "#chrome",
   "#chrome .d-alert",
   "#chrome .d-seg",
   "#chrome .d-seg button",
+  "td > .boxpic",
+  "tr:has(> td > .boxpic) > td",
 ];
-export const IN_THE_WIDE_PLAQUE = [
-  ".lcc-plaque .lcc-pl-nameplate",
-  ".lcc-plaque .lcc-standard-none::before",
-  ".lcc-plaque .lcc-standard-none::after",
-];
+const EMPTY_BANNERS = ".lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none)";
+// The plaque's own container blocks: the wide one (from 940 px, the artwork), the narrow one (under 940 px), a phone-width one (up to 520 px) and the middle one (600 to 939 px).
+export const PLAQUE_BLOCKS = {
+  "@container (min-width: 940px)": [
+    ".lcc-plaque .lcc-pl-nameplate",
+    ".lcc-plaque .lcc-pl-effect",
+    ".lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h",
+    ".lcc-plaque .lcc-pl-std-a .lcc-standard-h, .lcc-plaque .lcc-pl-std-h .lcc-standard-h",
+    ".lcc-plaque .lcc-pl-std-a .lcc-standard-none, .lcc-plaque .lcc-pl-std-h .lcc-standard-none",
+    ".lcc-plaque .lcc-standard-none::before",
+    ".lcc-plaque .lcc-standard-none::after",
+  ],
+  "@container not (min-width: 940px)": [
+    EMPTY_BANNERS + " :is(.lcc-pl-std-a, .lcc-pl-std-h)",
+    EMPTY_BANNERS + " .lcc-pl-standing::after",
+    ".lcc-plaque .lcc-pl-nameplate",
+    ".lcc-plaque .lcc-pl-faction",
+  ],
+  "@container (max-width: 520px)": [".lcc-plaque .lcc-pl-held"],
+  "@container (min-width: 600px) and (max-width: 939px)": [EMPTY_BANNERS, ".lcc-plaque .lcc-track"],
+};
 
 test("the shell style sheet is the last sheet of the page, after the editor page's own", { skip }, () => {
   const sheets = resources(dom.parseHTML(read("shell/index.html")).document).filter((r) => r.kind === "style").map((r) => r.path);
@@ -69,8 +100,9 @@ test("the shell style sheet is the last sheet of the page, after the editor page
 });
 
 test("nothing in the shell style sheet reaches a window wider than 720 px except the rules listed for every width", () => {
-  assert.deepEqual(outsidePhone(css, AT_EVERY_WIDTH, IN_THE_WIDE_PLAQUE), []);
-  assert.equal(outsidePhone(css).length, AT_EVERY_WIDTH.length + IN_THE_WIDE_PLAQUE.length, "without the lists, those rules and the rules of the wide plaque block are what the check reports");
+  assert.deepEqual(outsidePhone(css, AT_EVERY_WIDTH, PLAQUE_BLOCKS), []);
+  assert.equal(outsidePhone(css).length, AT_EVERY_WIDTH.length + Object.keys(PLAQUE_BLOCKS).length, "without the lists, those rules and the plaque's container blocks are what the check reports");
+  assert.equal(outsidePhone(css, AT_EVERY_WIDTH).length, Object.keys(PLAQUE_BLOCKS).length);
   assert.ok(statements(css).some((s) => /^@media\s*\(\s*max-width\s*:\s*720px\s*\)$/.test(s.head)), "no phone block at all");
 });
 
@@ -81,9 +113,10 @@ test("the check is shown to fire: a rule outside the phone block, another width,
   assert.equal(outsidePhone("@supports not (x: y) { a { b: c } }").length, 1);
   assert.deepEqual(outsidePhone("a { b: c }", ["a"]), [], "a listed selector is let through");
   assert.deepEqual(outsidePhone("a { b: c } d { e: f }", ["a"]), ["d"], "an unlisted one is not");
-  assert.deepEqual(outsidePhone("@container (min-width: 940px) { a { b: c } }", [], ["a"]), []);
-  assert.deepEqual(outsidePhone("@container (min-width: 940px) { d { e: f } }", [], ["a"]), ["inside @container (min-width: 940px): d"]);
-  assert.deepEqual(outsidePhone("@container (min-width: 500px) { a { b: c } }", [], ["a"]), ["@container (min-width: 500px)"], "another container width is not the wide plaque");
+  const wide = { "@container (min-width: 940px)": ["a"] };
+  assert.deepEqual(outsidePhone("@container (min-width: 940px) { a { b: c } }", [], wide), []);
+  assert.deepEqual(outsidePhone("@container (min-width: 940px) { d { e: f } }", [], wide), ["inside @container (min-width: 940px): d"]);
+  assert.deepEqual(outsidePhone("@container (min-width: 500px) { a { b: c } }", [], wide), ["@container (min-width: 500px)"], "another container condition is not one of the plaque's");
   assert.deepEqual(outsidePhone("@property --x { syntax: '<length>'; inherits: false; initial-value: 0px; } @media (max-width: 720px) { a { b: c } }"), []);
 });
 
@@ -94,10 +127,14 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(rule("#sumcard .kv span"), /word-break:\s*normal/, "a summary tile does not break a word in two");
   assert.match(rule(".lcc-plaque .lcc-standard-none"), /font-size:\s*0/, "the dash of an empty Top contributors banner is hidden");
   assert.match(rule(".lcc-plaque .lcc-standard-none::after"), /content:\s*"Names not shown"/, "and says what is missing");
-  assert.match(rule(".lcc-bd-headlines::after"), /content:\s*"\? = tier earned, delivery not recorded"/, "the key to the board names the ? box");
-  const plaque = statements(css).find((s) => /^@container\s*\(\s*min-width\s*:\s*940px\s*\)$/.test(s.head));
+  assert.match(rule(".lcc-bd-headlines::after"), /content:\s*"Filled number = tier earned, delivery not recorded"/, "the key to the board names the filled box that stands for the ? box");
+  assert.match(rule(".lcc-hc-t.uncertain"), /font-size:\s*0/, "the ? of an earned tier with no delivery record is not drawn (it stays in the page for a screen reader)");
+  assert.match(rule(".lcc-hc-t.uncertain::before"), /content:\s*counter\(tier\)[^}]*font:\s*800 12px/, "and the number of the tier is, at 12 px");
+  assert.match(rule("#main > #portal-note"), /display:\s*flex/, "the lead and the More button of the Landsraad stand on one row");
+  const plaque = statements(css).find((s) => s.head === "@container (min-width: 940px)");
   assert.ok(plaque, "the wide plaque block");
-  assert.match(plaque.body, /\.lcc-plaque \.lcc-pl-nameplate\s*\{[^}]*font-size:\s*clamp\(11px,\s*1\.1cqw,\s*24px\)/, "the house nameplates are smaller than the page's own 1.28cqw");
+  assert.match(plaque.body, /\.lcc-plaque \.lcc-pl-nameplate\s*\{[^}]*font-size:\s*clamp\(12px,\s*1\.1cqw,\s*24px\)/, "the house nameplates are smaller than the page's own 1.28cqw, and not under 12 px");
+  assert.doesNotMatch(plaque.body.replace(/\/\*[\s\S]*?\*\//g, ""), /clamp\(1[01]px|font-size:\s*(\d|10|11)px/, "no word of the wide plaque is under 12 px");
   const phone = statements(css).find((s) => /720px/.test(s.head)).body;
   assert.match(phone, /--hit:\s*44px/, "a 44 px hit size");
   assert.doesNotMatch(phone, /span\.d-pill/, "the one Read-only pill is a rule at every width now, not a phone rule");
@@ -111,7 +148,7 @@ test("issue 199: the Open button of the pinned column keeps its word, and the To
   assert.match(phone, /\.scroll:has\(th:last-child:empty\) td:last-child \.d-btn\s*\{[^}]*white-space:\s*nowrap[^}]*overflow-wrap:\s*normal/, "the button in the pinned column does not break inside its word");
   assert.match(phone, /\.lcc-standard-foot:has\(> img\[hidden\]\)\s*\{[^}]*display:\s*none/, "the empty foot of a banner whose picture is hidden is not drawn");
   assert.match(phone, /\.lcc-standard:has\(\.lcc-standard-tip\[hidden\]\) > \.lcc-standard-cloth\s*\{[^}]*border-bottom-width:\s*5px/, "and the cloth closes with its gold edge");
-  assert.equal(outsidePhone(css, AT_EVERY_WIDTH, IN_THE_WIDE_PLAQUE).length, 0, "neither rule reaches a window wider than 720 px");
+  assert.equal(outsidePhone(css, AT_EVERY_WIDTH, PLAQUE_BLOCKS).length, 0, "neither rule reaches a window wider than 720 px");
 });
 
 test("the player's chrome (issue 185) has the rules it needs and nothing that hides what must show", () => {
@@ -128,6 +165,6 @@ test("the player's chrome (issue 185) has the rules it needs and nothing that hi
 });
 
 test("the shell style sheet is small: it stays a few kilobytes and loads nothing", () => {
-  assert.ok(Buffer.byteLength(css) < 8500, `${Buffer.byteLength(css)} bytes`);
+  assert.ok(Buffer.byteLength(css) < 12500, `${Buffer.byteLength(css)} bytes`);
   assert.ok(!/@import|url\(/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")));
 });
