@@ -17,6 +17,11 @@
 #chrome .d-seg { flex-wrap: wrap; }
 #chrome .d-seg button { white-space: normal; text-align: left; }
 
+/* Issue 212: the picture of a base container, in the first cell of the Bases > Inventory table (the editor's own row-picture plate, put there by source.js). The editor styles that plate for its own
+   name cells (a flex box); here it sits in a plain table cell, before the name, so it is an inline box centred on the line, and the other cells of its row are centred with it. */
+td > .boxpic { display: inline-flex; vertical-align: middle; margin-right: 10px; }
+tr:has(> td > .boxpic) > td { vertical-align: middle; }
+
 /* A tile of the Player summary may wrap between words, never inside one ("frostbite s / tacks"); a very long word still breaks rather than overflow. */
 #sumcard .kv span { word-break: normal; overflow-wrap: break-word; }
 

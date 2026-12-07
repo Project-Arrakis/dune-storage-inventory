@@ -21,8 +21,11 @@ Nothing here opens a socket. tools/hosted_pilot.py asks this module for an answe
     fallback as a 404), and no console error is written. No file stands behind it, nothing is vendored, and any other name under /categories/ stays a 404.
   * THE TWO STANDARDS (issue 149): the Landsraad plaque asks for two cloth-standard pictures under /lcc/art/standards/ that are not vendored either. Those 2 exact
     addresses (NEUTRAL_STANDARDS) are answered the same way, with an empty 200 of type image/png; any other name under that folder stays a 404.
-  * THE REWARD PICTURES (issue 192): the tier tooltips of the Landsraad board ask for a reward item's picture under /lcc/art/items/, which is not vendored either (the art notice does not
-    offer it). The 96 exact addresses of the page's own fixed list (NEUTRAL_ITEMS) are answered the same way; any other name under that folder stays a 404.
+  * THE REWARD PICTURES (issue 192, answered with a picture since issue 212): the tier tooltips of the Landsraad board ask for a reward item's picture under /lcc/art/items/, which is not
+    vendored (the art notice does not offer that folder). The 96 exact addresses of the page's own fixed list (REWARD_ADDRESSES) are each an ALIAS of the item picture the table
+    already holds for that item: the same bytes as /item-pictures/<hash>.png, found through the item picture table's own ids (`/item-pictures/map.json`), served as image/png with
+    `private, no-cache` and an ETag (the name is not a hash). No file is added. An address whose item the table cannot resolve is answered with an empty 200 of type image/png instead
+    (the old answer: the tooltip's own error handler hides the picture); any other name under that folder stays a 404.
   * WHAT is left out: the editor's own index.html and locked.html (the portal serves its own shell page instead), the design module's
     notes and licence files, and the notices (the Notices page serves those later, by name, not as a folder).
 
@@ -57,10 +60,10 @@ NEUTRAL = tuple(CATEGORY_PREFIX + name for name in NEUTRAL_NAMES)
 STANDARD_PREFIX = "/lcc/art/standards/"
 NEUTRAL_STANDARDS = (STANDARD_PREFIX + "atreides-tip.png", STANDARD_PREFIX + "harkonnen-tip.png")
 
-# The 96 reward item pictures of the Landsraad board's tier tooltip (issue 192): the art notice does not offer `lcc/art/items/` for the hosted use either, so they are not vendored,
-# and the tooltip of a tier asks for the one picture of its reward (a 404 in the console). The page asks only for the names on its own fixed list (ITEM_PICS in the vendored lcc.js,
-# each as <name>.webp), so these 96 exact addresses are every address it can ask for. Answered the same way (an empty 200 of type image/png: the tooltip's own error handler hides the
-# picture). The list is fixed here; tests/test_hosted_static.py compares it with ITEM_PICS in the vendored lcc.js.
+# The 96 reward item pictures of the Landsraad board's tier tooltip (issues 192 and 212): the art notice does not offer `lcc/art/items/` for the hosted use, so nothing is vendored there,
+# and the tooltip of a tier asks for the one picture of its reward. The page asks only for the names on its own fixed list (ITEM_PICS in the vendored lcc.js, each as <name>.webp), so these
+# 96 exact addresses are every address it can ask for. Each name is also an item id of the item picture table, and the address is an alias of that item's picture (Table.add_alias); the
+# list of names is fixed here and tests/test_hosted_static.py compares it with ITEM_PICS in the vendored lcc.js and checks that every one resolves.
 ITEM_PREFIX = "/lcc/art/items/"
 ITEM_NAMES = (
     "Bloodsack_Unique_Durable_06_Schematic", "BodyFluidExtractor_Unique_Water_05_Schematic", "BuggyEngine_Unique_Accelerate_06_Schematic",
@@ -94,8 +97,10 @@ ITEM_NAMES = (
     "UniqueScattergun5_Schematic", "UniqueScattergun_Fire_05_Schematic", "UniqueSda5_Schematic", "UniqueSda6_Schematic",
     "UniqueSda_Doubleshot_06_Schematic", "UniqueSmg2_Schematic", "UniqueSword_04_Schematic", "UniqueSword_05_Schematic",
 )
-NEUTRAL_ITEMS = tuple(ITEM_PREFIX + name + ".webp" for name in ITEM_NAMES)
-ALL_NEUTRAL = NEUTRAL + NEUTRAL_STANDARDS + NEUTRAL_ITEMS  # every address that is answered with an empty 200
+REWARD_ADDRESSES = tuple(ITEM_PREFIX + name + ".webp" for name in ITEM_NAMES)
+ALL_NEUTRAL = NEUTRAL + NEUTRAL_STANDARDS  # every address that is always answered with an empty 200 (a reward address only when its item cannot be resolved)
+ITEM_MAP = "/item-pictures/map.json"  # the item picture table: ids -> index, textures (file name without .png) -> index; the reward aliases are resolved through it
+ITEM_FILE_PREFIX = "/item-pictures/"
 
 # manifest tree -> (folder inside the tree that is served, address prefix). The editor's server answers its own page at the root and its
 # design module under /design/ (the module's `assets/` folder), so the vendored page asks for exactly these addresses.
@@ -162,13 +167,15 @@ class Table:
     def __init__(self):
         self.entries = {}
         self.shell = {}  # the shell page and its scripts (SHELL_FILES), kept apart from the vendored files
-        self.neutral = {}  # the category pictures', the two standards' and the reward pictures' addresses (ALL_NEUTRAL), each an empty answer, kept apart too
+        self.neutral = {}  # the category pictures' and the two standards' addresses (ALL_NEUTRAL), each an empty answer, kept apart too (and a reward address whose item cannot be resolved)
+        self._item_index = None  # the item picture table's ids and textures, read by item_picture_for
+        self.aliases = {}  # the 96 reward addresses (REWARD_ADDRESSES): the bytes of the item picture that stands behind each, under the reward's own address
 
     def get(self, url):
-        return self.entries.get(url) or self.shell.get(url) or self.neutral.get(url)
+        return self.entries.get(url) or self.shell.get(url) or self.neutral.get(url) or self.aliases.get(url)
 
     def __len__(self):
-        return len(self.entries) + len(self.shell) + len(self.neutral)
+        return len(self.entries) + len(self.shell) + len(self.neutral) + len(self.aliases)
 
     def add(self, url, body, ext, immutable=False):
         """Put one file in the table. Refuses a reserved or repeated address and any type that is not served."""
@@ -199,12 +206,47 @@ class Table:
         self.shell[url] = Entry(url, body, content_type, kind, False, hashlib.sha256(body).hexdigest())
 
     def add_neutral(self, url):
-        """Put one picture's address in the table: an empty 200 of type image/png. Never an address that is not in ALL_NEUTRAL."""
-        if url not in ALL_NEUTRAL:
+        """Put one picture's address in the table: an empty 200 of type image/png. Never an address that is not in ALL_NEUTRAL or REWARD_ADDRESSES."""
+        if url not in ALL_NEUTRAL and url not in REWARD_ADDRESSES:
             raise ValueError("%s is not one of the category pictures' addresses" % url)
-        if url in self.neutral:
+        if url in self.neutral or url in self.aliases:
             raise ValueError("%s is in the table twice" % url)
         self.neutral[url] = Entry(url, b"", TYPES[".png"][0], "neutral", False, hashlib.sha256(b"").hexdigest())
+
+    def add_alias(self, url, target):
+        """Put one reward address in the table with the bytes of an item picture already in it. Never an address that is not in REWARD_ADDRESSES, and never a target that is
+        not a picture under /item-pictures/. The answer is `private, no-cache` with the picture's ETag (the reward's name is not a hash of its content)."""
+        if url not in REWARD_ADDRESSES:
+            raise ValueError("%s is not one of the reward pictures' addresses" % url)
+        if url in self.aliases or url in self.neutral or url in self.entries:
+            raise ValueError("%s is in the table twice" % url)
+        source = self.entries.get(target)
+        if source is None or not target.startswith(ITEM_FILE_PREFIX) or source.kind != "picture":
+            raise ValueError("%s: %s is not a picture of the item table" % (url, target))
+        self.aliases[url] = Entry(url, source.body, source.content_type, "alias", False, source.sha256)
+
+    def item_picture_for(self, name):
+        """The address of the vendored picture of the item `name`, through the item picture table's own ids (the table is read once), or None when the table, the id or the file is not there."""
+        if self._item_index is None:
+            entry = self.entries.get(ITEM_MAP)
+            try:
+                data = json.loads(entry.body.decode("utf-8")) if entry else None
+            except ValueError:
+                data = None
+            ids = data.get("ids") if isinstance(data, dict) else None
+            textures = data.get("textures") if isinstance(data, dict) else None
+            by_index = {}
+            if isinstance(ids, dict) and isinstance(textures, dict):
+                for t, n in textures.items():
+                    if type(n) is int and isinstance(t, str) and re.fullmatch(r"[0-9a-f]{12}", t):
+                        by_index.setdefault(n, []).append(t)
+                self._item_index = ({k: v for k, v in ids.items() if type(v) is int}, by_index)
+            else:
+                self._item_index = ({}, {})
+        ids, by_index = self._item_index
+        found = by_index.get(ids.get(name), [])
+        url = ITEM_FILE_PREFIX + found[0] + ".png" if len(found) == 1 else None
+        return url if url in self.entries else None
 
     @classmethod
     def load(cls, vendor_dir=VENDOR_DIR, not_served=NOT_SERVED, shell_dir=SHELL_DIR):
@@ -254,6 +296,12 @@ class Table:
                 table.add_shell(name, body)
         for url in ALL_NEUTRAL:
             table.add_neutral(url)
+        for name, url in zip(ITEM_NAMES, REWARD_ADDRESSES):
+            target = table.item_picture_for(name)
+            if target:
+                table.add_alias(url, target)
+            else:
+                table.add_neutral(url)  # the old answer, for a table with no picture for the item
         return table
 
 

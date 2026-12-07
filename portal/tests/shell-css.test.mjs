@@ -54,6 +54,8 @@ export const AT_EVERY_WIDTH = [
   "#chrome .d-alert",
   "#chrome .d-seg",
   "#chrome .d-seg button",
+  "td > .boxpic",
+  "tr:has(> td > .boxpic) > td",
 ];
 export const IN_THE_WIDE_PLAQUE = [
   ".lcc-plaque .lcc-pl-nameplate",

@@ -365,10 +365,64 @@
     const first = left ? main.querySelector('.sub button[data-sub="player:character"]') : null;
     if (first) first.click();
   }
+  // Pictures for the containers of Bases > Inventory (issue 212). The editor's table (Container, Type, Items, Slots used) has no picture slot, and its Type is the building's name, not an item id.
+  // A row whose Type is on the list below gets the editor's own row-picture plate before the name, with the picture of the building's item from the editor's item picture table (read once, from this server,
+  // the file name coming only from that table). A Type not on the list gets nothing (Developer Storage Container has no picture; Recycler and Repair Station only a lamp and a placeholder). Only classes
+  // and attributes are set, the look is the style sheet's. The slot is hidden while the table is read, so the name does not jump, and is taken out again if the table has no picture for it.
+  const BOX_ITEMS = new Map(Object.entries({
+    'Storage Container': 'StorageContainer_Patent', 'Medium Storage Container': 'MediumStorageContainer_Patent', 'Chest': 'BasicContainer_Patent', 'Small Storage Container': 'SpiceSilo_Patent',
+    'Small Ore Refinery': 'SmallOreRefinery_Patent', 'Medium Ore Refinery': 'MediumOreRefinery_Patent', 'Large Ore Refinery': 'LargeOreRefinery_Patent',
+    'Small Chemical Refinery': 'SmallChemicalRefinery', 'Medium Chemical Refinery': 'MediumChemicalRefinery_Patent', 'Spice Refinery': 'SmallSpiceRefinery',
+    'Medium Spice Refinery': 'MediumSpiceRefinery_Patent', 'Large Spice Refinery': 'LargeSpiceRefinery_Patent', 'Fabricator': 'BasicFabricator_Patent',
+    'Survival Fabricator': 'SurvivalFabricator_Patent', 'Vehicles Fabricator': 'VehicleFabricator_Patent', 'Weapons Fabricator': 'WeaponsFabricator_Patent',
+    'Garment Fabricator': 'WearablesFabricator_Patent', 'Advanced Survival Fabricator': 'AdvancedSurvivalFabricator_Patent', 'Advanced Vehicles Fabricator': 'AdvancedVehiclesFabricator_Patent',
+    'Advanced Weapons Fabricator': 'AdvancedWeaponsFabricator_Patent', 'Advanced Garment Fabricator': 'AdvancedWearablesFabricator_Patent',
+    'Sub-Fief Console': 'Totem_Small_Patent', 'Advanced Sub-Fief': 'Totem_Patent',
+  }));
+  const BOX_HEAD = ['container', 'type', 'items', 'slots used'];
+  let boxFiles = null, boxAsked = false; // type -> picture address, once the item picture table has been read (empty when it cannot be)
+  async function readBoxFiles() {
+    const files = new Map();
+    try {
+      const r = await real('/item-pictures/map.json', { credentials: 'same-origin' }), m = r.ok ? await r.json() : null, names = new Map();
+      for (const [t, n] of Object.entries(m.textures)) names.set(n, t);
+      for (const [type, id] of BOX_ITEMS) {
+        if (!Object.prototype.hasOwnProperty.call(m.ids, id)) continue;
+        const n = m.ids[id], t = names.get(n);
+        if (typeof t === 'string' && /^[0-9a-f]{12}$/.test(t) && !(Array.isArray(m.generic) && m.generic.includes(n))) files.set(type, '/item-pictures/' + t + '.png');
+      }
+    } catch (e) { files.clear(); }
+    return files;
+  }
+  function fillBox(slot) {
+    const file = boxFiles.get(slot.getAttribute('data-box'));
+    if (!file) { slot.remove(); return; }
+    slot.classList.remove('rowpic-wait');
+    slot.appendChild(el('img', { class: 'rowimg', src: file, alt: '', width: '36', height: '36', loading: 'lazy', decoding: 'async' }));
+  }
+  function boxPictures(main) {
+    for (const table of main.querySelectorAll('table')) {
+      const head = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLowerCase());
+      if (head.length !== 5 || !BOX_HEAD.every((h, i) => head[i] === h)) continue;
+      for (const row of table.querySelectorAll('tbody tr')) {
+        const first = row.children[0], second = row.children[1];
+        if (!first || !second || first.querySelector('.boxpic')) continue;
+        const type = second.textContent.trim();
+        if (!BOX_ITEMS.has(type) || (boxFiles && !boxFiles.has(type))) continue;
+        const slot = el('span', { class: 'rowpic boxpic' + (boxFiles ? '' : ' rowpic-wait'), 'aria-hidden': 'true', 'data-box': type });
+        first.insertBefore(slot, first.firstChild);
+        if (boxFiles) fillBox(slot);
+      }
+    }
+    if (!boxFiles && !boxAsked && main.querySelector('.boxpic')) {
+      boxAsked = true;
+      readBoxFiles().then((files) => { boxFiles = files; for (const slot of main.querySelectorAll('.boxpic.rowpic-wait')) fillBox(slot); });
+    }
+  }
   function tidy() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); };
+    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); boxPictures(main); };
     new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
     run();
   }
