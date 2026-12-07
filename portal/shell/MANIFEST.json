@@ -23,8 +23,8 @@
     },
     {
       "path": "shell.css",
-      "size": 8580,
-      "sha256": "825db07c8e39e417eedbf275baf85948a011a9782fe4bf96451e66264b877050"
+      "size": 8320,
+      "sha256": "bf64c56c84b5892ef23c1edf10b6a6111cccc0bf173af50ba73653a2b55507cc"
     },
     {
       "path": "source.js",
