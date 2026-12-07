@@ -8,8 +8,8 @@
     },
     {
       "path": "index.html",
-      "size": 3490,
-      "sha256": "adad9acc2b682e3914d4b6fdf83a51445423a7f45bbddca033d77dcc0fb103a3"
+      "size": 3422,
+      "sha256": "da3b28ce472cf22b2e21098e2d63174dc44cd7fff4ba5c2dce30385a7648d4fd"
     },
     {
       "path": "livemap-stub.js",
@@ -23,13 +23,13 @@
     },
     {
       "path": "shell.css",
-      "size": 11560,
-      "sha256": "df8b56e5a51b97011a9983b88e7b40dc1fee39b5ce555d319c8b381afd4a0155"
+      "size": 11484,
+      "sha256": "1cc92f2b4aca05c10cf05054dc010c0f104daa25456e14e609b7df0546dcd80e"
     },
     {
       "path": "source.js",
-      "size": 32868,
-      "sha256": "ec6a77316d756eab0ee6d71f238196679a19a6500cb5b1a13214c8c9628945d4"
+      "size": 33431,
+      "sha256": "7b3fa5cb5ad25a7c4601ed3777412de1337b80c9f79b1828ea0abe54e2a87dd0"
     },
     {
       "path": "standin.js",

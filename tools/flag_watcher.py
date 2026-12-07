@@ -11,7 +11,7 @@ Discord webhook URL is a post-only secret that only this process holds (a file o
 private channel; a webhook cannot send a literal direct message.
 
 What it posts is fixed text, never a log line copied through, with ONE exception that is checked: the start-up FLAG lines, which
-must be exactly one of the portal's five known texts (counts only: no id, no name, no position). Anything else in the log is
+must be exactly one of the portal's four known texts (counts only: no id, no name, no position). Anything else in the log is
 ignored. The same message is sent at most once an hour; a message that could not be sent is tried again every half minute. No
 address, no id, no path and no URL is ever printed or logged by this tool. The connection is made directly (no proxy, no
 redirects), to the host named by the checked webhook address only.
@@ -25,7 +25,6 @@ FLAG_TEXTS = [re.compile(p) for p in (
     r"FLAG: %s link rows? ignored: not a Steam id, a dataset file token and a status(?: \(%s of them name a usable dataset file: frozen\))?" % (N, N),
     r"FLAG: %s datasets? claimed by more than one Steam id: frozen for every claimant" % N,
     r"FLAG: %s links? marked disputed: frozen" % N,
-    r"FLAG: %s link rows? belongs? to a player who deleted their data: refused" % N,
     r"FLAG: %s Steam ids? linked to more than %s datasets: the rest are ignored" % (N, N),
 )]
 EVENT = re.compile(r"[0-9T:Z-]{20} event=([a-z-]+) status=([0-9]{3}) rid=[0-9a-f]{8} ref=(?:[0-9a-f]{8}|-) err=([A-Za-z-]{0,40}) ms=[0-9]+")
@@ -35,6 +34,7 @@ FIXED = {
     ("links", "500", "StateMissing"): "the revoked list is missing: NOBODY is served until it is restored",
     ("links", "500", "StateUnreadable"): "the revoked list cannot be read or has the wrong shape: NOBODY is served until it is put right",
     ("links", "500", "LinksUnreadable"): "the link table cannot be read: NOBODY is served until it is put right",
+    ("unlink", "500", "LinkRowsKept"): "the link table still holds the row of a player who deleted their data and the portal could not remove it (it tries again every hour): give the portal's user write access to the link table's folder, or run the pilot with --purge-deleted-rows; the player is refused meanwhile",
     ("sweep", "500", ""): "the background sweep is failing: revoked files may not be removed",
     ("vendored", "500", "TableRefused"): "the new page's files were refused (they do not match their list): the new page stays off until this is put right",
     ("sessions", "500", "KeyUnusable"): "the session key cannot be used: sessions are not kept across a restart",
@@ -44,7 +44,6 @@ FIXED = {
     ("spool", "503", "Full"): "the request spool is full: players' data requests are being dropped",
     ("spool", "503", "Failed"): "the request spool cannot be written: players' data requests are being dropped",
     ("spool", "500", "Failed"): "the request spool failed: players' data requests may be dropped",
-    ("unlink", "500", "DeleteFailed"): "a deleted player's data file could not be removed: it is not served, but the file is still on the host",
 }
 # Events that are normal now and then and need a look only when they repeat: (event, status) -> (text, lines needed, within seconds).
 # The portal writes at most one "busy" line every ten seconds, so three of them mean at least twenty seconds of turning people away.
@@ -77,7 +76,7 @@ SEND_TIMEOUT = 10
 
 def message_for(line):
     """The text to post for one log line, or None. Fixed text for the structured events; a start-up FLAG text only when it is
-    exactly one of the five the portal writes."""
+    exactly one of the four the portal writes."""
     line = line.strip()
     if any(p.fullmatch(line) for p in FLAG_TEXTS):
         return "portal start-up note: " + line[len("FLAG: "):]

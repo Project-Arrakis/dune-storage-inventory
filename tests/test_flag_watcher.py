@@ -40,7 +40,7 @@ class Messages(unittest.TestCase):
                             (event("spool", 503, "Full"), "spool is full"),
                             (event("spool", 503, "Failed"), "spool"),
                             (event("spool", 500, "Failed"), "spool"),
-                            (event("unlink", 500, "DeleteFailed"), "could not be removed")):
+                            (event("unlink", 500, "LinkRowsKept"), "--purge-deleted-rows")):
             text = flag_watcher.message_for(line)
             self.assertIsNotNone(text, line)
             self.assertIn(words, text)
@@ -48,18 +48,21 @@ class Messages(unittest.TestCase):
     def test_everyday_events_and_noise_are_ignored(self):
         for line in (event("home", 200), event("portal", 200), event("login", 302), event("busy", 503, "Busy"), event("tls", 400, "Handshake"),
                      event("deadline", 408, "Deadline"), event("sessions", 500, "KeyChanged"), event("spool", 429, "Busy"),
-                     event("unlink", 500, "LinkChanged"), "", "random text", "Dec 02 python3[1]: something", event("links", 500, "Other")):
+                     event("unlink", 500, "LinkChanged"), event("links-note", 200, "Deleted"), event("unlink", 500, "DeleteFailed"), "",
+                     "random text", "Dec 02 python3[1]: something", event("links", 500, "Other")):
             self.assertIsNone(flag_watcher.message_for(line), line)
 
-    def test_each_of_the_portals_five_start_up_flag_texts_is_posted(self):
+    def test_each_of_the_portals_four_start_up_flag_texts_is_posted(self):
         for line in ("FLAG: 1 link row ignored: not a Steam id, a dataset file token and a status",
                      "FLAG: 3 link rows ignored: not a Steam id, a dataset file token and a status (2 of them name a usable dataset file: frozen)",
                      "FLAG: 2 datasets claimed by more than one Steam id: frozen for every claimant",
                      "FLAG: 1 link marked disputed: frozen",
-                     "FLAG: 2 link rows belong to a player who deleted their data: refused",
-                     "FLAG: 1 link row belongs to a player who deleted their data: refused",
                      "FLAG: 1 Steam id linked to more than 20 datasets: the rest are ignored"):
             self.assertEqual(flag_watcher.message_for(line), "portal start-up note: " + line[len("FLAG: "):], line)
+
+    def test_the_removed_deleted_player_flag_is_not_posted_and_a_note_is_not_a_flag(self):
+        for line in ("FLAG: 2 link rows belong to a player who deleted their data: refused", "FLAG: 1 link row belongs to a player who deleted their data: refused"):
+            self.assertIsNone(flag_watcher.message_for(line), line)
 
     def test_the_texts_match_what_the_portal_really_writes(self):
         import hosted_pilot
@@ -88,7 +91,7 @@ class Messages(unittest.TestCase):
         found = set(re.findall(r'emit\("(sessions|spool|vendored|unlink)", (\d+), "00000000", err="([A-Za-z]+)"', source))
         found |= {("sessions", "500", e) for e in re.findall(r'err="StaleKept" if stale else "(NotSaved)"', source)}
         found |= {("spool", "503", e) for e in ("Full", "Failed")}
-        quiet = {("sessions", "500", "KeyChanged"), ("spool", "429", "Busy"), ("unlink", "500", "LinkChanged")}
+        quiet = {("sessions", "500", "KeyChanged"), ("spool", "429", "Busy"), ("unlink", "500", "LinkChanged"), ("unlink", "500", "DeleteFailed")}
         self.assertTrue(found)
         for key in found:
             if key not in quiet:
