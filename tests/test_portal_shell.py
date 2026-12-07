@@ -877,7 +877,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(box["grid"], 2)  # two rows of tiles, the rest scrolls sideways
         self.assertLess(box["summary"], 260)  # it was 1,215 px (17 tiles in one column)
         self.assertLess(box["note"], self.PHONE["height"] // 2)  # the line above the tab, and so the tab, is on the first screen
-        for key, ready in (("bases", "#pbody .scroll table"), ("vehicles", "#pbody .scroll table")):
+        for key, ready in (("bases", 'button[data-bstab="power"]'), ("vehicles", "#main tr.vrow")):
             self.open_player_tab(page, key, ready)
             self.assertLess(page.evaluate("document.querySelector('#pbody .card').getBoundingClientRect().top"), self.PHONE["height"], key)
 
@@ -896,7 +896,7 @@ class PortalShell(unittest.TestCase):
             .filter(e => e.getBoundingClientRect().height > 0 && (e.getBoundingClientRect().height < 43.5 || e.getBoundingClientRect().width < 43.5))
             .map(e => (e.id || e.textContent.trim().slice(0, 20)) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height))""")
         self.assertEqual(small, [])
-        self.open_player_tab(page, "bases", "#pbody .scroll table")
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
         self.assertEqual(page.evaluate("[...document.querySelectorAll('#pbody .sub button, #pbody td button')].filter(e => e.getBoundingClientRect().height < 43.5).length"), 0)
 
     def test_on_a_phone_every_row_and_table_that_scrolls_sideways_shows_it_at_the_edge(self):
@@ -920,7 +920,7 @@ class PortalShell(unittest.TestCase):
 
     def test_on_a_phone_the_bases_list_keeps_its_open_button_in_view_and_the_region_column_can_be_scrolled_to(self):
         page = self.open(viewport=self.PHONE)
-        self.open_player_tab(page, "bases", "#pbody .scroll table")
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
         box = page.query_selector("#pbody .scroll")
         geometry = """e => { const s = e.getBoundingClientRect(), o = [...e.querySelectorAll('td button, td .tag')].map(x => x.getBoundingClientRect()),
             region = [...e.querySelectorAll('th')].find(h => h.textContent.trim() === 'Region').getBoundingClientRect();
@@ -947,7 +947,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(look["anim"], "none")
         self.assertEqual(look["pills"], 2)  # both pills, as before
         self.assertLessEqual(look["header"], 60)
-        self.open_player_tab(page, "bases", "#pbody .scroll table")
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
         self.assertEqual(page.evaluate("[getComputedStyle(document.querySelector('#pbody .scroll')).maskImage, getComputedStyle(document.querySelector('#pbody .scroll td:last-child')).position]"), ["none", "static"])
 
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
