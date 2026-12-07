@@ -55,7 +55,7 @@ class PortalUnit(unittest.TestCase):
                             ("RestrictAddressFamilies", "AF_UNIX AF_INET AF_INET6"), ("UMask", "0077")):
             self.assertEqual(s.get(name), [value], name)
         self.assertNotIn(s["User"], (["root"], []))
-        self.assertNotEqual(s["User"], ["imperium-collector"])  # never the collector's user, never the bot's
+        self.assertNotEqual(s["User"], ["imperium-collector"])  # never the collector's user, never another service's
         self.assertNotIn("IPAddressDeny", s)  # its one outbound connection is Steam's, reached by name: no address list can be right
 
     def test_the_limits_are_explicit_and_cover_the_servers_threads(self):
@@ -116,7 +116,7 @@ class PortFilter(unittest.TestCase):
         self.assertEqual(len(ports), 1)
         command = " ".join(settings(PORTAL_UNIT)["ExecStart"])
         self.assertEqual(ports, {re.search(r"--port (\d+)", command).group(1)})
-        self.assertIn("policy accept", body)  # no default deny: the bot, its other services and SSH are untouched
+        self.assertIn("policy accept", body)  # no default deny: the host's other services and remote access are untouched
         self.assertNotIn("policy drop", body)
         self.assertRegex(body, r"tcp dport \d+ drop\s*\n\s*\}")  # the drop is the last rule for that port
         self.assertEqual(len(re.findall(r"\bdrop\b", body)), 1)
