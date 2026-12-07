@@ -1042,20 +1042,22 @@ class Surface(unittest.TestCase):
         self.assertIn('<script src="js/theme.js"></script>', text)
         for gone in ("Smuggler", "Player Portal", "fetch_servers", "this computer", "#sample"):
             self.assertNotIn(gone, text)
-        # a changed page is never guessed at: if an expected line is missing, the page is not served
-        path = os.path.join(env.app.portal_dir, "index.html")
-        original = open(path, "rb").read()
-        try:
-            with mock.patch.object(hosted_pilot, "BRAND", ((b"<this text is not in the page>", b"x"),)):
-                self.assertEqual(a.get("/portal/")[0], 500)
-        finally:
-            self.assertEqual(open(path, "rb").read(), original)
+        # a changed page is never guessed at: if an expected line is missing, the page is not served (the table is built on the first request, so a new
+        # server with the line missing answers 500 for every file of the page, and the one that was fine keeps serving what it built)
+        with mock.patch.object(hosted_pilot, "BRAND", ((b"<this text is not in the page>", b"x"),)):
+            changed = Env(self)
+            b = Browser(changed)
+            changed.sign_in(b, STEAM_A)
+            self.assertEqual(b.get("/portal/")[0], 500)
+            self.assertEqual(b.get("/portal/js/main.js")[0], 500)
+            self.assertIn("err=PageChanged", changed.logbuf.getvalue())
+        self.assertEqual(b.get("/portal/")[0], 200)  # the table is built again on the next request, and the page is whole again
 
     def run_surface(self, https):
         env = Env(self, https=https)
         a = Browser(env)
         env.sign_in(a, STEAM_A)
-        results = [("/", False), ("/login", False), ("/auth/callback", False), ("/portal/", False), ("/portal/js/main.js", False),
+        results = [("/", False), ("/login", False), ("/auth/callback", False),
                    ("/portal/data/d1.json", False), ("/portal/data/profile.json", False), ("/nothing", False), ("/portal/data/x", False),
                    ("/assets/imperium.css", False)]
         for path, form in results:
