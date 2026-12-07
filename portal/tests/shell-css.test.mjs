@@ -106,6 +106,14 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(phone, /position:\s*sticky;\s*right:\s*0/, "the action column of a table stays at the right edge");
 });
 
+test("issue 199: the Open button of the pinned column keeps its word, and the Top contributors cards close when the point's picture is hidden, both inside the phone block", () => {
+  const phone = statements(css).find((s) => /720px/.test(s.head)).body;
+  assert.match(phone, /\.scroll:has\(th:last-child:empty\) td:last-child \.d-btn\s*\{[^}]*white-space:\s*nowrap[^}]*overflow-wrap:\s*normal/, "the button in the pinned column does not break inside its word");
+  assert.match(phone, /\.lcc-standard-foot:has\(> img\[hidden\]\)\s*\{[^}]*display:\s*none/, "the empty foot of a banner whose picture is hidden is not drawn");
+  assert.match(phone, /\.lcc-standard:has\(\.lcc-standard-tip\[hidden\]\) > \.lcc-standard-cloth\s*\{[^}]*border-bottom-width:\s*5px/, "and the cloth closes with its gold edge");
+  assert.equal(outsidePhone(css, AT_EVERY_WIDTH, IN_THE_WIDE_PLAQUE).length, 0, "neither rule reaches a window wider than 720 px");
+});
+
 test("the player's chrome (issue 185) has the rules it needs and nothing that hides what must show", () => {
   const wide = statements(css).filter((s) => !/^@/.test(s.head));
   const rule = (sel) => (wide.find((s) => s.head === sel) ?? assert.fail(sel + " is not a rule at every width")).body;

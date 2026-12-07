@@ -77,6 +77,11 @@
   /* A table with an action column at its end (Bases: Open) keeps that column at the right edge while the other columns scroll under it. */
   .scroll:has(th:last-child:empty) { -webkit-mask-image: none; mask-image: none; animation: none; }
   .scroll th:last-child:empty, .scroll:has(th:last-child:empty) td:last-child { position: sticky; right: 0; background-color: var(--panel); box-shadow: -8px 0 8px -6px color-mix(in srgb, var(--acc) 45%, transparent); }
+  /* Issue 199: the Open button keeps its word (a design-module button breaks anywhere, so its column shrank to one letter). */
+  .scroll:has(th:last-child:empty) td:last-child .d-btn { white-space: nowrap; overflow-wrap: normal; }
+  /* Issue 199: the banner point's picture is hidden (not served), leaving an empty band under the open-edged cloth; drop the band, close the cloth. */
+  .lcc-standard-foot:has(> img[hidden]) { display: none; }
+  .lcc-standard:has(.lcc-standard-tip[hidden]) > .lcc-standard-cloth { border-bottom-width: 5px; }
 }
 
 /* A browser without scroll-linked animation (no fade that follows the scrolling): a fixed fade on the right edge of the same parts, which are the only ones that can scroll sideways. */

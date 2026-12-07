@@ -978,6 +978,85 @@ class PortalShell(unittest.TestCase):
         self.assertTrue(end["region"])  # ... and is reached by scrolling, with the Open button still in view
         self.assertTrue(end["open"])
 
+    # ---- issue 199: the Open button of the pinned column keeps its word, the Top contributors cards close
+
+    OPEN_GEOMETRY = """sel => [...document.querySelectorAll(sel)].map(b => { const s = b.closest('.scroll').getBoundingClientRect(), r = b.getBoundingClientRect(),
+        range = document.createRange(); range.selectNodeContents(b);
+        return { text: b.textContent.trim(), width: r.width, height: r.height, lines: range.getClientRects().length, inView: r.left >= s.left - 1 && r.right <= s.right + 1,
+                 pinned: getComputedStyle(b.closest('td')).position === 'sticky', wraps: getComputedStyle(b).whiteSpace }; })"""
+
+    def assert_open_buttons(self, page, count, label, sel="button[data-act=openInv]"):
+        buttons = page.evaluate(self.OPEN_GEOMETRY, sel)
+        self.assertEqual(len(buttons), count, label)
+        for b in buttons:
+            self.assertEqual(b["text"], "Open", label)
+            self.assertEqual(b["lines"], 1, "%s: the word wraps (%r)" % (label, b))  # not "O / p / e / n"
+            self.assertGreaterEqual(b["width"], 44, "%s: %r" % (label, b))  # as wide as a finger
+            self.assertAlmostEqual(b["height"], 44, delta=1, msg="%s: %r" % (label, b))  # and as high, not 50 with four lines of one letter
+            self.assertTrue(b["inView"], "%s: the button is out of view (%r)" % (label, b))
+            self.assertTrue(b["pinned"], "%s: the column is no longer pinned (%r)" % (label, b))
+
+    def test_on_a_phone_the_open_button_of_bases_inventory_and_bases_keeps_its_word_on_one_line_at_44_px_and_in_view(self):
+        page = self.open(viewport=self.PHONE)
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.assert_open_buttons(page, 1, "the Bases list", "button[data-bsopen]")  # the first base is the one that is open (it says "Open below")
+        self.open_base_tab(page, "inventory", "Inventory")
+        page.wait_for_selector('button[data-act="openInv"]')
+        self.assert_open_buttons(page, 4, "Bases > Inventory, Storage")
+        page.click('button[data-bsgrp="refining"]')
+        page.wait_for_selector('button[data-bsgrp="refining"].on', timeout=10000)
+        self.assert_open_buttons(page, 1, "Bases > Inventory, Refining")
+        self.assert_clean()
+
+    def test_on_a_phone_a_table_too_wide_for_the_screen_still_has_its_open_button_whole_and_in_view_at_both_ends(self):
+        d = read_json("sample", "d1.json")
+        for c in d["player"]["storage"]["bases"][0]["containers"]:
+            c["name"] = "Extraordinarilylongunbrokencontainername " + c["name"]  # one long word: the Container column cannot wrap it, so the table is wider than the phone (the type stays, it sorts the group)
+        page = self.open(d, viewport=self.PHONE)
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.open_base_tab(page, "inventory", "Inventory")
+        page.wait_for_selector('button[data-act="openInv"]')
+        box = page.query_selector("#pbody .scroll:has(button[data-act=openInv])")
+        self.assertTrue(page.evaluate("e => e.scrollWidth > e.clientWidth", box), "the long names make the table scroll sideways")
+        self.assert_open_buttons(page, 4, "scrolled to the start")
+        page.evaluate("e => { e.scrollLeft = 10000; }", box)
+        page.wait_for_timeout(100)
+        self.assert_open_buttons(page, 4, "scrolled to the end")
+
+    def test_above_720_px_the_open_button_is_what_it_was(self):
+        page = self.open()  # 1400 x 1000
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.open_base_tab(page, "inventory", "Inventory")
+        page.wait_for_selector('button[data-act="openInv"]')
+        look = page.evaluate("""() => [...document.querySelectorAll('button[data-act=openInv]')].map(b => [getComputedStyle(b).whiteSpace, getComputedStyle(b).overflowWrap, getComputedStyle(b.closest('td')).position])""")
+        self.assertEqual(look, [["normal", "anywhere", "static"]] * 4)
+
+    def test_on_a_phone_the_two_top_contributors_cards_of_the_landsraad_plaque_show_in_full_inside_the_plaque(self):
+        for size in (self.PHONE, {"width": 360, "height": 740}, {"width": 320, "height": 700}):
+            page = self.open(viewport=size)
+            self.open_landsraad(page)
+            page.wait_for_function("() => [...document.querySelectorAll('.lcc-standard-tip')].every(i => i.hidden)", timeout=10000)  # the point's picture is not served: the page hides it
+            cards = page.evaluate("""() => { const p = document.querySelector('.lcc-plaque').getBoundingClientRect();
+                return [...document.querySelectorAll('.lcc-plaque .lcc-standard')].map(s => { const b = s.getBoundingClientRect(), c = s.querySelector('.lcc-standard-cloth'), cb = c.getBoundingClientRect(), t = c.querySelector('.lcc-standard-none, .lcc-standard-list').getBoundingClientRect();
+                    return { head: c.querySelector('.lcc-standard-h').textContent.trim(), inside: b.left >= p.left && b.right <= p.right && b.bottom <= p.bottom && b.top >= p.top,
+                             band: b.bottom - cb.bottom, edge: parseFloat(getComputedStyle(c).borderBottomWidth), textIn: t.bottom <= cb.bottom, noteOk: c.scrollHeight <= c.clientHeight + 1 }; }); }""")
+            self.assertEqual(len(cards), 2, size)
+            for card in cards:
+                self.assertEqual(card["head"], "TOP CONTRIBUTORS", size)
+                self.assertTrue(card["inside"], (size, card))  # inside the plaque on all four sides
+                self.assertLessEqual(card["band"], 1, (size, card))  # no empty band under the cloth (it was the 70 px of the missing picture)
+                self.assertGreaterEqual(card["edge"], 4, (size, card))  # the cloth closes with its gold edge
+                self.assertTrue(card["textIn"] and card["noteOk"], (size, card))  # "Names not shown" is whole
+            self.assertEqual(page.evaluate("""() => { const p = document.querySelector('.lcc-plaque'); return p.scrollWidth <= p.clientWidth + 1 && p.scrollHeight <= p.clientHeight + 1; }"""), True, size)
+            self.assert_clean()
+
+    def test_above_940_px_the_landsraad_plaque_cards_are_what_they_were(self):
+        page = self.open()  # 1400 x 1000: the wide layout draws the points in the artwork
+        self.open_landsraad(page)
+        look = page.evaluate("""() => [...document.querySelectorAll('.lcc-plaque .lcc-standard')].map(s => { const c = s.querySelector('.lcc-standard-cloth'); return [getComputedStyle(c).display, getComputedStyle(c).borderBottomWidth,
+            s.querySelector('.lcc-standard-foot') ? getComputedStyle(s.querySelector('.lcc-standard-foot')).display : null]; })""")
+        self.assertEqual(look, [["contents", "0px", "none"]] * 2)
+
     def test_above_720_px_the_page_is_what_it_was(self):
         page = self.open()  # 1400 x 1000
         look = page.evaluate("""() => { const c = s => getComputedStyle(document.querySelector(s));
