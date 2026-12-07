@@ -40,7 +40,7 @@ What it does (threat model sections 5 to 12):
     hash of the Steam id) is recorded too (so the same person is not served under a NEW token either), every row of the player is
     removed from the link table (the table is rewritten whole or not at all), and every session ends. The order is fixed: the state
     file first (the marker refuses the player whatever happens next), then the link table, then the files. A step that fails after
-    the first leaves the player refused, logs one fixed line, and is finished by `--purge-deleted-rows` or the sweep (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a).
+    the first leaves the player refused, logs one fixed line, and is finished by the sweep (maintain: at most hourly after a failure) or by `--purge-deleted-rows` (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a).
   * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
     shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
   * a connection lives at most REQUEST_DEADLINE seconds (HEADER_DEADLINE of them for the request line and headers), at most MAX_CONNECTIONS
@@ -143,6 +143,7 @@ TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake
 REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
 HEADER_DEADLINE = 10         # of those, seconds a client gets to finish the request line and headers: no address is known before that, so a slow start must not hold a place for the whole 30
 MAX_PER_CLIENT = 48          # connections one client (the limiter's key) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json)
+ROWS_RETRY_EVERY = 3600      # seconds between the portal's own tries to remove the link rows of a player who deleted their data
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns the vendored page's files on; anything else, or no file, is off
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
@@ -242,10 +243,11 @@ def parse_proxies(values):
     return frozenset(out)
 
 
-def atomic_write(path, data, mode=None):
+def atomic_write(path, data, mode=None, check=None):
     """Write the whole file or none of it, and make it durable: the temporary file is flushed to disk before the rename, and the
     folder after it (best effort: some platforms cannot open a folder, and then only the first part is done). mode, when given,
-    is the file's permission bits (the collector makes files the portal's user may read); the default is the owner alone."""
+    is the file's permission bits (the collector makes files the portal's user may read); the default is the owner alone. check, when given, is
+    called after the temporary file is complete and just before the rename: if it raises, nothing replaces the old file."""
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
     try:
@@ -255,6 +257,8 @@ def atomic_write(path, data, mode=None):
             os.fsync(f.fileno())
             if mode is not None and hasattr(os, "fchmod"):
                 os.fchmod(f.fileno(), mode)  # only now: a temporary file left by a killed process is never group-readable
+        if check is not None:
+            check()
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -306,38 +310,103 @@ def tombstone(pepper, steam_id):
     return hashlib.sha256((pepper + ":" + steam_id).encode()).hexdigest()
 
 
-def rewrite_links(path, drop):
-    """Rewrite the link table without the rows for which drop(row) is true, and say how many went. The whole table or none of it: the new file is written
-    and flushed beside the old one and renamed over it (atomic_write), and nothing is written when no row matches. The file keeps its permission bits and every
-    key other than "links". A table that is not exactly an object with a "links" list is never rewritten (ValueError): it may hold the operator's own rows.
-    A missing, unreadable or too big file raises as well; the caller decides what that means."""
-    st = os.stat(path)
-    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LINKS_FILE:
-        raise ValueError("the link table is not a plain file of a sane size")
-    with open(path, encoding="utf-8-sig") as f:
-        value = json.load(f)
-    rows = value.get("links") if isinstance(value, dict) else None
-    if not isinstance(rows, list):
-        raise ValueError("the link table has no links list")
-    kept = [row for row in rows if not drop(row)]
-    if len(kept) == len(rows):
-        return 0
-    atomic_write(path, json.dumps(dict(value, links=kept), indent=1).encode("utf-8"), stat.S_IMODE(st.st_mode))
-    return len(rows) - len(kept)
+class LinksChanged(OSError):
+    """The link table was replaced or written by someone else while it was being rewritten."""
 
 
-def purge_deleted_rows(links_path, state_path):
+REWRITE_TRIES = 4    # how often a rewrite starts over when the link table changed under it (the collector writes the same file)
+
+
+def _read_links_file(path):
+    """(the parsed table, its stat) read through one descriptor, refusing a link, a folder, a pipe and a file past MAX_LINKS_FILE. Never follows a symbolic link."""
+    if not stat.S_ISREG(os.lstat(path).st_mode):  # a symbolic link is not a regular file here: the rename would replace the link, not the file it points at
+        raise ValueError("the link table is not a plain file")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LINKS_FILE:
+            raise ValueError("the link table is not a plain file of a sane size")
+        data = f.read(MAX_LINKS_FILE + 1)
+    if len(data) > MAX_LINKS_FILE:
+        raise ValueError("the link table is too big")
+    return json.loads(data.decode("utf-8-sig")), st
+
+
+def _same_file(a, b):
+    return (a.st_ino, a.st_dev, a.st_size, a.st_mtime_ns) == (b.st_ino, b.st_dev, b.st_size, b.st_mtime_ns)
+
+
+def rewrite_links(path, choose, dry_run=False):
+    """Rewrite the link table without some rows and return (how many went, how many were held back). choose(rows) is given the table's list of rows and
+    returns (the set of positions to drop, the number it held back). The whole table or none of it: the new file is written and flushed beside the old one
+    and renamed over it (atomic_write), and nothing is written when nothing is dropped (or when dry_run: the count only). The file keeps its permission
+    bits and every key other than "links"; it is written out again in one standard layout (indent of one space), so a hand-made layout (spacing, line
+    breaks) is reformatted, though every value and every key order is kept. A table that is not exactly an object with a "links" list is never rewritten (ValueError):
+    it may hold the operator's own rows. A symbolic link, a missing, unreadable or too big file raises as well; the caller decides what that means.
+    The collector writes this file too (read, change, rename, with no lock the two share): the table's identity and size and time are looked at again
+    just before the rename and the work starts over (REWRITE_TRIES times) if they moved. What is left is the instant between that look and the rename:
+    a row the collector writes in it is lost, which for a tombstoned player is harmless (the marker still refuses them) and for anyone else is the
+    collector's own next pass putting it back. That window is accepted (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a)."""
+    for _ in range(REWRITE_TRIES):
+        value, st = _read_links_file(path)
+        rows = value.get("links") if isinstance(value, dict) else None
+        if not isinstance(rows, list):
+            raise ValueError("the link table has no links list")
+        drop, held = choose(rows)
+        if not drop or dry_run:
+            return (len(drop) if dry_run else 0), held
+        kept = [row for i, row in enumerate(rows) if i not in drop]
+
+        def still_the_same():
+            if not _same_file(os.lstat(path), st):
+                raise LinksChanged("the link table changed while it was being rewritten")
+        try:
+            atomic_write(path, json.dumps(dict(value, links=kept), indent=1).encode("utf-8"), stat.S_IMODE(st.st_mode), check=still_the_same)
+        except LinksChanged:
+            continue
+        return len(drop), held
+    raise LinksChanged("the link table kept changing")
+
+
+def steam_id_rows(steam_id):
+    """choose() for rewrite_links: every row of one Steam id."""
+    def choose(rows):
+        return {i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("steam_id") == steam_id}, 0
+    return choose
+
+
+def deleted_player_rows(pepper, tombstones):
+    """choose() for rewrite_links: every row whose Steam id has a tombstone, except a row whose dataset another Steam id (or a row that cannot be read) also
+    names: that is a frozen claim, the operator's to settle by hand, and it is counted as held back, not removed."""
+    def choose(rows):
+        owners = {}
+        for row in rows:
+            token = row.get("dataset") if isinstance(row, dict) else None
+            if isinstance(token, str):
+                owners.setdefault(token, []).append(row.get("steam_id"))
+        drop, held = set(), 0
+        for i, row in enumerate(rows):
+            sid = row.get("steam_id") if isinstance(row, dict) else None
+            if not (isinstance(sid, str) and STEAM_ID.fullmatch(sid) and tombstone(pepper, sid) in tombstones):
+                continue
+            if any(other != sid for other in owners.get(row.get("dataset"), ())):
+                held += 1
+            else:
+                drop.add(i)
+        return drop, held
+    return choose
+
+
+def purge_deleted_rows(links_path, state_path, dry_run=False):
     """The operator's tool: remove from the link table every row of a Steam id that has a tombstone in the state file (what unlink does for one player), and
-    return how many rows went. Needs a state file the server itself would read (read_state), so a damaged one removes nothing. Safe to run again, and while
-    the server runs. Raises ValueError or OSError with nothing changed."""
+    return (how many rows went, how many were held back because another Steam id also names the dataset). With dry_run nothing is written and the first number
+    is what would go. Needs a state file the server itself would read (read_state), so a damaged one removes nothing. Safe to run again. It runs as the user
+    who runs it, so it needs the same write access to the link table's folder as the portal; run it with the server stopped, or accept the window described
+    in rewrite_links. Raises ValueError or OSError with nothing changed."""
     _, pepper, tombstones = Pilot.read_state(state_path)
     if not pepper or not tombstones:
-        return 0
-
-    def dead(row):
-        sid = row.get("steam_id") if isinstance(row, dict) else None
-        return isinstance(sid, str) and STEAM_ID.fullmatch(sid) is not None and tombstone(pepper, sid) in tombstones
-    return rewrite_links(links_path, dead)
+        return 0, 0
+    return rewrite_links(links_path, deleted_player_rows(pepper, tombstones), dry_run)
 
 
 # ---------------------------------------------------------------------------------------------- the link table
@@ -555,6 +624,7 @@ class Pilot:
         # --keep-sessions: a stable key (so a player's keyed reference is the same after a restart) and a file of session hashes
         # beside the state file. Whatever is wrong with either, the portal still starts, with memory-only sessions.
         self.sessions_path, self._sessions_dirty, self._sessions_saved = None, False, 0.0
+        self._rows_next = 0.0  # not before this time does the sweep try again to remove the link rows of players who deleted their data
         self._sessions_gen, self._sessions_written, self._save_lock = 0, 0, threading.Lock()
         if not keep_sessions:
             try:  # a run without the feature ends sessions without writing the file: its rows must not come back at a later start
@@ -691,6 +761,7 @@ class Pilot:
         try:
             with self.lock:
                 self.refresh()
+                self.finish_deleted_rows()
                 orphans = self.orphans()
                 self.expire_sessions(self.clock())
                 due = self._sessions_dirty and self.clock() - self._sessions_saved >= SESSIONS_SAVE_EVERY
@@ -700,6 +771,27 @@ class Pilot:
                 self.log.emit("orphans-flag", 200, "00000000", err="Flagged")
         except Exception as e:  # a failing tick must not stop the next one
             self.log.emit("sweep", 500, "00000000", err=re.sub(r"[^A-Za-z]", "", type(e).__name__)[:40] or "Unknown")
+
+    def finish_deleted_rows(self):
+        """Called with the lock held, from the sweep: when the link table still holds a row of a player who deleted their data (an unlink that was killed
+        between the marker and the rewrite, a failed rewrite, a table restored from an older copy), remove it, once, and not more often than every
+        ROWS_RETRY_EVERY seconds (a pass that removed something does not wait). A failure logs the same fixed line as unlink does (LinkRowsKept), so the operator is alerted. The marker refuses the
+        player all the while: this only takes the id and the note out of the table."""
+        if not (self._healthy and self._links.deleted_rows and self._pepper and self._tombstones):
+            return
+        now = self.clock()
+        if now < self._rows_next:
+            return
+        self._rows_next = now + ROWS_RETRY_EVERY
+        try:
+            removed, _ = rewrite_links(self.links_path, deleted_player_rows(self._pepper, self._tombstones))
+        except Exception:
+            self.log.emit("unlink", 500, "00000000", err="LinkRowsKept")
+            return
+        if removed:
+            self._rows_next = 0.0  # done: a copy of the table restored later, with the row back in it, is dealt with at the next tick
+            self._signature = None
+            self.refresh()
 
     @staticmethod
     def read_state(path):
@@ -1256,9 +1348,10 @@ class Pilot:
             atomic_write(self.state_path, json.dumps({"revoked": revoked, "pepper": pepper, "tombstones": tombstones},
                                                      indent=1).encode("utf-8"), STATE_MODE)  # first: a failure here deletes nothing
             try:  # second: the player's rows leave the link table (the marker above already refuses them, so a failure here keeps nobody served)
-                rewrite_links(self.links_path, lambda row: isinstance(row, dict) and row.get("steam_id") == steam_id)
-            except (OSError, ValueError, RecursionError):
-                self.log.emit("unlink", 500, "00000000", err="LinkRowsKept")  # finished by --purge-deleted-rows (the files below still go)
+                rewrite_links(self.links_path, steam_id_rows(steam_id))
+            except Exception:  # any failure at all: the one fixed line always fires; the portal tries again (maintain) and so can the operator
+                self.log.emit("unlink", 500, "00000000", err="LinkRowsKept")
+                self._rows_next = self.clock() + ROWS_RETRY_EVERY
             for token in tokens:
                 try:
                     os.remove(os.path.join(self.datasets, token))
@@ -1298,9 +1391,12 @@ NOTICE = ("<dl class=\"facts\">"
           "and nothing else.</dd></div>"
           "<div><dt>How long it is kept</dt><dd>Until you delete it or the operator removes it. Nothing is sold or shared.</dd></div>"
           "<div><dt>Your choice</dt><dd>Sign in and press \"Unlink and delete my data\". Your character data is deleted from this site at once "
-          "and is never shown again, and your Steam id and the operator's note are removed from the operator's link list. One thing is kept so that you are not "
-          "shown again: a scrambled copy of your Steam id (a salted hash; someone who holds that file could still test a guessed id against it). "
-          "Nightly copies made before you deleted can still hold your link row until they expire, within 30 days.</dd></div>"
+          "and is never shown again. Your Steam id and the operator's note are taken out of the operator's link list when the unlink finishes; "
+          "if that step fails the operator is alerted and removes them, and you are still not shown meanwhile. One thing is kept so that you are not "
+          "shown again: a scrambled copy of your Steam id (a salted hash). The salt is kept in the same file and Steam ids are easy to enumerate, so "
+          "whoever holds that file can work your id out from it; it is readable only by the operator's own accounts. "
+          "Nightly copies made before you deleted can still hold your link row until they expire, within 30 days, and the operator may hold copies of "
+          "their own, which they delete by hand.</dd></div>"
           "<div><dt>Cookies</dt><dd>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. "
           "No tracking, no ads, nothing loaded from other sites.</dd></div>"
           "</dl>")
@@ -1949,15 +2045,19 @@ def main(argv=None):
     ap.add_argument("--switch-file", metavar="FILE", help="the file whose word 'on' turns the vendored page's files on (default: %s next to "
                     "the state file); missing, or any other content, is off" % SWITCH_FILE)
     ap.add_argument("--purge-deleted-rows", action="store_true", help="do not start the server: remove from the link table every row of a Steam id "
-                    "that has a tombstone (what unlink does for one player; the operator's tool after a restore or a failed unlink), say how many, and stop")
+                    "that has a tombstone (what unlink does for one player; the operator's tool after a restore or a failed unlink), say how many, and stop. "
+                    "A row whose dataset another Steam id also names is left alone and counted apart")
+    ap.add_argument("--dry-run", action="store_true", help="with --purge-deleted-rows: change nothing, only say how many rows it would remove")
     a = ap.parse_args(argv)
     if a.purge_deleted_rows:
         _, links, state = default_paths(a.datasets, a.links, a.state)
         try:
-            n = purge_deleted_rows(links, state)
-        except (OSError, ValueError, RecursionError) as e:
-            sys.exit("Nothing was removed: the state file or the link table cannot be used (%s)" % e.__class__.__name__)
-        print("Removed %d link row%s of players who deleted their data." % (n, "" if n == 1 else "s"))
+            n, held = purge_deleted_rows(links, state, a.dry_run)
+        except Exception as e:
+            sys.exit("Nothing was removed: the state file or the link table cannot be used (%s)" % re.sub(r"[^A-Za-z]", "", e.__class__.__name__)[:40])
+        print("%s %d link row%s of players who deleted their data." % ("Would remove" if a.dry_run else "Removed", n, "" if n == 1 else "s"))
+        if held:
+            print("Left alone: %d row%s whose dataset another Steam id also names (a frozen claim: settle it by hand)." % (held, "" if held == 1 else "s"))
         return
     if not 0 <= a.port < 65536:
         sys.exit("--port must be between 0 and 65535")
