@@ -138,7 +138,7 @@ Consequences:
 
 - A dataset (one character on one server) belongs to **one** Steam id. A Steam id may link to **several** datasets (several characters or servers of one person; decided 2026-12-02): the pilot serves them to that player only, by position in the session's own list, and deletes all of them together on unlink. A dataset claimed by two Steam ids is frozen for both, and a frozen claimant is held back entirely.
 - An actor id can be linked to **one** Steam id. A second claim on the same actor is refused and flagged to the operator, never silently replaced (it may be an account takeover, a handover, or an attack).
-- A match by name alone is **never** a link.
+- A match by name alone is **never** a link. The collector's link is the Steam id from the player's profile (a keyed hash, kept in memory); once it names an actor id, every read of that character goes to that actor's own route, and a name is only a search term to find a row, never what decides whose data it is (a search row counts only when its own actor id is the matched one, issue 217).
 - The link records when and how it was made, so it can be reviewed and revoked.
 - Unlinking is immediate and deletes that player's datasets for that server.
 
