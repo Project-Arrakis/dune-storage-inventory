@@ -538,7 +538,7 @@ class PortalShell(unittest.TestCase):
             self.assertEqual((closed["buttons"], closed["label"], closed["expanded"], closed["type"]), (1, "More", "false", "button"), key)
             self.assertGreaterEqual(closed["height"], 44, key)
             self.assertTrue(closed["restHidden"] and not closed["restShown"], key)
-            self.assertEqual((closed["hasStyle"], closed["ids"]), (False, 0), key)  # no inline style, no id inside the note
+            self.assertEqual((closed["hasStyle"], closed["ids"]), (False, 2), key)  # no inline style; the two ids inside the note are the button's and the rest's, for aria-controls and the focus (issue 262)
             for fact in facts:
                 self.assertIn(fact, self.note_text(page), key)  # nothing is dropped: the rest is in the page while it is hidden
                 self.assertNotIn(fact, page.inner_text("#portal-note"), key)  # and it is not on the screen
@@ -1523,6 +1523,37 @@ class PortalShell(unittest.TestCase):
             self.assertEqual(page.locator("#main td > span[aria-hidden=true] + .sr").first.text_content(), "Not reported")
             self.assertEqual(self.problems, [])
 
+    def test_the_page_has_a_skip_link_named_landmarks_column_headers_and_a_named_more_button_that_keeps_the_focus(self):
+        """Issue 262, at both widths: the first Tab stop skips to the content; the navigation, the bar and the note are named; header cells have a scope, tables a name; the More button is named and controls the rest."""
+        for viewport in (None, {"width": 390, "height": 844}):
+            page = self.open(viewport=viewport)
+            self.assertLess(page.locator(".skip").bounding_box()["y"], 0)  # above the page until it has the focus
+            page.keyboard.press("Tab")
+            self.assertEqual(page.evaluate("document.activeElement.className"), "d-btn skip")
+            self.assertGreaterEqual(page.locator(".skip").bounding_box()["y"], 0)
+            page.keyboard.press("Enter")
+            self.assertEqual(page.evaluate("document.activeElement.id"), "main")  # the content, past the header, the bar and the tab row
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('nav, main, #chrome')].map(e => [e.id, e.getAttribute('role'), e.getAttribute('aria-label')])"),
+                             [["chrome", "region", "Character, names and account"], ["nav", None, "Portal sections"], ["main", None, None]])
+            self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('#main thead th')].filter(th => th.getAttribute('scope') !== 'col').length"), 0)
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('#main table')].filter(t => !(t.getAttribute('aria-label') || '').trim()).length"), 0)
+            label, heading = page.evaluate("() => { const t = document.querySelector('#main table'); return [t.getAttribute('aria-label'), t.closest('.card').querySelector('h3').textContent.trim()]; }")
+            self.assertEqual(label, heading)
+            note, button = page.locator("#portal-note"), page.locator("#portal-note-btn")
+            self.assertEqual((note.get_attribute("role"), note.get_attribute("aria-label")), ("note", "About this tab"))
+            self.assertEqual((button.inner_text(), button.get_attribute("aria-label"), button.get_attribute("aria-expanded")), ("More", "More about this tab", "false"))
+            self.assertTrue(page.evaluate("() => { const b = document.getElementById('portal-note-btn'); return document.getElementById(b.getAttribute('aria-controls')).parentNode === b.parentNode; }"))
+            button.click()
+            self.assertEqual((button.inner_text(), button.get_attribute("aria-label"), button.get_attribute("aria-expanded")), ("Less", "Less about this tab", "true"))
+            # the page draws the tab again while the button has the focus: the new button gets it back, and an opened note stays open
+            page.focus("#portal-note-btn")
+            page.evaluate("window.__old = document.getElementById('portal-note-btn'); document.querySelector('button[data-bstab=\"water\"]').click()")
+            page.wait_for_function("() => document.getElementById('portal-note-btn') !== window.__old", timeout=10000)
+            self.assertEqual(page.evaluate("document.activeElement.id"), "portal-note-btn")
+            self.assertEqual(page.get_attribute("#portal-note-btn", "aria-expanded"), "true")
+            self.assertEqual(self.problems, [])
+
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
         page = self.open()
         items = json.loads(self.answer(page, "/api/catalog/items")["text"])
@@ -1626,7 +1657,7 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         link = page.locator("#chrome #home-link")
         self.assertEqual((link.evaluate("e => e.localName"), link.get_attribute("href")), ("a", "/"))
-        self.assertEqual(link.text_content(), "Sign out or delete data")
+        self.assertEqual(link.text_content(), "Account page: sign out or delete data")  # its purpose is in its words (issue 262), not only in the hover text
         for word in ("Imperium home", "Sign out", "Sign out everywhere", "Unlink and delete my data"):  # the classic wording of the home page's controls, in the link's title
             self.assertIn(word, link.get_attribute("title"))
         self.assertEqual(page.locator("#chrome form, #chrome input, #chrome select, #chrome textarea").count(), 0)
