@@ -6,9 +6,9 @@
     "file readonly.js": 600,
     "file standin.js": 5000,
     "file adapter.js": 74500,
-    "file source.js": 27000,
+    "file source.js": 31500,
     "file livemap-stub.js": 700,
-    "file shell.css": 8800,
+    "file shell.css": 9000,
     "blocking bytes": 606500,
     "blocking files": 20,
     "script bytes": 1150500,
@@ -24,5 +24,15 @@
     "font bytes": 24000,
     "image bytes": 9500,
     "draw ms": 5000
+  },
+  "pictures": {
+    "about": "What the pictures change of stage 1 (issue 212) is measured here, not hidden in the totals above. 'image bytes' above is not raised: the new pictures cost no byte on the boot (the Bases > Inventory table is not drawn on boot). 'new picture files' and 'new picture bytes' are the files and bytes the stage adds to what is served (none: the 96 reward addresses are aliases of item pictures already in the table, and the container slots show the same item pictures); the first change that adds a picture file must raise them in the same pull request and add its rows to portal/art/MANIFEST.json. 'container code bytes' is the picture code of source.js (from its comment to the start of tidy()). 'extra requests when Bases > Inventory opens' is the one read of /item-pictures/map.json the slots need, asked for once and only when a listed container is drawn, then at most one picture request per listed type. Read by portal/tests/shell-container-pictures.test.mjs and tests/test_hosted_static.py.",
+    "reward aliases": 96,
+    "reward alias new bytes": 0,
+    "container types": 23,
+    "container code bytes": 5000,
+    "new picture files": 0,
+    "new picture bytes": 0,
+    "extra requests when Bases > Inventory opens": 1
   }
 }
