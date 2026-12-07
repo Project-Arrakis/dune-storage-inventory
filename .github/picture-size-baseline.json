@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "path": "portal/vendor/tau/maps/arrakeen.png",
+      "sha256": "82e6718416780fb97c85277c8a737d6b2d37f5753b07aacaa991c53a7a8650bb",
+      "bytes": 737158,
+      "reason": "present when the picture-size guard was added; shrink it or record the decision"
+    },
+    {
+      "path": "portal/vendor/tau/maps/harko-village.png",
+      "sha256": "346e5e4260a0876975ac90000b51749ea9b434329f44f76ef0cb48954514e208",
+      "bytes": 953428,
+      "reason": "present when the picture-size guard was added; shrink it or record the decision"
+    }
+  ]
+}

@@ -71,3 +71,10 @@ jobs:
     uses: Project-Arrakis/.github/.github/workflows/reusable-link-check.yml@2b8bd347453e032e6085cd42fafcdf659245a7dd # main, 2026-11-29
     with:
       paths: "README.md CHANGELOG.md"
+
+  picture-size:
+    permissions:
+      contents: read
+    uses: Project-Arrakis/.github/.github/workflows/reusable-picture-size.yml@1879bfcdc6acb90157225ee26b9c795fa6c969f8 # merge commit of Project-Arrakis/.github#14
+    with:
+      tools-ref: 1879bfcdc6acb90157225ee26b9c795fa6c969f8
