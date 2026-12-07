@@ -141,6 +141,15 @@
   }
   win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago });
 
+  // The tab and the history name the site the player is on (issue 253). The editor's code writes its own name into the title on every tab change ("Player - Skills - Tabr Tau"); this keeps the page-specific part
+  // and puts the portal's name in place of the editor's, now and each time the page writes the title again. The title is text only: nothing else is read or set.
+  const tabTitle = win.document.querySelector('title');
+  if (tabTitle && typeof win.MutationObserver === 'function') {
+    const rename = () => { const now = win.document.title, next = now.replace(/Tabr Tau/g, 'Player Portal'); if (next !== now) win.document.title = next; };
+    new win.MutationObserver(rename).observe(tabTitle, { childList: true, characterData: true, subtree: true });
+    rename();
+  }
+
   // What this page has read, for the chrome: the file names the profile lists, the position shown, the dataset shown, the profile's sync, and the label of each dataset read so far.
   let state = null;
   const link = (pos, hide) => {
