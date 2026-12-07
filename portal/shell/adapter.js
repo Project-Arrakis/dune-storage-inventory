@@ -8,7 +8,7 @@
 //   - a value the snapshot does not hold is absent or null, never made up as zero (a null shows as a dash on the page).
 //
 // Done so far (issue 133): the player summary and the chrome the page reads at start-up, the Reputation tab and the Inventory tab (read-only mode opens on Inventory, so the
-// page needs it to draw anything); group (a), issue 139: Crafting, Research, Building sets and Journey. Not yet: the other tabs, and the item catalogue from the editor's game
+// page needs it to draw anything); group (a), issue 139: Crafting and Research (the Building sets, Journey and Customizations tabs are dropped from the page, issue 206, so nothing here answers for them). Not yet: the other tabs, and the item catalogue from the editor's game
 // data (group f of issue 133): until then the catalogue answer holds only the items of this snapshot, named as the snapshot names them.
 // Group (b), issue 145: Bases (the list, and the Power, Water and Inventory sub-tabs the read-only page keeps), Vehicles, and the contents of a base container. The numbers that
 // join a row to its list (a base, a container, a vehicle) are positions in the answer, never a number of the game's database. Four routes take one number in their query
@@ -18,7 +18,7 @@
 // each house's representative joined by the house's name from a fixed table. Houses, terms and decrees are numbered by their position in the answer, and what other players gave is never carried.
 //
 // What the snapshot does not hold stays out of the answer (never made up), and notes() says so in words for the page to show on the tab. The snapshot keeps only the rows the
-// character has (its recipes, its research entries, the sets it owns, the steps it has started); the editor's own tables fill the rest of its lists (group f), so until then a
+// character has (its recipes and its research entries); the editor's own tables fill the rest of its lists (group f), so until then a
 // list here is the character's own and nothing else.
 (function (win) {
   'use strict';
@@ -98,12 +98,12 @@
   // The words of an item's game name (BP_IronIngot_C -> Iron Ingot): the name the portal gives an item that the snapshot does not name. The editor's own catalogue of item names is part of the
   // editor's program, not of the files the portal serves, so this is the portal's stand-in for it (a later step may serve that catalogue: see the catalogue issue).
   const idWords = (id) => String(id).replace(/^BP_/i, '').replace(/_C(_\d+)?$/i, '').replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/([0-9])([A-Z][a-z])/g, '$1 $2').trim();
-  // The name of a row of a list that the snapshot may not name (a recipe, a research entry, a building set, a cosmetic, a journey step). The data's own name is used where it has one. Where it has none
+  // The name of a row of a list that the snapshot may not name (a recipe, a research entry). The data's own name is used where it has one. Where it has none
   // (the editor's catalogue of names is not served yet, see the catalogue issue) the row is named by the words of its game id, without the kind of the id ("Recipe_FoundationBasic" -> "Foundation Basic"), and a
   // name that is itself a raw id is read the same way. An id that gives no words is called "Name not reported". The id stays in its own column of the page, and in the row's tooltip.
   const NAME_NOT_REPORTED = 'Name not reported';
-  const ID_KIND = /^(?:Recipe|Research|RCP|BLD|Customization|Customisation|BuildingSet|Story|Contract|Codex|Tutorial|Journey)_+/i;
-  const looksLikeId = (s) => /^(?:BP|Recipe|Research|RCP|BLD|Customization|Customisation|BuildingSet|Story|Contract|Codex|Tutorial|Journey)_\S+$/i.test(s);
+  const ID_KIND = /^(?:Recipe|Research|RCP|BLD)_+/i;
+  const looksLikeId = (s) => /^(?:BP|Recipe|Research|RCP|BLD)_\S+$/i.test(s);
   function rowWords(id) {
     const w = idWords(String(id).trim().replace(/^BP_/i, '').replace(ID_KIND, '').slice(0, 120));
     return w && w === w.toLowerCase() ? w.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : w;
@@ -169,35 +169,6 @@
     }
     rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.recipeId < b.recipeId ? -1 : a.recipeId > b.recipeId ? 1 : 0));
     return { rows };
-  }
-
-  // Building sets: the sets the character owns (learned) and the ones it has waiting (the item is in an inventory, not learned yet). The sets it does not have come from the
-  // editor's catalogue (group f). Whether a set is experimental is the editor's own sorting; the group name "Experimental" is the only sign the snapshot can give.
-  function buildingSets(player) {
-    const rows = [];
-    for (const r of rowsOf(player.buildingSets)) {
-      const id = str(r.item) || str(r.name);
-      if (!id || (r.status !== 'Owned' && r.status !== 'Pending')) continue;
-      const row = { id, name: rowName(r.name, id), group: str(r.group), learned: r.status === 'Owned', inInventory: r.status === 'Pending', inCatalog: false };
-      if (row.group === 'Experimental') row.experimental = true;
-      rows.push(row);
-    }
-    rows.sort((a, b) => (a.group < b.group ? -1 : a.group > b.group ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    return { rows, newPieces: [] };
-  }
-
-  // Journey: the steps the character has started or finished, by list. The id is the step's own game name (the snapshot's key), never a database number. A step the
-  // character has not started comes from the editor's own list (group f).
-  const JOURNEY = [['story', 'Story'], ['contract', 'Contract'], ['codex', 'Codex'], ['tutorial', 'Tutorial']];
-  function journey(player) {
-    const out = {}, j = obj(player.journey);
-    for (const [group, category] of JOURNEY) {
-      out[group] = rowsOf(j[group]).map((r) => {
-        const id = str(r.key) || str(r.name), status = str(r.status);
-        return { id, name: rowName(r.name, id), category, depth: num(r.depth) !== null ? r.depth : 0, status, complete: status === 'Complete', revealed: status === 'Revealed', pendingReward: r.pendingReward === true, actionable: false };
-      }).filter((r) => r.id);
-    }
-    return out;
   }
 
   // ---- group (b), issue 145: bases, base containers and vehicles. The answer shapes are the editor's own (tests/fixtures/tau-answers.json).
@@ -401,19 +372,15 @@
   const count = (v) => (num(v) !== null ? v : null);
   const of = (n, total) => (count(total) !== null && n <= total ? ' of ' + total.toLocaleString('en-US') : '');
   function notes(player, ids) {
-    const cr = obj(player.crafting), rs = obj(player.research), bs = obj(player.buildingSets), jn = obj(player.journey);
+    const cr = obj(player.crafting), rs = obj(player.research);
     const cut = (g) => (obj(g).truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '');
-    const nCr = crafting(player).rows.length, nRs = research(player).rows.length, nBs = buildingSets(player).rows.length;
-    const steps = JOURNEY.map(([g]) => journey(player)[g].length).reduce((a, b) => a + b, 0);
+    const nCr = crafting(player).rows.length, nRs = research(player).rows.length;
     return {
       crafting: 'Only the recipes this character knows are listed' + (nCr ? ' (' + nCr.toLocaleString('en-US') + of(nCr, cr.total) + ')' : '') + '. The recipes it could still learn, which recipes are limited-use and how often they were used are not in the portal\'s data yet.' + unnamedNote(rowsOf(cr).filter((r) => str(r.recipe) || str(r.name)), 'recipe', 'recipes') + cut(cr),
       research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the portal\'s data yet.' + unnamedNote(rowsOf(rs).filter((r) => str(r.key) || str(r.name)), 'entry', 'entries') + cut(rs),
-      buildingsets: 'Only the building sets this character owns or has waiting are listed' + (nBs ? ' (' + nBs.toLocaleString('en-US') + of(nBs, bs.total) + ')' : '') + '. The sets it does not have, which sets are experimental and the new buildable pieces are not in the portal\'s data yet.' + unnamedNote(rowsOf(bs).filter((r) => (str(r.item) || str(r.name)) && (r.status === 'Owned' || r.status === 'Pending')), 'set', 'sets') + cut(bs),
-      journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + unnamedNote(JOURNEY.flatMap(([g]) => rowsOf(jn[g])).filter((r) => str(r.key) || str(r.name)), 'step', 'steps') + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
       ...notesB(player),
       ...groupD.notesD(player),
       ...notesC(player, ids),
-      ...groupEF.notesEF(player),
     };
   }
 
@@ -742,40 +709,10 @@
     };
   }
 
-  // ---- group (e) and (f), issue 133: the answers the page needs to start and draw in a read-only state, and the catalogue parts the portal can serve. Each answer below is one the page
-  // asks for and that would otherwise be the stand-in's empty default: the Customizations tab (it cannot draw from an empty answer) and the Help tab (it would say its pages could not be read).
+  // ---- group (e) and (f), issue 133: the answers the page needs to start and draw in a read-only state, and the catalogue parts the portal can serve. The one answer below is one the page
+  // asks for and that would otherwise be the stand-in's empty default: the Help tab (it would say its pages could not be read).
   // The start-up and header answers (the save state, the launch pass, the about line) are the chrome section below; the page in read-only mode ignores their content (no banner, no switch).
   const groupEF = (function () {
-    const slug = (v) => str(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'other';
-    const CT_MAX_ROWS = 2000;
-    // Customizations: the cosmetics the character has unlocked or has waiting, in sets (the collector's groups). The set counts are the whole set, so a card reads "N of M unlocked"; the
-    // cosmetics the character has not unlocked are not listed (only counted), and the part of the answer that says whether the character has a library is present only when the data does.
-    function customizations(player) {
-      const c = player.customizations;
-      if (!c || typeof c !== 'object' || Array.isArray(c) || !Array.isArray(c.rows)) return { rows: [], groups: [], libraryAvailable: false, libraryCount: 0 };
-      const rows = [], seen = new Set();
-      for (const r of rowsOf(c).slice(0, CT_MAX_ROWS)) {
-        const id = str(r.item).slice(0, 120) || str(r.name).slice(0, 120);
-        if (!id || seen.has(id) || (r.status !== 'Unlocked' && r.status !== 'Pending')) continue;
-        seen.add(id);
-        const group = str(r.group).trim().slice(0, 60) || 'Other';
-        rows.push({ id, name: rowName(r.name, id), group, groupId: slug(group), learned: false, inInventory: r.status === 'Pending', inCatalog: false, unlocked: r.status === 'Unlocked' });
-      }
-      rows.sort((a, b) => (a.group < b.group ? -1 : a.group > b.group ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      const groups = new Map();
-      for (const g of rowsOf({ rows: c.groups })) {
-        const name = str(g.name).trim().slice(0, 60) || 'Other', count = whole(g.total) && g.total > 0 ? g.total : 0;
-        const prev = groups.get(slug(name));
-        groups.set(slug(name), { id: slug(name), name: prev ? prev.name : name, count: (prev ? prev.count : 0) + count, requirement: '' });
-      }
-      for (const r of rows) {
-        const g = groups.get(r.groupId) || { id: r.groupId, name: r.group, count: 0, requirement: '' };
-        g.count = Math.max(g.count, rows.filter((x) => x.groupId === r.groupId).length);
-        groups.set(r.groupId, g);
-      }
-      const groupList = [...groups.values()].filter((g) => g.count > 0).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      return { rows, groups: groupList, libraryAvailable: true, libraryCount: rows.filter((r) => r.unlocked).length };
-    }
     // Help: one page about the portal itself, in the page's own Help format (a small Markdown subset; a link to another page is the only link kind it draws). The editor's own Help pages
     // describe the editor's write features and its local program, which the portal does not have, so they are not shown here.
     const HELP_BODY = [
@@ -786,7 +723,7 @@
       '## What it shows',
       '',
       '- **Character**: the backpack and the other inventories the snapshot holds, and the standing with each faction.',
-      '- **Crafting, Research, Building sets, Customizations and Journey**: what this character knows, owns, has unlocked or has started. What it does not have is not listed; the line above each tab says so.',
+      '- **Crafting and Research**: the recipes this character knows and the research it has. What it does not have is not listed; the line above each tab says so.',
       '- **Skills and Specialization**: the skills in the data, the points, and how far each of the five specializations has come.',
       '- **Bases and Vehicles**: the character\'s own bases (power, water, containers) and own vehicles.',
       '- **Landsraad**: the houses, their goals and the tiers they pay.',
@@ -800,13 +737,7 @@
       'Anything that would let someone else find the character, such as the character\'s numbers in the game database or its position on the map, is not in the snapshot and so is not here.',
     ].join('\n');
     const help = () => ({ pages: [{ id: 'index', file: 'index.md', title: 'The Player Portal', body: HELP_BODY }] });
-    function notesEF(player) {
-      const c = customizations(player), n = c.rows.length, k = obj(player.customizations);
-      return { customizations: c.libraryAvailable
-        ? 'Only the cosmetics this character has unlocked or has waiting are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. Each set shows how many of its cosmetics the character has, out of all the set holds; the ones it does not have are not in the portal\'s data, so the Not owned view is empty and the sets\' requirements are not shown.' + unnamedNote(rowsOf(k).filter((r) => (str(r.item) || str(r.name)) && (r.status === 'Unlocked' || r.status === 'Pending')), 'cosmetic', 'cosmetics') + (k.truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '')
-        : 'The portal\'s data has no customization record for this character, so nothing is listed. The message below about a missing library describes the data, not the character.' };
-    }
-    return { customizations, help, notesEF };
+    return { help };
   })();
 
   const SAVE_STATE = () => ({ autoRefill: { waiting: false, why: '' }, blockDetail: '', blockReason: '', changedOnDisk: false, dirty: false, gameCheckError: '', gameMode: 'none', gameProcesses: null,
@@ -832,13 +763,9 @@
       '/api/catalog/items': groupD.withRewardItems(catalog(player), player),
       '/api/player/research': research(player),
       '/api/player/crafting': crafting(player),
-      '/api/player/building-sets': buildingSets(player),
-      '/api/player/journey/browse': journey(player),
-      '/api/player/tags': [],
       ...basesRoutes(player),
       '/api/vehicles': vehicles(player),
       '/api/landsraad': groupD.landsraad(player, observedAt),
-      '/api/player/customizations': groupEF.customizations(player),
       '/api/help': groupEF.help(),
       '/api/player/skills': skillsAnswer(player, ids),
       '/api/player/specs': specsAnswer(player),

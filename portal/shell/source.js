@@ -350,10 +350,25 @@
       }
     }
   }
+  // Three Player pages of the editor's page are not part of the portal (issue 206, the operator's decision): Building sets, Customizations and Journey. The page draws its row of Player pages
+  // from a list inside its own script, which is never edited here, so the shell takes the three buttons out of the row each time the page draws it, before the browser paints. Nothing else
+  // opens them (the page has no link to them), and no route answers for them. A page that was left on one of them (a view kept from before this change, which the page puts back after a
+  // refresh) is moved to the first page, Character, by pressing that page's own button.
+  const DROPPED_PAGES = ['buildingsets', 'customizations', 'journey'];
+  function dropPages(main) {
+    let left = false;
+    for (const button of main.querySelectorAll('.sub button[data-sub^="player:"]')) {
+      if (!DROPPED_PAGES.includes(String(button.getAttribute('data-sub')).slice('player:'.length))) continue;
+      if (button.getAttribute('aria-current') === 'true') left = true;
+      button.remove();
+    }
+    const first = left ? main.querySelector('.sub button[data-sub="player:character"]') : null;
+    if (first) first.click();
+  }
   function tidy() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    const run = () => { fitRails(main); sayNotReported(main); };
+    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); };
     new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
     run();
   }

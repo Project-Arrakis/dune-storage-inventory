@@ -121,9 +121,9 @@ class PortalShell(unittest.TestCase):
         cls.origin = "http://127.0.0.1:%d" % server.server_port
         cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL)  # every file this server may be asked for, besides the page and the data
 
-    def open(self, dataset=None, viewport=None, path="/", routes=(), clock=False):
+    def open(self, dataset=None, viewport=None, path="/", routes=(), clock=False, init=""):
         """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
-        the sample (the browser answers the request for the first dataset with it). `viewport` sets the window (default 1400 x 1000)."""
+        the sample (the browser answers the request for the first dataset with it). `viewport` sets the window (default 1400 x 1000); `init` is a script that runs in the page before its own."""
         self.context = self.browser.new_context(viewport=viewport or {"width": 1400, "height": 1000})
         self.addCleanup(self.context.close)
         page = self.context.new_page()
@@ -142,6 +142,8 @@ class PortalShell(unittest.TestCase):
             body = json.dumps(dataset)
             page.route("**/portal/data/d1.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
         page.add_init_script("window.__violations = []; document.addEventListener('securitypolicyviolation', e => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI));")
+        if init:  # a script of the test's own that runs before the page's (a view kept in the session's storage, issue 206)
+            page.add_init_script(init)
         page.goto(self.origin + path, wait_until="networkidle")
         try:
             page.wait_for_selector("#sumcard", timeout=10000)
@@ -310,7 +312,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), sorted(data_routes(3)))  # the sample has three characters: the two others are read for the names on the switch
         self.assertIn("/api/player/factions", page.evaluate("PortalStandin.stats().paths"))
 
-    # ---- group (a) of issue 133 (issue 139): crafting, research, building sets and journey
+    # ---- group (a) of issue 133 (issue 139): crafting and research (building sets and journey were dropped from the page, issue 206)
 
     def open_player_tab(self, page, key, ready):
         """Opens one tab of the Player view, waits for its list and for the line the shell puts above it; says what the page did if it does not draw."""
@@ -419,37 +421,44 @@ class PortalShell(unittest.TestCase):
         self.assertIn("(%d of %d)" % (len(sample["rows"]), sample["total"]), page.inner_text("#portal-note"))
         self.assert_clean()
 
-    def test_building_sets_draw_the_sets_the_character_owns_or_has_waiting(self):
+    # ---- the three dropped pages (issue 206, the operator's decision): Building sets, Customizations and Journey are not in the page
+
+    DROPPED = ("buildingsets", "customizations", "journey")
+    KEPT = ["character", "crafting", "research", "skills", "specialization", "bases", "vehicles"]
+
+    def player_pages(self, page):
+        return page.eval_on_selector_all('#main button[data-sub^="player:"]', "bs => bs.map(b => b.getAttribute('data-sub').slice('player:'.length))")
+
+    def test_the_row_of_player_pages_has_no_building_sets_journey_or_customizations(self):
         page = self.open()
-        sample = read_json("sample", "d1.json")["player"]["buildingSets"]
-        self.open_player_tab(page, "buildingsets", "#ctout tbody tr")
-        got = self.table(page, "#ctout")
-        expect = sorted(sample["rows"], key=lambda r: (r.get("group", ""), r.get("name") or r["item"]))
-        self.assertEqual([r[1] for r in got], [r["item"] for r in expect])
-        self.assertEqual([r[4] for r in got], ["In inventory" if r["status"] == "Pending" else "Learned" for r in expect])
-        self.assertIn("(%d of %d)" % (len(sample["rows"]), sample["total"]), page.inner_text("#portal-note"))
-        self.assertEqual(page.locator("#ctout button").count(), 0)  # no Give, no Unlock: the page cannot write
+        page.wait_for_selector('button[data-sub="player:character"].on', timeout=10000)
+        self.assertEqual(self.player_pages(page), self.KEPT)  # the page's own order, minus the three
+        labels = page.eval_on_selector_all('#main button[data-sub^="player:"]', "bs => bs.map(b => b.textContent.trim())")
+        self.assertEqual(labels, ["Character", "Crafting", "Research", "Skills", "Specialization", "Bases", "Vehicles"])
+        for key in ("crafting", "research"):  # the pages that stay still draw, and the row is still without the three after each draw
+            self.open_player_tab(page, key, "#crout tbody tr" if key == "crafting" else "#rsout tbody tr")
+            self.assertEqual(self.player_pages(page), self.KEPT)
+        page.click('button[data-sub="player:bases"]')
+        page.wait_for_selector("#portal-note", timeout=10000)
+        self.assertEqual(self.player_pages(page), self.KEPT)
+        for key in self.DROPPED:
+            self.assertEqual(page.locator('#main [data-sub="player:%s"]' % key).count(), 0, key)
+        stats = page.evaluate("PortalStandin.stats()")
+        for path in ("/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags", "/api/player/customizations"):
+            self.assertNotIn(path, stats["paths"])  # nothing asks for them, and nothing answers for them
         self.assert_clean()
 
-    def test_journey_draws_the_steps_the_character_has_begun_and_no_tags(self):
-        page = self.open()
-        sample = read_json("sample", "d1.json")["player"]["journey"]
-        self.open_player_tab(page, "journey", "#jout tbody tr")
-        got = self.table(page, "#jout")
-        self.assertEqual(len(got), len(sample["story"]["rows"]))
-        for row, expected in zip(got, sample["story"]["rows"]):
-            self.assertTrue(row[0].startswith(expected["name"]), row)
-        self.assertEqual([r[1] for r in got], [r["status"] for r in sample["story"]["rows"]])
-        self.assertIn("reward pending", got[1][0])
-        self.assertIn("Story (%d)" % len(sample["story"]["rows"]), page.inner_text("#jhead"))
-        page.click('button[data-jgrp="contract"]')
-        page.wait_for_selector('button[data-jgrp="contract"].on', timeout=10000)
-        self.assertEqual([r[0] for r in self.table(page, "#jout")], [r["name"] for r in sample["contract"]["rows"]])
-        self.assertRegex(page.inner_text("#main").lower(), r"player tags\s*none")  # the tags are not in the portal's data: the page says none, the line above says why
-        self.assertEqual(page.locator("#jout button").count(), 0)
-        self.assertIn("player tags", page.inner_text("#portal-note"))
-        self.assert_clean()
-        self.assertEqual(page.evaluate("window.__violations"), [])
+    def test_a_view_kept_on_a_dropped_page_opens_on_the_first_page_instead(self):
+        view = {"tab": "player", "sub": {"player": "journey", "char": "inventory", "db": "browse"}, "boxes": {}, "ctl": {}, "det": {}, "y": 0}
+        for key in self.DROPPED:
+            view["sub"]["player"] = key
+            page = self.open(init="sessionStorage.setItem('tabr-tau-view', %s)" % json.dumps(json.dumps(view)))
+            page.wait_for_selector('button[data-sub="player:character"].on', timeout=10000)
+            page.wait_for_selector('button[data-sub="char:inventory"]', timeout=10000)
+            page.wait_for_load_state("networkidle")
+            self.assertEqual(self.player_pages(page), self.KEPT, key)
+            self.assertEqual(page.locator('#main .card.bad').count(), 0, key)  # the page's own error card is not left on the screen
+            self.assertEqual(page.locator('#main [data-sub="player:%s"]' % key).count(), 0, key)
 
     # ---- the notes on a phone (issue 198): a short lead, the rest behind a More button
 
@@ -546,9 +555,9 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         self.open_player_tab(page, "crafting", "#crout tbody tr")
         self.assertEqual(page.eval_on_selector("#portal-note", "n => [n.tagName, [...n.children].map(c => c.tagName).join(), n.parentElement.id]"), ["DIV", "P", "pbody"])  # text only; a note with nothing behind More has no button
-        page.click('button[data-sub="player:journey"]')
-        page.wait_for_selector("#jout tbody tr", timeout=10000)
-        page.wait_for_function("() => document.querySelector('#portal-note') && /steps this character has started/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        page.click('button[data-sub="player:research"]')
+        page.wait_for_selector("#rsout tbody tr", timeout=10000)
+        page.wait_for_function("() => document.querySelector('#portal-note') && /research entries this character has/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
         self.assertEqual(page.locator("#portal-note").count(), 1)
         page.click('button[data-sub="player:character"]')  # the Character tab says what its Inventory leaves out (issue 145)
         page.wait_for_selector('button[data-sub="char:reputation"]', timeout=10000)
@@ -559,10 +568,10 @@ class PortalShell(unittest.TestCase):
 
     def test_no_answer_of_any_tab_carries_an_id_or_a_position(self):
         page = self.open()
-        for key, ready in (("crafting", "#crout tbody tr"), ("research", "#rsout tbody tr"), ("buildingsets", "#ctout tbody tr"), ("journey", "#jout tbody tr")):
+        for key, ready in (("crafting", "#crout tbody tr"), ("research", "#rsout tbody tr")):
             self.open_player_tab(page, key, ready)
         stats = page.evaluate("PortalStandin.stats()")
-        for path in ("/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags", "/api/portal/notes"):
+        for path in ("/api/player/crafting", "/api/player/research", "/api/portal/notes"):
             self.assertIn(path, stats["paths"])
             self.assertNotIn(path, stats["unknown"])
         sample = read_json("sample", "d1.json")["player"]
@@ -946,34 +955,7 @@ class PortalShell(unittest.TestCase):
         self.assert_clean()
 
 
-    # ---- groups (e) and (f): the Customizations and Help tabs, the skills' pictures and the item names
-
-    def test_customizations_draw_the_cosmetics_of_the_data_in_sets_and_say_what_is_left_out(self):
-        page = self.open()
-        src = read_json("sample", "d1.json")["player"]["customizations"]
-        self.open_player_tab(page, "customizations", "#ctout tbody tr")
-        text = page.inner_text("#ctout").lower()
-        for row in src["rows"]:
-            self.assertIn(row["name"].lower(), text)
-        cards = page.eval_on_selector_all("#cthead [data-setcount]", "ns => ns.map(n => n.innerText.trim().toLowerCase())")
-        self.assertEqual(cards, ["1 of 10 unlocked", "1 of 6 unlocked", "1 of 8 unlocked"])  # the sets in the order of their names, each out of the whole set; a cosmetic waiting in an inventory counts as had (the editor's rule)
-        self.assertEqual(page.locator("#ctout tbody tr").count(), len(src["rows"]))
-        self.assertIn("2 unlocked now", page.inner_text("#main"))
-        self.assertEqual(page.locator("#main [data-act^=ctUnlock], #main [data-act^=ctGrant], #main [data-act=ctGive]").count(), 0)  # no Unlock, no Give, no Unlock all (the filter buttons stay)
-        self.assertNotIn("no customization library", page.inner_text("#main"))
-        self.assertIn("Only the cosmetics this character has unlocked or has waiting are listed (3)", page.inner_text("#portal-note"))
-        self.assert_clean()
-        self.assertEqual(page.evaluate("window.__violations"), [])
-
-    def test_customizations_with_no_record_in_the_data_still_draw_and_say_so(self):
-        data = read_json("sample", "d1.json")
-        del data["player"]["customizations"]
-        page = self.open(data)
-        self.open_player_tab(page, "customizations", "#cthead")
-        self.assertEqual(page.locator("#ctout tbody tr").count(), 0)
-        self.assertIn("no customization record", page.inner_text("#portal-note"))
-        self.assertEqual(page.locator("#main [data-act^=ctUnlock], #main [data-act^=ctGrant], #main [data-act=ctGive]").count(), 0)
-        self.assert_clean()
+    # ---- groups (e) and (f): the Help tab, the skills' pictures and the item names
 
     def test_help_draws_the_one_page_of_the_portal_with_no_link_and_no_stored_choice(self):
         page = self.open()
