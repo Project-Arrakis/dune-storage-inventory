@@ -6,9 +6,7 @@
    Only the two registered values and the two keyframes are outside it, and they style nothing by themselves. It covers a touch-size hit area, a header of at most two rows, a Player summary of two
    rows that scrolls sideways, and a fade at the edge of every row or table that scrolls sideways. */
 
-/* The editor's version button (issue 254): its code looks it up by this id and wires an About dialog to it, which says nothing a reader can use here (the editor's name, no release notes, five rows of "not recorded")
-   and has no Close button in read-only mode. The portal offers no such dialog, so the element is kept in the page for that code and is never drawn: the one Read-only pill is the second one ("Read-only view"),
-   plain text, at every width. It is a span, not a button, so nothing in the page can focus or press it. */
+/* Issue 254: the editor's version button (its About dialog has no Close button here) is never drawn; "Read-only view" is the one pill. */
 #verlabel { display: none; }
 
 /* The player's chrome (issue 185). The time of the snapshot in the header is an element the design module's pill rule would show even with its hidden attribute set. The bar under the header holds the
