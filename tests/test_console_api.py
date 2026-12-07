@@ -818,6 +818,11 @@ class CarriedAndStanding(unittest.TestCase):
         exact = console_api.player_inventory(self.Stub(200, {"capabilities": {"inventory": True}, "rows": rows[:console_api.MAX_INVENTORY_ROWS]}), "/api/players/1")
         self.assertFalse(exact["truncated"])
 
+    def test_the_consoles_inventory_types_become_the_four_kinds_and_the_loadout_is_not_folded_into_the_worn_gear(self):
+        rows = [{"template_id": t, "stack_size": 1, "inventory_type": n} for t, n in (("Bag", 0), ("Suit", 1), ("Pistol", 15), ("Plan", 30))]
+        got = console_api.player_inventory(self.Stub(200, {"capabilities": {"inventory": True}, "rows": rows}), "/api/players/1")
+        self.assertEqual([(r["item"], r["kind"]) for r in got["rows"]], [("Bag", "Backpack"), ("Suit", "Gear"), ("Pistol", "Loadout"), ("Plan", "Schematics")])
+
     def test_long_catalogs_keep_only_the_players_rows_and_say_when_cut(self):
         recipes = [{"recipeId": "R%d" % n, "displayName": "Recipe %d" % n, "unlocked": n % 2 == 0} for n in range(2 * console_api.MAX_RECIPE_ROWS + 10)]
         got = console_api.player_crafting(self.Stub(200, {"capabilities": {"craftingRecipes": True}, "rows": recipes}), "/api/players/1")

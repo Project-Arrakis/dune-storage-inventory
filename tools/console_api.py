@@ -30,7 +30,7 @@ MAX_VEHICLE_MODULES = 80  # parts kept per vehicle
 MAX_CARGO_SLOTS = 100  # slot numbers kept per cargo row
 WATER_STORES = {"watercistern", "mediumwatercistern", "largewatercistern", "watertower"}  # the water buildings that hold water; windtraps and blood purifiers make or convert it
 MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
-INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
+INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Loadout", 30: "Schematics"}  # the console's inventory types, as Tau groups them (1 worn, 15 loadout: Tau lists them apart)
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
 
 
@@ -762,7 +762,7 @@ def _augments(value):
 def player_inventory(console, base):
     """What the character carries ({"maxSlots", "maxVolume", "truncated", "rows"}) from GET <base>/inventory, or None.
 
-    Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear
+    Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear (worn), Loadout
     or Schematics), durability, maxDurability and augments (the game's names of the augments applied, at most 20; none when the
     console lists none). The console's item and inventory ids are not kept."""
     data = _read_capable(console, base + "/inventory", "inventory")

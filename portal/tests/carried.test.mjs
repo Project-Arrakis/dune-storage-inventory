@@ -21,7 +21,14 @@ test("inventory rows: the console's name wins, else the key in words and marked 
   assert.equal(inv.rows[2].grade, null);
   assert.equal(inv.rows[2].stacks, null); // never 0 by default
   assert.equal(inv.maxSlots, 40);
-  assert.deepEqual(inv.groups.map((g) => [g.kind, g.count]), [["Backpack", 2], ["Gear", 1], ["Schematics", 0]]);
+  assert.deepEqual(inv.groups.map((g) => [g.kind, g.count]), [["Backpack", 2], ["Gear", 1], ["Loadout", 0], ["Schematics", 0]]);
+});
+
+test("a Loadout row is its own group on the classic page, apart from the worn gear", () => {
+  const inv = inventory({ inventory: { rows: [{ item: "A", name: "Suit", kind: "Gear" }, { item: "B", name: "Pistol", kind: "Loadout" }] } });
+  assert.deepEqual(inv.groups.map((g) => [g.label, g.count]), [["Backpack", 0], ["Character", 1], ["Loadout", 1], ["Unique schematics", 0]]);
+  assert.deepEqual(inv.rows.map((r) => [r.name, r.kind]), [["Suit", "Gear"], ["Pistol", "Loadout"]]);
+  assert.equal(inv.groups.some((g) => g.kind === "Other"), false, "a Loadout row is not Other");
 });
 
 test("figures must be real non-negative numbers; text, booleans and negatives are not figures; an unknown kind is Other", () => {

@@ -271,6 +271,18 @@ class PortalShell(unittest.TestCase):
         gear = [r for r in sample["inventory"]["rows"] if r["kind"] == "Gear"]
         self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in gear])
         self.assertIn("410.0 / 500", " ".join(table()[0]))
+        # issue 202: the loadout is its own list. The sample's pistol is a Loadout row: it is under Loadout, not under Character, and the buttons count each group.
+        loadout = [r for r in sample["inventory"]["rows"] if r["kind"] == "Loadout"]
+        self.assertEqual(len(loadout), 1)
+        def counts():
+            return page.eval_on_selector_all("button[data-invg]", "bs => bs.map(b => [b.dataset.invg, b.innerText.trim()])")
+        self.assertEqual(dict(counts())["loadout"], "Loadout (%d)" % len(loadout))
+        self.assertEqual(dict(counts())["character"], "Character (%d)" % len(gear))
+        page.click('button[data-invg="loadout"]')
+        page.wait_for_selector('button[data-invg="loadout"].on', timeout=10000)
+        self.assertEqual([row[1] for row in table()], [names[r["item"]] for r in loadout])
+        page.wait_for_selector("#portal-note", timeout=10000)  # issue 203: the line above the tab says the unique schematics are unlocks that are counted in the total
+        self.assertIn("Unique Schematics are the schematics this character has unlocked, not items it carries, and they are counted in the total.", self.note_text(page))
         self.assertEqual(self.problems, [])
 
     # ---- the first real tab
@@ -540,7 +552,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("#portal-note").count(), 1)
         page.click('button[data-sub="player:character"]')  # the Character tab says what its Inventory leaves out (issue 145)
         page.wait_for_selector('button[data-sub="char:reputation"]', timeout=10000)
-        page.wait_for_function("() => document.querySelector('#portal-note') && /one group/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
+        page.wait_for_function("() => document.querySelector('#portal-note') && /Unique Schematics are the schematics this character has unlocked, not items it carries/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
         page.click('[data-tab="help"]')  # a page with nothing to say has no line
         page.wait_for_function("() => !document.querySelector('#portal-note')", timeout=10000)
         self.assert_clean()
