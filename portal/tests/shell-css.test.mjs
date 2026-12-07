@@ -48,7 +48,7 @@ export function outsidePhone(source, allowed = [], containers = {}) {
 
 // The rules that hold at every width (issues 192 and 208), by selector. Anything else outside the phone block fails the check below, so a new rule here is a change to this list in the same pull request.
 export const AT_EVERY_WIDTH = [
-  "#verlabel:not([hidden]) ~ span.d-pill",
+  "#verlabel",
   "#sumcard .kv span",
   "#main > #portal-note",
   "#main > #portal-note > p",
@@ -123,7 +123,7 @@ test("the check is shown to fire: a rule outside the phone block, another width,
 test("the shell style sheet holds the four things issue 190 asks for, and what issue 192 asks for at every width", () => {
   const wide = statements(css).filter((s) => !/^@/.test(s.head));
   const rule = (sel) => (wide.find((s) => s.head === sel) ?? assert.fail(sel + " is not a rule at every width")).body;
-  assert.match(rule("#verlabel:not([hidden]) ~ span.d-pill"), /display:\s*none/, "one Read-only pill at every width, not two");
+  assert.match(rule("#verlabel"), /display:\s*none/, "the editor's version button is never drawn: one Read-only pill at every width, and it is plain text");
   assert.match(rule("#sumcard .kv span"), /word-break:\s*normal/, "a summary tile does not break a word in two");
   assert.match(rule(".lcc-plaque .lcc-standard-none"), /font-size:\s*0/, "the dash of an empty Top contributors banner is hidden");
   assert.match(rule(".lcc-plaque .lcc-standard-none::after"), /content:\s*"Names not shown"/, "and says what is missing");
