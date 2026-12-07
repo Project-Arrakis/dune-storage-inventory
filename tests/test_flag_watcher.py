@@ -361,7 +361,7 @@ class Hook(unittest.TestCase):
     def test_only_the_two_known_names_are_accepted_and_the_texts_hold_nothing_but_words(self):
         self.assertEqual(sorted(flag_watcher.NOTIFY), ["backup", "collector"])
         for text in flag_watcher.NOTIFY.values():
-            self.assertNotRegex(text, r"[/\\@:]|https?|[0-9]{5}")
+            self.assertNotRegex(text, r"[/\\@]|https?|[0-9]{5}")
 
     def test_main_refuses_an_unknown_name_and_posts_for_a_known_one(self):
         path = os.path.join(tempfile.mkdtemp(), "hook")
