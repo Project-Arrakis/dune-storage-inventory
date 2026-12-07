@@ -1,12 +1,10 @@
-// The portal's data source for the stand-in: reads the portal's own data from this same server (the profile, then the dataset the address asks for, the first by default) with the browser's fetch
-// as it was before the stand-in took its place, shapes it with the adapter, and answers the page's reads from that. These (and the editor's skill picture table, asked for once) are the only requests the shell makes beyond
-// its own files. A route that takes a number in its query (/api/bases/power?base=2) is answered from the adapter's answer for that number.
-// After the stand-in is installed it also asks it once for /api/portal/notes (the adapter's own answer, not a route of the editor's page) and shows, above each tab
-// that lists only what the character has (and above the Landsraad board), one line saying what that tab does not show. The folder is named by <meta name="portal-data"> in the page (a plain path under this server); a profile entry is taken only if it is a plain file name.
-// The player's chrome (issue 185) is drawn from the same reads, in the bar under the header (#chrome) and the time in the header (#synced): the character switch (a link to this page with the
-// position of another dataset in its address, so a switch is a new page, not a patched one), the sync banner with the classic page's words, the Hide names switch (the names of the
-// character's datasets are replaced in the page by aliases; the address keeps the choice, nothing is stored) and one link to the signed-in home, where Sign out and "Unlink and delete my data" are (they are POSTs
-// with a token and this page can send none). A dataset that is not the one shown is read only for its character and server name, one after the other, and not at all when there is only one.
+// The portal's data source for the stand-in: reads the portal's own data from this server (the profile, then the dataset the address asks for, the first by default) with the fetch the browser had before the
+// stand-in took its place, shapes it with the adapter and answers the page's reads from that. These reads (and the editor's skill and item picture tables, asked for once) are the only requests the shell makes
+// beyond its own files. After the stand-in is installed it asks it once for /api/portal/notes (the adapter's own answer) and shows, above each tab that lists only what the character has and above the Landsraad
+// board, one line saying what the tab does not show. The data folder is named by <meta name="portal-data"> (a plain path under this server).
+// The player's chrome (issue 185) is drawn from the same reads, in the bar under the header (#chrome) and the time in the header (#synced): the character switch (a link to this page with the position of another
+// dataset in its address, so a switch is a new page), the sync banner with the classic page's words and rules, the Hide names switch (names replaced by aliases; the address keeps the choice, nothing is stored)
+// and one link to the signed-in home, where Sign out and "Unlink and delete my data" are (POSTs with a token, which this page cannot send). A dataset that is not shown is read only for its label, one after the other.
 (function (win) {
   'use strict';
   const real = win.fetch.bind(win);
@@ -142,7 +140,7 @@
   // A read that fails is asked for again slowly (issues 255 and 256): the wait doubles from `base` to 5 min, longer if the server says Retry-After (up to 10 min).
   const OUT = 'out', LOST = 'The portal could not be reached to look for new data. It tries again.';
   const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
-  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait });
+  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported });
 
   // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page-specific part ("Player - Skills") is kept.
   const tabTitle = win.document.querySelector('title');
@@ -399,6 +397,13 @@
         cell.textContent = 'Not reported';
         cell.classList.add('mut');
       }
+    }
+    // Issue 257: any other cell, or summary tile, with nothing in it or a bare dash keeps what the eye sees and says "Not reported" to a screen reader (the dash itself is not read).
+    for (const cell of main.querySelectorAll('td, .kv > span')) {
+      const t = cell.textContent.trim();
+      if (!/^[-–—]?$/.test(t) || cell.querySelector('.sr, img, svg, button, a, input, select')) continue;
+      cell.textContent = '';
+      cell.append(...(t ? [el('span', { 'aria-hidden': 'true' }, t)] : []), el('span', { class: 'sr' }, 'Not reported'));
     }
   }
   // Three Player pages of the editor's page are not part of the portal (issue 206, the operator's decision): Building sets, Customizations and Journey. The page draws its row of Player pages
