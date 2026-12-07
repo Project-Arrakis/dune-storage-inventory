@@ -2,7 +2,7 @@
 
 Every marker below is built from parts so that no public-safety scan reads it as real.
 """
-import contextlib, copy, io, json, os, secrets, shutil, sys, tempfile, unittest
+import contextlib, copy, io, json, os, re, secrets, shutil, sys, tempfile, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -104,7 +104,10 @@ class Hosted(unittest.TestCase):
         self.assertEqual(build_hosted.forbidden_keys(data), [])
         self.assertIsNone(data["person"])
         self.assertNotIn("7001", text["alpha"])  # the height of the character's position
-        self.assertEqual(data["player"]["overview"]["x"], 101)  # x and y stay for the owner's own view
+        self.assertNotIn("x", data["player"]["overview"])  # no position of any kind is kept (the map is dropped)
+        self.assertNotIn("y", data["player"]["overview"])
+        self.assertEqual(data["player"]["overview"]["map"], "Hagga Basin")  # the map's name stays: where, not the coordinates
+        self.assertIs(data["mapEnabled"], False)  # a page that still asks for the map is told there is none
 
     def test_the_platform_id_and_name_never_reach_a_dataset(self):
         # the console's profile carries them (a real console, 2026-12-01); the feed should not, and if one ever does, the hosted
@@ -787,8 +790,10 @@ class Check(unittest.TestCase):
     def test_key_names_are_compared_without_case_or_separators_and_any_id_key_is_refused(self):
         for key in ("Members", "steam_id", "player_id", "ID", "base_id", "owner_id", "guildId", "steamID", "Shared-With", "permissions"):
             self.assertEqual(len(build_hosted.forbidden_keys({key: 1})), 1, key)
-        for key in ("name", "x", "y", "membershipCount", "generatorRuntimeSeconds", "level", "role"):
+        for key in ("name", "region", "map", "membershipCount", "generatorRuntimeSeconds", "level", "role"):
             self.assertEqual(build_hosted.forbidden_keys({key: 1}), [], key)
+        for key in ("x", "y", "Z", "position", "Pos_X", "coordinates", "latitude"):  # no position of any kind (tests/test_no_position.py has the rest)
+            self.assertEqual(len(build_hosted.forbidden_keys({key: 1})), 1, key)
         self.assertEqual(build_hosted.forbidden_keys({"person": None}), [])
         self.assertEqual(len(build_hosted.forbidden_keys({"person": "Someone"})), 1)
 
@@ -841,7 +846,10 @@ class Allowlist(unittest.TestCase):
             with open(os.path.join(ROOT, "portal", "sample", "d%d.json" % n), encoding="utf-8") as f:
                 data = json.load(f)
             found = [p for p in build_hosted.forbidden_keys(data) if "members" not in p.lower() and not p.startswith("person")]
-            self.assertEqual(found, [], "sample d%d" % n)
+            # The classic page's own Live Map tests still draw the positions of these invented samples (the page side is issue 125; the hosted server never serves the
+            # samples). Exactly those keys are excused here and no others: a position anywhere else in a sample, or a position key of another name, fails.
+            classic = [p for p in found if re.fullmatch(r"player\.(overview|vehicles\[[0-9]+\]|bases\[[0-9]+\])\.[xy]", p)]
+            self.assertEqual([p for p in found if p not in classic], [], "sample d%d" % n)
 
 
 if __name__ == "__main__":

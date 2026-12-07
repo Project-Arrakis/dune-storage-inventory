@@ -156,7 +156,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(sorted(p for p in paths if p.startswith("/portal/")), ["/portal/data/d1.json", "/portal/data/profile.json"])
         self.assertEqual([p for p in paths if p.startswith("/api/")], [])  # the stand-in answers these in the page; none reaches the server
         self.assertEqual(sorted(p for p in paths if p.startswith("/shell/")),
-                         sorted("/shell/" + n for n in ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js")))
+                         sorted("/shell/" + n for n in ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js", "shell.css")))
         self.assertIn("/new/", paths)
         self.assertTrue(all(status < 400 for _, status, _ in self.responses), [(u, s) for u, s, _ in self.responses if s >= 400])
         log = self.env.logbuf.getvalue()

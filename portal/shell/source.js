@@ -63,7 +63,41 @@
     new win.MutationObserver(draw).observe(main, { childList: true, subtree: true });
     win.fetch('/api/portal/notes').then((r) => r.json()).then((n) => { notes = n && typeof n === 'object' ? n : null; draw(); }, () => {});
   }
+
+  // Two places where the page's own layout assumed something the portal does not have (nothing is styled from here: only an attribute, an element and the words of a cell).
+  // The category rail of Research and Crafting asks for a picture per category, which the portal does not serve, so the page writes the name on each button instead. Two things in the rail were laid out
+  // for pictures: the box after the last button that repeats the chosen name (the button shows its own name now, so the box is a second "All categories", and in the wide layout its column is squeezed to
+  // one letter per line), and the wide layout itself, which counts pictures of 76 px and not boxes of text. Once no picture is left in a rail the repeat box is taken out (only where the chosen button
+  // shows its own name) and the rail is marked as text (its count attribute is then no number, so the page's wide layout, which keys on that number, does not apply and the buttons wrap and centre at any
+  // width). A rail that still has a picture to load is left as the page drew it. The Reputation table leaves a faction the data has no number for empty: it says so.
+  function fitRails(main) {
+    for (const rail of main.querySelectorAll('.catrail')) {
+      const buttons = [...rail.querySelectorAll('button.catbtn')];
+      if (!buttons.length || rail.querySelector('img.catic')) continue;
+      const label = rail.querySelector('.catrail-label'), on = buttons.find((b) => b.getAttribute('aria-pressed') === 'true');
+      if (label && on && on.classList.contains('cattext') && label.textContent.trim() === (on.getAttribute('data-catname') || '').trim()) label.remove();
+      if (rail.getAttribute('data-n') !== 'text') rail.setAttribute('data-n', 'text');
+    }
+  }
+  function sayNotReported(main) {
+    for (const table of main.querySelectorAll('table')) {
+      const head = [...table.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLowerCase());
+      if (head.length !== 2 || head[0] !== 'faction' || head[1] !== 'reputation') continue;
+      for (const cell of table.querySelectorAll('tbody td:nth-child(2) .ro-val')) {
+        if (cell.textContent.trim() !== '') continue;
+        cell.textContent = 'Not reported';
+        cell.classList.add('mut');
+      }
+    }
+  }
+  function tidy() {
+    const main = win.document.getElementById('main');
+    if (!main || typeof win.MutationObserver !== 'function') return;
+    const run = () => { fitRails(main); sayNotReported(main); };
+    new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
+    run();
+  }
   // the page's body does not exist yet while this script runs in the head
-  if (win.document.readyState === 'loading') win.document.addEventListener('DOMContentLoaded', showNotes, { once: true });
-  else showNotes();
+  if (win.document.readyState === 'loading') win.document.addEventListener('DOMContentLoaded', () => { showNotes(); tidy(); }, { once: true });
+  else { showNotes(); tidy(); }
 })(window);

@@ -2,7 +2,7 @@
 
 1. The rules of the network guard (tests/portal_guards.py), tried on planted lists of requests: each rule fires on the failure it exists for, and a clean list is clean.
 2. The identifier and secret scan (rules: portal/tests/fixtures/scan-rules.json; the Node side is portal/tests/scan.test.mjs, which scans every adapter answer), tried on planted
-   values and keys, and then run over every file the hosted server can serve for the new page: the vendored editor files and the shell's own seven, by value (the bytes of the
+   values and keys, and then run over every file the hosted server can serve for the new page: the vendored editor files and the shell's own eight, by value (the bytes of the
    pictures and the font too), and by key for the files that are data.
 3. What the scripts that are served can ask the network for (docs/HOSTED-PORTAL-THREAT-MODEL.md section 11a, "a test that reads every vendored script for a request to anything but
    this server's GET routes"): every use of fetch, XMLHttpRequest, WebSocket, a beacon, a worker, a dynamic import, a form, a window open, and every web address in a served text file, counted per
@@ -123,7 +123,7 @@ def summarize(found):
 
 
 def served():
-    """(url, bytes) for every file of the table: the vendored files, the shell's seven, and the 30 empty answers (which have no bytes to scan)."""
+    """(url, bytes) for every file of the table: the vendored files, the shell's eight, and the 30 empty answers (which have no bytes to scan)."""
     table = hosted_static.Table.load(REAL)
     out = [(u, e.body) for u, e in sorted(table.entries.items())] + [(u, e.body) for u, e in sorted(table.shell.items())] + [(u, e.body) for u, e in sorted(table.neutral.items())]
     return out
