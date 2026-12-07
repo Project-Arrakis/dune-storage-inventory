@@ -14,9 +14,9 @@
     },
     "/api/bases/power": {
       "from": "internal/ops/baseview.go (BasePower); read by basesView (the Power tab) in app.js",
-      "shape": {"types": [{"kind": "string", "name": "string", "fuel": "string", "devices": "number", "queued": "number|null", "?empty": "number", "capacity": "number", "?refillable": "boolean"}]},
+      "shape": {"types": [{"kind": "string", "name": "string", "fuel": "string", "devices": "number", "queued": "number|null", "?empty": "number|string", "capacity": "number", "?refillable": "boolean"}]},
       "never": [],
-      "differs": "the data holds the totals of a base, not the table by kind of building: one row of totals, where the data has the generators; queued is null where the data has no fuel cells (the page draws a dash). empty and refillable are not in the data, so they are left out.",
+      "differs": "the data holds the totals of a base, not the table by kind of building: one row of totals, where the data has the generators; queued is null where the data has no fuel cells (the page draws a dash). refillable is not in the data, so it is left out. empty is the time until the first generator that holds fuel runs out, as words ("in 5 h 40 min", "now") or a dash where the data has no runtime: the editor sends the number of empty buildings there, which the data does not have (issue 192).",
       "example": {"types": [
         {"kind": "generator_placeable", "name": "Generator", "fuel": "Oil", "devices": 5, "queued": 2484, "capacity": 2500, "empty": 0, "refillable": true},
         {"kind": "windtrap_placeable", "name": "Windtrap", "fuel": "", "devices": 6, "queued": 0, "capacity": 0, "empty": 6, "refillable": false}]},

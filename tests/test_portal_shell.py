@@ -500,7 +500,7 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         sample = read_json("sample", "d1.json")["player"]
         self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
-        self.assertEqual(self.card_rows(page, "Power"), [["Generators (fuel for at least 5 h 40 min)", "4", "1,996", "-", ""]])
+        self.assertEqual(self.card_rows(page, "Power"), [["Generators", "4", "1,996", "-", "in 5 h 40 min"]])  # the time left is its own cell (the Empty column), not part of the name
         self.open_base_tab(page, "water", "Water")
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "2", "2,400", "6,000", "40%"]])
         page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page draws a dash for what they hold
@@ -508,7 +508,8 @@ class PortalShell(unittest.TestCase):
         page.wait_for_function("() => [...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
         self.open_base_tab(page, "power", "Power")
-        self.assertEqual(self.card_rows(page, "Power"), [["Generators (fuel for at least 4.9 days)", "2", "-", "-", ""]])  # no fuel cells in the data: a dash, never NaN or a made-up 0
+        self.assertEqual(self.card_rows(page, "Power"), [["Generators", "2", "-", "-", "in 4.9 days"]])  # no fuel cells in the data: a dash, never NaN or a made-up 0
+        self.assertIn("Full is a dash where the data has no fuel capacity", page.inner_text("#portal-note"))  # the one line that says why Full is a dash
         self.assertNotIn("NaN", page.inner_text("#main"))
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Refill power, no Refill water
         self.assert_clean()
@@ -983,10 +984,81 @@ class PortalShell(unittest.TestCase):
         self.assertGreaterEqual(look["cols"], 4)
         self.assertEqual(look["mask"], ["none", "none", "none"])
         self.assertEqual(look["anim"], "none")
-        self.assertEqual(look["pills"], 2)  # both pills, as before
+        self.assertEqual(look["pills"], 1)  # one pill at every width since issue 192 (it was both pills above 720 px)
         self.assertLessEqual(look["header"], 60)
         self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
         self.assertEqual(page.evaluate("[getComputedStyle(document.querySelector('#pbody .scroll')).maskImage, getComputedStyle(document.querySelector('#pbody .scroll td:last-child')).position]"), ["none", "static"])
+
+    # ---- issue 192: the Landsraad plaque, the Power table, one Read-only pill, the Cold tile
+
+    WIDTHS = ({"width": 1400, "height": 1000}, {"width": 1000, "height": 900}, {"width": 1920, "height": 1000}, {"width": 390, "height": 844}, {"width": 320, "height": 700})
+
+    def test_there_is_one_read_only_pill_at_every_width(self):
+        for size in self.WIDTHS:
+            page = self.open(viewport=size)
+            shown = page.evaluate("[...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.textContent.trim())")
+            self.assertEqual(shown, ["Read-only"], size)
+        page.evaluate("document.querySelector('#verlabel').hidden = true")  # without the version button the other pill is the one
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.textContent.trim())"), ["Read-only view"])
+
+    def test_the_house_nameplates_of_the_landsraad_plaque_stay_on_their_ribbon_at_every_width(self):
+        for size in self.WIDTHS:
+            page = self.open(viewport=size)
+            self.open_landsraad(page)
+            boxes = page.evaluate("""() => [...document.querySelectorAll('.lcc-pl-nameplate')].map(e => { const f = e.closest('.lcc-pl-faction').getBoundingClientRect(), b = e.getBoundingClientRect();
+                return { text: e.textContent, ratio: b.width / f.width, inside: b.left >= f.left - 1 && b.right <= f.right + 1, fits: e.scrollWidth <= e.clientWidth + 1, wide: document.querySelector('.lcc-plaque').getBoundingClientRect().width >= 940 }; })""")
+            self.assertEqual([b["text"] for b in boxes], ["HOUSE ATREIDES", "HOUSE HARKONNEN"], size)
+            for b in boxes:
+                self.assertTrue(b["inside"] and b["fits"], (size, b))
+                if b["wide"]:  # the ribbon is the plaque's artwork, a little narrower than its box: the words took 98 percent of the box before, 83 to 87 now
+                    self.assertLess(b["ratio"], 0.9, (size, b))
+
+    def test_an_empty_top_contributors_banner_says_names_not_shown_and_the_key_names_the_question_mark_box(self):
+        for size in self.WIDTHS[:1] + self.WIDTHS[3:4]:
+            page = self.open(viewport=size)
+            self.open_landsraad(page)
+            banners = page.evaluate("""() => [...document.querySelectorAll('.lcc-standard-none')].map(e => ({ dash: getComputedStyle(e).fontSize, note: getComputedStyle(e, '::after').content,
+                size: parseFloat(getComputedStyle(e, '::after').fontSize), room: e.getBoundingClientRect().width, hover: e.getAttribute('title') }))""")
+            self.assertEqual(len(banners), 2, size)
+            for b in banners:
+                self.assertEqual((b["dash"], b["note"], b["hover"]), ("0px", '"Names not shown"', "Not in the save"), (size, b))
+                self.assertGreaterEqual(b["size"], 11, (size, b))
+            key = page.evaluate("getComputedStyle(document.querySelector('.lcc-bd-headlines'), '::after').content")
+            self.assertEqual(key, '"? = tier earned, delivery not recorded"', size)
+            self.assertIn("?", page.inner_text(".lcc-hc-t.uncertain"))  # the box the key speaks of is on the board
+
+    def test_a_reward_picture_the_portal_does_not_serve_is_an_empty_answer_and_no_console_error(self):
+        page = self.open()
+        self.open_landsraad(page)
+        page.hover('.lcc-hc-t[data-item="T6RangeFinder"]')
+        page.wait_for_function("() => document.querySelector('.lcc-rtip') && !document.querySelector('.lcc-rtip').hidden", timeout=10000)
+        page.wait_for_function("() => [...document.querySelectorAll('.lcc-rtip img')].every(i => i.complete)", timeout=10000)
+        self.assertIn(("GET", "/lcc/art/items/T6RangeFinder.webp", 200), Handler.log)  # asked for once and answered quietly (it was a 404 and a console error)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('.lcc-rtip img')].every(i => i.hidden)"), True)  # the page's own handler hid the picture: the name and the numbers remain
+        self.assertIn("T6 Range Finder", page.inner_text(".lcc-rtip"))
+        self.assert_clean()
+
+    def test_the_cold_tile_of_the_summary_wraps_between_words_never_inside_one(self):
+        for size in self.WIDTHS[:2]:
+            page = self.open(viewport=size)
+            broken = page.evaluate("""() => { const out = []; for (const sp of document.querySelectorAll('#sumcard .kv span')) { const w = document.createTreeWalker(sp, NodeFilter.SHOW_TEXT);
+                for (let n = w.nextNode(); n; n = w.nextNode()) { let off = 0; for (const word of n.textContent.split(/(\\s+)/)) { if (word.trim()) { const r = document.createRange(); r.setStart(n, off); r.setEnd(n, off + word.length);
+                    if (r.getClientRects().length > 1) out.push(word); } off += word.length; } } } return out; }""")
+            self.assertEqual(broken, [], size)
+            self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#sumcard .kv span')).wordBreak"), "normal")
+
+    def test_every_cell_of_the_power_table_says_something(self):
+        page = self.open()
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        for base in ("1", "2"):
+            if base == "2":
+                page.click('button[data-bsopen="2"]')
+                page.wait_for_function("() => /4\\.9 days/.test(document.querySelector('#main').innerText)", timeout=10000)
+            cells = page.evaluate("""() => { const c = [...document.querySelectorAll('#main .card')].find(c => { const t = c.querySelector('h3'); return t && t.textContent.trim() === 'Power'; });
+                return [...c.querySelectorAll('th')].map(h => h.textContent.trim()).concat([...c.querySelectorAll('tbody td')].map(x => x.innerText.trim())); }""")
+            self.assertEqual(cells[:5], ["Building", "Built", "Holds", "Full", "Empty"])
+            self.assertNotIn("", cells, cells)  # no empty cell
+            self.assertNotIn("fuel for at least", cells[5], cells)  # the time left is not in the row's name
 
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
         page = self.open()

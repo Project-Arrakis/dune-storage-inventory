@@ -208,32 +208,48 @@ const power = (base) => build({ overview: { characterName: "T" }, bases: [{ name
 test("power: the fuel held and the most the generators can hold, with the days of fuel left", () => {
   const a = power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: true });
   assert.deepEqual(shapeOf(fb, "/api/bases/power", a), []);
-  assert.deepEqual(a.types, [{ kind: "generators", name: "Generators (fuel for at least 3 days)", fuel: "", devices: 4, queued: 100, capacity: 400, refillable: false }]);
-  assert.match(power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: true, generatorRuntimeSeconds: 90000 }).types[0].name, /\(fuel for at least 1 day\)/);
-  assert.match(power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: true, generatorRuntimeSeconds: 86400 * 3.04 }).types[0].name, /\(fuel for at least 3 days\)/);
-  assert.match(power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: true, generatorRuntimeSeconds: 86400 * 2.46 }).types[0].name, /\(fuel for at least 2\.5 days\)/);
+  assert.deepEqual(a.types, [{ kind: "generators", name: "Generators", fuel: "", devices: 4, queued: 100, capacity: 400, empty: "in 3 days", refillable: false }]);
+  const left = (seconds) => power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: true, generatorRuntimeSeconds: seconds }).types[0];
+  assert.equal(left(90000).empty, "in 1 day");
+  assert.equal(left(86400 * 3.04).empty, "in 3 days");
+  assert.equal(left(86400 * 2.46).empty, "in 2.5 days");
+  assert.equal(left(86400 * 2.46).name, "Generators", "the time left is its own cell, never part of the row's name (issue 192)");
+  assert.equal(left(7200).empty, "in 2 h");
+  assert.equal(left(30).empty, "now");
+  assert.equal(left(0).empty, "now");
+  for (const none of [null, undefined, "x", -1]) assert.equal(left(none).empty, "-", "no runtime in the data is a dash, never an empty cell: " + String(none));
 });
 
 test("power: a capacity that is a floor says so, and one the data does not say is complete is a floor too", () => {
   for (const more of [{ generatorFuelCapacityComplete: false }, {}]) {
     const a = power({ generatorFuelCapacity: 400, ...more });
     assert.equal(a.types[0].capacity, 400);
-    assert.equal(a.types[0].name, "Generators (fuel for at least 3 days; Full is at least this much)");
+    assert.equal(a.types[0].name, "Generators (Full is at least this much)");
+    assert.equal(a.types[0].empty, "in 3 days");
   }
-  assert.equal(power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: false, generatorRuntimeSeconds: 7200 }).types[0].name, "Generators (fuel for at least 2 h; Full is at least this much)");
-  assert.equal(power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: false, generatorRuntimeSeconds: null }).types[0].name, "Generators (Full is at least this much)");
+  assert.equal(power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: false, generatorRuntimeSeconds: 7200 }).types[0].name, "Generators (Full is at least this much)");
+  assert.equal(power({ generatorFuelCapacity: 400, generatorFuelCapacityComplete: false, generatorRuntimeSeconds: null }).types[0].empty, "-");
 });
 
 test("power: no capacity, a capacity that is not a number, zero or below what is held draws no Full, as before", () => {
   for (const cap of [undefined, null, "400", 0, -5, 99, NaN]) {
     const a = power({ generatorFuelCapacity: cap, generatorFuelCapacityComplete: true });
     assert.equal(a.types[0].capacity, 0, String(cap));
-    assert.equal(a.types[0].name, "Generators (fuel for at least 3 days)", String(cap));
+    assert.equal(a.types[0].name, "Generators", String(cap));
+    assert.equal(a.types[0].empty, "in 3 days", String(cap));
   }
   assert.equal(power({ generatorFuelCapacity: 100, generatorFuelCapacityComplete: true }).types[0].capacity, 100, "a full tank is a capacity equal to what is held");
   assert.deepEqual(power({ generatorCount: 0, generatorFuelCapacity: 5 }).types, []);
   const noCells = power({ fuelCells: undefined, generatorFuelCapacity: 5 }).types;
   assert.deepEqual(noCells.map((t) => [t.queued, t.capacity]), [[null, 5]], "no fuel cells in the data: a row with Holds null (the page draws a dash), not a 0; the capacity is still the data's");
+});
+
+test("power: the bases note says what Empty is, and that Full is a dash, only where the data has no capacity", () => {
+  const notes = (base) => build({ overview: { characterName: "T" }, bases: [{ name: "B", ownership: "Owned", generatorCount: 4, fuelCells: 100, ...base }] })["/api/portal/notes"].bases;
+  assert.match(notes({}), /In the Power table, Empty is the time until the first generator that holds fuel runs out, and Full is a dash where the data has no fuel capacity\./);
+  assert.match(notes({ generatorFuelCapacity: 400 }), /In the Power table, Empty is the time until the first generator that holds fuel runs out\./);
+  assert.doesNotMatch(notes({ generatorFuelCapacity: 400 }), /Full is a dash/);
+  assert.doesNotMatch(notes({ generatorCount: 0 }), /In the Power table/, "no generator, no Power row, no line about it");
 });
 
 test("power: the bases note names the capacity and the floor only where the data has a capacity", () => {

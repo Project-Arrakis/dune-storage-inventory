@@ -122,15 +122,15 @@ test("location is a name: the region of the data where it is a name, else the ma
 
 test("power: one row of the totals the data has, drawn where it has the generators; no fuel cells in the data is a null, never a made-up 0", () => {
   const r = build(sample);
-  assert.deepEqual(r["/api/bases/power?base=1"], { types: [{ kind: "generators", name: "Generators (fuel for at least 5 h 40 min)", fuel: "", devices: 4, queued: 1996, capacity: 0, refillable: false }] });
-  assert.deepEqual(r["/api/bases/power?base=2"], { types: [{ kind: "generators", name: "Generators (fuel for at least 4.9 days)", fuel: "", devices: 2, queued: null, capacity: 0, refillable: false }] }, "no fuel cells in the data: the row is there and Holds is null (the page draws a dash), not a 0");
+  assert.deepEqual(r["/api/bases/power?base=1"], { types: [{ kind: "generators", name: "Generators", fuel: "", devices: 4, queued: 1996, capacity: 0, empty: "in 5 h 40 min", refillable: false }] });
+  assert.deepEqual(r["/api/bases/power?base=2"], { types: [{ kind: "generators", name: "Generators", fuel: "", devices: 2, queued: null, capacity: 0, empty: "in 4.9 days", refillable: false }] }, "no fuel cells in the data: the row is there and Holds is null (the page draws a dash), not a 0");
   const mk = (b) => build(withPlayer({ bases: [b] }))["/api/bases/power?base=1"].types;
   assert.deepEqual(mk({ name: "x", generatorCount: 0, fuelCells: 0 }), []);
   assert.deepEqual(mk({ name: "x", generatorCount: 3, fuelCells: 0 }).map((t) => [t.name, t.devices, t.queued]), [["Generators", 3, 0]], "a stocked-out generator really holds 0 and the runtime is not said");
   assert.deepEqual(mk({ name: "x", generatorCount: 3 }).map((t) => [t.name, t.devices, t.queued, t.capacity]), [["Generators", 3, null, 0]], "no fuel cells and no runtime: a row that holds a null");
   assert.deepEqual(mk({ name: "x", generatorCount: 3, generatorFuelCapacity: 900 }).map((t) => [t.queued, t.capacity]), [[null, 900]], "the most they can hold is still said where the data has it");
-  assert.equal(mk({ name: "x", generatorCount: 1, fuelCells: 5, generatorRuntimeSeconds: 3600 })[0].name, "Generators (fuel for at least 1 h)");
-  assert.equal(mk({ name: "x", generatorCount: 1, fuelCells: 5, generatorRuntimeSeconds: 2700 })[0].name, "Generators (fuel for at least 45 min)");
+  assert.equal(mk({ name: "x", generatorCount: 1, fuelCells: 5, generatorRuntimeSeconds: 3600 })[0].empty, "in 1 h");
+  assert.equal(mk({ name: "x", generatorCount: 1, fuelCells: 5, generatorRuntimeSeconds: 2700 })[0].empty, "in 45 min");
 });
 
 test("water: the water containers of a base as one row with their sums, and none where the data has none", () => {

@@ -1,6 +1,28 @@
-/* The portal's own look on a phone, loaded after the editor page's style sheets. Nothing here changes a window wider than 720 px (the editor page's own phone breakpoint):
-   every rule that styles a part sits inside the one media block below. Only the two registered values and the two keyframes are outside it, and they style nothing by themselves.
-   It covers four things: a touch-size hit area, a header of at most two rows, a Player summary of two rows that scrolls sideways, and a fade at the edge of every row or table that scrolls sideways. */
+/* The portal's own look, loaded after the editor page's style sheets. Two parts.
+   First, the few rules that hold at every width (issue 192), each one listed in portal/tests/shell-css.test.mjs so that nothing else can slip in: one Read-only pill in the header, a Player summary
+   tile that does not break a word in two, the Landsraad plaque (the two house nameplates stay on their ribbon, an empty Top contributors banner says "Names not shown") and one line in the key to the
+   board for the "?" tier box.
+   Second, the phone look. Nothing in it changes a window wider than 720 px (the editor page's own phone breakpoint): every rule that styles a part sits inside the one media block further down.
+   Only the two registered values and the two keyframes are outside it, and they style nothing by themselves. It covers a touch-size hit area, a header of at most two rows, a Player summary of two
+   rows that scrolls sideways, and a fade at the edge of every row or table that scrolls sideways. */
+
+/* The version button says "Read-only"; the second pill ("Read-only view") says the same, so it goes while that button is shown, at every width. Without the button it is the one pill. */
+#verlabel:not([hidden]) ~ span.d-pill { display: none; }
+
+/* A tile of the Player summary may wrap between words, never inside one ("frostbite s / tacks"); a very long word still breaks rather than overflow. */
+#sumcard .kv span { word-break: normal; overflow-wrap: break-word; }
+
+/* Landsraad plaque. A banner with no contributor names (the portal never carries other players' names) said only a dash: the dash is hidden and the words "Names not shown" stand in its place
+   (the hover text of the banner is the page's own). The key to the board says what the "?" box of a tier means. */
+.lcc-plaque .lcc-standard-none { font-size: 0; line-height: 0; }
+.lcc-plaque .lcc-standard-none::after { content: "Names not shown"; display: block; font: italic 500 12px/1.3 var(--t-body, sans-serif); text-align: center; }
+.lcc-bd-headlines::after { content: "? = tier earned, delivery not recorded"; font: 700 12px/1.2 var(--lcc-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--lcc-dim); }
+/* The wide plaque draws the ribbons in its artwork and sizes the words by the plaque's width; HOUSE HARKONNEN ran past its ribbon, so both nameplates are a little smaller and a little tighter. */
+@container (min-width: 940px) {
+  .lcc-plaque .lcc-pl-nameplate { font-size: clamp(11px, 1.1cqw, 24px); letter-spacing: .02em; }
+  .lcc-plaque .lcc-standard-none::before { font-size: clamp(11px, 1.05cqw, 22px); }
+  .lcc-plaque .lcc-standard-none::after { font-size: clamp(11px, 1.05cqw, 22px); }
+}
 
 /* The width of the fade, and how it goes: the left edge fades in over the first 28 px of scrolling, the right edge fades out over the last 28 px, so a row that does not scroll has no fade at all. */
 @property --fl { syntax: "<length>"; inherits: false; initial-value: 0px; }
@@ -15,9 +37,8 @@
   input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=hidden]), select { min-height: var(--hit); }
   details > summary { display: flex; align-items: center; min-height: var(--hit); }
 
-  /* Header: the second "Read-only" pill says what the version button already says, so it goes while that button is shown; the theme controls go to the right edge of the second row. */
+  /* Header: the theme controls go to the right edge of the second row (the one Read-only pill is the rule at the top). */
   header.d-bar { gap: 2px 8px; padding: 4px 12px; }
-  #verlabel:not([hidden]) ~ span.d-pill { display: none; }
   header .theme-host { margin-left: auto; }
 
   /* Player summary: two rows of tiles that scroll sideways, so the tab under it starts on the first screen. Nothing is dropped; the fade at the edge says there is more. */

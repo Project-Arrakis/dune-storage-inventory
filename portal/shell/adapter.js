@@ -281,12 +281,15 @@
   }
   // Holds is the fuel cells the generators hold and Full is the most they can hold, where the data has it (the console's total over the generators that have a cap). When the data says the total is
   // not complete (a generator with no cap is left out) it is a floor, and the row says "at least". A capacity below what is held is not a figure for "Full" and is left out.
+  // The time left is not part of the row's name: it goes in the cell of the Empty column (the page reads that field as it is), as "in 5 h 40 min" or "in 4.9 days", "now" under a minute, and a dash
+  // where the data has no runtime, so no cell of the row is blank (issue 192). Full is a dash (the page's own) where the data has no capacity.
   function basePower(m) {
     const r = m.src, n = num(r.generatorCount), cells = num(r.fuelCells), run = num(r.generatorRuntimeSeconds), cap = num(r.generatorFuelCapacity);
     if (n === null || n <= 0) return { types: [] };
     const full = cap !== null && cap > 0 && (cells === null || cap >= cells) ? cap : 0;
-    const note = [run !== null && run >= 60 ? 'fuel for at least ' + (run >= 86400 ? days(run) : hours(run)) : '', full && r.generatorFuelCapacityComplete !== true ? 'Full is at least this much' : ''].filter(Boolean).join('; ');
-    return { types: [{ kind: 'generators', name: 'Generators' + (note ? ' (' + note + ')' : ''), fuel: '', devices: n, queued: cells, capacity: full, /* queued: null where the data has no fuel cells; the page draws a dash */ refillable: false }] };
+    const left = run === null || run < 0 ? '-' : run < 60 ? 'now' : 'in ' + (run >= 86400 ? days(run) : hours(run));
+    const note = full && r.generatorFuelCapacityComplete !== true ? 'Full is at least this much' : '';
+    return { types: [{ kind: 'generators', name: 'Generators' + (note ? ' (' + note + ')' : ''), fuel: '', devices: n, queued: cells, capacity: full, empty: left, /* queued: null where the data has no fuel cells; the page draws a dash */ refillable: false }] };
   }
   // Water: the data holds one entry per water container (stored, capacity, percent), without the kind of building, so the tab has one row for all of them. A container with no
   // number for either is not counted into the sums.
@@ -427,6 +430,7 @@
         ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
         ...sayIf(bases.some((m) => !hasRegion(m.src) && !noRegion(m.src)), 'Where the data gives no region for a base, the name of its map is shown.'),
         'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a dash for what they hold where the fuel cells are not in the data.' : '.'),
+        ...sayIf(hasGen.length > 0, 'In the Power table, Empty is the time until the first generator that holds fuel runs out' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) === null) ? ', and Full is a dash where the data has no fuel capacity.' : '.')),
         'Water shows all the water containers of a base as one row; their kinds are not in the portal\'s data yet.',
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
