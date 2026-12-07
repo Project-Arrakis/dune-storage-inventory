@@ -441,7 +441,7 @@ class PortalShell(unittest.TestCase):
 
     # ---- the notes on a phone (issue 198): a short lead, the rest behind a More button
 
-    NOTE_OF = {"bases": "bases this character owns", "vehicles": "vehicles this character owns", "landsraad": "The houses, goals, tiers"}
+    NOTE_OF = {"bases": "bases this character owns", "vehicles": "vehicles this character owns", "landsraad": "The houses, goals, tiers and decrees"}
 
     def wait_note(self, page, key):
         """Waits for the note of this tab: open_player_tab returns when some note is there, which can still be the one of the tab before."""
@@ -1126,23 +1126,21 @@ class PortalShell(unittest.TestCase):
         look = page.evaluate("""() => [...document.querySelectorAll('button[data-act=openInv]')].map(b => [getComputedStyle(b).whiteSpace, getComputedStyle(b).overflowWrap, getComputedStyle(b.closest('td')).position])""")
         self.assertEqual(look, [["normal", "anywhere", "static"]] * 4)
 
-    def test_on_a_phone_the_two_top_contributors_cards_of_the_landsraad_plaque_show_in_full_inside_the_plaque(self):
-        for size in (self.PHONE, {"width": 360, "height": 740}, {"width": 320, "height": 700}):
+    def test_on_a_phone_the_two_empty_top_contributors_banners_are_one_quiet_line_and_a_banner_with_names_is_still_drawn(self):
+        for size in (self.PHONE, {"width": 360, "height": 740}, {"width": 320, "height": 700}, {"width": 860, "height": 900}):
             page = self.open(viewport=size)
             self.open_landsraad(page)
-            page.wait_for_function("() => [...document.querySelectorAll('.lcc-standard-tip')].every(i => i.hidden)", timeout=10000)  # the point's picture is not served: the page hides it
-            cards = page.evaluate("""() => { const p = document.querySelector('.lcc-plaque').getBoundingClientRect();
-                return [...document.querySelectorAll('.lcc-plaque .lcc-standard')].map(s => { const b = s.getBoundingClientRect(), c = s.querySelector('.lcc-standard-cloth'), cb = c.getBoundingClientRect(), t = c.querySelector('.lcc-standard-none, .lcc-standard-list').getBoundingClientRect();
-                    return { head: c.querySelector('.lcc-standard-h').textContent.trim(), inside: b.left >= p.left && b.right <= p.right && b.bottom <= p.bottom && b.top >= p.top,
-                             band: b.bottom - cb.bottom, edge: parseFloat(getComputedStyle(c).borderBottomWidth), textIn: t.bottom <= cb.bottom, noteOk: c.scrollHeight <= c.clientHeight + 1 }; }); }""")
-            self.assertEqual(len(cards), 2, size)
-            for card in cards:
-                self.assertEqual(card["head"], "TOP CONTRIBUTORS", size)
-                self.assertTrue(card["inside"], (size, card))  # inside the plaque on all four sides
-                self.assertLessEqual(card["band"], 1, (size, card))  # no empty band under the cloth (it was the 70 px of the missing picture)
-                self.assertGreaterEqual(card["edge"], 4, (size, card))  # the cloth closes with its gold edge
-                self.assertTrue(card["textIn"] and card["noteOk"], (size, card))  # "Names not shown" is whole
-            self.assertEqual(page.evaluate("""() => { const p = document.querySelector('.lcc-plaque'); return p.scrollWidth <= p.clientWidth + 1 && p.scrollHeight <= p.clientHeight + 1; }"""), True, size)
+            look = page.evaluate("""() => { const p = document.querySelector('.lcc-plaque'), st = document.querySelector('.lcc-pl-standing');
+                return { shown: [...p.querySelectorAll('.lcc-standard')].filter(s => getComputedStyle(s).display !== 'none').length, line: getComputedStyle(st, '::after').content, lineSize: parseFloat(getComputedStyle(st, '::after').fontSize),
+                         whole: p.scrollWidth <= p.clientWidth + 1 && p.scrollHeight <= p.clientHeight + 1, standing: st.getBoundingClientRect().bottom <= p.getBoundingClientRect().bottom }; }""")
+            self.assertEqual(look["shown"], 0, size)  # no empty box
+            self.assertEqual(look["line"], '"Top contributors: names not shown"', size)
+            self.assertGreaterEqual(look["lineSize"], 12, size)
+            self.assertTrue(look["whole"] and look["standing"], (size, look))
+            # a plaque that does have names keeps its banners (the rule asks for two empty ones)
+            page.evaluate("""() => { for (const n of document.querySelectorAll('.lcc-plaque .lcc-standard-none')) { const ol = document.createElement('ol'); ol.className = 'lcc-standard-list'; ol.innerHTML = '<li><span class="lcc-standard-name">A name</span></li>'; n.replaceWith(ol); } }""")
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('.lcc-plaque .lcc-standard')].filter(s => getComputedStyle(s).display !== 'none').length"), 2, size)
+            self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('.lcc-pl-standing'), '::after').content"), "none", size)
             self.assert_clean()
 
     def test_above_940_px_the_landsraad_plaque_cards_are_what_they_were(self):
@@ -1200,8 +1198,68 @@ class PortalShell(unittest.TestCase):
                 self.assertEqual((b["dash"], b["note"], b["hover"]), ("0px", '"Names not shown"', "Not in the save"), (size, b))
                 self.assertGreaterEqual(b["size"], 11, (size, b))
             key = page.evaluate("getComputedStyle(document.querySelector('.lcc-bd-headlines'), '::after').content")
-            self.assertEqual(key, '"? = tier earned, delivery not recorded"', size)
+            self.assertEqual(key, '"Filled number = tier earned, delivery not recorded"', size)
             self.assertIn("?", page.inner_text(".lcc-hc-t.uncertain"))  # the box the key speaks of is on the board
+
+    # ---- issue 208: the Landsraad banner reads cleanly at every width
+
+    PLAQUE_WIDTHS = (1920, 1440, 1280, 1100, 1000, 980, 960, 860, 721, 600, 430, 390, 360, 320)
+    PLAQUE_LOOK = """() => { const p = document.querySelector('.lcc-plaque'), pr = p.getBoundingClientRect(), small = [], clipped = [], outside = [];
+        for (const e of p.querySelectorAll('*')) { const cs = getComputedStyle(e), b = e.getBoundingClientRect(); if (cs.display === 'none' || cs.visibility === 'hidden' || b.width === 0) continue;
+            const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()); if (!own) continue;
+            const name = (e.className.baseVal === undefined ? e.className : '') || e.tagName;
+            if (parseFloat(cs.fontSize) < 12) small.push([name, cs.fontSize, e.textContent.trim().slice(0, 24)]);
+            if (cs.overflow !== 'visible' && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1)) clipped.push([name, e.scrollWidth, e.clientWidth, e.scrollHeight, e.clientHeight]);
+            if (b.left < pr.left - 1 || b.right > pr.right + 1 || b.top < pr.top - 1 || b.bottom > pr.bottom + 1) outside.push([name, e.textContent.trim().slice(0, 24)]); }
+        const plates = [...p.querySelectorAll('.lcc-pl-nameplate')].map(e => { const f = e.closest('.lcc-pl-faction').getBoundingClientRect(), r = document.createRange(); r.selectNodeContents(e); const t = r.getBoundingClientRect();
+            return { text: e.textContent, ratio: t.width / f.width, inside: t.left >= f.left - 1 && t.right <= f.right + 1, top: Math.round(e.getBoundingClientRect().top) }; });
+        const counts = [...p.querySelectorAll('.lcc-pl-count')].map(e => Math.round(e.getBoundingClientRect().top));
+        return { width: Math.round(pr.width), wide: pr.width >= 940, small, clipped, outside, plates, counts, pageScroll: document.documentElement.scrollWidth - innerWidth }; }"""
+
+    def test_the_landsraad_plaque_has_no_word_under_12_px_nothing_cut_off_and_stays_in_its_frame_at_every_width(self):
+        for w in self.PLAQUE_WIDTHS:
+            page = self.open(viewport={"width": w, "height": 900})
+            self.open_landsraad(page)
+            look = page.evaluate(self.PLAQUE_LOOK)
+            self.assertEqual(look["small"], [], (w, look["width"]))  # the text floor is 12 px
+            self.assertEqual(look["clipped"], [], (w, look["width"]))
+            self.assertEqual(look["outside"], [], (w, look["width"]))
+            self.assertLessEqual(look["pageScroll"], 0, w)
+            self.assertEqual([p["text"] for p in look["plates"]], ["HOUSE ATREIDES", "HOUSE HARKONNEN"], w)
+            for pl in look["plates"]:
+                self.assertTrue(pl["inside"], (w, pl))  # each name is inside its own ribbon box
+                if look["wide"]:
+                    self.assertLess(pl["ratio"], 0.93, (w, look["width"], pl))  # and leaves a margin on the artwork's ribbon
+            if not look["wide"]:
+                self.assertEqual(look["plates"][0]["top"], look["plates"][1]["top"], w)  # the two nameplates stand level (one used to wrap and push its count)
+                self.assertEqual(look["counts"][0], look["counts"][1], w)
+            self.assert_clean()
+
+    def test_the_landsraad_lead_and_its_more_button_share_one_row_and_the_button_is_a_finger_size_on_a_phone(self):
+        for size in (self.PHONE, {"width": 1400, "height": 1000}):
+            page = self.open(viewport=size)
+            self.open_landsraad(page)
+            self.wait_note(page, "landsraad")
+            row = page.evaluate("""() => { const n = document.querySelector('#portal-note'), p = n.querySelector('p').getBoundingClientRect(), b = n.querySelector('button').getBoundingClientRect(), plaque = document.querySelector('.lcc-plaque').getBoundingClientRect();
+                return { sameRow: b.top < p.bottom && b.bottom > p.top, buttonH: Math.round(b.height), leadH: Math.round(p.height), noteH: Math.round(n.getBoundingClientRect().height), plaqueTop: Math.round(plaque.top) }; }""")
+            self.assertTrue(row["sameRow"], (size, row))
+            self.assertLessEqual(row["leadH"], 3 * 24, (size, row))  # a lead of a line or two
+            if size["width"] < 720:
+                self.assertGreaterEqual(row["buttonH"], 44, row)
+                self.assertLess(row["plaqueTop"], 400, row)  # the banner starts on the first screen
+        self.assert_clean()
+
+    def test_the_tier_boxes_of_an_earned_tier_with_no_delivery_record_show_the_number_of_the_tier_and_keep_the_question_mark_for_a_screen_reader(self):
+        page = self.open()
+        self.open_landsraad(page)
+        boxes = page.evaluate("""() => [...document.querySelectorAll('.lcc-hc-t.uncertain')].map(e => ({ size: getComputedStyle(e).fontSize, before: getComputedStyle(e, '::before').content, beforeSize: getComputedStyle(e, '::before').fontSize, w: Math.round(e.getBoundingClientRect().width), text: e.textContent.trim(), label: e.getAttribute('aria-label') }))""")
+        self.assertGreater(len(boxes), 0)
+        for b in boxes:
+            self.assertEqual((b["size"], b["beforeSize"], b["text"]), ("0px", "12px", "?"), b)
+            self.assertIn("counter", b["before"], b)
+            self.assertGreaterEqual(b["w"], 24, b)
+            self.assertIn("no delivery record", b["label"].lower(), b)
+        self.assert_clean()
 
     def test_a_reward_picture_the_portal_does_not_serve_is_an_empty_answer_and_no_console_error(self):
         page = self.open()
