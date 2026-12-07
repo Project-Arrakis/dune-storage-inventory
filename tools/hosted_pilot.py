@@ -51,6 +51,10 @@ What it does (threat model sections 5 to 12):
     in static buckets of their own, never charging the data route's. The shell page (/new/) and its five scripts (/shell/<name>) are in the same
     table, pinned by portal/shell/MANIFEST.json, and behind the same switch. The classic pages are also kept at /classic/ (the same pages and data
     routes as /portal/). Threat model section 11a.
+  * the classic page's own files (index.html, css/, js/, img/: the files STATIC names) are served from a table of their own, built from the folder
+    on first use and kept in memory (CLASSIC_FILES): `private, no-cache` with a strong ETag (the file's SHA-256) and a 304 on a repeat, to a
+    signed-in player only, in the same `static` buckets as the new page's files (never the data route's `read` and `all`), and not behind the switch.
+    The server itself does not compress; the front is expected to (docs/HOSTED-PORTAL-DEPLOYMENT.md). The data routes stay `no-store`.
 """
 import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
 import signal, socket, ssl, sys, tempfile, threading, time
@@ -151,6 +155,63 @@ FORM_POLICY = POLICY.replace("form-action 'none'", "form-action 'self'")
 SECURITY_HEADERS = (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                     ("Cross-Origin-Resource-Policy", "same-origin"), ("Cross-Origin-Opener-Policy", "same-origin"),
                     ("X-Frame-Options", "DENY"), ("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()"))
+
+
+def classic_names(portal_dir):
+    """The files of the classic page that may be served: index.html, css/*.css, js/*.js and img/<folder>/*.png under portal_dir, each only when its address
+    is exactly one STATIC names. The names come from the folder's own listing, never from a request; a link or anything that is not a plain file is left out."""
+    def listing(*parts):
+        try:
+            return sorted(os.listdir(os.path.join(portal_dir, *parts)))
+        except OSError:
+            return []
+    found = ["index.html"]
+    for top in ("css", "js"):
+        found.extend(top + "/" + n for n in listing(top))
+    for sub in listing("img"):
+        found.extend("img/" + sub + "/" + n for n in listing("img", sub))
+    return [n for n in found if STATIC.fullmatch("/portal/" + n) and os.path.isfile(os.path.join(portal_dir, *n.split("/")))
+            and not os.path.islink(os.path.join(portal_dir, *n.split("/")))]
+
+
+def build_classic(portal_dir=PORTAL_DIR):
+    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so two
+    things are changed on the way out, exactly (OMIT in js/load.js, the BRAND lines and the one local step in index.html), and a file that no longer says
+    what is expected is not served at all: this raises ValueError and the caller answers 500 (a changed page is never guessed at). A file bigger than
+    MAX_DATASET is refused too. Entries are `private, no-cache` with the SHA-256 of the bytes sent as a strong ETag."""
+    table = {}
+    for name in classic_names(portal_dir):
+        with open(os.path.join(portal_dir, *name.split("/")), "rb") as f:
+            body = f.read(MAX_DATASET + 1)
+        if len(body) > MAX_DATASET:
+            raise ValueError("%s is too big" % name)
+        if name == "js/load.js":
+            # The page reads its data with credentials omitted, which suits a local server that has no sign-in. Here the session cookie must go with each
+            # request to this same origin, so exactly that one word is changed on the way out.
+            if OMIT not in body:
+                raise ValueError("js/load.js no longer says what the server changes")
+            body = body.replace(OMIT, b'credentials: "same-origin"', 1)
+        if name == "index.html":
+            for old, new in BRAND:
+                if body.count(old) != 1:
+                    raise ValueError("index.html no longer says what the server changes")
+                body = body.replace(old, new, 1)
+            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
+            if steps != 1:
+                raise ValueError("index.html no longer has the one local step the server replaces")
+        ext = os.path.splitext(name)[1]
+        table["/portal/" + name] = hosted_static.Entry("/portal/" + name, body, KINDS[ext], "classic", False, hashlib.sha256(body).hexdigest())
+    return table
+
+
+def classic_key(path):
+    """The table address of a classic-page request (/portal/... or /classic/..., the same files), or None. The page itself is "/portal/", "/classic/" and "/portal";
+    everything else is an exact STATIC address. Nothing of the request is a file name: the key is looked up in the table."""
+    if path.startswith("/classic/"):
+        path = "/portal" + path[len("/classic"):]
+    if path in ("/portal", "/portal/"):
+        return "/portal/index.html"
+    return path if STATIC.fullmatch(path) else None
 
 
 def is_local(host):
@@ -489,6 +550,7 @@ class Pilot:
         self.switch_path = switch_file or os.path.join(os.path.dirname(os.path.abspath(state)), SWITCH_FILE)
         self.vendored, self._switch_signature, self._switch_lock = None, "unread", threading.Lock()
         self.static_active, self.static_cap, self._static_lock = 0, STATIC_MAX_ACTIVE, threading.Lock()
+        self._classic, self._classic_lock = None, threading.Lock()  # the classic page's files (build_classic): read once, on first use, never replaced
         self.check_switch(strict=True)
         self.refresh()
         self.load_sessions()
@@ -540,6 +602,14 @@ class Pilot:
                 return f.read(17).strip() == b"on"
         except OSError:
             return False
+
+    def classic(self):
+        """The table of the classic page's files, built on the first request that needs it and kept. Raises ValueError (nothing is kept) when the page is not what the
+        server expects; the next request tries again, so a repaired folder is served without a restart."""
+        with self._classic_lock:
+            if self._classic is None:
+                self._classic = build_classic(self.portal_dir)
+            return self._classic
 
     def static_enter(self):
         """A place to send a static file: at most static_cap at one moment, so the data and the pages always have places left."""
@@ -1385,6 +1455,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         entry = table.get(path) if table is not None and method == "GET" else None  # an exact match on the path as sent, nothing decoded
         if entry is not None:  # a file of the vendored page: its own limits, no link table, no sweep (it carries no player data)
             return self.vendored(entry, app.limiter.who(self.address()))
+        key = classic_key(path) if method == "GET" else None
+        if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
+            return self.classic(key, app.limiter.who(self.address()), path)
         app.refresh()  # the link table and the revoked list, and any revoked file that has come back
         who = app.limiter.who(self.address())
         bucket = {"/login": "login", "/auth/callback": "callback"}.get(path, "post" if method == "POST" else "read")
@@ -1410,18 +1483,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/auth/callback":
             self.event = "callback"
             return self.callback(parts.query, sid)
-        if path in ("/portal", "/portal/"):
-            self.event = "portal"
-            return self.redirect("/") if session is None else self.static("/portal/index.html")
         if DATA.fullmatch(path):
             self.event = "data"
             return self.data(path, session)
         if ASSET.fullmatch(path):
             self.event = "asset"
             return self.asset(path)
-        if STATIC.fullmatch(path):
-            self.event = "static"
-            return self.static(path) if session else self.plain(404, "Not found")
         self.event = "notfound"
         return self.plain(404, "Not found")
 
@@ -1477,8 +1544,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """A file of the vendored page, from the table. The client's own static limit comes first, then the shared static one: neither
         is "read" or "all", which the data route spends. A visitor with no session gets the same 404 as any other path. A repeat is a
         304 on the ETag; every answer carries nosniff and the static policy. At most static_cap files are being sent at one moment."""
-        app = self.app
         self.event = "vendored"
+        return self.serve_static(who, lambda: entry, hosted_static.STATIC_POLICY)
+
+    def classic(self, key, who, path):
+        """A file of the classic page (build_classic), through the same gate as the vendored files: the static buckets, the session check, the cap on files
+        being sent, the ETag and the 304. No session: the page itself ("/portal", "/portal/", "/classic/") sends the visitor to the sign-in home, any other
+        file is the plain 404. A page that is not what the server expects is a 500 (err=PageChanged), never a guess. The classic pages keep the strict policy
+        of the pages (no font): the typeface is the new page's."""
+        self.event = "portal" if key == "/portal/index.html" else "static"
+        home = path in ("/portal", "/portal/", "/classic/")
+        return self.serve_static(who, lambda: self.app.classic().get(key), None, (lambda: self.redirect("/")) if home else None)
+
+    def serve_static(self, who, find, policy, signed_out=None):
+        """The shared answer of a file from a static table. `find` gives the entry (None is a 404; ValueError is a changed page). A visitor with no session gets
+        signed_out() or the plain 404, and never a 304."""
+        app = self.app
         wait = app.limiter.allow("static", who) or app.limiter.allow("static_all", "*")
         if wait is not None:
             self.event = "limited"
@@ -1486,17 +1567,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sid, session = self.session()
         self.ref = session["ref"] if session else None
         if session is None:
-            return self.plain(404, "Not found")
+            return signed_out() if signed_out else self.plain(404, "Not found")
         if not app.static_enter():
             self.err = "Busy"
             return self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
         try:
+            try:
+                entry = find()
+            except (ValueError, OSError):
+                self.err = "PageChanged"
+                return self.plain(500, "Not available")
+            if entry is None:
+                return self.plain(404, "Not found")
             extra = [("ETag", entry.etag), ("Vary", "Cookie")]
             body = entry.body
             status = 200
             if hosted_static.etag_matches(self.headers.get("If-None-Match"), entry.etag):
                 status, body = 304, b""
-            self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=hosted_static.STATIC_POLICY)
+            self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=policy)
         finally:
             app.static_leave()
 
@@ -1526,34 +1614,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = f.read(MAX_DATASET)
         except OSError:
             return self.plain(404, "Not found")
-        self.send(200, body, KINDS[os.path.splitext(name)[1]])
-
-    def static(self, path):
-        match = STATIC.fullmatch(path)
-        name = match.group(1)
-        try:
-            with open(os.path.join(self.app.portal_dir, *name.split("/")), "rb") as f:
-                body = f.read(MAX_DATASET)
-        except OSError:
-            return self.plain(404, "Not found")
-        if name == "js/load.js":
-            # The page reads its data with credentials omitted, which suits a local server that has no sign-in. Here the
-            # session cookie must go with each request to this same origin, so exactly that one word is changed on the way
-            # out. If the page no longer says it, the file is not served: the change would be a guess.
-            if OMIT not in body:
-                self.err = "PageChanged"
-                return self.plain(500, "Not available")
-            body = body.replace(OMIT, b'credentials: "same-origin"', 1)
-        if name == "index.html":
-            for old, new in BRAND:
-                if body.count(old) != 1:
-                    self.err = "PageChanged"
-                    return self.plain(500, "Not available")
-                body = body.replace(old, new, 1)
-            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
-            if steps != 1:
-                self.err = "PageChanged"
-                return self.plain(500, "Not available")
         self.send(200, body, KINDS[os.path.splitext(name)[1]])
 
     # -- the actions -------------------------------------------------------------------------------------------
