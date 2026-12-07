@@ -119,3 +119,14 @@ test("the script leaves the page in one place, by one function, and sends nothin
   assert.ok(!/\.(post|put|delete|patch)\b|"POST"|'POST'|FormData|\.submit\(|<form|createElement\(['"](form|input|select|textarea)/i.test(src), "the chrome makes no write and no field");
   assert.equal((src.match(/\breal\(/g) || []).length, 3, "the reads of the data source, of the editor's skill picture table and of its item picture table (container pictures, issue 212) are the only reads");
 });
+
+test("a failed read is asked for again after a wait that doubles to five minutes, longer when the server says Retry-After (never over ten minutes), whatever the header holds (issues 255 and 256)", () => {
+  const w = chrome.wait;
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((n) => w(15000, n)), [15000, 30000, 60000, 120000, 240000, 300000, 300000]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => w(20000, n)), [40000, 80000, 160000, 300000]); // the banner's polls start from their own 20 s
+  assert.equal(w(15000, 0, { retryAfter: 120 }), 120000);
+  assert.equal(w(15000, 3, { retryAfter: 5 }), 120000); // a short Retry-After never shortens the back-off
+  assert.equal(w(15000, 0, { retryAfter: 100000 }), 600000);
+  for (const odd of [NaN, -5, 0, undefined, null]) assert.equal(w(15000, 1, { retryAfter: odd }), 30000, String(odd));
+  assert.equal(w(15000, 1), 30000);
+});
