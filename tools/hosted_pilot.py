@@ -345,8 +345,10 @@ def rewrite_links(path, choose, dry_run=False):
     it may hold the operator's own rows. A symbolic link, a missing, unreadable or too big file raises as well; the caller decides what that means.
     The collector writes this file too (read, change, rename, with no lock the two share): the table's identity and size and time are looked at again
     just before the rename and the work starts over (REWRITE_TRIES times) if they moved. What is left is the instant between that look and the rename:
-    a row the collector writes in it is lost, which for a tombstoned player is harmless (the marker still refuses them) and for anyone else is the
-    collector's own next pass putting it back. That window is accepted (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a)."""
+    a row the collector writes in it is lost. For a tombstoned player that is harmless (the marker still refuses them). For anyone else it is NOT put
+    back: the collector treats a vanished row as unsupported and forgets that dataset until it restarts, so that player sees nothing until their next
+    sign-in request is collected, and the old dataset file stays as a flagged orphan. The acceptance rests on that: the window is a few microseconds
+    and the cost is one player's page, not data. It is accepted (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a)."""
     for _ in range(REWRITE_TRIES):
         value, st = _read_links_file(path)
         rows = value.get("links") if isinstance(value, dict) else None
@@ -389,7 +391,8 @@ def deleted_player_rows(pepper, tombstones):
             sid = row.get("steam_id") if isinstance(row, dict) else None
             if not (isinstance(sid, str) and STEAM_ID.fullmatch(sid) and tombstone(pepper, sid) in tombstones):
                 continue
-            if any(other != sid for other in owners.get(row.get("dataset"), ())):
+            token = row.get("dataset")  # a number, a list or an object here names no dataset (and a list cannot be looked up): nothing is shared
+            if isinstance(token, str) and any(other != sid for other in owners.get(token, ())):
                 held += 1
             else:
                 drop.add(i)

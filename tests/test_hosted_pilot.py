@@ -2217,6 +2217,23 @@ class LinkRows(unittest.TestCase):
         self.assertEqual(len(self.table()["links"]), 3)
         self.assertNotIn("LinkRowsKept", buf.getvalue())
 
+    def test_the_purge_takes_a_deleted_players_row_whose_dataset_is_a_list_an_object_a_number_or_missing_and_never_fails(self):
+        self.unlink(self.a)
+        odd = [{"steam_id": STEAM_A, "dataset": ["x.json"]}, {"steam_id": STEAM_A, "dataset": {"a": 1}}, {"steam_id": STEAM_A, "dataset": 5},
+               {"steam_id": STEAM_A}, {"steam_id": STEAM_A, "dataset": "not a file name", "status": "frozen"}]
+        keep = [{"steam_id": STEAM_C, "dataset": ["x.json"]}, {"junk": [1]}]  # another player's odd rows are not touched
+        self.env.write_links(self.table()["links"] + odd + keep)
+        self.assertEqual(hosted_pilot.purge_deleted_rows(self.env.links_path, self.env.state_path, dry_run=True), (5, 0))
+        self.assertEqual(hosted_pilot.purge_deleted_rows(self.env.links_path, self.env.state_path), (5, 0))
+        self.assertEqual(self.table()["links"], [r for r in self.env.rows if r["steam_id"] == STEAM_B] + keep)
+        # the portal's own tick does not trip over such rows either (it counts only rows it can read, so it leaves these to the purge)
+        self.env.write_links(self.table()["links"] + odd)
+        before = self.raw(self.env.links_path)
+        app, buf = self.pilot_with_log()
+        app.maintain()
+        self.assertEqual(self.raw(self.env.links_path), before)  # not rewritten: the sweep counts none of them
+        self.assertNotIn("LinkRowsKept", buf.getvalue())
+
     def test_dry_run_prints_what_would_go_and_changes_nothing(self):
         self.unlink(self.a)
         self.env.write_links(self.table()["links"] + [{"steam_id": STEAM_A, "dataset": self.env.add_dataset("Aaa", 1)}])
