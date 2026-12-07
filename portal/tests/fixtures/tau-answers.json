@@ -37,37 +37,11 @@
         {"itemKey": "DA_GRP W.1", "name": "Water", "category": "Water Discipline", "productGroup": "Iron Products", "type": "Group", "state": "NotPurchased", "isNew": false, "unlockKind": "group", "unlockId": "", "purchased": false, "materialized": false, "unlocked": false, "needsRepair": false, "actionable": false}],
         "tabEntries": [], "resetCount": 0, "resetRecipes": 0, "resetSets": 0},
       "exampleFrom": "web-tests/reviewlows.test.mjs (rr, research)"
-    },
-    "/api/player/building-sets": {
-      "from": "internal/ops/catalogsets.go (CatalogRow, BuildingSets); read by catalogList in app.js",
-      "shape": {"rows": [{"id": "string", "name": "string", "group": "string", "?experimental": "boolean", "?requiredDlc": "string", "learned": "boolean", "inInventory": "boolean", "inCatalog": "boolean"}],
-        "newPieces": [{"name": "string"}]},
-      "example": {"rows": [
-        {"id": "Free_Patent", "name": "Free Set", "group": "Structures & Building Sets", "learned": false, "inInventory": false, "inCatalog": true},
-        {"id": "Dev_Patent", "name": "Dev Set", "group": "Experimental", "experimental": true, "learned": false, "inInventory": false, "inCatalog": true},
-        {"id": "Learned_Pack", "name": "Learned Pack", "group": "Learned, not in the catalog", "learned": true, "inInventory": false, "inCatalog": false}], "newPieces": []},
-      "exampleFrom": "web-tests/catalog-row-pictures-1492.test.mjs (bsRow, BS)"
-    },
-    "/api/player/journey/browse": {
-      "from": "internal/ops/journeybrowse.go (JourneyRow, JourneyBrowse); read by journeyList in app.js",
-      "shape": {"story": [{"id": "string", "name": "string", "?category": "string", "depth": "number", "?parent": "string", "status": "string", "complete": "boolean", "?revealed": "boolean", "?pendingReward": "boolean", "?tags": "number", "actionable": "boolean", "?state": "number"}],
-        "contract": "array", "codex": "array", "tutorial": "array", "?resetCount": "number", "?resetNodes": "number", "?resetTutorials": "number"},
-      "rowGroups": ["story", "contract", "codex", "tutorial"],
-      "example": {"story": [{"id": "STEP_ABC_1", "name": "Find the Fremen", "depth": 0, "status": "Complete", "complete": true, "actionable": true}], "contract": [], "codex": [], "tutorial": []},
-      "exampleFrom": "web-tests/internal-ids.test.mjs"
-    },
-    "/api/player/tags": {
-      "from": "internal/ops/ops.go (Tags); read by playerSection (journey) in app.js",
-      "shape": [{"tag": "string"}],
-      "example": [{"tag": "Journey.Intro.Done"}],
-      "exampleFrom": "internal/ops/ops.go (the query's one column)"
     }
   },
   "pageNeeds": {
     "about": "The fields the page reads from every row that it cannot do without (a row without one draws wrongly or fails); all other fields are read with a default.",
     "/api/player/crafting": ["recipeId", "name", "category", "source", "known"],
-    "/api/player/research": ["itemKey", "name", "category", "productGroup", "type", "state", "unlockKind", "purchased", "unlocked", "needsRepair"],
-    "/api/player/building-sets": ["id", "name", "group", "learned", "inInventory"],
-    "/api/player/journey/browse": ["id", "name", "status", "complete", "actionable"]
+    "/api/player/research": ["itemKey", "name", "category", "productGroup", "type", "state", "unlockKind", "purchased", "unlocked", "needsRepair"]
   }
 }

@@ -1,22 +1,7 @@
 {
-  "about": "The answer shapes of the editor's own server for the two routes that groups (e) and (f) of issue 133 add (the Customizations tab and the Help tab), as the editor's program sends them. Same notation as the other tau-answers files: a key starting with ? may be left out; a type is string, number, boolean, object or array. The editor's rows of the Customizations tab also carry unlockable, entitlement, requiredDlc and experimental: the portal never sends those (nothing can be unlocked here and the entitlement of a cosmetic is not in its data).",
+  "about": "The answer shapes of the editor's own server for the one route that groups (e) and (f) of issue 133 add (the Help tab; the Customizations tab was dropped from the page, issue 206), as the editor's program sends them. Same notation as the other tau-answers files: a key starting with ? may be left out; a type is string, number, boolean, object or array. The editor's rows of the Customizations tab also carry unlockable, entitlement, requiredDlc and experimental: the portal never sends those (nothing can be unlocked here and the entitlement of a cosmetic is not in its data).",
   "pin": "59f351d8a8467a609bba0ddaedbf60cbe12f6e1e",
   "routes": {
-    "/api/player/customizations": {
-      "from": "internal/ops/catalogsets.go (Customizations, CatalogRow, CustomizationSet); read by the Customizations tab of app.js (catalogList)",
-      "shape": {
-        "rows": [{"id": "string", "name": "string", "group": "string", "groupId": "string", "learned": "boolean", "inInventory": "boolean", "inCatalog": "boolean", "unlocked": "boolean"}],
-        "groups": [{"id": "string", "name": "string", "count": "number", "requirement": "string"}],
-        "libraryAvailable": "boolean",
-        "libraryCount": "number"
-      },
-      "example": {
-        "rows": [{"id": "Customization_Example", "name": "Example", "group": "Atreides", "groupId": "atreides", "learned": false, "inInventory": false, "inCatalog": false, "unlocked": true}],
-        "groups": [{"id": "atreides", "name": "Atreides", "count": 2, "requirement": ""}],
-        "libraryAvailable": true,
-        "libraryCount": 1
-      }
-    },
     "/api/help": {
       "from": "internal/web (the Help pages, helpPage); read by the Help tab of app.js (helpView) and drawn by help.js",
       "shape": {

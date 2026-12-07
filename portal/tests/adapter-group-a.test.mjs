@@ -1,4 +1,4 @@
-// The adapter's answers for group (a) of issue 133 (issue 139): summary, crafting, research, building sets and journey. Each answer is checked against the shape of the editor's own
+// The adapter's answers for group (a) of issue 133 (issue 139): summary, crafting and research (the building sets, journey and customizations answers are gone: those tabs are dropped from the page, issue 206). Each answer is checked against the shape of the editor's own
 // answer (tests/fixtures/tau-answers.json: its field names and types at the pinned commit, with example answers built as the editor's own web tests build them), then for its
 // values from the portal's sample data, then for what must never be in an answer: an id of an account or of the game's database, a coordinate.
 import test from "node:test";
@@ -9,7 +9,7 @@ import vm from "node:vm";
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const sample = JSON.parse(read("../sample/d1.json"));
 const fixtures = JSON.parse(read("./fixtures/tau-answers.json"));
-const ROUTES = ["/api/player/summary", "/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags"];
+const ROUTES = ["/api/player/summary", "/api/player/crafting", "/api/player/research"];
 
 const ctx = vm.createContext({});
 vm.runInContext(read("../shell/adapter.js"), ctx, { filename: "adapter.js" });
@@ -37,15 +37,7 @@ function check(spec, value, where, errors) {
   }
   return errors;
 }
-// the shape of one route, with the journey's four lists each holding rows of the story shape
-function shapeOf(route) {
-  const r = fixtures.routes[route];
-  if (!r.rowGroups) return r.shape;
-  const shape = { ...r.shape };
-  for (const g of r.rowGroups) shape[g] = r.shape.story;
-  return shape;
-}
-const errorsOf = (route, answer) => check(shapeOf(route), answer, route, []);
+const errorsOf = (route, answer) => check(fixtures.routes[route].shape, answer, route, []);
 
 test("the shapes in the fixture accept the editor's own example answers (so the shapes are the editor's)", () => {
   for (const route of ROUTES) assert.deepEqual(errorsOf(route, fixtures.routes[route].example), [], route);
@@ -68,7 +60,7 @@ test("every route of group (a) answers in the editor's shape, from the sample an
 
 test("every field the page cannot do without is on every row", () => {
   const routes = build(sample);
-  const rowsOf = (route) => (fixtures.routes[route].rowGroups ? fixtures.routes[route].rowGroups.flatMap((g) => routes[route][g]) : routes[route].rows);
+  const rowsOf = (route) => routes[route].rows;
   for (const [route, needs] of Object.entries(fixtures.pageNeeds)) {
     if (route === "about") continue;
     const rows = rowsOf(route);
@@ -128,39 +120,12 @@ test("crafting: the recipes the character knows, in the editor's order, with a n
   for (const r of rows) for (const k of ["limited", "uses", "listed", "outcome"]) assert.ok(!(k in r), `${k} is not in the portal's data, so it is not made up`);
 });
 
-test("building sets: owned sets are learned, waiting sets are in an inventory, and none is claimed to be in the editor's catalogue", () => {
-  const { rows, newPieces } = build(sample)["/api/player/building-sets"];
-  assert.deepEqual(rows.map((r) => [r.id, r.name, r.group, r.learned, r.inInventory, r.inCatalog]), [
-    ["BuildingSet_Atreides", "Atreides Building Set", "Faction", false, true, false],
-    ["BuildingSet_Fremen", "Fremen Building Set", "Faction", true, false, false],
-    ["BuildingSet_Basic", "Basic Building Set", "Starter", true, false, false]]);
-  assert.deepEqual(newPieces, []);
-  const exp = build({ player: { buildingSets: { rows: [{ item: "X_Patent", status: "Owned", group: "Experimental" }, { item: "Y", status: "Other" }] } } })["/api/player/building-sets"].rows;
-  assert.deepEqual(exp.map((r) => [r.id, r.experimental]), [["X_Patent", true]], "a row that is neither owned nor waiting is not listed");
-});
-
-test("journey: the four lists hold the steps the character has begun, named by the game's own step name, never a number", () => {
-  const j = build(sample)["/api/player/journey/browse"];
-  assert.deepEqual(Object.keys(j), ["story", "contract", "codex", "tutorial"]);
-  assert.deepEqual(j.story.map((r) => [r.id, r.name, r.depth, r.status, r.complete, r.revealed, r.pendingReward, r.category]), [
-    ["Story_Arrival", "Arrival on Arrakis", 0, "Complete", true, false, false, "Story"],
-    ["Story_FirstWater", "First Water", 1, "Complete", true, false, true, "Story"],
-    ["Story_DeepDesert", "The Deep Desert", 1, "Revealed", false, true, false, "Story"]]);
-  assert.deepEqual(j.contract.map((r) => r.id), ["Contract_Spice"]);
-  assert.deepEqual(j.codex, []);
-  assert.deepEqual(j.tutorial.map((r) => [r.id, r.name, r.depth]), [["Tutorial_Move", "Move", 2]]);
-  assert.equal(j.story.every((r) => r.actionable === false), true);
-  assert.deepEqual(build(sample)["/api/player/tags"], []);
-});
-
 test("the notes say what each tab leaves out, with the snapshot's own counts", () => {
   const n = build(sample)["/api/portal/notes"];
-  assert.deepEqual(Object.keys(n).sort(), ["bases", "buildingsets", "character", "crafting", "customizations", "journey", "landsraad", "research", "skills", "specialization", "vehicles"]); // bases, character and vehicles are group (b)'s (adapter-group-b.test.mjs), skills and specialization group (c)'s, landsraad is group (d)'s (adapter-group-d.test.mjs)
+  assert.deepEqual(Object.keys(n).sort(), ["bases", "character", "crafting", "landsraad", "research", "skills", "specialization", "vehicles"]); // bases, character and vehicles are group (b)'s (adapter-group-b.test.mjs), skills and specialization group (c)'s, landsraad is group (d)'s (adapter-group-d.test.mjs)
   assert.match(n.crafting, /^Only the recipes this character knows are listed \(4 of 412\)\./);
   assert.match(n.research, /\(3 of 150\)/);
-  assert.match(n.buildingsets, /\(3 of 38\)/);
-  assert.match(n.journey, /steps this character has started or finished are listed \(\d+\)/);
-  assert.match(n.journey, /player tags/);
+  for (const gone of ["buildingsets", "customizations", "journey"]) assert.ok(!(gone in n), `${gone}: that tab is dropped, so it has no note`);
   const cut = build({ player: { crafting: { truncated: true, rows: [{ recipe: "A" }] } } })["/api/portal/notes"];
   assert.match(cut.crafting, /cut short/);
   assert.doesNotMatch(build({})["/api/portal/notes"].crafting, /\(/, "no count where the snapshot has none");
@@ -173,15 +138,14 @@ function walk(v, visit, path = "") {
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { visit(k, x, `${path}.${k}`); walk(x, visit, `${path}.${k}`); }
   else visit(null, v, path);
 }
-// the only keys that end in "id" are the editor's own names for a thing's game name: a recipe's, a set's, a journey step's (a text), and never a number
+// the only keys that end in "id" are the editor's own names for a thing's game name: a recipe's (a text), and never a number
 const NAME_KEYS = new Set(["id", "recipeid"]);
 
 test("no answer holds a position, or a key that names an account or a database row, even when the snapshot is full of them", () => {
   const dirty = JSON.parse(JSON.stringify(sample));
   const seeds = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: "76561198000000001", funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337, position: { x: 1, y: 2, z: 3 }, location: [1, 2, 3] };
   const plant = (rows) => rows.forEach((r) => Object.assign(r, JSON.parse(JSON.stringify(seeds))));
-  plant(dirty.player.crafting.rows); plant(dirty.player.research.rows); plant(dirty.player.buildingSets.rows);
-  for (const g of ["story", "contract", "codex", "tutorial"]) plant(dirty.player.journey[g].rows);
+  plant(dirty.player.crafting.rows); plant(dirty.player.research.rows);
   Object.assign(dirty.player.overview, { platformId: "76561198000000001", id: 12345 });
   Object.assign(dirty.player.console, { platformId: "76561198000000001", accountId: 424242 });
   const routes = build(dirty);
@@ -203,7 +167,7 @@ test("no answer holds a position, or a key that names an account or a database r
 
 test("a value that names a thing is text in every answer of group (a); no number stands where an id would", () => {
   const routes = build(sample);
-  for (const route of ["/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse"]) {
+  for (const route of ["/api/player/crafting", "/api/player/research"]) {
     walk(routes[route], (k, v, path) => {
       if (k !== null && ID_KEY.test(k.toLowerCase())) assert.equal(typeof v, "string", `${route}${path}`);
       if (typeof v === "number") assert.ok(Math.abs(v) < 1e6, `${route}${path}: a number this large is not a count`);
