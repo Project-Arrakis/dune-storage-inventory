@@ -1601,6 +1601,29 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#sumcard .card h3')).animationName"), "none")  # nothing else animates: the rule is for the five rows only
         self.assertEqual(self.problems, [])
 
+    def test_on_a_phone_the_player_summary_is_a_named_region_the_keyboard_can_enter_and_scroll_and_on_a_desktop_it_is_not_a_tab_stop(self):
+        """Issue 260: 17 tiles sit in a box that scrolls sideways with no scrollbar and no focusable child; the box takes the focus, is named, and the arrow keys move it."""
+        page = self.open(viewport=self.PHONE)
+        grid = page.locator("#sumcard .grid")
+        self.assertEqual([grid.get_attribute("tabindex"), grid.get_attribute("role"), grid.get_attribute("aria-label")], ["0", "region", "Player summary tiles"])
+        self.assertTrue(page.evaluate("e => e.scrollWidth > e.clientWidth * 2", grid.element_handle()))  # it does scroll sideways, by a lot
+        page.focus("#sumcard .grid")
+        self.assertEqual(page.evaluate("document.activeElement === document.querySelector('#sumcard .grid')"), True)
+        for _ in range(3):
+            page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(300)
+        self.assertGreater(page.evaluate("document.querySelector('#sumcard .grid').scrollLeft"), 0)  # the tiles behind the edge can be reached by keyboard
+        page.keyboard.press("Tab")  # and the tab order goes on, not stuck in the box
+        self.assertNotEqual(page.evaluate("document.activeElement === document.querySelector('#sumcard .grid')"), True)
+        page.set_viewport_size({"width": 1400, "height": 1000})  # the window grows past the phone width: the box wraps and is a plain box again
+        page.wait_for_function("() => !document.querySelector('#sumcard .grid').hasAttribute('tabindex')", timeout=10000)
+        self.assertEqual([grid.get_attribute("role"), grid.get_attribute("aria-label")], [None, None])
+        page.set_viewport_size(self.PHONE)  # and back
+        page.wait_for_function("() => document.querySelector('#sumcard .grid').getAttribute('tabindex') === '0'", timeout=10000)
+        desktop = self.open()
+        self.assertEqual(desktop.locator("#sumcard .grid").get_attribute("tabindex"), None)
+        self.assertEqual(self.problems, [])
+
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
         page = self.open()
         items = json.loads(self.answer(page, "/api/catalog/items")["text"])

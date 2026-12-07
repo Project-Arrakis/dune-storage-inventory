@@ -28,8 +28,8 @@
     },
     {
       "path": "source.js",
-      "size": 38698,
-      "sha256": "1088fdbe49eb38fe69f17fcb86f99f0a4aa128fa9098713a4c94e6564e95e4f1"
+      "size": 38118,
+      "sha256": "9c145f83d6c69fbda80d61b582365aed7a74269f34a0511a8c89e36545189467"
     },
     {
       "path": "standin.js",
