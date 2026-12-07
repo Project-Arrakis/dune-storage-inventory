@@ -99,6 +99,16 @@ What this pass added to the data path: the collector reads `skill_points_spent` 
 
 These are reference constants, not fields of the feed: the XP cap (44,182) and the top level (100), and closed tables in `portal/js/reference.js`, each labelled where it is used: the five line names in Tau's order, the line each house raises (the public community tracker's table, as Tau uses it), and the decree names and effect lines (from the game's decree table through Tau). The school icons are the Console's own pictures. See `THIRD_PARTY_NOTICES.md`.
 
+## Pages the new page does not have (issue 206)
+
+The new page (`/new/`) has no Building sets, Customizations or Journey page. The operator decided on 2026-12-06 to drop all three from it (Customizations had been held until then; it is dropped, not waiting). The editor's page draws its row of Player pages from a list inside its own script, which is vendored and never edited, so the shell takes the three buttons out of the row each time the page draws it (`dropPages` in `portal/shell/source.js`), and the adapter no longer answers the routes of the three pages or writes a note for them. A view kept from before (the page puts back the page it was left on after a refresh) opens on the first page, Character. The classic page keeps its own Building sets and Journey tabs. Status: **Dropped (decided)**.
+
+| Tau page | New page | Status |
+| --- | --- | --- |
+| Building sets | none | Dropped (decided, issue 206) |
+| Customizations | none | Dropped (decided, issue 206) |
+| Journey | none | Dropped (decided, issue 206) |
+
 ## The player's chrome on /new/
 
 The new page (`/new/`) carries the classic page's chrome, drawn by `portal/shell/source.js` from the profile and the datasets it already reads (issue 185). Nothing here writes, nothing is stored in the browser, and no id of an account or of the game's database is shown.
