@@ -17,5 +17,5 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictNamespaces=yes
 LockPersonality=yes
-ReadOnlyPaths=/var/lib/imperium /opt/imperium
+ReadOnlyPaths=/var/lib/imperium /opt/imperium/app
 ReadWritePaths=/var/backups/imperium

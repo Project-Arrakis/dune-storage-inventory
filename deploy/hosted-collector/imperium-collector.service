@@ -1,6 +1,8 @@
 # Imperium collector (issue 58). A FILE to review and copy by hand: nothing here is installed by this repository.
 # Every path below is a suggestion: make them the folders the portal's own unit already uses (see
 # docs/HOSTED-PORTAL-DEPLOYMENT.md, section 8). Replace 192.0.2.10 with the console's address (see IPAddressAllow).
+# One checkout path in every file of deploy/: /opt/imperium/app (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 7a). The unit's name,
+# imperium-collector, is required: the alert watcher reads the journal of that name.
 [Unit]
 Description=Imperium collector: prepares a signing-in player's data with read-only console reads
 Documentation=https://github.com/Project-Arrakis/dune-storage-inventory/blob/main/docs/HOSTED-PORTAL-DEPLOYMENT.md
@@ -16,7 +18,7 @@ Group=imperium-collector
 # the group both the portal's user and this user belong to: it owns the datasets folder, the link table's folder and the spool folder
 SupplementaryGroups=imperium-data
 UMask=0027
-ExecStart=/usr/bin/python3 -I /opt/imperium/tools/hosted_collector.py \
+ExecStart=/usr/bin/python3 -I /opt/imperium/app/tools/hosted_collector.py \
   --config /etc/imperium-collector/collector.json \
   --key-file /etc/imperium-collector/key/console-key.age \
   --identity /etc/imperium-collector/identity/collector.identity \
@@ -57,7 +59,7 @@ SystemCallErrorNumber=EPERM
 # ONLY these folders are writable: the datasets, the link table's own folder, the spool, and this collector's own state.
 # The portal's state file (the revoked list and tombstones) is only READ.
 ReadWritePaths=/var/lib/imperium/datasets /var/lib/imperium/links /var/lib/imperium/spool /var/lib/imperium/collector
-ReadOnlyPaths=/var/lib/imperium/state /etc/imperium-collector /opt/imperium
+ReadOnlyPaths=/var/lib/imperium/state /etc/imperium-collector /opt/imperium/app
 
 # the network: only the console (and this machine, for name lookups)
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
