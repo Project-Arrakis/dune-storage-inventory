@@ -11,6 +11,14 @@ import re
 from urllib.parse import urlsplit
 
 DATA_ROUTES = ("/portal/data/profile.json", "/portal/data/d1.json")  # the only two data reads the shell makes: the profile, then the first dataset it names
+
+
+def data_routes(n):
+    """The data routes of a reader who has n datasets: the profile, and each dataset by its position. A page that shows one character reads the profile and that dataset; with more than one dataset it also reads
+    the others, one after the other, for the names on the character switch (issue 185). The same rule as the classic page's, which reads them all."""
+    return ("/portal/data/profile.json",) + tuple("/portal/data/d%d.json" % i for i in range(1, n + 1))
+
+
 SHELL_SCRIPTS = tuple("/shell/" + n for n in ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js", "shell.css"))  # every file the shell page loads from /shell/: its five scripts and its style sheet (issue 190)
 WRITE_CONTROLS = "#main input:not([type=checkbox]), #main select, #main textarea, #main [data-faction], #pending, #btnDiscard, #autorefresh, #savename"
 

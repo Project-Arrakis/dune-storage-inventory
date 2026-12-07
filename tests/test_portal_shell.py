@@ -6,7 +6,7 @@ It answers nothing under /api/: the page's /api/ calls never reach a server, the
 
 Skipped when playwright or its browser is missing, unless REQUIRE_PAGE_TESTS is set: then it fails. CHROMIUM_NO_SANDBOX=1 starts the browser without its own sandbox (a box where it runs as nobody).
 """
-import http.server, json, os, re, sys, threading, unittest
+import datetime, http.server, json, os, re, sys, threading, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -15,7 +15,7 @@ sys.path[:0] = [os.path.join(ROOT, "tools")]
 
 import hosted_static  # noqa: E402  (only for NEUTRAL: the category pictures' addresses, which the real server answers with an empty 200, issue 142)
 sys.path[:0] = [HERE]
-from portal_guards import NetworkGuard, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
+from portal_guards import NetworkGuard, data_routes, plant_inline_style, write_controls  # noqa: E402  (the guards every browser test of the new page shares, issue 134)
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
@@ -121,7 +121,7 @@ class PortalShell(unittest.TestCase):
         cls.origin = "http://127.0.0.1:%d" % server.server_port
         cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL)  # every file this server may be asked for, besides the page and the data
 
-    def open(self, dataset=None, viewport=None):
+    def open(self, dataset=None, viewport=None, path="/", routes=(), clock=False):
         """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
         the sample (the browser answers the request for the first dataset with it). `viewport` sets the window (default 1400 x 1000)."""
         self.context = self.browser.new_context(viewport=viewport or {"width": 1400, "height": 1000})
@@ -132,13 +132,17 @@ class PortalShell(unittest.TestCase):
         page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
         page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
         page.on("request", lambda r: self.requests.append(r.url))
-        self.net = NetworkGuard(page, self.origin, self.static, ("/", "/index.html"))  # every request on every test: this server, GET only, in the manifest, no /api/, two data reads at most
+        self.net = NetworkGuard(page, self.origin, self.static, ("/", "/index.html"), data=data_routes(3))  # every request on every test: this server, GET only, in the manifest, no /api/, only the profile and the three sample datasets (the sample has three characters)
         self.addCleanup(self.net.assert_clean, self)
+        for pattern, handler in routes:  # answers of the test's own, for a request the page makes (the profile with a sync state, issue 185)
+            page.route(pattern, handler)
+        if clock:
+            page.clock.install()  # fake timers on a clock that still runs: a test jumps ahead to the page's next poll instead of waiting for it
         if dataset is not None:
             body = json.dumps(dataset)
             page.route("**/portal/data/d1.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
         page.add_init_script("window.__violations = []; document.addEventListener('securitypolicyviolation', e => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI));")
-        page.goto(self.origin + "/", wait_until="networkidle")
+        page.goto(self.origin + path, wait_until="networkidle")
         try:
             page.wait_for_selector("#sumcard", timeout=10000)
         except Exception:  # say what the page did, not only that it did not draw
@@ -176,7 +180,7 @@ class PortalShell(unittest.TestCase):
                          ("readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js")])
         with open(os.path.join(PORTAL, "shell", "readonly.js"), encoding="utf-8") as f:
             self.assertIn("window.TAU_READ_ONLY = true;", f.read())
-        for ident in ("main", "nav", "loading", "ask", "toast", "sr", "gamewarn", "verlabel", "theme-host"):
+        for ident in ("main", "nav", "loading", "ask", "toast", "sr", "gamewarn", "verlabel", "theme-host", "synced", "chrome"):
             self.assertIn('id="%s"' % ident, page)
 
     # ---- the boot
@@ -290,8 +294,8 @@ class PortalShell(unittest.TestCase):
         self.assertIn("faction reputation", text.lower())  # the heading is set in capitals by the style, not in the text
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
-        # the page asked the stand-in for exactly this and the portal's data: one profile, one dataset
-        self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), ["/portal/data/d1.json", "/portal/data/profile.json"])
+        # the page asked the stand-in for exactly this and the portal's data: one profile, the dataset it shows and the others
+        self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), sorted(data_routes(3)))  # the sample has three characters: the two others are read for the names on the switch
         self.assertIn("/api/player/factions", page.evaluate("PortalStandin.stats().paths"))
 
     # ---- group (a) of issue 133 (issue 139): crafting, research, building sets and journey
@@ -908,7 +912,7 @@ class PortalShell(unittest.TestCase):
         self.assertTrue(page.evaluate("[...document.styleSheets].some(s => s.href.endsWith('/shell/shell.css') && s.cssRules.length > 0)"))
 
     def test_on_a_phone_the_summary_is_compact_and_the_tab_starts_on_the_first_screen(self):
-        page = self.open(viewport=self.PHONE)
+        page = self.open(viewport=self.PHONE, routes=[self.profile_route(lambda: self.sample_profile(files=("d1.json",)))])  # one character: no switch, so the player's bar (issue 185) is one row
         page.wait_for_selector("#portal-note")  # the tab under the summary is drawn
         box = page.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect();
             return { summary: r('#sumcard').height, sub: r('#sumcard ~ .sub').top, note: r('#portal-note').top, tiles: document.querySelectorAll('#sumcard .kv').length,
@@ -916,7 +920,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(box["tiles"], 17)  # nothing is dropped: every tile is still in the page
         self.assertEqual(box["grid"], 2)  # two rows of tiles, the rest scrolls sideways
         self.assertLess(box["summary"], 260)  # it was 1,215 px (17 tiles in one column)
-        self.assertLess(box["note"], self.PHONE["height"] // 2)  # the line above the tab, and so the tab, is on the first screen
+        self.assertLess(box["note"], self.PHONE["height"] * 3 // 4)  # the line above the tab, and so the tab, is on the first screen (the player's bar of issue 185 is two rows above it: the limit was a half screen)
         for key, ready in (("bases", 'button[data-bstab="power"]'), ("vehicles", "#main tr.vrow")):
             self.open_player_tab(page, key, ready)
             self.assertLess(page.evaluate("document.querySelector('#pbody .card').getBoundingClientRect().top"), self.PHONE["height"], key)
@@ -927,7 +931,7 @@ class PortalShell(unittest.TestCase):
             .map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top); const rows = [];
             for (const r of kids) { if (!rows.length || r.top >= rows[rows.length - 1] - 2) rows.push(r.bottom); else rows[rows.length - 1] = Math.max(rows[rows.length - 1], r.bottom); } return rows.length; }""")
         self.assertLessEqual(rows, 2)
-        self.assertEqual(page.evaluate("[...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).length"), 1)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('header .d-pill:not(#synced)')].filter(e => e.getBoundingClientRect().height > 0).length"), 1)
         self.assertLessEqual(page.evaluate("document.querySelector('header.d-bar').getBoundingClientRect().height"), 104)
 
     def test_on_a_phone_the_tab_rows_theme_button_and_sub_tab_buttons_are_44_px(self):
@@ -979,7 +983,7 @@ class PortalShell(unittest.TestCase):
         look = page.evaluate("""() => { const c = s => getComputedStyle(document.querySelector(s));
             return { hit: c(':root').getPropertyValue('--hit').trim(), cols: c('#sumcard .grid').gridTemplateColumns.split(' ').length, rows: c('#sumcard .grid').gridTemplateRows.split(' ').length,
                      mask: [c('#sumcard .grid').maskImage, c('#nav').maskImage, c('.sub').maskImage], anim: c('.sub').animationName,
-                     pills: [...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).length, header: document.querySelector('header.d-bar').getBoundingClientRect().height }; }""")
+                     pills: [...document.querySelectorAll('header .d-pill:not(#synced)')].filter(e => e.getBoundingClientRect().height > 0).length, header: document.querySelector('header.d-bar').getBoundingClientRect().height }; }""")
         self.assertEqual(look["hit"], "32px")
         self.assertGreaterEqual(look["cols"], 4)
         self.assertEqual(look["mask"], ["none", "none", "none"])
@@ -996,7 +1000,7 @@ class PortalShell(unittest.TestCase):
     def test_there_is_one_read_only_pill_at_every_width(self):
         for size in self.WIDTHS:
             page = self.open(viewport=size)
-            shown = page.evaluate("[...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.textContent.trim())")
+            shown = page.evaluate("[...document.querySelectorAll('header .d-pill:not(#synced)')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.textContent.trim())")
             self.assertEqual(shown, ["Read-only"], size)
 
     def test_the_house_nameplates_of_the_landsraad_plaque_stay_on_their_ribbon_at_every_width(self):
@@ -1067,6 +1071,212 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(names["ProcessedIce"], "Processed Ice")  # the inventory's own name stays
         self.assertEqual(len(names), len(items))
         self.assert_clean()
+
+    # ---- issue 185: the player's chrome (the time of the snapshot, the character switch, the sync banner, Hide names, the link home)
+
+    SAMPLE_NAMES = ["Test Wanderer", "Test Scout", "Test Alt", "The Dust Walkers", "Harko Raiders", "Sietch Abbir", "Sietch Tabr", "Windtrap Ridge", "Scout Lodge", "Example Sietch Server",
+                    "Example Harko Server", "Wanderer family", "Sample Smith", "Outpost Nine"]
+
+    def sample_profile(self, sync=None, files=("d1.json", "d2.json", "d3.json")):
+        """The sample's profile as the page reads it, with a sync state if given (what the hosted server adds) and the datasets it lists."""
+        body = {"schema": 1, "generated": "2026-11-30T14:40:00+00:00", "datasets": [{"id": f[:-5], "file": f} for f in files]}
+        if sync is not None:
+            body["sync"] = sync
+        return json.dumps(body)
+
+    def profile_route(self, body):
+        """A route handler for the profile: `body()` gives the text to answer with at each request."""
+        return ("**/portal/data/profile.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body()))
+
+    def iso_ago(self, **delta):
+        return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def hidden_text(self, page):
+        """Everything of the page that a reader or a screenshot shows, and the words that hold a name for a screen reader: text, title, and the title, alt and aria-label of each element."""
+        return page.evaluate("""() => document.body.innerText + ' ' + document.title + ' ' + [...document.querySelectorAll('[title],[alt],[aria-label]')]
+            .map(e => [e.getAttribute('title'), e.getAttribute('alt'), e.getAttribute('aria-label')].join(' ')).join(' ')""")
+
+    def character_name(self, page):
+        return json.loads(self.answer(page, "/api/player/summary")["text"])["name"]
+
+    def test_the_header_says_when_the_snapshot_was_made_and_calls_an_old_one_old_in_words(self):
+        fresh = dict(read_json("sample", "d1.json"), observedAt=self.iso_ago(minutes=5))
+        page = self.open(dataset=fresh)
+        pill = page.locator("header #synced")
+        self.assertTrue(pill.is_visible())
+        self.assertRegex(pill.text_content(), r"^Synced (\d{1,2} \w{3} )?\d\d:\d\d$")
+        self.assertRegex(pill.get_attribute("title"), r"^Snapshot .*, [3-7] min ago$")
+        self.assertEqual(pill.evaluate("e => e.localName"), "time")
+        page = self.open(dataset=dict(fresh, observedAt=self.iso_ago(days=3)))
+        self.assertRegex(page.text_content("header #synced"), r"^Old \d{1,2} \w{3} \d\d:\d\d$")  # the word changes with the age, so colour is never the only signal
+        self.assertRegex(page.get_attribute("header #synced", "title"), r"^Old snapshot ")
+        page = self.open(dataset=dict(fresh, observedAt=""))
+        self.assertEqual(page.text_content("header #synced"), "No snapshot time")
+        self.assertEqual(page.get_attribute("header #synced", "title"), "Snapshot time not reported")
+        self.assert_clean()
+
+    def test_with_three_characters_the_bar_has_a_switch_and_a_click_shows_that_character(self):
+        page = self.open()
+        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]')
+        shown = page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('data-pos')])")
+        self.assertEqual(shown, [["Test Wanderer \u00b7 Example Sietch Server", "true", "1"], ["Test Scout \u00b7 Example Harko Server", "false", "2"], ["Test Alt \u00b7 Example Sietch Server", "false", "3"]])
+        self.assertEqual(page.get_attribute("#chrome .d-seg", "role"), "group")
+        self.assertEqual(page.get_attribute("#chrome .d-seg", "aria-label"), "Character")
+        self.assertEqual(page.inner_text("#sync"), "")  # no sync in the profile: no banner
+        self.assertEqual(self.character_name(page), "Test Wanderer")
+        for pos, name in ((2, "Test Scout"), (3, "Test Alt"), (1, "Test Wanderer")):
+            page.click('#chrome .d-seg button[data-pos="%d"]' % pos)
+            page.wait_for_function("p => new URLSearchParams(location.search).get('c') === (p === 1 ? null : String(p))", arg=pos, timeout=10000)
+            page.wait_for_selector("#sumcard", timeout=10000)
+            page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+            page.wait_for_load_state("networkidle")
+            self.assertEqual(self.character_name(page), name)
+            self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.getAttribute('aria-pressed'))"), ["true" if i + 1 == pos else "false" for i in range(3)])
+        self.assertEqual(self.net.reads(), sorted(data_routes(3)))  # the profile and the three datasets: nothing else
+        self.assertFalse([e for e in Handler.log if e[0] != "GET"])  # a switch is a GET of this page's own address
+        self.assert_clean()
+
+    def test_an_address_that_names_no_character_shows_the_first(self):
+        for search in ("?c=9", "?c=0", "?c=x", "?c=02", "?c=-1", "?c=1&c=2"):
+            page = self.open(path="/" + search)
+            self.assertEqual(self.character_name(page), "Test Wanderer", search)
+        page = self.open(path="/?c=2")
+        self.assertEqual(self.character_name(page), "Test Scout")
+        self.assert_clean()
+
+    def test_with_one_character_there_is_no_switch_and_the_other_datasets_are_not_read(self):
+        page = self.open(routes=[self.profile_route(lambda: self.sample_profile(files=("d1.json",)))])
+        page.wait_for_selector("#home-link")
+        self.assertEqual(page.locator("#chrome .d-seg").count(), 0)
+        self.assertEqual(self.net.reads(), sorted(data_routes(1)))
+        self.assert_clean()
+
+    def test_with_a_second_dataset_that_cannot_be_read_the_switch_is_not_drawn_and_the_page_is_still_whole(self):
+        page = self.open(routes=[("**/portal/data/d2.json", lambda route: route.fulfill(status=404, body="not found")),
+                                 ("**/portal/data/d3.json", lambda route: route.fulfill(status=404, body="not found"))])
+        page.wait_for_selector("#home-link")
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.locator("#chrome .d-seg").count(), 0)  # one character is left: there is nothing to switch to
+        self.assertEqual(self.character_name(page), "Test Wanderer")
+        self.problems[:] = [p for p in self.problems if "404" not in p]  # the browser says so for each failed read
+        self.assertEqual(self.problems, [])
+
+    def test_the_bar_says_how_to_sign_out_and_delete_data_by_a_link_to_the_home_page_and_has_no_form_or_field(self):
+        page = self.open()
+        link = page.locator("#chrome #home-link")
+        self.assertEqual((link.evaluate("e => e.localName"), link.get_attribute("href")), ("a", "/"))
+        self.assertEqual(link.text_content(), "Sign out or delete data")
+        for word in ("Imperium home", "Sign out", "Sign out everywhere", "Unlink and delete my data"):  # the classic wording of the home page's controls, in the link's title
+            self.assertIn(word, link.get_attribute("title"))
+        self.assertEqual(page.locator("#chrome form, #chrome input, #chrome select, #chrome textarea").count(), 0)
+        self.assertEqual([b for b in page.eval_on_selector_all("#chrome button", "bs => bs.map(b => b.type)") if b != "button"], [])
+        self.assert_clean()
+
+    def test_hide_names_replaces_every_name_on_the_page_and_in_its_labels_and_keeps_to_the_address(self):
+        page = self.open()
+        self.assertIn("Test Wanderer", self.hidden_text(page))
+        self.assertEqual(page.get_attribute("#hide-names", "aria-pressed"), "false")
+        page.click("#hide-names")
+        page.wait_for_function("() => new URLSearchParams(location.search).get('h') === '1'", timeout=10000)
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.get_attribute("#hide-names", "aria-pressed"), "true")
+        text = self.hidden_text(page)
+        self.assertEqual([n for n in self.SAMPLE_NAMES if n.lower() in text.lower()], [])
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.textContent)"), ["Character #1 \u00b7 Server #1", "Character #2 \u00b7 Server #2", "Character #3 \u00b7 Server #1"])
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')  # a tab drawn after the switch is hidden too
+        text = self.hidden_text(page)
+        self.assertEqual([n for n in self.SAMPLE_NAMES if n.lower() in text.lower()], [])
+        self.assertIn("Base #1", page.inner_text("#pbody"))
+        self.assertEqual(self.character_name(page), "Test Wanderer")  # only what is shown is hidden: the data the page was given is the character's
+        page.click('#chrome .d-seg button[data-pos="2"]')  # the choice goes with the switch
+        page.wait_for_function("() => location.search === '?c=2&h=1'", timeout=10000)
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual([n for n in self.SAMPLE_NAMES if n.lower() in self.hidden_text(page).lower()], [])
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.getAttribute('aria-pressed'))"), ["false", "true", "false"])
+        page.click("#hide-names")  # and off again: the page without the switch shows the names
+        page.wait_for_function("() => location.search === '?c=2'", timeout=10000)
+        page.wait_for_selector("#sumcard", timeout=10000)
+        self.assertEqual(page.get_attribute("#hide-names", "aria-pressed"), "false")
+        self.assertIn("Test Scout", self.hidden_text(page))
+        self.assertFalse([e for e in Handler.log if e[0] != "GET"])
+        self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [[], [], ""])  # nothing is kept: the address is the whole of it
+        self.assert_clean()
+
+    def test_hide_names_from_the_address_hides_the_first_draw_too(self):
+        page = self.open(path="/?h=1")
+        text = self.hidden_text(page)
+        self.assertEqual([n for n in self.SAMPLE_NAMES if n.lower() in text.lower()], [])
+        self.assertIn("Character #1", text)
+        self.assert_clean()
+
+    def test_a_snapshot_that_is_being_made_is_said_in_a_banner_with_the_classic_words_and_a_newer_one_is_offered_by_a_button(self):
+        state = {"sync": {"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00", "requestedAt": "2026-12-01T10:00:00+00:00"}}
+        page = self.open(routes=[self.profile_route(lambda: self.sample_profile(state["sync"]))], clock=True)
+        page.wait_for_selector("#sync .d-alert", timeout=10000)
+        text = page.text_content("#sync")
+        self.assertRegex(text, r"^Update\s*Updating your data\. You are looking at the snapshot from (\d{1,2} \w{3} )?\d\d:\d\d\. This takes a few minutes\.$")
+        self.assertEqual(page.get_attribute("#sync", "role"), "status")
+        self.assertEqual(page.locator("#sync-show").count(), 0)
+        state["sync"] = {"state": "delayed", "snapshotAt": "2026-11-30T14:32:00+00:00", "requestedAt": "2026-12-01T10:00:00+00:00"}
+        page.clock.fast_forward(21000)  # the page asks the profile again after 20 s while an update is being made
+        page.wait_for_function("() => /taking longer than expected/.test(document.querySelector('#sync').innerText)", timeout=10000)
+        self.assertRegex(page.text_content("#sync"), r"Your update is taking longer than expected\. You are looking at the snapshot from (\d{1,2} \w{3} )?\d\d:\d\d\.$")
+        self.assertEqual(page.locator("#sync-show").count(), 0)
+        state["sync"] = {"state": "current", "snapshotAt": "2026-12-01T10:05:00+00:00"}
+        page.clock.fast_forward(61000)  # a late update is asked for more slowly: after 60 s
+        page.wait_for_selector("#sync-show", timeout=10000)
+        self.assertIn("Updated. A newer snapshot of your data is ready.", page.text_content("#sync"))
+        self.assertEqual(page.text_content("#sync-show"), "Show the new data")
+        page.click("#sync-show")  # the page is loaded again, which reads the newer data; the banner is gone
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.wait_for_selector("#home-link", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        self.assertEqual(page.inner_text("#sync"), "")
+        self.assertFalse([e for e in Handler.log if e[0] != "GET"])
+        self.assert_clean()
+
+    def test_a_current_profile_that_is_no_newer_says_nothing_and_the_banner_is_polled_only_while_it_is_up(self):
+        page = self.open(routes=[self.profile_route(lambda: self.sample_profile({"state": "current", "snapshotAt": "2026-11-30T14:32:00+00:00"}))], clock=True)
+        page.wait_for_selector("#home-link", timeout=10000)
+        asked = len([u for u in self.requests if u.endswith("/portal/data/profile.json")])
+        page.clock.fast_forward(120000)
+        page.wait_for_timeout(300)
+        self.assertEqual(page.inner_text("#sync"), "")
+        self.assertEqual(len([u for u in self.requests if u.endswith("/portal/data/profile.json")]), asked)  # nothing polls when nothing is being made
+        self.assert_clean()
+
+    def test_on_a_phone_the_bar_and_the_header_fit_and_every_control_of_the_bar_is_44_px(self):
+        for size in (self.PHONE, {"width": 320, "height": 700}):
+            page = self.open(viewport=size, routes=[self.profile_route(lambda: self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))])
+            page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+            page.wait_for_selector("#sync .d-alert", timeout=10000)
+            small = page.evaluate("""() => [...document.querySelectorAll('#chrome button, #chrome a')].filter(e => e.getBoundingClientRect().height < 43.5)
+                .map(e => (e.id || e.textContent.trim().slice(0, 20)) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height))""")
+            self.assertEqual(small, [], size)
+            self.assertLessEqual(page.evaluate("document.querySelector('#chrome').getBoundingClientRect().height - document.querySelector('#sync').getBoundingClientRect().height"), 112, size)  # three characters: the switch row and the actions row
+            self.assertTrue(page.evaluate("document.querySelector('#chrome').scrollWidth <= document.querySelector('#chrome').clientWidth + 1"), size)  # the bar holds its own width: nothing runs out of it
+            rows = page.evaluate("""() => { const kids = [...document.querySelectorAll('header.d-bar > *')].filter(e => e.getBoundingClientRect().height > 0)
+                .map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top); const rows = [];
+                for (const r of kids) { if (!rows.length || r.top >= rows[rows.length - 1] - 2) rows.push(r.bottom); else rows[rows.length - 1] = Math.max(rows[rows.length - 1], r.bottom); } return rows.length; }""")
+            if size == self.PHONE:
+                self.assertLessEqual(rows, 2, size)  # with the snapshot's time in it, the header is still two rows at most (at 390 px, the phone the issue names)
+            for sel in ("#chrome", "#chrome .d-seg", "#home-link", "#hide-names"):
+                inside = page.evaluate("s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= 0 && r.right <= document.documentElement.clientWidth + 1; }", sel)
+                self.assertTrue(inside, "%s %s" % (size, sel))
+        self.assert_clean()
+
+    def test_above_720_px_the_bar_is_one_short_row_under_the_header(self):
+        page = self.open()
+        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+        box = page.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect(); return { bar: r('#chrome').height, header: r('header.d-bar').bottom, top: r('#chrome').top,
+            hit: getComputedStyle(document.querySelector('#hide-names')).minHeight }; }""")
+        self.assertLessEqual(box["bar"], 70)
+        self.assertAlmostEqual(box["top"], box["header"], delta=2)
+        self.assertEqual(box["hit"], "32px")  # the editor's own small button, as it was
 
 
 if __name__ == "__main__":

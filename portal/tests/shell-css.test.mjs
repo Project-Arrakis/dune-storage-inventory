@@ -49,6 +49,11 @@ export const AT_EVERY_WIDTH = [
   ".lcc-plaque .lcc-standard-none",
   ".lcc-plaque .lcc-standard-none::after",
   ".lcc-bd-headlines::after",
+  "#synced[hidden]",
+  "#chrome",
+  "#chrome .d-alert",
+  "#chrome .d-seg",
+  "#chrome .d-seg button",
 ];
 export const IN_THE_WIDE_PLAQUE = [
   ".lcc-plaque .lcc-pl-nameplate",
@@ -97,11 +102,24 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(phone, /--hit:\s*44px/, "a 44 px hit size");
   assert.doesNotMatch(phone, /span\.d-pill/, "the one Read-only pill is a rule at every width now, not a phone rule");
   assert.match(phone, /#sumcard \.grid\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*auto\)[^}]*overflow-x:\s*auto/, "the summary is two rows that scroll sideways");
-  assert.match(phone, /#nav, \.sub, \.scroll, #sumcard \.grid\s*\{[^}]*mask-image:[^}]*var\(--fl\)[^}]*var\(--fr\)/, "a fade at the edge of every row and table that scrolls sideways");
+  assert.match(phone, /#nav, \.sub, \.scroll, #sumcard \.grid, #chrome \.d-seg\s*\{[^}]*mask-image:[^}]*var\(--fl\)[^}]*var\(--fr\)/, "a fade at the edge of every row and table that scrolls sideways");
   assert.match(phone, /position:\s*sticky;\s*right:\s*0/, "the action column of a table stays at the right edge");
 });
 
+test("the player's chrome (issue 185) has the rules it needs and nothing that hides what must show", () => {
+  const wide = statements(css).filter((s) => !/^@/.test(s.head));
+  const rule = (sel) => (wide.find((s) => s.head === sel) ?? assert.fail(sel + " is not a rule at every width")).body;
+  assert.match(rule("#synced[hidden]"), /display:\s*none/, "the pill's hidden attribute must win over the design module's display");
+  assert.match(rule("#chrome .d-seg"), /flex-wrap:\s*wrap/, "a switch of several characters wraps instead of cutting a name");
+  assert.match(rule("#chrome .d-seg button"), /white-space:\s*normal/);
+  const phone = statements(css).find((s) => /720px/.test(s.head)).body;
+  assert.match(phone, /#chrome \.d-btn, #chrome \.d-seg button\s*\{[^}]*min-height:\s*var\(--hit\)/, "the bar's buttons and links are 44 px on a phone (the editor's button.d-btn.sm rule is more specific than the page-wide one)");
+  assert.match(phone, /#chrome\s*\{[^}]*padding/);
+  assert.match(phone, /#chrome \.row\s*\{[^}]*margin/, "the bar's rows are close together on a phone");
+  assert.match(phone, /#chrome \.d-seg\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow-x:\s*auto/, "the switch is one row that scrolls sideways on a phone");
+});
+
 test("the shell style sheet is small: it stays a few kilobytes and loads nothing", () => {
-  assert.ok(Buffer.byteLength(css) < 7500, `${Buffer.byteLength(css)} bytes`);
+  assert.ok(Buffer.byteLength(css) < 8500, `${Buffer.byteLength(css)} bytes`);
   assert.ok(!/@import|url\(/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")));
 });

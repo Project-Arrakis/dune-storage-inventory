@@ -78,7 +78,12 @@ test("the style sheets the page loads reach no other host: no import and no outs
 test("the page draws no control that writes of its own: the only things in it are the header, bars, tab rail, work area, dialog, toast and the screen-reader line", { skip }, () => {
   const d = doc();
   assert.deepEqual([...d.querySelectorAll("body > *")].filter((e) => e.localName !== "script").map((e) => e.localName + (e.id ? "#" + e.id : "")),
-    ["header", "div#gamewarn", "nav#nav", "main#main", "div#ask", "div#toast", "div#sr"]);
+    ["header", "div#chrome", "div#gamewarn", "nav#nav", "main#main", "div#ask", "div#toast", "div#sr"]);
+  // the player's chrome (issue 185) starts empty and hidden, and the snapshot's time in the header too: the shell's script draws both from the data it reads
+  assert.equal(d.querySelector("div#chrome").hasAttribute("hidden"), true);
+  assert.equal(d.querySelector("div#chrome").children.length, 0);
+  const synced = d.querySelector("header time#synced");
+  assert.ok(synced && synced.hasAttribute("hidden") && synced.textContent === "", "the snapshot's time is an empty hidden element of the header");
   assert.equal(d.documentElement.getAttribute("lang"), "en");
   assert.ok(d.querySelector('meta[name="viewport"]'));
   assert.ok(d.querySelector('meta[name="portal-data"][content="/portal/data/"]'), "the one data folder");
