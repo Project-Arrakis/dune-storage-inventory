@@ -277,11 +277,31 @@
     },
   });
 
-  // One line above a tab (the first thing in the tab's body), set as text. The page draws the tab again whenever it reads its data, so the line is put back each time.
+  // The note above a tab (the first thing in the tab's body), set as text. The page draws the tab again whenever it reads its data, so the note is put back each time. A note is a lead (one or two
+  // sentences, always shown) and, after the first line break of the adapter's string, the rest: a real button (More / Less, aria-expanded) shows or hides it with the hidden attribute (no style is set
+  // from here; the 44 px of the button on a phone is the style sheet's). The rest stays in the page's text while it is hidden. A tab that was opened up stays open when the page draws it again; another tab starts closed.
   function showNotes() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    let notes = null;
+    let notes = null, drawn = '', drawnKey = '', open = false;
+    const make = (tag, text) => { const e = win.document.createElement(tag); if (text) e.textContent = text; return e; };
+    const build = (text) => {
+      const line = make('div'), cut = text.indexOf('\n'), lead = cut < 0 ? text : text.slice(0, cut), more = cut < 0 ? '' : text.slice(cut + 1).trim();
+      line.id = 'portal-note'; line.className = 'mut'; line.setAttribute('role', 'note');
+      line.appendChild(make('p', lead));
+      if (!more) return line;
+      const button = make('button', open ? 'Less' : 'More'), rest = make('p', more);
+      button.type = 'button'; button.className = 'd-btn sm'; button.setAttribute('aria-expanded', open ? 'true' : 'false');
+      rest.hidden = !open;
+      button.addEventListener('click', () => {
+        open = !open;
+        button.textContent = open ? 'Less' : 'More';
+        button.setAttribute('aria-expanded', open ? 'true' : 'false');
+        rest.hidden = !open;
+      });
+      line.appendChild(button); line.appendChild(rest);
+      return line;
+    };
     const draw = () => {
       if (!notes) return;
       const on = main.querySelector('button[data-sub^="player:"].on');
@@ -293,9 +313,11 @@
       const body = lone ? main : main.querySelector('#pbody');
       if (!text) { if (line) line.remove(); return; }
       if (!body) return;
-      if (line && line.textContent === text && line.parentNode === body && body.firstChild === line) return;
-      if (!line) { line = win.document.createElement('p'); line.id = 'portal-note'; line.className = 'mut'; line.setAttribute('role', 'note'); }
-      line.textContent = text;
+      if (line && drawn === text && drawnKey === key && line.parentNode === body && body.firstChild === line) return;
+      if (key !== drawnKey) open = false;
+      if (line) line.remove();
+      line = build(text);
+      drawn = text; drawnKey = key;
       body.insertBefore(line, body.firstChild);
     };
     new win.MutationObserver(draw).observe(main, { childList: true, subtree: true });

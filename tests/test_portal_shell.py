@@ -311,6 +311,10 @@ class PortalShell(unittest.TestCase):
             self.fail("the %s tab did not draw. problems: %s; failed requests: %s; main: %r" % (key, self.problems, [e for e in Handler.log if e[2] >= 400], page.inner_text("#pbody")[:700]))
         page.wait_for_load_state("networkidle")
 
+    def note_text(self, page):
+        """The whole text of the note above a tab, the part behind the More button included (the rest stays in the page while it is hidden; inner_text would leave it out)."""
+        return page.text_content("#portal-note")
+
     def assert_clean(self):
         """No console message at all and no failed request. The category icons of the Research and Crafting rails and the two standards of the Landsraad plaque are not vendored
         (the editor's notice does not offer them), and the hosted layer answers their 30 fixed addresses with an empty 200, so the page falls back to the category's name (or hides
@@ -435,10 +439,101 @@ class PortalShell(unittest.TestCase):
         self.assert_clean()
         self.assertEqual(page.evaluate("window.__violations"), [])
 
+    # ---- the notes on a phone (issue 198): a short lead, the rest behind a More button
+
+    NOTE_OF = {"bases": "bases this character owns", "vehicles": "vehicles this character owns", "landsraad": "The houses, goals, tiers"}
+
+    def wait_note(self, page, key):
+        """Waits for the note of this tab: open_player_tab returns when some note is there, which can still be the one of the tab before."""
+        page.wait_for_function("t => document.querySelector('#portal-note') && document.querySelector('#portal-note').textContent.includes(t)", arg=self.NOTE_OF[key], timeout=10000)
+
+    def note_state(self, page):
+        return page.evaluate("""() => { const n = document.querySelector('#portal-note'), b = n.querySelector('button'), ps = n.querySelectorAll('p');
+            return { buttons: n.querySelectorAll('button').length, label: b && b.textContent, expanded: b && b.getAttribute('aria-expanded'), type: b && b.type, height: b && Math.round(b.getBoundingClientRect().height),
+                     restShown: ps.length > 1 && ps[1].getBoundingClientRect().height > 0, restHidden: ps.length > 1 && ps[1].hidden, lead: ps[0].textContent, leadHeight: Math.round(ps[0].getBoundingClientRect().height),
+                     hasStyle: !!n.querySelector('[style]') || n.hasAttribute('style'), ids: [...n.querySelectorAll('[id]')].length }; }""")
+
+    def test_on_a_phone_the_first_table_row_of_bases_vehicles_and_landsraad_is_on_the_first_screen(self):
+        page = self.open(viewport=self.PHONE)
+        height = self.PHONE["height"]
+        leads = {}
+        for key, ready, row in (("bases", 'button[data-bsopen]', "#pbody button[data-bsopen]"), ("vehicles", "#main tr.vrow", "#main tr.vrow")):
+            self.open_player_tab(page, key, ready)
+            self.wait_note(page, key)
+            end = page.evaluate("s => { const e = document.querySelector(s); return (e.closest('tr') || e).getBoundingClientRect().bottom; }", row)
+            self.assertLess(end, height, "%s: the first row ends at %s" % (key, end))  # Bases: the first row ended at 1,006 under the 13-line note
+            leads[key] = self.note_state(page)["leadHeight"]
+        self.open_landsraad(page)
+        self.wait_note(page, "landsraad")
+        # the board of 25 houses lies under the decree plaque (the cards of the board are issue 199's): the plaque, the first thing of the board, starts on the first screen and not under ten lines of note
+        plaque = page.evaluate("document.querySelector('.lcc-plaque').getBoundingClientRect().top")
+        self.assertLess(plaque, height // 2 + 50, "landsraad: the decree plaque starts at %s" % plaque)
+        leads["landsraad"] = self.note_state(page)["leadHeight"]
+        for key, h in leads.items():
+            self.assertLessEqual(h, 4 * 24, "%s: the lead is at most four lines (%s px)" % (key, h))
+        self.assert_clean()
+
+    def test_on_a_phone_the_more_button_is_a_44_px_button_that_opens_and_closes_the_rest_of_the_note(self):
+        page = self.open(viewport=self.PHONE)
+        for key, facts in (("bases", ("listed under Storage", "Water shows all the water containers", "Slots used counts stacks")),
+                           ("vehicles", ("Fuel shows a dash: the portal's data has the fuel percentage", "The parts of a vehicle are not in the portal's data yet", "A vehicle with no cargo record")),
+                           ("landsraad", ("Ends in is the time left as of the data", "earlier terms and the decree rotation are not in the portal's data yet", "text only"))):
+            if key == "landsraad":
+                self.open_landsraad(page)
+            else:
+                self.open_player_tab(page, key, 'button[data-bsopen]' if key == "bases" else "#main tr.vrow")
+            self.wait_note(page, key)
+            closed = self.note_state(page)
+            self.assertEqual((closed["buttons"], closed["label"], closed["expanded"], closed["type"]), (1, "More", "false", "button"), key)
+            self.assertGreaterEqual(closed["height"], 44, key)
+            self.assertTrue(closed["restHidden"] and not closed["restShown"], key)
+            self.assertEqual((closed["hasStyle"], closed["ids"]), (False, 0), key)  # no inline style, no id inside the note
+            for fact in facts:
+                self.assertIn(fact, self.note_text(page), key)  # nothing is dropped: the rest is in the page while it is hidden
+                self.assertNotIn(fact, page.inner_text("#portal-note"), key)  # and it is not on the screen
+            page.click("#portal-note button")
+            opened = self.note_state(page)
+            self.assertEqual((opened["label"], opened["expanded"], opened["restShown"]), ("Less", "true", True), key)
+            for fact in facts:
+                self.assertIn(fact, page.inner_text("#portal-note"), key)
+            page.click("#portal-note button")
+            again = self.note_state(page)
+            self.assertEqual((again["label"], again["expanded"], again["restShown"]), ("More", "false", False), key)
+        self.assertEqual(page.evaluate("PortalStandin.stats()")["refused"], 0)
+        self.assert_clean()
+
+    def test_the_more_button_works_above_720_px_too_and_an_opened_note_stays_open_when_the_tab_is_drawn_again(self):
+        page = self.open()
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.wait_note(page, "bases")
+        self.assertEqual(self.note_state(page)["expanded"], "false")
+        page.click("#portal-note button")
+        self.assertEqual(self.note_state(page)["restShown"], True)
+        self.open_base_tab(page, "water", "Water")  # the page draws the tab again
+        self.assertEqual(page.locator("#portal-note").count(), 1)
+        self.assertEqual((self.note_state(page)["expanded"], self.note_state(page)["restShown"]), ("true", True))
+        self.open_player_tab(page, "vehicles", "#main tr.vrow")  # another tab starts closed
+        self.wait_note(page, "vehicles")
+        self.assertEqual((self.note_state(page)["expanded"], self.note_state(page)["restShown"]), ("false", False))
+        self.assertEqual(page.evaluate("PortalStandin.stats()")["refused"], 0)
+        self.assert_clean()
+
+    def test_a_landsraad_note_with_no_progress_in_the_data_says_so_in_the_lead(self):
+        d = read_json("sample", "d1.json")
+        d["player"]["landsraad"]["contributionsKnown"] = False
+        for h in d["player"]["landsraad"]["houses"]:
+            h["mine"] = None
+        page = self.open(d, viewport=self.PHONE)
+        self.open_landsraad(page)
+        self.assertIn("Your own progress is not in the portal's data for this server", page.inner_text("#portal-note"))  # the one gap that changes how the board reads is in the lead, not behind More
+        self.assertNotIn("What is left, Not started", page.inner_text("#portal-note"))
+        self.assertIn("What is left, Not started", self.note_text(page))
+        self.assert_clean()
+
     def test_the_line_above_a_tab_is_text_and_comes_back_when_the_tab_is_drawn_again(self):
         page = self.open()
         self.open_player_tab(page, "crafting", "#crout tbody tr")
-        self.assertEqual(page.eval_on_selector("#portal-note", "n => [n.tagName, n.children.length, n.parentElement.id]"), ["P", 0, "pbody"])
+        self.assertEqual(page.eval_on_selector("#portal-note", "n => [n.tagName, [...n.children].map(c => c.tagName).join(), n.parentElement.id]"), ["DIV", "P", "pbody"])  # text only; a note with nothing behind More has no button
         page.click('button[data-sub="player:journey"]')
         page.wait_for_selector("#jout tbody tr", timeout=10000)
         page.wait_for_function("() => document.querySelector('#portal-note') && /steps this character has started/.test(document.querySelector('#portal-note').textContent)", timeout=10000)
@@ -494,7 +589,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("#main th", has_text="Coordinates").count(), 0)
         self.assertEqual(page.locator("button[data-bstab]").evaluate_all("els => els.map(e => e.textContent.trim())"), ["Power", "Water", "Inventory"])  # no Land claim editor, no Structures
         self.assertEqual(page.locator("#main [data-act]:not([data-act=openInv])").count(), 0)  # no button that writes
-        note = page.inner_text("#portal-note")
+        note = self.note_text(page)
         self.assertIn("Only the bases this character owns are listed.", note)
         self.assertIn("not in the portal's data yet", note)
         self.assertIn("Where the data gives no region for a base, the name of its map is shown.", note)
@@ -513,7 +608,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
         self.open_base_tab(page, "power", "Power")
         self.assertEqual(self.card_rows(page, "Power"), [["Generators", "2", "-", "-", "in 4.9 days"]])  # no fuel cells in the data: a dash, never NaN or a made-up 0
-        self.assertIn("Full is a dash where the data has no fuel capacity", page.inner_text("#portal-note"))  # the one line that says why Full is a dash
+        self.assertIn("Full is a dash where the data has no fuel capacity", self.note_text(page))  # the one line that says why Full is a dash
         self.assertNotIn("NaN", page.inner_text("#main"))
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Refill power, no Refill water
         self.assert_clean()
@@ -545,7 +640,7 @@ class PortalShell(unittest.TestCase):
             self.assertIn(shown(item["item"]), row[1])
             self.assertEqual(row[2], str(item["quantity"]))  # the total of the stacks, as text and not a box to type in
         self.assertEqual(page.locator("#inv input, #inv select, #inv [data-act=delItem], #inv [data-act=giveInv]").count(), 0)
-        self.assertIn("listed under Storage", page.inner_text("#portal-note"))
+        self.assertIn("listed under Storage", self.note_text(page))
         self.assert_clean()
 
     def test_vehicles_draw_the_durability_and_the_cargo_hold_of_the_data(self):
@@ -575,7 +670,7 @@ class PortalShell(unittest.TestCase):
         page.click('button[data-vhopen="5"]')  # a hold with no slots: a vehicle with no storage part
         page.wait_for_selector("#vdetail5:not([hidden])", timeout=10000)
         self.assertIn("no cargo hold (no storage part)", page.inner_text("#vdetail5"))
-        note = page.inner_text("#portal-note")
+        note = self.note_text(page)
         self.assertIn("Fuel shows a dash", note)
         self.assert_clean()
 
@@ -642,7 +737,7 @@ class PortalShell(unittest.TestCase):
         self.assertRegex(term, r"NEXT TERM'S DECREE\s+In Honor of the Fallen \(Ranged\)")
         self.assertRegex(term, r"Decree pool . 2 decrees")  # the two decrees the term names; the rotation is not in the data
         self.assertEqual(page.eval_on_selector("#portal-note", "n => n.parentElement.id"), "main")
-        note = page.inner_text("#portal-note")
+        note = self.note_text(page)
         self.assertIn("earlier terms and the decree rotation are not in the portal's data yet", note)
         self.assertNotIn("Your own progress is not in the portal's data", note)  # the sample has it
         # read-only: no control that writes, no faction chosen to act for, no apply, no decree drop-down
@@ -721,7 +816,7 @@ class PortalShell(unittest.TestCase):
             h["mine"] = None
         page = self.open(d)
         self.open_landsraad(page)
-        self.assertIn("Your own progress is not in the portal's data for this server", page.inner_text("#portal-note"))
+        self.assertIn("Your own progress is not in the portal's data for this server", self.note_text(page))
         counts = sorted(set(c[2] for c in self.cells(page)))
         self.assertEqual([c for c in counts if re.match(r"[1-9][0-9]*/", c)], [], counts)  # no tier is claimed for the character: the count reads 0 or says there are no tiers
         self.assert_clean()

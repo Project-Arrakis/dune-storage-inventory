@@ -248,6 +248,25 @@ test("the notes say what each of these tabs leaves out, and only what is true of
   assert.match(build({ player: { bases: [{ name: "B" }] } })["/api/portal/notes"].bases, /no storage data, so no container is listed/);
 });
 
+// ---- issue 198: on a phone the notes of these three tabs were 10 to 13 lines. A note is now a lead of one or two short sentences and, after one line break, the rest (the page keeps it behind a More button).
+test("the notes of Bases, Vehicles and Landsraad are a short lead and the rest, split at one line break, and nothing is lost to the split", () => {
+  const n = build(sample)["/api/portal/notes"];
+  for (const key of ["bases", "vehicles", "landsraad"]) {
+    const parts = n[key].split("\n");
+    assert.equal(parts.length, 2, key + " has a lead and a rest");
+    const [lead, rest] = parts;
+    assert.ok(lead.length <= 180, key + " lead is " + lead.length + " characters");
+    assert.ok((lead.match(/\.(\s|$)/g) || []).length <= 2, key + " lead is at most two sentences: " + lead);
+    assert.ok(rest.length > lead.length, key + " keeps the facts in the rest");
+    assert.ok(!/\s{2,}/.test(lead + " " + rest), key + " has no stray blanks");
+  }
+  assert.match(n.bases.split("\n")[0], /^Only the bases this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
+  assert.match(n.vehicles.split("\n")[0], /^Only the vehicles this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
+  for (const key of ["crafting", "research", "buildingsets", "journey", "character", "customizations", "skills", "specialization"]) assert.ok(!n[key].includes("\n"), key + " is one line of text, as before");
+  const none = build({ player: { overview: {} } })["/api/portal/notes"];
+  for (const key of ["bases", "vehicles", "landsraad"]) assert.ok(none[key].split("\n").length <= 2 && !/\n\s*$/.test(none[key]), key + " never ends in a bare line break");
+});
+
 // ---- what must never be in an answer
 const ID_KEY = /id$/;
 function walk(v, visit, path = "") {
