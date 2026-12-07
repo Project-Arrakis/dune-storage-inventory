@@ -8,8 +8,12 @@ Description=Imperium collector: prepares a signing-in player's data with read-on
 Documentation=https://github.com/Project-Arrakis/dune-storage-inventory/blob/main/docs/HOSTED-PORTAL-DEPLOYMENT.md
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=3600
-StartLimitBurst=5
+# No start limit: the five-minute wait below already paces the retries, and a unit that gave up after five failures an hour (a key the
+# console refuses during a key change is enough) stayed down until someone reset it, with nobody told. The alert watcher
+# (imperium-flags) says when the console refuses the key, when passes keep stopping early and when no pass is logged for a long time.
+StartLimitIntervalSec=0
+# if the unit ever does end up failed (for example a start limit put back by a drop-in), the operator is told on Discord
+OnFailure=imperium-alert-collector.service
 
 [Service]
 Type=simple
