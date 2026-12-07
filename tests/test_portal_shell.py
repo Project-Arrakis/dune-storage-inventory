@@ -952,8 +952,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.evaluate("e => e.scrollWidth <= e.clientWidth", nav), True)
         self.assertEqual(page.evaluate(read, nav)[2:4], ["0px", "0px"])
         # a wide table is the same, and its first column goes under the left fade when it scrolls
-        page.click('button[data-sub="char:inventory"]')
-        page.wait_for_selector("#pbody .scroll table")
+        page.wait_for_selector("#pbody .scroll table")  # the page opens on Inventory; no click, so no redraw can replace the table under the check
         table = page.query_selector("#pbody .scroll")
         self.assertEqual(page.evaluate(read, table)[1:], [True, "0px", "28px", True])
 
