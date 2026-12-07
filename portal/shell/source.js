@@ -39,7 +39,7 @@
   }
   const isOld = (t, now = Date.now()) => now - new Date(t).getTime() > 24 * 3600 * 1000;
 
-  // The update banner's words and rules, as the classic page has them (portal/js/sync.js). The profile's `sync` is a state (current, updating or delayed) and the time of the snapshot.
+  // The update banner's words and rules, as the classic page has them (portal/js/sync.js): the profile's `sync` is a state and the time of the snapshot.
   const SYNC_STATES = ['current', 'updating', 'delayed'];
   function parseSync(v) {
     const s = obj(v);
@@ -52,7 +52,7 @@
     if (sync.state === 'delayed') return 'Your update is taking longer than expected. You are looking at the snapshot from ' + when(sync.snapshotAt) + '.';
     return null;
   }
-  // What a reading of the profile means for a page that shows the snapshot `shown`: a banner (an update is being made, or is late), "updated" (current, and newer than the one shown) or nothing.
+  // What a reading of the profile means for a page that shows snapshot `shown`: a banner (an update is being made or is late), "updated" (newer than `shown`) or nothing.
   function syncDecide(shown, now) {
     if (!now) return { kind: 'none' };
     if (now.state === 'updating' || now.state === 'delayed') return { kind: 'banner', sync: now };
@@ -61,13 +61,15 @@
   }
   const syncDelay = (sync) => (sync && sync.state === 'updating' ? 20000 : sync && sync.state === 'delayed' ? 60000 : null); // the collector's reads are rate limited: a moderate pace, slower when late
 
-  // Hide names. The names of the datasets as { lower-case name: alias }, the first sight of a name deciding its alias. A thing named like one of the page's own words (a base called "Base") is not hidden.
+  // Hide names: the datasets' names as { lower-case name: alias }, the first sight of a name deciding its alias. A name that is one of the page's own words (a base called "Base") is not hidden.
   const KINDS = { person: 'Person', character: 'Character', guild: 'Guild', member: 'Member', sietch: 'Sietch', base: 'Base', container: 'Container', vehicle: 'Vehicle', server: 'Server' };
   const GENERIC = new Set(['base', 'container', 'vehicle', 'you', 'server', 'character', 'guild', 'member', 'sietch', 'person']);
+  const lower = (c) => c.toLowerCase().replace('\u03c2', '\u03c3'); // a letter at a time, final sigma as plain
+  const fold = (t) => [...t].map(lower).join('');
   function collect(datasets) {
     const aliases = new Map(), counts = {};
     const add = (kind, value, own) => {
-      const name = text(value), key = name.toLowerCase();
+      const name = text(value), key = fold(name);
       if (!name || GENERIC.has(key) || key === own || aliases.has(key)) return;
       let alias;
       do { counts[kind] = (counts[kind] || 0) + 1; alias = KINDS[kind] + ' #' + counts[kind]; } while (aliases.has(alias.toLowerCase()));
@@ -85,28 +87,30 @@
       for (const b of list(p.bases)) add('base', obj(b).name);
       for (const b of list(obj(p.storage).bases)) {
         add('base', obj(b).name); add('sietch', obj(b).sietch);
-        for (const c of list(obj(b).containers)) add('container', obj(c).name, text(obj(c).type).toLowerCase());
+        for (const c of list(obj(b).containers)) add('container', obj(c).name, fold(text(obj(c).type)));
       }
-      for (const v of list(p.vehicles)) add('vehicle', obj(v).name, text(obj(v).type).toLowerCase());
+      for (const v of list(p.vehicles)) add('vehicle', obj(v).name, fold(text(obj(v).type)));
     }
     return aliases;
   }
-  // A function that swaps each whole-word occurrence of a name for its alias (the longest name first, case ignored). It scans the text itself: no pattern is ever built from a name.
+  // Swaps each whole-word occurrence of a name for its alias: longest name first, case ignored a letter at a time (the dotted capital I is two letters in lower case), no pattern built from a name.
   const WORD = /[\p{L}\p{N}_]/u;
   function masker(aliases) {
     const byFirst = new Map();
     for (const k of [...aliases.keys()].sort((a, b) => b.length - a.length)) { if (!byFirst.has(k[0])) byFirst.set(k[0], []); byFirst.get(k[0]).push(k); }
+    const eat = (cs, i, k) => { let p = 0; for (; p < k.length && i < cs.length; i++) { const l = lower(cs[i]); if (!k.startsWith(l, p)) return -1; p += l.length; } return p === k.length ? i : -1; }; // where the name ends in the letters, or -1
     return (input) => {
-      const s = String(input);
+      const cs = [...String(input)];
       let out = '', i = 0;
-      while (i < s.length) {
-        let hit = null;
-        if (i === 0 || !WORD.test(s[i - 1])) {
-          for (const k of byFirst.get(s[i].toLowerCase()) || []) {
-            if (s.substr(i, k.length).toLowerCase() === k && !(i + k.length < s.length && WORD.test(s[i + k.length]))) { hit = k; break; }
+      while (i < cs.length) {
+        let hit = null, end = 0;
+        if (i === 0 || !WORD.test(cs[i - 1])) {
+          for (const k of byFirst.get(lower(cs[i])[0]) || []) {
+            const e = eat(cs, i, k);
+            if (e >= 0 && !(e < cs.length && WORD.test(cs[e]))) { hit = k; end = e; break; }
           }
         }
-        if (hit) { out += aliases.get(hit); i += hit.length; } else { out += s[i]; i += 1; }
+        if (hit) { out += aliases.get(hit); i = end; } else { out += cs[i]; i += 1; }
       }
       return out;
     };
@@ -137,12 +141,12 @@
   const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
   win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, said, sayNotReported, nameTables, realWords, reachSummary });
 
-  // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page-specific part ("Player - Skills") is kept.
+  // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page part ("Player - Skills") is kept.
   const tabTitle = win.document.querySelector('title');
   const rename = () => { const t = win.document.title; if (t.includes('Tabr Tau')) win.document.title = t.replace(/Tabr Tau/g, 'Player Portal'); };
   if (tabTitle && win.MutationObserver) { new win.MutationObserver(rename).observe(tabTitle, { childList: true, characterData: true, subtree: true }); rename(); }
 
-  // What this page has read, for the chrome: the file names the profile lists, the position shown, the dataset shown, the profile's sync, and the label of each dataset read so far.
+  // What this page has read, for the chrome: the file names the profile lists, the position and dataset shown, the profile's sync, and the label of each dataset read so far.
   let state = null;
   const link = (pos, hide) => {
     const q = new win.URLSearchParams();
@@ -151,7 +155,7 @@
     const s = q.toString();
     return win.location.pathname + (s ? '?' + s : '');
   };
-  // This page's own address again: the new-data button, Try again, and a first read that works after it failed. A word as `mark` goes into the address first (issue 259, below).
+  // This page's own address again (new-data button, Try again, a first read that works after it failed); a word as `mark` goes into the address first (issue 259, below).
   const reload = (mark) => { if (typeof mark === 'string') win.history.replaceState(null, '', win.location.pathname + win.location.search + '#' + mark); win.location.reload(); };
   const go = (url) => win.location.assign(url); // the one place this script leaves the page: a GET of this page's own address, with another character or the switch for the names in its query
   function el(tag, attrs, ...kids) {
@@ -166,7 +170,7 @@
     return { pos, text: server ? name + ' · ' + server : name };
   }
 
-  // The time of the snapshot, in the header: one short pill (its title has the long form). A snapshot of more than a day is called old in words with its age ("Old 6 d ago"; the title has the date and year), not only in colour.
+  // The snapshot's time, in the header: one short pill (its title has the long form). Past a day it is called old in words with its age ("Old 6 d ago"), not only in colour.
   function drawSynced() {
     const pill = win.document.getElementById('synced'), at = iso(state.dataset.observedAt);
     if (!pill) return;
@@ -177,7 +181,7 @@
     pill.hidden = false;
   }
 
-  // The update banner: shown while the profile says a newer snapshot is being made (or is late); the profile is asked again at a moderate pace (not while the page is hidden), and one button loads the page again when it is ready.
+  // The update banner: shown while the profile says a newer snapshot is being made (or is late); the profile is asked again at a moderate pace (not while hidden); one button loads the page again when it is ready.
   let watching = false;
   function watchSync() {
     const host = win.document.getElementById('sync');
@@ -185,7 +189,7 @@
     watching = true;
     const shown = state.sync ? state.sync.snapshotAt : null;
     let said = '', timer = null, delay = syncDelay(state.sync), fails = 0, out = '', last = null;
-    // Three failed polls in a row (issue 256) say so in the bar: the session ended (404, 401 or 403) or the portal cannot be reached. The polls back off (doubling to 5 min) and stop after eight; one that works takes the line away.
+    // Three failed polls in a row (issue 256) say so in the bar: the session ended (404, 401, 403) or the portal cannot be reached. Polls back off (doubling to 5 min), stop after eight; one that works clears the line.
     const paint = (d) => {
       last = d;
       const message = out || (d.kind === 'banner' ? syncWords(d.sync) : d.kind === 'updated' ? 'Updated. A newer snapshot of your data is ready.' : '');
@@ -251,7 +255,7 @@
     watchSync();
   }
 
-  // Issue 259: a character, Hide names or "Show the new data" loads the page again; each marks the address with a fragment (not stored), and the page that loads with one focuses the work area, says what changed and clears the mark.
+  // Issue 259: a character, Hide names or "Show the new data" loads the page again with a fragment (not stored); the page that loads with one focuses the work area, says what changed and clears it.
   function said(kind, label, hide) { const t = { shown: 'Showing ' + (label || 'the character'), names: hide ? 'Names hidden' : 'Names shown', new: 'Showing the new data' }; return Object.hasOwn(t, kind) ? t[kind] : ''; }
   function announce() {
     const m = /^#(shown|names|new)$/.exec(win.location.hash), main = win.document.getElementById('main'), line = win.document.getElementById('sr'), mine = state.labels.find((n) => n.pos === state.pos);
@@ -269,7 +273,7 @@
     const dataset = await read(names[pos - 1]);
     const mine = { pos, dataset, sync: parseSync(profile.sync), labels: [label(dataset, pos)] };
     state = mine;
-    // The other datasets are read one after the other, for the switch and the aliases (not at all with one dataset); they are waited for only when the names are to be hidden.
+    // The other datasets are read one after the other, for the switch and the aliases; they are waited for only when the names are to be hidden.
     const all = []; // by position, so the aliases do not depend on which character is shown
     all[pos - 1] = dataset;
     const rest = (async () => {
@@ -285,7 +289,7 @@
     rest.then(() => { if (state === mine) drawChrome(); });
     return win.PortalAdapter.build(dataset, { skillIds: await skillIds() });
   }
-  // The ids of the editor's skills, from its fixed picture table (asked for once, as the page itself asks): the adapter uses them only to tell which skill a name and type is; if it cannot be read no skill has a picture.
+  // The ids of the editor's skills, from its fixed picture table (asked for once): the adapter uses them only to tell which skill a name and type is; if unread no skill has a picture.
   async function skillIds() {
     try {
       const r = await real('/skill-pictures/map.json', { credentials: 'same-origin' });
@@ -327,7 +331,7 @@
     },
   });
 
-  // The note above a tab (first in the tab's body), set as text and put back each time the page draws the tab: a lead and, after the first line break, the rest behind a More / Less button (aria-expanded, aria-controls). An opened note stays open when the tab is drawn again; another tab starts closed.
+  // The note above a tab (first in its body), set as text and put back each time the tab is drawn: a lead and, after the first line break, the rest behind a More / Less button. An opened note stays open when the tab is drawn again; another tab starts closed.
   function showNotes() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
@@ -392,7 +396,7 @@
         cell.classList.add('mut');
       }
     }
-    // Issue 257: any other cell, or summary tile, with nothing in it or a bare dash keeps what the eye sees and says "Not reported" to a screen reader (the dash itself is not read).
+    // Issue 257: any other cell or summary tile with nothing in it or a bare dash keeps what the eye sees and says "Not reported" to a screen reader.
     for (const cell of main.querySelectorAll('td, .kv > span')) {
       const t = cell.textContent.trim();
       if (!/^[-–—]?$/.test(t) || cell.querySelector('.sr, img, svg, button, a, input, select')) continue;
@@ -408,7 +412,7 @@
       if (name) t.setAttribute('aria-label', name);
     }
   }
-  // Issue 261: real text for what the style sheet drew over a hidden dash or "?": "Names not shown", the tier number of a box earned with no delivery record, the key to the board.
+  // Issue 261: real text for what the style sheet drew over a hidden dash or "?": "Names not shown", the tier number of a box earned with no delivery record, the board's key.
   function realWords(main) {
     for (const p of main.querySelectorAll('.lcc-standard-none')) if (p.textContent === '—') p.textContent = 'Names not shown';
     for (const b of main.querySelectorAll('.lcc-hc-t.uncertain')) { const n = /, tier (\d+),/.exec(b.getAttribute('aria-label') || ''); if (n && b.textContent === '?') b.textContent = n[1]; }
@@ -423,7 +427,7 @@
       else for (const a of ['tabindex', 'role', 'aria-label']) grid.removeAttribute(a);
     }
   }
-  // Three Player pages of the editor's page are not part of the portal (issue 206): Building sets, Customizations and Journey. The shell takes the three buttons out of the row each time the page draws it; a view kept on one of them is moved to Character.
+  // Three Player pages of the editor are not part of the portal (issue 206): Building sets, Customizations and Journey. Their buttons are taken out of the row each time it is drawn; a view kept on one is moved to Character.
   const DROPPED_PAGES = ['buildingsets', 'customizations', 'journey'];
   function dropPages(main) {
     let left = false;
@@ -497,7 +501,7 @@
     if (win.matchMedia) win.matchMedia('(max-width: 720px)').addEventListener('change', run); // the window crosses the phone width
     run();
   }
-  // Issue 209: a press on a container row (not on a control) presses the row's own Open button; after either press the card the page draws under the table (#inv) is brought into view and its heading takes the focus. The open row is marked.
+  // Issue 209: a press on a container row (not on a control) presses the row's own Open button; after either press the card under the table (#inv) is brought into view and its heading takes the focus. The open row is marked.
   let boxWant = null; // the container just asked for, until the card for it is drawn (or five seconds)
   const boxTable = (t) => { const h = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLowerCase()); return h.length === 5 && BOX_HEAD.every((x, i) => h[i] === x); };
   function boxReveal(main) {
@@ -527,7 +531,7 @@
       boxReveal(main);
     });
   }
-  // Issue 205: a skill, or a school, with no picture is the editor's hatched empty square; here it is a plain plate with initials (a school the data does not give: "?"). The data has no cost of a rank, so the page's "0 pts to max" is taken out.
+  // Issue 205: a skill, or a school, with no picture is a plain plate with initials in place of the editor's hatched square (a school the data does not give: "?"). The data has no cost of a rank, so "0 pts to max" is taken out.
   function skillPlates(main) {
     for (const plate of main.querySelectorAll('.sk-ic.sk-ph:not([data-mono])')) {
       const at = plate.closest('.sk-row, .sk-tab, .sk-shead'), name = at && at.querySelector('.sk-nm, .sk-tt b, .sk-sname'), words = (name ? name.textContent : '').match(/[A-Za-z0-9]+/g) || [];
