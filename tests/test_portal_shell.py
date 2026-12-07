@@ -616,6 +616,33 @@ class PortalShell(unittest.TestCase):
         self.assertIn("Where the data gives no region for a base, the name of its map is shown.", note)
         self.assert_clean()
 
+    def test_the_map_column_and_the_summary_name_a_map_as_a_player_knows_it_and_never_by_the_games_id(self):
+        d = read_json("sample", "d1.json")
+        player = d["player"]
+        player["overview"]["map"] = "Survival_1"
+        ids = ["Survival_1", "CB_Dungeon_ThePit", "SH_Arrakeen", "Zq9_3x"]  # the game's id of the Hagga Basin, of a dungeon and of Arrakeen, and an id nothing knows
+        player["bases"][0]["map"], player["bases"][1]["map"] = ids[0], ids[1]
+        for v, game_map in zip(player["vehicles"], ids + ["DeepDesert_1"]):
+            v["map"] = game_map
+        for b in player["bases"] + player["vehicles"]:
+            b.pop("region", None)
+        page = self.open(d)
+        self.assertIn("Hagga Basin", page.inner_text("#sumcard"))
+        self.assertNotIn("Survival_1", page.inner_text("#sumcard"))
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        rows = self.card_rows(page, "Bases (")
+        self.assertEqual([[r[3], r[7]] for r in rows], [["Hagga Basin", "Hagga Basin"], ["The Pit", "The Pit"]])
+        for game_map in ids[:2]:
+            self.assertNotIn(game_map, page.inner_text("#main"))
+        self.open_player_tab(page, "vehicles", "#main tr.vrow")
+        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        for row, name in zip(rows, ["Hagga Basin", "The Pit", "Arrakeen", "Zq9_3x", "Deep Desert"]):
+            self.assertIn(name, row[0])  # the map is in the first cell, beside the vehicle's name
+            self.assertEqual(row[4], name if name != "Zq9_3x" else "")  # the Location column is the region: the map's name here, blank for an id with no name
+        for game_map in ("Survival_1", "CB_Dungeon_ThePit", "SH_Arrakeen", "DeepDesert_1"):
+            self.assertNotIn(game_map, page.inner_text("#main"))
+        self.assert_clean()
+
     def test_the_power_and_water_tabs_of_a_base_draw_the_totals_of_the_data(self):
         page = self.open()
         sample = read_json("sample", "d1.json")["player"]
