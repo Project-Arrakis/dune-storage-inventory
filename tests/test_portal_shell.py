@@ -97,6 +97,10 @@ def shown(item):
     return re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", item)
 
 
+# What the eye reads in a cell: the words only a screen reader gets (the ones in a .sr span, issue 257) are left out. A JS function, to be called with the cell.
+EYE = "c => { const h = [...c.querySelectorAll('.sr')]; h.forEach(e => { e.hidden = true; }); const t = c.innerText.trim(); h.forEach(e => { e.hidden = false; }); return t; }"
+
+
 class PortalShell(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -616,7 +620,7 @@ class PortalShell(unittest.TestCase):
     def card_rows(self, page, heading):
         """The rows of the table in the card whose heading starts with the text, as the cells' texts; None when there is no such card."""
         return page.evaluate("""h => { const c = [...document.querySelectorAll('#main .card')].find(c => { const t = c.querySelector('h3'); return t && t.textContent.trim().startsWith(h); });
-            return c ? [...c.querySelectorAll('tbody tr')].map(r => [...r.children].map(x => x.innerText.trim())) : null; }""", heading)
+            return c ? [...c.querySelectorAll('tbody tr')].map(r => [...r.children].map(%s)) : null; }""".replace("%s", EYE), heading)  # the words only a screen reader gets (issue 257) are not part of what the eye reads
 
     def open_base_tab(self, page, tab, heading):
         page.click('button[data-bstab="%s"]' % tab)
@@ -661,7 +665,7 @@ class PortalShell(unittest.TestCase):
         for game_map in ids[:2]:
             self.assertNotIn(game_map, page.inner_text("#main"))
         self.open_player_tab(page, "vehicles", "#main tr.vrow")
-        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(" + EYE + "))")
         for row, name in zip(rows, ["Hagga Basin", "The Pit", "Arrakeen", "Zq9_3x", "Deep Desert"]):
             self.assertIn(name, row[0])  # the map is in the first cell, beside the vehicle's name
             self.assertEqual(row[4], name if name != "Zq9_3x" else "")  # the Location column is the region: the map's name here, blank for an id with no name
@@ -797,7 +801,7 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         sample = read_json("sample", "d1.json")["player"]["vehicles"]
         self.open_player_tab(page, "vehicles", "#main tr.vrow")
-        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(" + EYE + "))")
         self.assertEqual(len(rows), len(sample))
         game = {"BP_ContainerVehicle": "Carrier Ornithopter Cargo Container", "BP_WaterContainerVehicle": "Carrier Ornithopter Water Container"}  # the classic portal's names for the blueprint keys (issue 191)
         for row, v in zip(rows, sample):
@@ -1486,6 +1490,38 @@ class PortalShell(unittest.TestCase):
             self.assertEqual(cells[:5], ["Building", "Built", "Holds", "Full", "Empty"])
             self.assertNotIn("", cells, cells)  # no empty cell
             self.assertNotIn("fuel for at least", cells[5], cells)  # the time left is not in the row's name
+
+    SAYS_NOTHING = """() => [...document.querySelectorAll('#main td, #main .kv > span')].filter(c => !c.querySelector('img, svg, button, a, input, select')).map(c => {
+        const read = n => n.nodeType === 3 ? n.nodeValue : n.nodeType === 1 && n.getAttribute('aria-hidden') !== 'true' ? [...n.childNodes].map(read).join('') : '';
+        return [read(c).trim(), c.textContent.trim()]; }).filter(([heard]) => /^[-–—]?$/.test(heard)).map(([, seen]) => seen)"""
+
+    def test_no_table_cell_or_summary_tile_is_empty_to_a_screen_reader_and_a_dash_stays_visible(self):
+        """Issue 257: a cell with nothing in it, or a bare dash, is read as "Not reported" (the dash is not read), and the eye still sees the dash."""
+        sparse = read_json("sample", "d1.json")
+        sparse["player"].pop("console")  # no vitals, skill points or intel: those tiles are dashes
+        for viewport in (None, {"width": 390, "height": 844}):
+            page = self.open(dataset=sparse, viewport=viewport)
+            tiles = page.eval_on_selector_all("#sumcard .kv > span", "els => els.map(e => [e.textContent.trim(), e.querySelector('.sr') !== null])")
+            self.assertTrue(any(seen.startswith("-") and said for seen, said in tiles), tiles)  # a summary tile with a dash says so too
+            self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "summary")
+            seen = 0
+            self.open_reputation(page)
+            self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "reputation")
+            self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+            for tab in (None, "water", "inventory"):
+                if tab:
+                    page.click('button[data-bstab="%s"]' % tab)
+                    page.wait_for_load_state("networkidle")
+                self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "bases %s" % tab)
+                seen += page.locator("#main td .sr").count()
+            self.open_player_tab(page, "vehicles", "#main tr.vrow")
+            self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "vehicles")
+            seen += page.locator("#main td .sr").count()
+            self.assertGreater(seen, 0)  # the sample has dashes and blanks in these tables: the check above looked at something
+            dash = page.locator("#main td > span[aria-hidden=true]").first
+            self.assertRegex(dash.inner_text(), r"^[-–—]$")  # the dash stays visible
+            self.assertEqual(page.locator("#main td > span[aria-hidden=true] + .sr").first.text_content(), "Not reported")
+            self.assertEqual(self.problems, [])
 
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
         page = self.open()
