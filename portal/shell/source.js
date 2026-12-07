@@ -470,9 +470,41 @@
   function tidy() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); boxPictures(main); };
+    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); boxPictures(main); boxMarks(main); boxReveal(main); };
     new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
+    boxClicks(main);
     run();
+  }
+  // Issue 209: a container row opens its container, as its Open button does. A press on the row (not on a control) presses the row's Open button, so the editor's own handler runs; after either press the card the page
+  // draws under the table (#inv) is brought into view and its heading takes the focus (a phone showed no change). The open container's row is marked. Nothing is read or written; only classes and attributes are set.
+  let boxWant = null; // the container just asked for, until the card for it is drawn (or five seconds)
+  const boxTable = (t) => { const h = [...t.querySelectorAll('thead th')].map((th) => th.textContent.trim().toLowerCase()); return h.length === 5 && BOX_HEAD.every((x, i) => h[i] === x); };
+  function boxReveal(main) {
+    const card = boxWant && main.querySelector('#inv h3[title="Inventory number ' + boxWant.id + '"]');
+    if (boxWant && Date.now() > boxWant.until) boxWant = null;
+    if (!card || !boxWant) return;
+    boxWant = null;
+    card.setAttribute('tabindex', '-1');
+    card.scrollIntoView({ block: 'start', behavior: win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    card.focus({ preventScroll: true });
+  }
+  function boxMarks(main) {
+    const card = main.querySelector('#inv h3[title^="Inventory number "]'), id = card ? card.getAttribute('title').slice(17) : '';
+    for (const b of main.querySelectorAll('button[data-act="openInv"]')) {
+      const row = b.closest('tr');
+      if (row && boxTable(row.closest('table'))) { row.classList.add('boxrow'); row.classList.toggle('boxrow-on', b.getAttribute('data-id') === id); }
+    }
+  }
+  function boxClicks(main) {
+    main.addEventListener('click', (e) => {
+      const t = e.target instanceof win.Element ? e.target : null, row = t && t.closest('tbody tr'), button = row && row.querySelector('button[data-act="openInv"]');
+      if (!button || !boxTable(row.closest('table')) || String(win.getSelection()).length) return;
+      const own = t.closest('button');
+      if (own ? own !== button : t.closest('a, input, select, textarea')) return;
+      boxWant = { id: button.getAttribute('data-id'), until: Date.now() + 5000 };
+      if (!own) button.click();
+      boxReveal(main);
+    });
   }
   // the page's body does not exist yet while this script runs in the head
   if (win.document.readyState === 'loading') win.document.addEventListener('DOMContentLoaded', () => { showNotes(); tidy(); }, { once: true });

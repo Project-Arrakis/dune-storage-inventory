@@ -3,8 +3,8 @@
   "files": [
     {
       "path": "adapter.js",
-      "size": 69925,
-      "sha256": "13ce197dd190214530bc73e27a898e937c30d4e740254ce008bf5bff85b91920"
+      "size": 70236,
+      "sha256": "c119d86cb42f077fc401f35fe973c8e28b3b1a6b8fe82906a5ea16954ca743a3"
     },
     {
       "path": "index.html",
@@ -23,13 +23,13 @@
     },
     {
       "path": "shell.css",
-      "size": 11326,
-      "sha256": "73a6e45d7374dc06169661bd69361ac81faa66726b1c7d0d781c0739dc3225ae"
+      "size": 11582,
+      "sha256": "2b308830760b8914d800ce86d1d15e484809ac6d22dc17f0b5183c52585f296e"
     },
     {
       "path": "source.js",
-      "size": 34449,
-      "sha256": "4085ae62ed73ffcaaa44bb172b48e4a532d0ce6a72e393897f77d6d5d1ab7efc"
+      "size": 36759,
+      "sha256": "4e4e90325baa0ebd9fb8b95be32cc54ed8cc652091aabc6c6814fa0f27afaf38"
     },
     {
       "path": "standin.js",
