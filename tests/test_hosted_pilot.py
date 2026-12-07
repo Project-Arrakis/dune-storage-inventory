@@ -1032,7 +1032,7 @@ class Surface(unittest.TestCase):
         self.assertIn("a salted hash", signed_in)
         self.assertIn("within 30 days", signed_in)
         self.assertEqual(signed_in.count("a salted hash"), 1)
-        # issue 224: the five lines say what the code does (the notice is pinned word for word in test_the_notice_is_true_line_by_line)
+        # issue 224: the lines say what the code does (the notice is pinned word for word in test_the_notice_is_true_line_by_line)
         self.assertIn("lists the players on the server and reads each one's profile", signed_in)
         self.assertIn("third-party service that ends the secure connection for the operator", signed_in)
         self.assertNotIn("Cloudflare", signed_in)  # the notice describes the front and does not name it (operator, 2026-12-07)
