@@ -165,6 +165,7 @@ What exists, so the next person does not have to rediscover it. Nothing here nam
 | `hosted-collector/imperium-collector.service` | `/etc/systemd/system/imperium-collector.service` | The collector (section 8). |
 | `imperium/imperium-backup.service`, `.timer`, `.sh`, `imperium-tmpfiles.conf` | as in section 7, "Backup" | The nightly copy. |
 | `imperium/imperium-flags.service` | `/etc/systemd/system/imperium-flags.service` | The alert watcher (section 7). |
+| `imperium/imperium-alert-collector.service`, `imperium-alert-backup.service` | `/etc/systemd/system/` | The failure hooks of the collector's and the backup's units (section 7, "FLAG watcher"); the units name them in `OnFailure=`, so their names are required too. |
 | `imperium/imperium-verify-commit.sh` | run in place | Checks a deployed commit (below). |
 
 **One path convention.** The checkout is `/opt/imperium/app` in every file (it was `/opt/imperium` in the collector's file and `/opt/imperium/app` in the backup job and the watcher, so one host could not match all three). The data root is `/var/lib/imperium` (8.4); the watcher's webhook file is `/etc/imperium/discord-webhook`; the collector's files are under `/etc/imperium-collector`. A test pins that no file of `deploy/` names another checkout path.

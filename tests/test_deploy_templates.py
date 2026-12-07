@@ -17,7 +17,8 @@ RETENTION = os.path.join(DEPLOY, "imperium", "imperium-journald-retention.conf")
 VERIFY = os.path.join(DEPLOY, "imperium", "imperium-verify-commit.sh")
 COLLECTOR_UNIT = os.path.join(DEPLOY, "hosted-collector", "imperium-collector.service")
 TEMPLATES = ("imperium.service", "imperium-portfilter.service", "imperium-portfilter.nft", "imperium-journald-retention.conf",
-             "imperium-verify-commit.sh", "imperium-collector.service", "imperium-backup.service", "imperium-flags.service")
+             "imperium-verify-commit.sh", "imperium-collector.service", "imperium-backup.service", "imperium-flags.service",
+             "imperium-alert-collector.service", "imperium-alert-backup.service")
 
 
 def read(path):
