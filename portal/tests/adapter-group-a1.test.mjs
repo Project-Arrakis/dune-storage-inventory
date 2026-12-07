@@ -68,12 +68,12 @@ test("vehicles: the cargo volume is drawn when both numbers are there, 'at least
 
 test("the notes on the vehicles tab say what is still missing, and only that", () => {
   const notes = (vehicles) => build({ vehicles })["/api/portal/notes"].vehicles;
-  assert.match(notes([{ ...car }]), /Fuel shows a dash: the portal's data has the fuel percentage/);
-  assert.match(notes([{ ...car }]), /The parts of a vehicle are not in the portal's data yet\. The vehicles that are stored or waiting for recovery are not in the portal's data yet\./);
+  assert.match(notes([{ ...car }]), /Fuel shows a hyphen: the snapshot has the fuel percentage/);
+  assert.match(notes([{ ...car }]), /The parts of a vehicle are not in the snapshot yet\. The vehicles that are stored or waiting for recovery are not in the snapshot yet\./);
   const full = notes([{ ...car, fuel: 5, max_fuel: 9, modules: [{ item: "P" }], cargo: { maxVolume: 10, currentVolume: 1 } }]);
-  assert.doesNotMatch(full, /Fuel shows a dash|parts of a vehicle|volume is not in the data/);
-  assert.match(full, /stored or waiting for recovery are not in the portal's data yet/);
-  assert.match(notes([{ ...car, fuel: 5 }, { ...car }]), /Fuel shows a dash where the portal's data has no fuel amount/);
+  assert.doesNotMatch(full, /Fuel shows a hyphen|parts of a vehicle|volume is not in the data/);
+  assert.match(full, /stored or waiting for recovery are not in the snapshot yet/);
+  assert.match(notes([{ ...car, fuel: 5 }, { ...car }]), /Fuel shows a hyphen where the snapshot has no fuel amount/);
 });
 
 test("water: a base's own sums (cisterns and towers) are the stored and the capacity, and a windtrap is not counted", () => {

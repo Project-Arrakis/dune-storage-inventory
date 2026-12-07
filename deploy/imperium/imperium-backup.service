@@ -2,6 +2,8 @@
 Description=Imperium portal: copy the link table and the revoked list (30 days kept)
 # the folder is made at boot by imperium-tmpfiles.conf (ReadWritePaths needs it to exist before this unit starts)
 RequiresMountsFor=/var/backups
+# a night that keeps no copy tells the operator on Discord (the pruning does not depend on the copy, so nothing else would)
+OnFailure=imperium-alert-backup.service
 
 [Service]
 Type=oneshot
@@ -17,5 +19,5 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictNamespaces=yes
 LockPersonality=yes
-ReadOnlyPaths=/var/lib/imperium /opt/imperium
+ReadOnlyPaths=/var/lib/imperium /opt/imperium/app
 ReadWritePaths=/var/backups/imperium

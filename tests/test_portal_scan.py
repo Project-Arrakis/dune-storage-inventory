@@ -123,9 +123,9 @@ def summarize(found):
 
 
 def served():
-    """(url, bytes) for every file of the table: the vendored files, the shell's eight, and the 30 empty answers (which have no bytes to scan)."""
+    """(url, bytes) for every file of the table: the vendored files, the shell's eight, the 30 empty answers (which have no bytes to scan) and the 96 reward aliases (item pictures under another address)."""
     table = hosted_static.Table.load(REAL)
-    out = [(u, e.body) for u, e in sorted(table.entries.items())] + [(u, e.body) for u, e in sorted(table.shell.items())] + [(u, e.body) for u, e in sorted(table.neutral.items())]
+    out = [(u, e.body) for u, e in sorted(table.entries.items())] + [(u, e.body) for u, e in sorted(table.shell.items())] + [(u, e.body) for u, e in sorted(table.neutral.items())] + [(u, e.body) for u, e in sorted(table.aliases.items())]
     return out
 
 

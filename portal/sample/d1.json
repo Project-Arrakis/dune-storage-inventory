@@ -290,7 +290,7 @@
       { "item": "ProcessedIce", "name": "Processed Ice", "category": "Resources", "stacks": 4210, "slot": 1, "kind": "Backpack" },
       { "item": "SandbikeEngine", "category": "Vehicle parts", "stacks": 1, "quality": 2, "slot": 2, "kind": "Backpack" },
       { "item": "StillsuitBody", "name": "Stillsuit Body", "category": "Armor", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 410, "maxDurability": 500 },
-      { "item": "Maula", "name": "Maula Pistol", "category": "Weapons", "stacks": 1, "quality": 2, "slot": 1, "kind": "Gear", "durability": 90, "maxDurability": 90 },
+      { "item": "Maula", "name": "Maula Pistol", "category": "Weapons", "stacks": 1, "quality": 2, "slot": 1, "kind": "Loadout", "durability": 90, "maxDurability": 90 },
       { "item": "JourneyUniqueSchematic", "name": "Unique Schematic: Sample Blade", "category": "Schematics", "stacks": 1, "slot": 0, "kind": "Schematics" }
     ]
   },

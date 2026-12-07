@@ -45,7 +45,7 @@ test("the page names no outside address: every script, style sheet, icon and lin
     for (const name of ["src", "href", "action", "formaction", "poster", "data", "srcset"]) {
       const v = el.getAttribute(name);
       if (v === null) continue;
-      assert.ok(/^\/(?!\/)/.test(v), `<${el.localName} ${name}="${v}"> is not a path on this server`);
+      assert.ok(/^\/(?!\/)/.test(v) || (el.localName === "a" && v === "#main"), `<${el.localName} ${name}="${v}"> is not a path on this server (the skip link's own #main is the one place on the page)`);
     }
   }
   const markup = html.replace(/<meta[^>]*>/g, "").replace(/<!--[\s\S]*?-->/g, "");
@@ -78,7 +78,12 @@ test("the style sheets the page loads reach no other host: no import and no outs
 test("the page draws no control that writes of its own: the only things in it are the header, bars, tab rail, work area, dialog, toast and the screen-reader line", { skip }, () => {
   const d = doc();
   assert.deepEqual([...d.querySelectorAll("body > *")].filter((e) => e.localName !== "script").map((e) => e.localName + (e.id ? "#" + e.id : "")),
-    ["header", "div#gamewarn", "nav#nav", "main#main", "div#ask", "div#toast", "div#sr"]);
+    ["a", "header", "div#chrome", "div#gamewarn", "nav#nav", "main#main", "div#ask", "div#toast", "div#sr"]);
+  // the player's chrome (issue 185) starts empty and hidden, and the snapshot's time in the header too: the shell's script draws both from the data it reads
+  assert.equal(d.querySelector("div#chrome").hasAttribute("hidden"), true);
+  assert.equal(d.querySelector("div#chrome").children.length, 0);
+  const synced = d.querySelector("header time#synced");
+  assert.ok(synced && synced.hasAttribute("hidden") && synced.textContent === "", "the snapshot's time is an empty hidden element of the header");
   assert.equal(d.documentElement.getAttribute("lang"), "en");
   assert.ok(d.querySelector('meta[name="viewport"]'));
   assert.ok(d.querySelector('meta[name="portal-data"][content="/portal/data/"]'), "the one data folder");
@@ -99,9 +104,22 @@ test("planted markup is found: an inline handler, an inline script, an outside s
   assert.match(loose.querySelector('meta[http-equiv="Content-Security-Policy"]').getAttribute("content"), /unsafe-/);
 });
 
+test("the page starts with a skip link to the work area, and its navigation, control bar and work area are named (issue 262)", { skip }, () => {
+  const d = doc();
+  const first = d.body.firstElementChild;
+  assert.equal(first.localName, "a");
+  assert.equal(first.getAttribute("href"), "#main");
+  assert.match(first.textContent.trim(), /^Skip to the content$/);
+  assert.equal(d.getElementById("main").getAttribute("tabindex"), "-1", "the skip link's target can take the focus");
+  assert.match(d.getElementById("nav").getAttribute("aria-label") ?? "", /\S/);
+  assert.equal(d.getElementById("chrome").getAttribute("role"), "region");
+  assert.match(d.getElementById("chrome").getAttribute("aria-label") ?? "", /\S/);
+  assert.equal(d.querySelectorAll("main").length, 1);
+});
+
 // The Notices page (issue 186) is reached from the page's header, by a plain link to a file the server can give; the link is the shell's own, so no editor file changes.
-test("the header links to the Notices page, a file the server can give, and the page draws no other link", { skip }, () => {
-  const links = [...doc().querySelectorAll("a")];
+test("the header links to the Notices page, a file the server can give, and the page draws no other link but the skip link", { skip }, () => {
+  const links = [...doc().querySelectorAll("a")].filter((a) => a.getAttribute("href") !== "#main"); // the skip link (issue 262) goes to the work area on the same page
   assert.deepEqual(links.map((a) => [a.id, a.getAttribute("href")]), [["notices-link", "/new/notices"]]);
   assert.ok(links[0].closest("header"), "the link is in the header");
   assert.ok(table.has("/new/notices"), "/new/notices is not a file the server can give");

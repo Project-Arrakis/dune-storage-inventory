@@ -37,7 +37,10 @@ What it does (threat model sections 5 to 12):
     nobody may unlink it). Several datasets for ONE Steam id are normal, not a freeze.
   * a player can sign out, sign out everywhere, and unlink and delete their data: EVERY dataset of that player is removed,
     every token is recorded as revoked (so a later push of the same file is not served), a tombstone of the player (a salted
-    hash of the Steam id) is recorded too (so the same person is not served under a NEW token either), and every session ends.
+    hash of the Steam id) is recorded too (so the same person is not served under a NEW token either), every row of the player is
+    removed from the link table (the table is rewritten whole or not at all), and every session ends. The order is fixed: the state
+    file first (the marker refuses the player whatever happens next), then the link table, then the files. A step that fails after
+    the first leaves the player refused, logs one fixed line, and is finished by the sweep (maintain: at most hourly after a failure) or by `--purge-deleted-rows` (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a).
   * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
     shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
   * a connection lives at most REQUEST_DEADLINE seconds (HEADER_DEADLINE of them for the request line and headers), at most MAX_CONNECTIONS
@@ -51,9 +54,13 @@ What it does (threat model sections 5 to 12):
     in static buckets of their own, never charging the data route's. The shell page (/new/), its Notices page (/new/notices) its five scripts and its style sheet (/shell/<name>) are in the same
     table, pinned by portal/shell/MANIFEST.json, and behind the same switch. The classic pages are also kept at /classic/ (the same pages and data
     routes as /portal/). Threat model section 11a.
+  * the classic page's own files (index.html, css/, js/, img/: the files STATIC names) are served from a table of their own, built from the folder
+    on first use and kept in memory (CLASSIC_FILES): `private, no-cache` with a strong ETag (the file's SHA-256) and a 304 on a repeat, to a
+    signed-in player only, in the same `static` buckets as the new page's files (never the data route's `read` and `all`), and not behind the switch.
+    The server itself does not compress; the front is expected to (docs/HOSTED-PORTAL-DEPLOYMENT.md). The data routes stay `no-store`.
 """
 import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
-import signal, socket, ssl, sys, tempfile, threading, time
+import signal, socket, ssl, stat, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -105,6 +112,7 @@ NONCE_WINDOW = 600           # seconds a sign-in assertion stays fresh; seen non
 STATE_LIFETIME = 600         # seconds from starting a sign-in to finishing it
 IDLE_EXPIRY = 12 * 3600
 ABSOLUTE_EXPIRY = 7 * 24 * 3600
+MAX_LINKS_FILE = 16 << 20    # the most the portal reads or rewrites as a link table
 MAX_BODY = 2048
 MAX_QUERY = 4096
 MAX_DATASET = 8 << 20
@@ -135,7 +143,9 @@ TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake
 REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
 HEADER_DEADLINE = 10         # of those, seconds a client gets to finish the request line and headers: no address is known before that, so a slow start must not hold a place for the whole 30
 MAX_PER_CLIENT = 48          # connections one client (the limiter's key) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json)
+ROWS_RETRY_EVERY = 3600      # seconds between the portal's own tries to remove the link rows of a player who deleted their data
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
+NEW_ENTRY = "/new/"          # the new page's one entry address: the only address that explains itself to a visitor with no session or while the switch is off
 SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns the vendored page's files on; anything else, or no file, is off
 # name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
 # "static" (the vendored page's files) is counted per client and for everyone together, in buckets of its own: a static request charges
@@ -151,6 +161,63 @@ FORM_POLICY = POLICY.replace("form-action 'none'", "form-action 'self'")
 SECURITY_HEADERS = (("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                     ("Cross-Origin-Resource-Policy", "same-origin"), ("Cross-Origin-Opener-Policy", "same-origin"),
                     ("X-Frame-Options", "DENY"), ("Permissions-Policy", "geolocation=(), microphone=(), camera=(), payment=()"))
+
+
+def classic_names(portal_dir):
+    """The files of the classic page that may be served: index.html, css/*.css, js/*.js and img/<folder>/*.png under portal_dir, each only when its address
+    is exactly one STATIC names. The names come from the folder's own listing, never from a request; a link or anything that is not a plain file is left out."""
+    def listing(*parts):
+        try:
+            return sorted(os.listdir(os.path.join(portal_dir, *parts)))
+        except OSError:
+            return []
+    found = ["index.html"]
+    for top in ("css", "js"):
+        found.extend(top + "/" + n for n in listing(top))
+    for sub in listing("img"):
+        found.extend("img/" + sub + "/" + n for n in listing("img", sub))
+    return [n for n in found if STATIC.fullmatch("/portal/" + n) and os.path.isfile(os.path.join(portal_dir, *n.split("/")))
+            and not os.path.islink(os.path.join(portal_dir, *n.split("/")))]
+
+
+def build_classic(portal_dir=PORTAL_DIR):
+    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so two
+    things are changed on the way out, exactly (OMIT in js/load.js, the BRAND lines and the one local step in index.html), and a file that no longer says
+    what is expected is not served at all: this raises ValueError and the caller answers 500 (a changed page is never guessed at). A file bigger than
+    MAX_DATASET is refused too. Entries are `private, no-cache` with the SHA-256 of the bytes sent as a strong ETag."""
+    table = {}
+    for name in classic_names(portal_dir):
+        with open(os.path.join(portal_dir, *name.split("/")), "rb") as f:
+            body = f.read(MAX_DATASET + 1)
+        if len(body) > MAX_DATASET:
+            raise ValueError("%s is too big" % name)
+        if name == "js/load.js":
+            # The page reads its data with credentials omitted, which suits a local server that has no sign-in. Here the session cookie must go with each
+            # request to this same origin, so exactly that one word is changed on the way out.
+            if OMIT not in body:
+                raise ValueError("js/load.js no longer says what the server changes")
+            body = body.replace(OMIT, b'credentials: "same-origin"', 1)
+        if name == "index.html":
+            for old, new in BRAND:
+                if body.count(old) != 1:
+                    raise ValueError("index.html no longer says what the server changes")
+                body = body.replace(old, new, 1)
+            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
+            if steps != 1:
+                raise ValueError("index.html no longer has the one local step the server replaces")
+        ext = os.path.splitext(name)[1]
+        table["/portal/" + name] = hosted_static.Entry("/portal/" + name, body, KINDS[ext], "classic", False, hashlib.sha256(body).hexdigest())
+    return table
+
+
+def classic_key(path):
+    """The table address of a classic-page request (/portal/... or /classic/..., the same files), or None. The page itself is "/portal/", "/classic/" and "/portal";
+    everything else is an exact STATIC address. Nothing of the request is a file name: the key is looked up in the table."""
+    if path.startswith("/classic/"):
+        path = "/portal" + path[len("/classic"):]
+    if path in ("/portal", "/portal/"):
+        return "/portal/index.html"
+    return path if STATIC.fullmatch(path) else None
 
 
 def is_local(host):
@@ -177,10 +244,11 @@ def parse_proxies(values):
     return frozenset(out)
 
 
-def atomic_write(path, data, mode=None):
+def atomic_write(path, data, mode=None, check=None):
     """Write the whole file or none of it, and make it durable: the temporary file is flushed to disk before the rename, and the
     folder after it (best effort: some platforms cannot open a folder, and then only the first part is done). mode, when given,
-    is the file's permission bits (the collector makes files the portal's user may read); the default is the owner alone."""
+    is the file's permission bits (the collector makes files the portal's user may read); the default is the owner alone. check, when given, is
+    called after the temporary file is complete and just before the rename: if it raises, nothing replaces the old file."""
     folder = os.path.dirname(os.path.abspath(path))
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".tmp-")
     try:
@@ -190,6 +258,8 @@ def atomic_write(path, data, mode=None):
             os.fsync(f.fileno())
             if mode is not None and hasattr(os, "fchmod"):
                 os.fchmod(f.fileno(), mode)  # only now: a temporary file left by a killed process is never group-readable
+        if check is not None:
+            check()
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -241,6 +311,108 @@ def tombstone(pepper, steam_id):
     return hashlib.sha256((pepper + ":" + steam_id).encode()).hexdigest()
 
 
+class LinksChanged(OSError):
+    """The link table was replaced or written by someone else while it was being rewritten."""
+
+
+REWRITE_TRIES = 4    # how often a rewrite starts over when the link table changed under it (the collector writes the same file)
+
+
+def _read_links_file(path):
+    """(the parsed table, its stat) read through one descriptor, refusing a link, a folder, a pipe and a file past MAX_LINKS_FILE. Never follows a symbolic link."""
+    if not stat.S_ISREG(os.lstat(path).st_mode):  # a symbolic link is not a regular file here: the rename would replace the link, not the file it points at
+        raise ValueError("the link table is not a plain file")
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LINKS_FILE:
+            raise ValueError("the link table is not a plain file of a sane size")
+        data = f.read(MAX_LINKS_FILE + 1)
+    if len(data) > MAX_LINKS_FILE:
+        raise ValueError("the link table is too big")
+    return json.loads(data.decode("utf-8-sig")), st
+
+
+def _same_file(a, b):
+    return (a.st_ino, a.st_dev, a.st_size, a.st_mtime_ns) == (b.st_ino, b.st_dev, b.st_size, b.st_mtime_ns)
+
+
+def rewrite_links(path, choose, dry_run=False):
+    """Rewrite the link table without some rows and return (how many went, how many were held back). choose(rows) is given the table's list of rows and
+    returns (the set of positions to drop, the number it held back). The whole table or none of it: the new file is written and flushed beside the old one
+    and renamed over it (atomic_write), and nothing is written when nothing is dropped (or when dry_run: the count only). The file keeps its permission
+    bits and every key other than "links"; it is written out again in one standard layout (indent of one space), so a hand-made layout (spacing, line
+    breaks) is reformatted, though every value and every key order is kept. A table that is not exactly an object with a "links" list is never rewritten (ValueError):
+    it may hold the operator's own rows. A symbolic link, a missing, unreadable or too big file raises as well; the caller decides what that means.
+    The collector writes this file too (read, change, rename, with no lock the two share): the table's identity and size and time are looked at again
+    just before the rename and the work starts over (REWRITE_TRIES times) if they moved. What is left is the instant between that look and the rename:
+    a row the collector writes in it is lost. For a tombstoned player that is harmless (the marker still refuses them). For anyone else it is NOT put
+    back: the collector treats a vanished row as unsupported and forgets that dataset until it restarts, so that player sees nothing until their next
+    sign-in request is collected, and the old dataset file stays as a flagged orphan. The acceptance rests on that: the window is a few microseconds
+    and the cost is one player's page, not data. It is accepted (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a)."""
+    for _ in range(REWRITE_TRIES):
+        value, st = _read_links_file(path)
+        rows = value.get("links") if isinstance(value, dict) else None
+        if not isinstance(rows, list):
+            raise ValueError("the link table has no links list")
+        drop, held = choose(rows)
+        if not drop or dry_run:
+            return (len(drop) if dry_run else 0), held
+        kept = [row for i, row in enumerate(rows) if i not in drop]
+
+        def still_the_same():
+            if not _same_file(os.lstat(path), st):
+                raise LinksChanged("the link table changed while it was being rewritten")
+        try:
+            atomic_write(path, json.dumps(dict(value, links=kept), indent=1).encode("utf-8"), stat.S_IMODE(st.st_mode), check=still_the_same)
+        except LinksChanged:
+            continue
+        return len(drop), held
+    raise LinksChanged("the link table kept changing")
+
+
+def steam_id_rows(steam_id):
+    """choose() for rewrite_links: every row of one Steam id."""
+    def choose(rows):
+        return {i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("steam_id") == steam_id}, 0
+    return choose
+
+
+def deleted_player_rows(pepper, tombstones):
+    """choose() for rewrite_links: every row whose Steam id has a tombstone, except a row whose dataset another Steam id (or a row that cannot be read) also
+    names: that is a frozen claim, the operator's to settle by hand, and it is counted as held back, not removed."""
+    def choose(rows):
+        owners = {}
+        for row in rows:
+            token = row.get("dataset") if isinstance(row, dict) else None
+            if isinstance(token, str):
+                owners.setdefault(token, []).append(row.get("steam_id"))
+        drop, held = set(), 0
+        for i, row in enumerate(rows):
+            sid = row.get("steam_id") if isinstance(row, dict) else None
+            if not (isinstance(sid, str) and STEAM_ID.fullmatch(sid) and tombstone(pepper, sid) in tombstones):
+                continue
+            token = row.get("dataset")  # a number, a list or an object here names no dataset (and a list cannot be looked up): nothing is shared
+            if isinstance(token, str) and any(other != sid for other in owners.get(token, ())):
+                held += 1
+            else:
+                drop.add(i)
+        return drop, held
+    return choose
+
+
+def purge_deleted_rows(links_path, state_path, dry_run=False):
+    """The operator's tool: remove from the link table every row of a Steam id that has a tombstone in the state file (what unlink does for one player), and
+    return (how many rows went, how many were held back because another Steam id also names the dataset). With dry_run nothing is written and the first number
+    is what would go. Needs a state file the server itself would read (read_state), so a damaged one removes nothing. Safe to run again. It runs as the user
+    who runs it, so it needs the same write access to the link table's folder as the portal; run it with the server stopped, or accept the window described
+    in rewrite_links. Raises ValueError or OSError with nothing changed."""
+    _, pepper, tombstones = Pilot.read_state(state_path)
+    if not pepper or not tombstones:
+        return 0, 0
+    return rewrite_links(links_path, deleted_player_rows(pepper, tombstones), dry_run)
+
+
 # ---------------------------------------------------------------------------------------------- the link table
 
 class Links:
@@ -259,6 +431,7 @@ class Links:
 
     def __init__(self, rows, key, revoked=(), tombstones=(), pepper=None):
         self.flags, self.active, self.owned, self.named = [], {}, {}, set()
+        self.deleted_rows = 0  # rows of a Steam id that has a tombstone: refused, and noted at start (never a flag: it is not a fault of the table)
         by_token, by_player, disputed = {}, {}, set()
         bad, bad_tokens, bad_players, dead_players, dead_rows = 0, set(), set(), set(), 0
         tombstones = frozenset(tombstones)
@@ -310,9 +483,7 @@ class Links:
             self.flags.append("%d dataset%s claimed by more than one Steam id: frozen for every claimant" % (n, "" if n == 1 else "s"))
         if disputed:
             self.flags.append("%d link%s marked disputed: frozen" % (len(disputed), "" if len(disputed) == 1 else "s"))
-        if dead_rows:
-            self.flags.append("%d link row%s belong%s to a player who deleted their data: refused" % (
-                dead_rows, "" if dead_rows == 1 else "s", "s" if dead_rows == 1 else ""))
+        self.deleted_rows = dead_rows
         if cut:
             self.flags.append("%d Steam id%s linked to more than %d datasets: the rest are ignored" % (cut, "" if cut == 1 else "s", MAX_PLAYER_DATASETS))
 
@@ -457,6 +628,7 @@ class Pilot:
         # --keep-sessions: a stable key (so a player's keyed reference is the same after a restart) and a file of session hashes
         # beside the state file. Whatever is wrong with either, the portal still starts, with memory-only sessions.
         self.sessions_path, self._sessions_dirty, self._sessions_saved = None, False, 0.0
+        self._rows_next = 0.0  # not before this time does the sweep try again to remove the link rows of players who deleted their data
         self._sessions_gen, self._sessions_written, self._save_lock = 0, 0, threading.Lock()
         if not keep_sessions:
             try:  # a run without the feature ends sessions without writing the file: its rows must not come back at a later start
@@ -489,6 +661,7 @@ class Pilot:
         self.switch_path = switch_file or os.path.join(os.path.dirname(os.path.abspath(state)), SWITCH_FILE)
         self.vendored, self._switch_signature, self._switch_lock = None, "unread", threading.Lock()
         self.static_active, self.static_cap, self._static_lock = 0, STATIC_MAX_ACTIVE, threading.Lock()
+        self._classic, self._classic_lock = None, threading.Lock()  # the classic page's files (build_classic): read once, on first use, never replaced
         self.check_switch(strict=True)
         self.refresh()
         self.load_sessions()
@@ -541,6 +714,14 @@ class Pilot:
         except OSError:
             return False
 
+    def classic(self):
+        """The table of the classic page's files, built on the first request that needs it and kept. Raises ValueError (nothing is kept) when the page is not what the
+        server expects; the next request tries again, so a repaired folder is served without a restart."""
+        with self._classic_lock:
+            if self._classic is None:
+                self._classic = build_classic(self.portal_dir)
+            return self._classic
+
     def static_enter(self):
         """A place to send a static file: at most static_cap at one moment, so the data and the pages always have places left."""
         with self._static_lock:
@@ -584,6 +765,7 @@ class Pilot:
         try:
             with self.lock:
                 self.refresh()
+                self.finish_deleted_rows()
                 orphans = self.orphans()
                 self.expire_sessions(self.clock())
                 due = self._sessions_dirty and self.clock() - self._sessions_saved >= SESSIONS_SAVE_EVERY
@@ -593,6 +775,27 @@ class Pilot:
                 self.log.emit("orphans-flag", 200, "00000000", err="Flagged")
         except Exception as e:  # a failing tick must not stop the next one
             self.log.emit("sweep", 500, "00000000", err=re.sub(r"[^A-Za-z]", "", type(e).__name__)[:40] or "Unknown")
+
+    def finish_deleted_rows(self):
+        """Called with the lock held, from the sweep: when the link table still holds a row of a player who deleted their data (an unlink that was killed
+        between the marker and the rewrite, a failed rewrite, a table restored from an older copy), remove it, once, and not more often than every
+        ROWS_RETRY_EVERY seconds (a pass that removed something does not wait). A failure logs the same fixed line as unlink does (LinkRowsKept), so the operator is alerted. The marker refuses the
+        player all the while: this only takes the id and the note out of the table."""
+        if not (self._healthy and self._links.deleted_rows and self._pepper and self._tombstones):
+            return
+        now = self.clock()
+        if now < self._rows_next:
+            return
+        self._rows_next = now + ROWS_RETRY_EVERY
+        try:
+            removed, _ = rewrite_links(self.links_path, deleted_player_rows(self._pepper, self._tombstones))
+        except Exception:
+            self.log.emit("unlink", 500, "00000000", err="LinkRowsKept")
+            return
+        if removed:
+            self._rows_next = 0.0  # done: a copy of the table restored later, with the row back in it, is dealt with at the next tick
+            self._signature = None
+            self.refresh()
 
     @staticmethod
     def read_state(path):
@@ -645,6 +848,8 @@ class Pilot:
             self._links = Links(rows, self.key, revoked, tombstones, pepper)
             for flag in self._links.flags:
                 self.log.emit("links-flag", 200, "00000000", err="Flagged")
+            if self._links.deleted_rows:  # its own event and class: the hourly alert is for faults, and a deleted player's leftover row is not one
+                self.log.emit("links-note", 200, "00000000", err="Deleted")
             self.cache.clear()
             self.cache_bytes = 0
             self._healthy = ok
@@ -667,6 +872,12 @@ class Pilot:
     def flags(self):
         self.refresh()
         return list(self._links.flags)
+
+    def notes(self):
+        """Plain lines about the link table that are not faults (printed at start as NOTE, never alerted): rows left for a player who deleted their data."""
+        self.refresh()
+        n = self._links.deleted_rows
+        return ["%d link row%s of a player who deleted their data: refused (remove %s with --purge-deleted-rows)" % (n, "" if n == 1 else "s", "it" if n == 1 else "them")] if n else []
 
     def dataset_tokens(self, player):
         self.refresh()
@@ -1118,7 +1329,9 @@ class Pilot:
         return done
 
     def _unlink(self, player):
-        """Delete ALL of the player's datasets, record every token as revoked and the player as a tombstone, end every session.
+        """Delete ALL of the player's datasets, record every token as revoked and the player as a tombstone, remove the player's rows from the link
+        table, end every session. In that order: the state file first, so that a failure of any later step leaves the player refused; the link table
+        second (whole or not at all); the files last (a file that stays is revoked, so it is never served, and the sweep removes it).
         The tombstone (a salted hash of the Steam id, in the state file) is what keeps the player refused when the operator's
         tools later build their data under a NEW dataset name: revoking file names alone would serve it again. Refused (False)
         for a frozen or tombstoned link: a second claimant must not be able to delete the first one's data, and a player already
@@ -1138,6 +1351,11 @@ class Pilot:
             os.makedirs(os.path.dirname(os.path.abspath(self.state_path)), exist_ok=True)
             atomic_write(self.state_path, json.dumps({"revoked": revoked, "pepper": pepper, "tombstones": tombstones},
                                                      indent=1).encode("utf-8"), STATE_MODE)  # first: a failure here deletes nothing
+            try:  # second: the player's rows leave the link table (the marker above already refuses them, so a failure here keeps nobody served)
+                rewrite_links(self.links_path, steam_id_rows(steam_id))
+            except Exception:  # any failure at all: the one fixed line always fires; the portal tries again (maintain) and so can the operator
+                self.log.emit("unlink", 500, "00000000", err="LinkRowsKept")
+                self._rows_next = self.clock() + ROWS_RETRY_EVERY
             for token in tokens:
                 try:
                     os.remove(os.path.join(self.datasets, token))
@@ -1177,7 +1395,12 @@ NOTICE = ("<dl class=\"facts\">"
           "and nothing else.</dd></div>"
           "<div><dt>How long it is kept</dt><dd>Until you delete it or the operator removes it. Nothing is sold or shared.</dd></div>"
           "<div><dt>Your choice</dt><dd>Sign in and press \"Unlink and delete my data\". Your character data is deleted from this site at once "
-          "and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it, and a one-way marker of your Steam id is kept so your data is never shown again.</dd></div>"
+          "and is never shown again. Your Steam id and the operator's note are taken out of the operator's link list when the unlink finishes; "
+          "if that step fails the operator is alerted and removes them, and you are still not shown meanwhile. One thing is kept so that you are not "
+          "shown again: a scrambled copy of your Steam id (a salted hash). The salt is kept in the same file and Steam ids are easy to enumerate, so "
+          "whoever holds that file can work your id out from it; it is readable only by the operator's own accounts. "
+          "Nightly copies made before you deleted can still hold your link row until they expire, within 30 days, and the operator may hold copies of "
+          "their own, which they delete by hand.</dd></div>"
           "<div><dt>Cookies</dt><dd>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. "
           "No tracking, no ads, nothing loaded from other sites.</dd></div>"
           "</dl>")
@@ -1383,8 +1606,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         app.check_switch()
         table = app.vendored
         entry = table.get(path) if table is not None and method == "GET" else None  # an exact match on the path as sent, nothing decoded
+        if path == NEW_ENTRY and method == "GET":  # the new page's entry address, and only it: a small page for a visitor with no session, and while the switch is off
+            return self.vendored(entry, app.limiter.who(self.address()), self.entry_signed_out, self.entry_switch_off)
         if entry is not None:  # a file of the vendored page: its own limits, no link table, no sweep (it carries no player data)
             return self.vendored(entry, app.limiter.who(self.address()))
+        key = classic_key(path) if method == "GET" else None
+        if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
+            return self.classic(key, app.limiter.who(self.address()), path)
         app.refresh()  # the link table and the revoked list, and any revoked file that has come back
         who = app.limiter.who(self.address())
         bucket = {"/login": "login", "/auth/callback": "callback"}.get(path, "post" if method == "POST" else "read")
@@ -1410,18 +1638,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/auth/callback":
             self.event = "callback"
             return self.callback(parts.query, sid)
-        if path in ("/portal", "/portal/"):
-            self.event = "portal"
-            return self.redirect("/") if session is None else self.static("/portal/index.html")
         if DATA.fullmatch(path):
             self.event = "data"
             return self.data(path, session)
         if ASSET.fullmatch(path):
             self.event = "asset"
             return self.asset(path)
-        if STATIC.fullmatch(path):
-            self.event = "static"
-            return self.static(path) if session else self.plain(404, "Not found")
         self.event = "notfound"
         return self.plain(404, "Not found")
 
@@ -1473,12 +1695,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.ref = app.session(new)["ref"]
         self.redirect("/", 303, clear + [self.cookie_text(app.cookie_session, new, ABSOLUTE_EXPIRY)])
 
-    def vendored(self, entry, who):
+    def vendored(self, entry, who, signed_out=None, switch_off=None):
         """A file of the vendored page, from the table. The client's own static limit comes first, then the shared static one: neither
-        is "read" or "all", which the data route spends. A visitor with no session gets the same 404 as any other path. A repeat is a
-        304 on the ETag; every answer carries nosniff and the static policy. At most static_cap files are being sent at one moment."""
-        app = self.app
+        is "read" or "all", which the data route spends. A visitor with no session gets the same 404 as any other path, except at the
+        entry address (signed_out says what it gets there). A repeat is a 304 on the ETag; every answer carries nosniff and the static
+        policy. At most static_cap files are being sent at one moment. entry None is the entry address while the switch is off
+        (switch_off answers it, to a signed-in player only: a visitor with no session never learns the state of the switch)."""
         self.event = "vendored"
+        return self.serve_static(who, lambda: entry, hosted_static.STATIC_POLICY, signed_out, switch_off)
+
+    def classic(self, key, who, path):
+        """A file of the classic page (build_classic), through the same gate as the vendored files: the static buckets, the session check, the cap on files
+        being sent, the ETag and the 304. No session: the page itself ("/portal", "/portal/", "/classic/") sends the visitor to the sign-in home, any other
+        file is the plain 404. A page that is not what the server expects is a 500 (err=PageChanged), never a guess. The classic pages keep the strict policy
+        of the pages (no font): the typeface is the new page's."""
+        self.event = "portal" if key == "/portal/index.html" else "static"
+        home = path in ("/portal", "/portal/", "/classic/")
+        return self.serve_static(who, lambda: self.app.classic().get(key), None, (lambda: self.redirect("/")) if home else None)
+
+    def serve_static(self, who, find, policy, signed_out=None, switch_off=None):
+        """The shared answer of a file from a static table. `find` gives the entry (None is a 404; ValueError is a changed page). A visitor with no session gets
+        signed_out() or the plain 404, and never a 304."""
+        app = self.app
         wait = app.limiter.allow("static", who) or app.limiter.allow("static_all", "*")
         if wait is not None:
             self.event = "limited"
@@ -1486,19 +1724,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sid, session = self.session()
         self.ref = session["ref"] if session else None
         if session is None:
-            return self.plain(404, "Not found")
+            return signed_out() if signed_out else self.plain(404, "Not found")
         if not app.static_enter():
             self.err = "Busy"
             return self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
         try:
+            try:
+                entry = find()
+            except (ValueError, OSError):
+                self.err = "PageChanged"
+                return self.plain(500, "Not available")
+            if entry is None:
+                return switch_off() if switch_off else self.plain(404, "Not found")
             extra = [("ETag", entry.etag), ("Vary", "Cookie")]
             body = entry.body
             status = 200
             if hosted_static.etag_matches(self.headers.get("If-None-Match"), entry.etag):
                 status, body = 304, b""
-            self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=hosted_static.STATIC_POLICY)
+            self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=policy)
         finally:
             app.static_leave()
+
+    def entry_signed_out(self):
+        """The new page's entry address with no session (never signed in, signed out, or a session that ran out): a small page with the sign-in link. It names
+        no file and does not say whether the new page is on: a visitor sees the same page either way."""
+        return self.send(403, page("Sign in to see this page", "<p class=\"lead\">This page is for players who are signed in.</p><p>" + SIGN_IN + "</p>"
+                                   "<p class=\"dim\">Once you are signed in, open this page again.</p><p><a href=\"/\">Imperium home</a></p>"))
+
+    def entry_switch_off(self):
+        """The new page's entry address for a signed-in player while the switch is off (or its files cannot be served): it is temporarily off."""
+        self.err = "SwitchOff"
+        return self.send(503, page("Temporarily off", "<p class=\"lead\">The new page is temporarily off.</p><p>Please try again later.</p>"
+                                   "<p><a class=\"btn\" href=\"/\">Imperium home</a></p>"), extra=[("Retry-After", "300")])
 
     def data(self, path, session):
         """The profile of this session's own datasets, or one of them by its position (d1 is the first). Nothing in the request
@@ -1526,34 +1783,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = f.read(MAX_DATASET)
         except OSError:
             return self.plain(404, "Not found")
-        self.send(200, body, KINDS[os.path.splitext(name)[1]])
-
-    def static(self, path):
-        match = STATIC.fullmatch(path)
-        name = match.group(1)
-        try:
-            with open(os.path.join(self.app.portal_dir, *name.split("/")), "rb") as f:
-                body = f.read(MAX_DATASET)
-        except OSError:
-            return self.plain(404, "Not found")
-        if name == "js/load.js":
-            # The page reads its data with credentials omitted, which suits a local server that has no sign-in. Here the
-            # session cookie must go with each request to this same origin, so exactly that one word is changed on the way
-            # out. If the page no longer says it, the file is not served: the change would be a guess.
-            if OMIT not in body:
-                self.err = "PageChanged"
-                return self.plain(500, "Not available")
-            body = body.replace(OMIT, b'credentials: "same-origin"', 1)
-        if name == "index.html":
-            for old, new in BRAND:
-                if body.count(old) != 1:
-                    self.err = "PageChanged"
-                    return self.plain(500, "Not available")
-                body = body.replace(old, new, 1)
-            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
-            if steps != 1:
-                self.err = "PageChanged"
-                return self.plain(500, "Not available")
         self.send(200, body, KINDS[os.path.splitext(name)[1]])
 
     # -- the actions -------------------------------------------------------------------------------------------
@@ -1835,7 +2064,21 @@ def main(argv=None):
     ap.add_argument("--tls-key", help="the PEM private key of --tls-cert (readable by the service user only)")
     ap.add_argument("--switch-file", metavar="FILE", help="the file whose word 'on' turns the vendored page's files on (default: %s next to "
                     "the state file); missing, or any other content, is off" % SWITCH_FILE)
+    ap.add_argument("--purge-deleted-rows", action="store_true", help="do not start the server: remove from the link table every row of a Steam id "
+                    "that has a tombstone (what unlink does for one player; the operator's tool after a restore or a failed unlink), say how many, and stop. "
+                    "A row whose dataset another Steam id also names is left alone and counted apart")
+    ap.add_argument("--dry-run", action="store_true", help="with --purge-deleted-rows: change nothing, only say how many rows it would remove")
     a = ap.parse_args(argv)
+    if a.purge_deleted_rows:
+        _, links, state = default_paths(a.datasets, a.links, a.state)
+        try:
+            n, held = purge_deleted_rows(links, state, a.dry_run)
+        except Exception as e:
+            sys.exit("Nothing was removed: the state file or the link table cannot be used (%s)" % re.sub(r"[^A-Za-z]", "", e.__class__.__name__)[:40])
+        print("%s %d link row%s of players who deleted their data." % ("Would remove" if a.dry_run else "Removed", n, "" if n == 1 else "s"))
+        if held:
+            print("Left alone: %d row%s whose dataset another Steam id also names (a frozen claim: settle it by hand)." % (held, "" if held == 1 else "s"))
+        return
     if not 0 <= a.port < 65536:
         sys.exit("--port must be between 0 and 65535")
     datasets, links, state = default_paths(a.datasets, a.links, a.state)
@@ -1850,6 +2093,8 @@ def main(argv=None):
         sys.exit("Cannot listen on %s port %d (%s)" % (a.host, a.port, e.strerror or e))
     for flag in server.app.flags():
         print("FLAG:", flag, file=sys.stderr)
+    for note in server.app.notes():
+        print("NOTE:", note, file=sys.stderr)
     print("Imperium pilot: %s/ (Ctrl+C stops it); vendored page files: %s" % (server.app.origin, "on" if server.app.vendored else "off"), flush=True)
     if hasattr(signal, "SIGTERM"):  # systemd stops the service with SIGTERM: leave through the same path as Ctrl+C, so the sessions are saved
         signal.signal(signal.SIGTERM, stop_on_term)

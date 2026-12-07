@@ -53,11 +53,11 @@ function findings(markup) {
   const scripts = [...d.querySelectorAll("script[src]")].map((s) => s.getAttribute("src"));
   if (JSON.stringify(scripts) !== JSON.stringify(["/look-boot.js"])) found.push("the scripts are not exactly /look-boot.js: " + scripts.join(", "));
   const links = [...d.querySelectorAll("a")].map((a) => a.getAttribute("href")).sort();
-  if (JSON.stringify(links) !== JSON.stringify(["/", "/new/"])) found.push("the links are not exactly the portal and the start page: " + links.join(", "));
+  if (JSON.stringify(links) !== JSON.stringify(["/", "/new/", "/notices/tau-HOSTED-NOTICES.txt"])) found.push("the links are not exactly the portal, the start page and the licence texts: " + links.join(", "));
   return found;
 }
 
-test("the page keeps the shell page's markup rules: strict policy, nothing inline, no control, one script, two links, nothing outside this server", { skip }, () => {
+test("the page keeps the shell page's markup rules: strict policy, nothing inline, no control, one script, three links, nothing outside this server", { skip }, () => {
   assert.deepEqual(findings(html), []);
   assert.equal(doc().documentElement.getAttribute("lang"), "en");
   assert.ok(doc().querySelector('meta[name="viewport"]'));
@@ -81,7 +81,7 @@ test("every style sheet and script it names is a file the server can give, the s
     assert.ok(!/@import/.test(css), `${p} imports another file`);
     for (const m of css.matchAll(/url\(\s*(["']?)([^)"']*)\1\s*\)/g)) assert.ok(!/^(https?:)?\/\//i.test(m[2]), `${p} names the outside address ${m[2]}`);
   }
-  assert.ok(sizeOf("shell/notices.html") <= 7000, "the page is static text and stays small");
+  assert.ok(sizeOf("shell/notices.html") <= 8000, "the page is static text and stays small");
 });
 
 // ---- the art notice: the page says what the editor's own notice says, about the pictures the manifest really holds
@@ -94,7 +94,7 @@ const holds = (prefix) => vendored.some((p) => p.startsWith("tau/" + prefix));
 
 // [the editor's folder, the vendored path prefix, what the page says]
 const SHOWN = [
-  ["item-pictures/", "item-pictures/", /Item pictures/],
+  ["item-pictures/", "item-pictures/", /Item pictures, beside the items in your inventories and lists, the picture of a reward in the tooltip of a Landsraad tier, and one picture for each kind of base container/],
   ["row-pictures/", "row-pictures/", /Research and crafting entry pictures/],
   ["skill-pictures/", "skill-pictures/", /Skill, school and school banner pictures/],
   ["research/", "research/", /Water Discipline research cards/],
@@ -106,7 +106,7 @@ const SHOWN = [
 ];
 const HELD = [
   ["categories/", "categories/", /category pictures of the Research and Crafting lists/],
-  ["lcc/art/items/", "lcc/art/items/", /reward item pictures/],
+  ["lcc/art/items/", "lcc/art/items/", /editor's own Landsraad reward picture files/],
   ["lcc/art/standards/", "lcc/art/standards/", /cloth-standard pictures/],
   ["maps/", "maps/hagga-basin.png", /Hagga Basin and Deep Desert map pictures/],
   ["maps/", "maps/deep-desert.png", /Hagga Basin and Deep Desert map pictures/],
@@ -166,7 +166,7 @@ test("the data lines say what the notice of the hosted server says (read, who se
     "Until you delete it or the operator removes it. Nothing is sold or shared.",
     "Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. No tracking, no ads, nothing loaded from other sites.",
     "Sign in and press \"Unlink and delete my data\"",
-    "Your character data is deleted from this site at once and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it, and a one-way marker of your Steam id is kept so your data is never shown again.",
+    "Your character data is deleted from this site at once and is never shown again. Your Steam id and the operator's note are taken out of the operator's link list when the unlink finishes; if that step fails the operator is alerted and removes them, and you are still not shown meanwhile. One thing is kept so that you are not shown again: a scrambled copy of your Steam id (a salted hash). The salt is kept in the same file and Steam ids are easy to enumerate, so whoever holds that file can work your id out from it; it is readable only by the operator's own accounts. Nightly copies made before you deleted can still hold your link row until they expire, within 30 days, and the operator may hold copies of their own, which they delete by hand.",
   ]) {
     assert.ok(said.includes(sentence), `the page lacks: ${sentence}`);
     assert.ok(pilot.includes(sentence.replace(/^Sign in and press "Unlink and delete my data"$/, "Unlink and delete my data")), `the hosted server's notice no longer says: ${sentence}`);
@@ -187,12 +187,32 @@ test("what the page says it shows is what the decisions and the threat model say
   assert.match(said, /Nothing you do here changes your game, your character or your data/);
 });
 
+// ---- how a removal is asked for, and the licence texts
+
+test("a removal of a picture is asked for by an issue on the portal's public repository or by telling the operator in the game's community, with no address for mail and no other repository", { skip }, () => {
+  const said = text();
+  assert.match(said, /open an issue on this portal's public GitHub repository \(Project-Arrakis\/dune-storage-inventory\), or tell the operator in the game's community, and it will be taken out/);
+  assert.ok(!/tabr-tau|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+|mailto:/i.test(html), "another repository or an address for mail");
+  assert.deepEqual([...said.matchAll(/Project-Arrakis\/[A-Za-z0-9._-]+/g)].map((m) => m[0]), ["Project-Arrakis/dune-storage-inventory"]);
+});
+
+test("the page links to the licence texts, a plain text file the server can give, and the file is the vendored one the manifest pins", { skip }, () => {
+  const link = doc().querySelector("#licences-link");
+  assert.equal(link.getAttribute("href"), "/notices/tau-HOSTED-NOTICES.txt");
+  assert.ok(!link.hasAttribute("target"));
+  assert.ok(table.has("/notices/tau-HOSTED-NOTICES.txt"), "the licence texts are not a file the server can give");
+  assert.ok(vendored.includes("tau/notices/tau-HOSTED-NOTICES.txt"));
+  const licences = read("vendor/notices/tau-HOSTED-NOTICES.txt");
+  assert.match(licences, /MIT License/);
+  assert.match(licences, /reproduces each\s+licence in full/);
+});
+
 // ---- no player data
 
 test("the page holds no data of a player: no id-shaped text, no address, and no number but the ones the notice states", { skip }, () => {
   const said = text();
   const numbers = (said.match(/\d+/g) ?? []).sort();
-  assert.deepEqual(numbers, ["14", "14", "25", "30"], "the numbers on the page are the 25 House symbols, 14 days of logs (twice) and 30 days of backups");
+  assert.deepEqual(numbers, ["14", "14", "25", "30", "30"], "the numbers on the page are the 25 House symbols, 14 days of logs (twice) and 30 days of backups (twice)");
   assert.ok(!/\d{6,}/.test(html), "a long number");
   assert.ok(!/[0-9a-f]{20,}/i.test(html.replace(/<path d="[^"]*"/g, "")), "a hex or token-like run");
   assert.ok(!/@|\bsteamcommunity\b|\b76561\d*/i.test(html), "an address or a Steam id");
@@ -216,6 +236,6 @@ test("planted markup is found: a handler, an inline script, an outside script, a
   expect(bad("script-src 'self'", "script-src 'self' 'unsafe-inline'"), /strict one/, "a looser policy");
   expect(bad("<h2>", '<h2 style="color:red">'), /inline style/, "an inline style");
   expect(bad('<script src="/look-boot.js"></script>', '<script src="/look-boot.js"></script><script src="/shell/adapter.js"></script>'), /scripts are not exactly/, "a second script");
-  expect(bad('<a class="d-btn" id="start-link" href="/">', '<a class="d-btn" id="start-link" href="/">x</a><a href="/unlink">'), /links are not exactly/, "a third link");
+  expect(bad('<a class="d-btn" id="start-link" href="/">', '<a class="d-btn" id="start-link" href="/">x</a><a href="/unlink">'), /links are not exactly/, "a fourth link");
   expect(bad("</main>", "<button type=button>Delete</button></main>"), /holds button/, "a button");
 });

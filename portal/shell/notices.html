@@ -34,7 +34,7 @@
     <p>The pictures are shown only to players who are signed in, and only so that you can tell which item, skill, house, category or place a row of your own data means. They are served unchanged from this site's own address, with no request to any other site. No picture from a companion app or from any other third party is used.</p>
     <h4>Pictures shown</h4>
     <ul class="tight">
-      <li>Item pictures, beside the items in your inventories, the building sets and the customizations.</li>
+      <li>Item pictures, beside the items in your inventories and lists, the picture of a reward in the tooltip of a Landsraad tier, and one picture for each kind of base container in Bases and Inventory (the picture of the building's own item; a kind with no picture of its own shows none).</li>
       <li>Research and crafting entry pictures, and the Water Discipline research cards and tab picture.</li>
       <li>Skill, school and school banner pictures, on the Skills page.</li>
       <li>The 25 House symbols, and the Landsraad and Specialization pictures (mission lanes, specialization banners and emblems, decrees and faction crests).</li>
@@ -43,10 +43,12 @@
     <h4>Pictures not shown</h4>
     <ul class="tight">
       <li>The Hagga Basin and Deep Desert map pictures, which are held back until they are replaced by renders of the game's own data.</li>
-      <li>The category pictures of the Research and Crafting lists, and the Landsraad reward item pictures, which are held back until the rights are confirmed in writing. Where one is held back, the page shows the name or a plain tile.</li>
+      <li>The category pictures of the Research and Crafting lists, and the editor's own Landsraad reward picture files, which are held back until the rights are confirmed in writing. A reward in a tier's tooltip shows its item picture instead; where a picture is held back, the page shows the name or a plain tile.</li>
       <li>The two cloth-standard pictures of the Landsraad plaque, the map of the far north and the map marker icons.</li>
     </ul>
-    <p>If you hold the rights to a picture and want it taken out, open an issue on the Tau repository on GitHub (Project-Arrakis/tabr-tau) and it will be taken out.</p>
+    <p>The pictures of the item, Landsraad reward and container uses are textures exported from the installed game, shown to signed-in players only, as files shown and not as a set to download.</p>
+    <p>If you hold the rights to a picture and want it taken out, open an issue on this portal's public GitHub repository (Project-Arrakis/dune-storage-inventory), or tell the operator in the game's community, and it will be taken out.</p>
+    <p>The licences of the work this site is built from are set out in full in <a id="licences-link" href="/notices/tau-HOSTED-NOTICES.txt">the licence texts</a> (a plain text file).</p>
   </section>
 
   <section class="card d-panel" id="data-notice">
@@ -67,7 +69,7 @@
 
   <section class="card d-panel" id="delete-notice">
     <h3 class="d-head">Unlink and delete</h3>
-    <p>Sign in and press "Unlink and delete my data" on the start page. Your character data is deleted from this site at once and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it, and a one-way marker of your Steam id is kept so your data is never shown again.</p>
+    <p>Sign in and press "Unlink and delete my data" on the start page. Your character data is deleted from this site at once and is never shown again. Your Steam id and the operator's note are taken out of the operator's link list when the unlink finishes; if that step fails the operator is alerted and removes them, and you are still not shown meanwhile. One thing is kept so that you are not shown again: a scrambled copy of your Steam id (a salted hash). The salt is kept in the same file and Steam ids are easy to enumerate, so whoever holds that file can work your id out from it; it is readable only by the operator's own accounts. Nightly copies made before you deleted can still hold your link row until they expire, within 30 days, and the operator may hold copies of their own, which they delete by hand.</p>
     <p>For anything else about your data, ask the operator.</p>
     <p><a class="d-btn" id="start-link" href="/">Go to the start page</a></p>
   </section>

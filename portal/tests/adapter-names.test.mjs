@@ -13,7 +13,7 @@ const ctx = vm.createContext({});
 vm.runInContext(read("../shell/adapter.js"), ctx, { filename: "adapter.js" });
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const build = (player) => plain(ctx.PortalAdapter.build({ player }));
-const RAW = /^(?:BP_|Recipe_|Research_|RCP_|BLD_|Customization_|BuildingSet_|Story_|Contract_|Codex_|Tutorial_)|_/;
+const RAW = /^(?:BP_|Recipe_|Research_|RCP_|BLD_)|_/;
 
 test("crafting: a recipe with no name is named by the words of its id, a recipe with a name keeps it", () => {
   const rows = build({ crafting: { rows: [{ recipe: "Recipe_FoundationBasic" }, { recipe: "Recipe_Maula", name: "Maula Pistol" }, { recipe: "RCP_StillsuitBody" }, { recipe: "Recipe_Wind_Trap_Large" }] } })["/api/player/crafting"].rows;
@@ -32,37 +32,24 @@ test("a name that is itself a raw id is read as words too, and an id with no wor
   assert.equal(build({ crafting: { rows: [{ recipe: "Recipe_A", name: "My_Recipe 2" }] } })["/api/player/crafting"].rows[0].name, "My_Recipe 2");
 });
 
-test("building sets, cosmetics and journey steps with no name are named by the words of their ids", () => {
-  const p = build({
-    buildingSets: { rows: [{ item: "BuildingSet_Fremen", status: "Owned" }, { item: "BuildingSet_Atreides", name: "Atreides Building Set", status: "Pending" }] },
-    customizations: { rows: [{ item: "Customization_SmugglerDyeSand", group: "Smuggler", status: "Unlocked" }] },
-    journey: { story: { rows: [{ key: "Story_FirstWater", status: "Complete" }] }, tutorial: { rows: [{ key: "Tutorial_Move", status: "Complete" }] } },
-  });
-  assert.deepEqual(p["/api/player/building-sets"].rows.map((r) => r.name), ["Atreides Building Set", "Fremen"]);
-  assert.deepEqual(p["/api/player/customizations"].rows.map((r) => r.name), ["Smuggler Dye Sand"]);
-  assert.deepEqual([...p["/api/player/journey/browse"].story, ...p["/api/player/journey/browse"].tutorial].map((r) => r.name), ["First Water", "Move"]);
-});
-
 test("the sample data: no row of any list the page names rows from is named by a raw id", () => {
   const out = plain(ctx.PortalAdapter.build(sample));
   const names = [
-    ...out["/api/player/crafting"].rows.map((r) => r.name), ...out["/api/player/research"].rows.map((r) => r.name), ...out["/api/player/building-sets"].rows.map((r) => r.name),
-    ...out["/api/player/customizations"].rows.map((r) => r.name), ...Object.values(out["/api/player/journey/browse"]).flat().map((r) => r.name),
+    ...out["/api/player/crafting"].rows.map((r) => r.name), ...out["/api/player/research"].rows.map((r) => r.name),
     ...out["/api/vehicles"].vehicles.flatMap((r) => [r.name, r.type]),
   ];
-  assert.ok(names.length >= 15);
+  assert.ok(names.length >= 10);
   for (const n of names) assert.ok(n && !RAW.test(n), `"${n}" reads as a raw id`);
 });
 
 test("the line above a tab says how many rows have no name of the data's own, and says nothing when every row has one", () => {
   const n = plain(ctx.PortalAdapter.build(sample))["/api/portal/notes"];
-  assert.match(n.crafting, / 1 recipe has no name in the portal's data yet and is shown by the words of its id\./);
-  assert.match(n.research, / 1 entry has no name in the portal's data yet and is shown by the words of its id\./);
-  assert.match(n.journey, / 1 step has no name in the portal's data yet and is shown by the words of its id\./);
+  assert.match(n.crafting, / 1 recipe has no name in the snapshot yet and is shown by the words of its id\./);
+  assert.match(n.research, / 1 entry has no name in the snapshot yet and is shown by the words of its id\./);
   const named = plain(ctx.PortalAdapter.build({ player: { crafting: { rows: [{ recipe: "Recipe_A", name: "A" }] }, research: { rows: [{ key: "RCP_B", name: "B", state: "Purchased" }] } } }))["/api/portal/notes"];
   assert.ok(!/no name in the portal/.test(named.crafting + named.research));
   const two = plain(ctx.PortalAdapter.build({ player: { crafting: { rows: [{ recipe: "Recipe_A" }, { recipe: "Recipe_B" }] } } }))["/api/portal/notes"];
-  assert.match(two.crafting, / 2 recipes have no name in the portal's data yet and are shown by the words of their id\./);
+  assert.match(two.crafting, / 2 recipes have no name in the snapshot yet and are shown by the words of their id\./);
 });
 
 // ---- vehicles: the classic portal's rule

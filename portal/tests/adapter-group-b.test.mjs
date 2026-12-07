@@ -115,9 +115,35 @@ test("location is a name: the region of the data where it is a name, else the ma
     { name: "E", map: "HaggaBasin", region: "Hagga Rift" }, { name: "F", map: "HaggaBasin" }, { name: "G", map: "DeepDesert" }, { name: "H", map: "Arrakeen", region: "Arrakeen" }, { name: "I", map: "HarkoVillage" }, { name: "J", map: "Hagga Basin", region: "Rift 7" }, { name: "K" }],
     vehicles: [{ type: "Buggy", map: "DeepDesert_1", region: "H7" }, { type: "Sandbike", map: "Hagga Basin", region: "Red Valley" }, { type: "Orni", map: "HaggaBasin", region: "Eastern Shield Wall" }, { type: "Truck", map: "PolarCap_1" }, { type: "Odd", map: "Map 12 x 7" }] }));
   assert.deepEqual(dd["/api/bases/list"].map((b) => [b.map, b.region]), [["Deep Desert", "Deep Desert"], ["Deep Desert", "Deep Desert"], ["Hagga Basin", "Windtrap Basin"], ["Hagga Basin", "Hagga Basin"],
-    ["HaggaBasin", "Hagga Rift"], ["HaggaBasin", "Hagga Basin"], ["Deep Desert", "Deep Desert"], ["Arrakeen", "Arrakeen"], ["HarkoVillage", "Harko Village"], ["Hagga Basin", "Hagga Basin"], ["", ""]]);
-  assert.deepEqual(dd["/api/vehicles"].vehicles.map((v) => [v.map, v.region]), [["Deep Desert", "Deep Desert"], ["Hagga Basin", "Red Valley"], ["HaggaBasin", "Eastern Shield Wall"], ["PolarCap_1", "Polar Cap"], ["Map 12 x 7", ""]]);
+    ["Hagga Basin", "Hagga Rift"], ["Hagga Basin", "Hagga Basin"], ["Deep Desert", "Deep Desert"], ["Arrakeen", "Arrakeen"], ["Harko Village", "Harko Village"], ["Hagga Basin", "Hagga Basin"], ["", ""]]);
+  assert.deepEqual(dd["/api/vehicles"].vehicles.map((v) => [v.map, v.region]), [["Deep Desert", "Deep Desert"], ["Hagga Basin", "Red Valley"], ["Hagga Basin", "Eastern Shield Wall"], ["Polar Cap", "Polar Cap"], ["Map 12 x 7", ""]]);
   for (const row of [...dd["/api/bases/list"], ...dd["/api/vehicles"].vehicles]) assert.doesNotMatch(row.region, /[0-9]/, "a region is a name, never a number");
+});
+
+test("the map column is a name a player knows, never the game's id (issue 207): bases, vehicles and the character's own map", () => {
+  const ids = { Survival_1: "Hagga Basin", Overmap: "Overland", SH_Arrakeen: "Arrakeen", SH_HarkoVillage: "Harko Village", DeepDesert_1: "Deep Desert", CB_Dungeon_ThePit: "The Pit", CB_Dungeon_OldCarthag: "Old Carthag", Story_ArtOfKanly: "Art of Kanly" };
+  const raw = Object.keys(ids);
+  const out = build(withPlayer({ overview: { characterName: "A", map: "Survival_1" }, bases: raw.map((map, i) => ({ name: "B" + i, map })), vehicles: raw.map((map) => ({ type: "Buggy", map })) }));
+  const want = Object.values(ids);
+  assert.deepEqual(out["/api/bases/list"].map((b) => b.map), want);
+  assert.deepEqual(out["/api/bases/list"].map((b) => b.region), want, "no region in the data: the region is the map's name, not the id's words ('Survival')");
+  assert.deepEqual(out["/api/vehicles"].vehicles.map((v) => v.map), want);
+  assert.equal(out["/api/player/summary"].map, "Hagga Basin");
+  assert.equal(build(withPlayer({ overview: { map: "DeepDesert_1" } }))["/api/player/summary"].map, "Deep Desert");
+  assert.equal(build(withPlayer({ overview: { map: "Hagga Basin" } }))["/api/player/summary"].map, "Hagga Basin", "a name that is already words is left as it is");
+});
+
+test("an unknown map id is made into words where it can be and is left as it is where it cannot; it never throws and is never lost", () => {
+  const odd = ["Mystery_Place", "PolarCap_1", "Map 12 x 7", "CB_Unlisted_Dungeon", "X9y", "__proto__", "constructor", "toString", "hasOwnProperty", "x".repeat(200)];
+  let out;
+  assert.doesNotThrow(() => { out = build(withPlayer({ overview: { map: "Zq9_3x" }, bases: odd.map((map) => ({ name: "B", map })), vehicles: [{ type: "Buggy", map: 5 }, { type: "Buggy", map: null }, { type: "Buggy", map: { a: 1 } }, { type: "Buggy" }] })); });
+  const maps = out["/api/bases/list"].map((b) => b.map);
+  assert.deepEqual(maps.slice(0, 7), ["Mystery Place", "Polar Cap", "Map 12 x 7", "CB Unlisted Dungeon", "X9y", "__proto__", "constructor"], "words where the id has them, else the id as it is");
+  assert.equal(maps[7], "to String");
+  assert.equal(maps[8], "has Own Property");
+  assert.ok(maps[9].length <= 80, "a long text is cut, not passed on whole");
+  assert.equal(out["/api/player/summary"].map, "Zq9_3x");
+  assert.deepEqual(out["/api/vehicles"].vehicles.map((v) => v.map), ["", "", "", ""]);
 });
 
 test("power: one row of the totals the data has, drawn where it has the generators; no fuel cells in the data is a null, never a made-up 0", () => {
@@ -224,28 +250,64 @@ test("every field the page cannot do without is on every row", () => {
 
 test("the notes say what each of these tabs leaves out, and only what is true of the data", () => {
   const n = build(sample)["/api/portal/notes"];
-  assert.deepEqual(Object.keys(n).sort(), ["bases", "buildingsets", "character", "crafting", "customizations", "journey", "landsraad", "research", "skills", "specialization", "vehicles"]);
-  assert.match(n.character, /one group/);
+  assert.deepEqual(Object.keys(n).sort(), ["bases", "character", "crafting", "landsraad", "research", "skills", "specialization", "vehicles"]);
+  assert.doesNotMatch(n.character, /one group/, "the loadout is its own group now (issue 202)");
+  assert.match(n.character, /^Inventory: the room \(slots\) is known for the backpack only\./);
+  assert.match(n.character.split("\n")[1], /^Unique Schematics are the schematics this character has unlocked, not items it carries, and they are counted in the total\.$/, "issue 203: the schematics are unlocks, said in the rest of the note");
+  assert.ok(n.character.split("\n")[0].length <= 180 && n.character.split("\n").length === 2);
   assert.match(n.bases, /^Only the bases this character owns are listed\./);
   assert.match(n.bases, /Where the data gives no region for a base, the name of its map is shown/, "the sample has maps and no regions");
-  assert.doesNotMatch(n.bases, /region of a base is not in the portal's data yet/, "a base with a map is never left blank");
-  assert.match(n.bases, /a dash for what they hold where the fuel cells are not in the data/, "the second base has generators and no fuel cells");
+  assert.doesNotMatch(n.bases, /region of a base is not in the snapshot yet/, "a base with a map is never left blank");
+  assert.match(n.bases, /a hyphen for what they hold where the fuel cells are not in the data/, "the second base has generators and no fuel cells");
   assert.match(n.bases, /listed under Storage/, "the sample's containers of the second base have no kind");
   assert.match(n.bases, /no capacity for a container, only the slots it uses are shown/);
   assert.match(n.vehicles, /^Only the vehicles this character owns are listed\./);
-  assert.match(n.vehicles, /Fuel shows a dash/);
+  assert.match(n.vehicles, /Fuel shows a hyphen/);
   assert.match(n.vehicles, /Where the data gives no region for a vehicle, the name of its map is shown/);
   assert.doesNotMatch(n.vehicles, /estimate/);
   const full = build(withPlayer({ overview: {}, bases: [{ name: "B", map: "Hagga Basin", region: "Red Valley", generatorCount: 1, fuelCells: 3 }],
     storage: { bases: [{ name: "B", containers: [{ name: "c", type: "Chest", maxSlots: 20 }] }] }, vehicles: [{ type: "Buggy", region: "Red Valley", condition_estimated: true }, { type: "Bike", condition_estimated: true, region: "Red Valley" }] }))["/api/portal/notes"];
-  assert.doesNotMatch(full.bases, /region of a base|no region for a base|a dash for what they hold|listed under Storage|no capacity for a container/);
+  assert.doesNotMatch(full.bases, /region of a base|no region for a base|a hyphen for what they hold|listed under Storage|no capacity for a container/);
   assert.match(full.bases, /Slots used counts stacks/);
   assert.match(full.vehicles, /durability of 2 of them is an estimate/);
   assert.doesNotMatch(full.vehicles, /region of a vehicle|no region for a vehicle/);
   const blank = build(withPlayer({ bases: [{ name: "B" }], vehicles: [{ type: "Buggy" }] }))["/api/portal/notes"];
-  assert.match(blank.bases, /region of a base is not in the portal's data yet, so it is left blank/, "no region and no map: blank, and the tab says so");
-  assert.match(blank.vehicles, /region of a vehicle is not in the portal's data yet, so it is left blank/);
+  assert.match(blank.bases, /region of a base is not in the snapshot yet, so it is left blank/, "no region and no map: blank, and the tab says so");
+  assert.match(blank.vehicles, /region of a vehicle is not in the snapshot yet, so it is left blank/);
   assert.match(build({ player: { bases: [{ name: "B" }] } })["/api/portal/notes"].bases, /no storage data, so no container is listed/);
+});
+
+// ---- issue 209: a container opens from its row (the page's own Open, answered from the snapshot); where the data cannot say what a container holds, the note says so.
+test("the contents of a container answer for its number, and the Bases note says where the data cannot say what a container holds", () => {
+  const two = withPlayer({ bases: [{ name: "B" }], storage: { bases: [{ name: "B", containers: [{ name: "a", type: "Chest", items: [{ item: "SpiceMelange", quantity: 5, stacks: 1 }] }, { name: "b", type: "Chest", items: [] }] }] } });
+  const r = build(two);
+  assert.deepEqual(r["/api/bases/inventory?base=1"].containers.map((c) => [c.inventory_id, c.name, c.items]), [[1, "a", 1], [2, "b", 0]]);
+  assert.deepEqual(r["/api/bases/storage/items?inventory=1"].map((x) => [x.template_id, x.stack_size]), [["SpiceMelange", 5]]);
+  assert.deepEqual(r["/api/bases/storage/items?inventory=2"], []);
+  const none = build(withPlayer({ bases: [{ name: "B" }], storage: { bases: [{ name: "B", containers: [{ name: "a", type: "Chest" }] }] } }))["/api/portal/notes"].bases;
+  assert.match(none, /gives no item list for opens as empty here; that does not mean it holds nothing/);
+  assert.doesNotMatch(build(two)["/api/portal/notes"].bases, /no item list|cut short/);
+  const cut = build(withPlayer({ bases: [{ name: "B" }], storage: { truncated: true, bases: [{ name: "B", containers: [{ name: "a", type: "Chest", items: [] }] }] } }))["/api/portal/notes"].bases;
+  assert.match(cut, /cut short, so a container may show fewer items than it holds/);
+});
+
+// ---- issue 198: on a phone the notes of these three tabs were 10 to 13 lines. A note is now a lead of one or two short sentences and, after one line break, the rest (the page keeps it behind a More button).
+test("the notes of Bases, Vehicles and Landsraad are a short lead and the rest, split at one line break, and nothing is lost to the split", () => {
+  const n = build(sample)["/api/portal/notes"];
+  for (const key of ["bases", "vehicles", "landsraad"]) {
+    const parts = n[key].split("\n");
+    assert.equal(parts.length, 2, key + " has a lead and a rest");
+    const [lead, rest] = parts;
+    assert.ok(lead.length <= 180, key + " lead is " + lead.length + " characters");
+    assert.ok((lead.match(/\.(\s|$)/g) || []).length <= 2, key + " lead is at most two sentences: " + lead);
+    assert.ok(rest.length > lead.length, key + " keeps the facts in the rest");
+    assert.ok(!/\s{2,}/.test(lead + " " + rest), key + " has no stray blanks");
+  }
+  assert.match(n.bases.split("\n")[0], /^Only the bases this character owns are listed\. What the snapshot does not carry is left blank or shown as a hyphen\.$/);
+  assert.match(n.vehicles.split("\n")[0], /^Only the vehicles this character owns are listed\. What the snapshot does not carry is left blank or shown as a hyphen\.$/);
+  for (const key of ["crafting", "research", "skills", "specialization"]) assert.ok(!n[key].includes("\n"), key + " is one line of text, as before");
+  const none = build({ player: { overview: {} } })["/api/portal/notes"];
+  for (const key of ["bases", "vehicles", "landsraad"]) assert.ok(none[key].split("\n").length <= 2 && !/\n\s*$/.test(none[key]), key + " never ends in a bare line break");
 });
 
 // ---- what must never be in an answer

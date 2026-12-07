@@ -30,7 +30,7 @@ MAX_VEHICLE_MODULES = 80  # parts kept per vehicle
 MAX_CARGO_SLOTS = 100  # slot numbers kept per cargo row
 WATER_STORES = {"watercistern", "mediumwatercistern", "largewatercistern", "watertower"}  # the water buildings that hold water; windtraps and blood purifiers make or convert it
 MAX_BUILDING_SET_ROWS = 600  # owned or pending building sets kept
-INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Gear", 30: "Schematics"}  # the console's inventory types, as Tau groups them
+INVENTORY_KINDS = {0: "Backpack", 1: "Gear", 15: "Loadout", 30: "Schematics"}  # the console's inventory types, as Tau groups them (1 worn, 15 loadout: Tau lists them apart)
 UNSET = "(unset)"  # what the console prints for a Sietch with no name
 
 
@@ -608,8 +608,12 @@ def _read_capable(console, path, capability, params=None):
     return data
 
 
-def _find_player(console, character, progress, what):
+def _find_player(console, character, progress, what, actor_id=None):
     """(player id, search row) of the one player with exactly this character name, or None, saying why.
+
+    With actor_id (the hosted collector, which has already matched the viewer's Steam id to this actor), the name is only a search
+    term to find the row: the answer is always that actor, and the row counts only when its own actor_id IS that actor (a namesake's
+    row is never used, so nothing of a namesake can reach the result). Without the id the name must belong to exactly one player.
 
     The id only ever goes into request paths; it is never saved."""
     status, data = console.get("/api/players/search", {"q": character})
@@ -620,6 +624,10 @@ def _find_player(console, character, progress, what):
     if not isinstance(rows, list):
         progress("  %s: unexpected answer from /api/players/search, left out" % what)
         return None
+    if actor_id is not None:
+        pinned = str(int(str(actor_id)))
+        own = [r for r in rows if isinstance(r, dict) and is_id(r.get("actor_id")) and str(int(str(r["actor_id"]))) == pinned]
+        return pinned, (own[0] if own else {})
     wanted = character.strip().casefold()
     mine = [r for r in rows if isinstance(r, dict) and is_id(r.get("actor_id"))
             and str(r.get("character_name", "")).strip().casefold() == wanted]
@@ -631,14 +639,14 @@ def _find_player(console, character, progress, what):
     return ids[0], next(r for r in mine if str(r["actor_id"]) == ids[0])
 
 
-def player_status(console, character, progress=lambda text: None):
+def player_status(console, character, progress=lambda text: None, actor_id=None):
     """XP, level, health, hydration, spice addiction, intel and the wallet of this character, as a small dict.
 
     Needs a key that may read players (players:read). Returns None, and says why through progress, when it
     cannot be read; this never stops a fetch. Only these numbers are kept: the player list holds more about
     other players, and none of it is copied."""
     try:
-        found = _find_player(console, character, progress, "Level, XP and vitals")
+        found = _find_player(console, character, progress, "Level, XP and vitals", actor_id)
         if not found:
             return None
         base = "/api/players/%s/" % found[0]
@@ -762,7 +770,7 @@ def _augments(value):
 def player_inventory(console, base):
     """What the character carries ({"maxSlots", "maxVolume", "truncated", "rows"}) from GET <base>/inventory, or None.
 
-    Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear
+    Row: item (the template key), name (the console's own, may be empty), category, stacks, quality, slot, kind (Backpack, Gear (worn), Loadout
     or Schematics), durability, maxDurability and augments (the game's names of the augments applied, at most 20; none when the
     console lists none). The console's item and inventory ids are not kept."""
     data = _read_capable(console, base + "/inventory", "inventory")
@@ -978,7 +986,7 @@ def keystone_list(rows):
     return out
 
 
-def portal_player(console, character, progress=lambda text: None):
+def portal_player(console, character, progress=lambda text: None, actor_id=None):
     """The character's own overview, bases, vehicles, skills, specializations and guild from the console, in the
     shape of a Player Portal feed ({"observedAt", "playtimeSeconds", "player": {...}}), or None.
 
@@ -986,7 +994,7 @@ def portal_player(console, character, progress=lambda text: None):
     Whatever one route cannot say is left out and named through progress; this never stops a fetch. Ids go only into
     request paths. Nothing about any other player is kept except the member names of your own guild."""
     try:
-        found = _find_player(console, character, progress, "Character tabs")
+        found = _find_player(console, character, progress, "Character tabs", actor_id)
         if not found:
             return None
         pid, row = found
@@ -995,6 +1003,9 @@ def portal_player(console, character, progress=lambda text: None):
         player = {"overview": overview}
         status, data = console.get(base)
         profile = data.get("player") if status == 200 and isinstance(data, dict) else None
+        if actor_id is not None and isinstance(profile, dict) and profile.get("actor_id") is not None and str(profile["actor_id"]) != pid:
+            progress("  Character tabs: the player profile is for a different character, left out")
+            return None  # a pinned read that the console answers for another id is not used
         if isinstance(profile, dict):
             overview["faction"] = _text(profile.get("faction")) if profile.get("faction_assigned") is True else None
             if isinstance(profile.get("guild"), str):  # a profile without the key says nothing about a guild

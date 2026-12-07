@@ -3,13 +3,13 @@
   "files": [
     {
       "path": "adapter.js",
-      "size": 73986,
-      "sha256": "59d299e7b1dc1a594b87f950effa86d968a1df96f28342268fc68a9de18a46f6"
+      "size": 70752,
+      "sha256": "26c22ebad6a4a9e972353edc62361c6a19d743378dbfbef5cf06fd0eb56737c8"
     },
     {
       "path": "index.html",
-      "size": 3340,
-      "sha256": "af991f101acb6c803792d094160de30cdb00eb903d75a4ea699cb1e4618c79f7"
+      "size": 3652,
+      "sha256": "3cf11122243d544693d8fe9e87ced50ca150d69e003e3c34b4db5852461c110b"
     },
     {
       "path": "livemap-stub.js",
@@ -18,8 +18,8 @@
     },
     {
       "path": "notices.html",
-      "size": 6246,
-      "sha256": "f61378a90be6904e098e470731a2c97adcad3d7d01f001edc83f395c886fe842"
+      "size": 7462,
+      "sha256": "f1ef14e697a49066ce98f5e3c2c7f658400c2c0687c93929b4411593bbd43543"
     },
     {
       "path": "readonly.js",
@@ -28,13 +28,13 @@
     },
     {
       "path": "shell.css",
-      "size": 6189,
-      "sha256": "c122e8459771a174a84b490c72c510c95560c21607e7a1f4794a664f64300c3d"
+      "size": 11869,
+      "sha256": "a420174b7748a4c660d7922835faca69168b495aaf2500a70c2ac7537fd9a51a"
     },
     {
       "path": "source.js",
-      "size": 7584,
-      "sha256": "1b7dbd7366c4a806eb7d704ac42dfdd77100c25d6e98025b2093bf53b9097cfc"
+      "size": 38686,
+      "sha256": "24044c4b0cc22e58a7157887786e6cf43051ff63b45ee5a5e906c45be93bb916"
     },
     {
       "path": "standin.js",

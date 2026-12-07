@@ -114,12 +114,13 @@ test("nothing is written to or read from cookies or browser storage", async () =
   }
 });
 
-test("the adapter answers the start-up reads and the tabs it has so far from the portal's data, with no position and no id", () => {
+test("the adapter answers the start-up reads and the tabs it has so far from the snapshot, with no position and no id", () => {
   const { win } = make();
   const routes = plain(win.PortalAdapter.build(sample));
   // the routes with no number in their query, and then the answers per base and per container (group (b): /api/bases/power?base=1 ...)
-  assert.deepEqual(Object.keys(routes).filter((k) => !k.includes("?")).sort(), ["/api/about", "/api/autopass/launch", "/api/bases/list", "/api/catalog/items", "/api/help", "/api/landsraad", "/api/player", "/api/player/blood-sacks", "/api/player/building-sets", "/api/player/crafting", "/api/player/customizations", "/api/player/factions",
-    "/api/player/inventory", "/api/player/journey/browse", "/api/player/liquids", "/api/player/research", "/api/player/skills", "/api/player/specs", "/api/player/summary", "/api/player/tags", "/api/portal/notes", "/api/save/state", "/api/vehicles"]);
+  assert.deepEqual(Object.keys(routes).filter((k) => !k.includes("?")).sort(), ["/api/about", "/api/autopass/launch", "/api/bases/list", "/api/catalog/items", "/api/help", "/api/landsraad", "/api/player", "/api/player/blood-sacks", "/api/player/crafting", "/api/player/factions",
+    "/api/player/inventory", "/api/player/liquids", "/api/player/research", "/api/player/skills", "/api/player/specs", "/api/player/summary", "/api/portal/notes", "/api/save/state", "/api/vehicles"]);
+  for (const gone of ["/api/player/building-sets", "/api/player/journey/browse", "/api/player/tags", "/api/player/customizations"]) assert.ok(!(gone in routes), `${gone}: that tab is dropped from the page (issue 206), so nothing answers for it`);
   assert.ok(["/api/bases/power?base=1", "/api/bases/water?base=2", "/api/bases/inventory?base=1", "/api/bases/storage/items?inventory=9"].every((k) => k in routes));
   assert.deepEqual(routes["/api/player/factions"], [
     { name: "Atreides", reputation: 8450 }, { name: "Harkonnen", reputation: 120 }, { name: "Smugglers", reputation: null }, { name: "Fremen", reputation: 0 }]);
@@ -159,7 +160,7 @@ test("the adapter files each inventory row under the editor's type, names an ite
   const inv = routes["/api/player/inventory"];
   assert.deepEqual(inv.inventories, [{ id: 1, inventory_type: 0, max_item_count: 40 }]);
   assert.deepEqual(inv.items.map((r) => [r.template_id, r.inventory_type, r.stack_size, r.position_index]), [
-    ["Literjon", 0, 3, 0], ["ProcessedIce", 0, 4210, 1], ["SandbikeEngine", 0, 1, 2], ["StillsuitBody", 1, 1, 0], ["Maula", 1, 1, 1], ["JourneyUniqueSchematic", 30, 1, 0]]);
+    ["Literjon", 0, 3, 0], ["ProcessedIce", 0, 4210, 1], ["SandbikeEngine", 0, 1, 2], ["StillsuitBody", 1, 1, 0], ["Maula", 15, 1, 1], ["JourneyUniqueSchematic", 30, 1, 0]]);
   assert.deepEqual(inv.items[3], { id: 4, template_id: "StillsuitBody", inventory_id: 2, inventory_type: 1, stack_size: 1, position_index: 0, quality_level: 3, durability: 410, max_durability: 500 });
   assert.equal(inv.items[0].quality_level, undefined, "a grade the snapshot lacks is absent");
   const names = Object.fromEntries(routes["/api/catalog/items"].map((e) => [e.id, [e.name, e.category]]));
@@ -167,6 +168,15 @@ test("the adapter files each inventory row under the editor's type, names an ite
   assert.deepEqual(names.SandbikeEngine, ["SandbikeEngine", "vehicle parts"], "a row with no name is named by its id");
   assert.equal(names.JourneyUniqueSchematic[1], "schematics");
   assert.equal(routes["/api/catalog/items"].length, 16, "the six items of the inventory, the eight of the containers and the vehicle hold (one of them also a Landsraad reward) and the other two reward items of the Landsraad (groups (d) and (f))");
+});
+
+test("a Loadout row is filed as type 15 and a Gear row as type 1, so the page lists the loadout apart; a dataset made before the loadout had its own kind still draws (issue 202)", () => {
+  const { win } = make();
+  const inv = plain(win.PortalAdapter.build({ player: { inventory: { rows: [{ item: "Suit", kind: "Gear" }, { item: "Pistol", kind: "Loadout" }, { item: "Bag", kind: "Backpack" }, { item: "Plan", kind: "Schematics" }] } } }))["/api/player/inventory"];
+  assert.deepEqual(inv.items.map((r) => [r.template_id, r.inventory_type]), [["Suit", 1], ["Pistol", 15], ["Bag", 0], ["Plan", 30]]);
+  assert.equal(new Set(inv.items.map((r) => r.inventory_id)).size, 4, "each kind is its own inventory");
+  const old = plain(win.PortalAdapter.build({ player: { inventory: { rows: [{ item: "Suit", kind: "Gear" }, { item: "Pistol", kind: "Gear" }] } } }))["/api/player/inventory"];
+  assert.deepEqual(old.items.map((r) => r.inventory_type), [1, 1], "an old dataset keeps everything worn and carried as Gear under Character");
 });
 
 test("an inventory row of a kind the page has no group for is left out, not guessed", () => {

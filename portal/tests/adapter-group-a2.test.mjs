@@ -109,18 +109,18 @@ test("landsraad: with no term the pool's own flags say which decree is active", 
 test("landsraad: the notes say earlier terms and the pool are in the data once they are, and name only what is still missing", () => {
   const n = build({ overview: { characterName: "T" }, landsraad: L() })["/api/portal/notes"].landsraad;
   assert.match(n, /^The houses, goals, tiers/);
-  assert.match(n, /Each faction's own progress on a house and whether a reward was collected are not in the portal's data yet: a taken house shows its winner's progress only/);
-  assert.doesNotMatch(n, /earlier terms and the decree rotation are not in the portal's data yet|the decree list holds only the decrees the term names/);
+  assert.match(n, /Each faction's own progress on a house and whether a reward was collected are not in the snapshot yet: a taken house shows its winner's progress only/);
+  assert.doesNotMatch(n, /earlier terms and the decree rotation are not in the snapshot yet|the decree list holds only the decrees the term names/);
   assert.match(n, /The data holds 2 terms \(who reigned and won, the decrees and the houses taken\) but not what you gave in them/);
   assert.match(n, /Earlier terms list is empty/);
   assert.match(n, /The decree list is the server's decree pool, with the pool flag and the rotation marked; the weight of a decree is in the data and not shown\./);
   const old = build({ overview: { characterName: "T" }, landsraad: L({ terms: undefined, decreePool: undefined, rotation: undefined }) })["/api/portal/notes"].landsraad;
-  assert.match(old, /Each faction's own progress on a house, whether a reward was collected, earlier terms and the decree rotation are not in the portal's data yet/);
+  assert.match(old, /Each faction's own progress on a house, whether a reward was collected, earlier terms and the decree rotation are not in the snapshot yet/);
   assert.match(old, /the decree list holds only the decrees the term names/);
   assert.doesNotMatch(old, /The data holds|decree pool/);
   const oneTerm = build({ overview: { characterName: "T" }, landsraad: L({ terms: [{ number: 52 }], decreePool: undefined }) })["/api/portal/notes"].landsraad;
   assert.match(oneTerm, /The data holds 1 term \(/);
-  assert.match(oneTerm, /whether a reward was collected and the decree rotation are not in the portal's data yet/);
+  assert.match(oneTerm, /whether a reward was collected and the decree rotation are not in the snapshot yet/);
 });
 
 // ---- Specialization: the keystone names
@@ -150,12 +150,12 @@ test("specialization: the note says the list is shown, for every track or for so
   const note = (tracks) => build({ overview: { characterName: "T" }, specializations: { tracks } })["/api/portal/notes"].specialization;
   const five = ["Combat", "Crafting", "Exploration", "Gathering", "Sabotage"].map((name) => ({ name, keystoneList: [{ name: "K", owned: true }] }));
   assert.match(note(five), /^Every specialization lists its keystones by name with whether each is earned\./);
-  assert.doesNotMatch(note(five), /not in the portal's data yet/);
+  assert.doesNotMatch(note(five), /not in the snapshot yet/);
   const some = note([...five.slice(0, 3), { name: "Gathering" }, { name: "Sabotage" }]);
   assert.match(some, /^3 of the 5 specializations list their keystones by name with whether each is earned\./);
   assert.match(some, /The others show only how many keystones are earned of how many\./);
   assert.match(note([{ name: "Combat" }, ...five.slice(1)]), /The others show only how many/);
-  assert.match(note([{ name: "Combat" }]), /^The keystone list \(the name of each keystone and which are earned\) is not in the portal's data yet: only how many are earned of how many is drawn\./);
+  assert.match(note([{ name: "Combat" }]), /^The keystone list \(the name of each keystone and which are earned\) is not in the snapshot yet: only how many are earned of how many is drawn\./);
 });
 
 // ---- Vehicles: the stored ones are not standing
@@ -194,11 +194,11 @@ test("vehicles: a time that is not a date is no time, and a name stands in for a
 
 test("vehicles: the notes say how many are stored and where, and drop the claim that they are not in the data once the data has states", () => {
   const notes = (rows) => build({ overview: { characterName: "T" }, vehicles: rows })["/api/portal/notes"].vehicles;
-  assert.match(notes([car, kept, backup]), /2 vehicles are stored or waiting for recovery and are listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the portal's data for them\./);
-  assert.match(notes([car, kept]), /1 vehicle is stored or waiting for recovery and is listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the portal's data for it\./);
-  assert.doesNotMatch(notes([car, kept]), /vehicles that are stored or waiting for recovery are not in the portal's data yet/);
-  assert.doesNotMatch(notes([car]), /vehicles that are stored or waiting for recovery are not in the portal's data yet/, "the states are in the data, so none is stored");
-  assert.match(notes([{ ...car, lifecycle_state: undefined }]), /vehicles that are stored or waiting for recovery are not in the portal's data yet/);
+  assert.match(notes([car, kept, backup]), /2 vehicles are stored or waiting for recovery and are listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the snapshot for them\./);
+  assert.match(notes([car, kept]), /1 vehicle is stored or waiting for recovery and is listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the snapshot for it\./);
+  assert.doesNotMatch(notes([car, kept]), /vehicles that are stored or waiting for recovery are not in the snapshot yet/);
+  assert.doesNotMatch(notes([car]), /vehicles that are stored or waiting for recovery are not in the snapshot yet/, "the states are in the data, so none is stored");
+  assert.match(notes([{ ...car, lifecycle_state: undefined }]), /vehicles that are stored or waiting for recovery are not in the snapshot yet/);
   assert.match(notes([kept]), /Only the vehicles this character owns are listed\./);
 });
 
@@ -246,9 +246,9 @@ test("power: no capacity, a capacity that is not a number, zero or below what is
 
 test("power: the bases note says what Empty is, and that Full is a dash, only where the data has no capacity", () => {
   const notes = (base) => build({ overview: { characterName: "T" }, bases: [{ name: "B", ownership: "Owned", generatorCount: 4, fuelCells: 100, ...base }] })["/api/portal/notes"].bases;
-  assert.match(notes({}), /In the Power table, Empty is the time until the first generator that holds fuel runs out, and Full is a dash where the data has no fuel capacity\./);
-  assert.match(notes({ generatorFuelCapacity: 400 }), /In the Power table, Empty is the time until the first generator that holds fuel runs out\./);
-  assert.doesNotMatch(notes({ generatorFuelCapacity: 400 }), /Full is a dash/);
+  assert.match(notes({}), /In the Power table, the Empty column is the time until the first generator that holds fuel runs out, and the Full column is a hyphen where the data has no fuel capacity\./);
+  assert.match(notes({ generatorFuelCapacity: 400 }), /In the Power table, the Empty column is the time until the first generator that holds fuel runs out\./);
+  assert.doesNotMatch(notes({ generatorFuelCapacity: 400 }), /Full column is a hyphen/);
   assert.doesNotMatch(notes({ generatorCount: 0 }), /In the Power table/, "no generator, no Power row, no line about it");
 });
 

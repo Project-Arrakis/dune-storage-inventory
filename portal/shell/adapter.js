@@ -8,7 +8,7 @@
 //   - a value the snapshot does not hold is absent or null, never made up as zero (a null shows as a dash on the page).
 //
 // Done so far (issue 133): the player summary and the chrome the page reads at start-up, the Reputation tab and the Inventory tab (read-only mode opens on Inventory, so the
-// page needs it to draw anything); group (a), issue 139: Crafting, Research, Building sets and Journey. Not yet: the other tabs, and the item catalogue from the editor's game
+// page needs it to draw anything); group (a), issue 139: Crafting and Research (the Building sets, Journey and Customizations tabs are dropped from the page, issue 206, so nothing here answers for them). Not yet: the other tabs, and the item catalogue from the editor's game
 // data (group f of issue 133): until then the catalogue answer holds only the items of this snapshot, named as the snapshot names them.
 // Group (b), issue 145: Bases (the list, and the Power, Water and Inventory sub-tabs the read-only page keeps), Vehicles, and the contents of a base container. The numbers that
 // join a row to its list (a base, a container, a vehicle) are positions in the answer, never a number of the game's database. Four routes take one number in their query
@@ -18,7 +18,7 @@
 // each house's representative joined by the house's name from a fixed table. Houses, terms and decrees are numbered by their position in the answer, and what other players gave is never carried.
 //
 // What the snapshot does not hold stays out of the answer (never made up), and notes() says so in words for the page to show on the tab. The snapshot keeps only the rows the
-// character has (its recipes, its research entries, the sets it owns, the steps it has started); the editor's own tables fill the rest of its lists (group f), so until then a
+// character has (its recipes and its research entries); the editor's own tables fill the rest of its lists (group f), so until then a
 // list here is the character's own and nothing else.
 (function (win) {
   'use strict';
@@ -44,7 +44,7 @@
     const body = {
       name: str(o.characterName),
       status: o.online === true ? 'Online' : o.online === false ? 'Offline' : '',
-      map: str(o.map),
+      map: mapLabel(o.map),
       faction: str(o.faction),
       level,
       xp: num(c.xp),
@@ -77,10 +77,10 @@
     return (Array.isArray(player.reputation) ? player.reputation : []).map((r) => ({ name: str(obj(r).faction), reputation: num(obj(r).reputation) }));
   }
 
-  // Inventory: the snapshot's rows in the editor's shape. The editor files an item by the type of the inventory it is in: 0 the backpack, 1 the character's worn gear and loadout
-  // (the snapshot keeps them as one group, "Gear"), 30 the unique schematics. The numbers that join an item to its inventory and one item to another are positions in this
+  // Inventory: the snapshot's rows in the editor's shape. The editor files an item by the type of the inventory it is in: 0 the backpack, 1 the character's worn gear, 15 its loadout, 30 the unique schematics
+  // (a snapshot made before the loadout had its own kind, "Loadout", keeps worn gear and loadout together as "Gear", which is filed as 1). The numbers that join an item to its inventory and one item to another are positions in this
   // answer (1, 2, 3 ...), never a number of the game's database. The capacity is the backpack's only, because that is all the snapshot holds.
-  const TYPE = { Backpack: 0, Gear: 1, Schematics: 30 };
+  const TYPE = { Backpack: 0, Gear: 1, Loadout: 15, Schematics: 30 };
   function inventory(player) {
     const inv = obj(player.inventory);
     const rows = (Array.isArray(inv.rows) ? inv.rows : []).filter((r) => r && typeof r === 'object' && typeof r.item === 'string' && Object.prototype.hasOwnProperty.call(TYPE, r.kind));
@@ -98,12 +98,12 @@
   // The words of an item's game name (BP_IronIngot_C -> Iron Ingot): the name the portal gives an item that the snapshot does not name. The editor's own catalogue of item names is part of the
   // editor's program, not of the files the portal serves, so this is the portal's stand-in for it (a later step may serve that catalogue: see the catalogue issue).
   const idWords = (id) => String(id).replace(/^BP_/i, '').replace(/_C(_\d+)?$/i, '').replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/([0-9])([A-Z][a-z])/g, '$1 $2').trim();
-  // The name of a row of a list that the snapshot may not name (a recipe, a research entry, a building set, a cosmetic, a journey step). The data's own name is used where it has one. Where it has none
+  // The name of a row of a list that the snapshot may not name (a recipe, a research entry). The data's own name is used where it has one. Where it has none
   // (the editor's catalogue of names is not served yet, see the catalogue issue) the row is named by the words of its game id, without the kind of the id ("Recipe_FoundationBasic" -> "Foundation Basic"), and a
   // name that is itself a raw id is read the same way. An id that gives no words is called "Name not reported". The id stays in its own column of the page, and in the row's tooltip.
   const NAME_NOT_REPORTED = 'Name not reported';
-  const ID_KIND = /^(?:Recipe|Research|RCP|BLD|Customization|Customisation|BuildingSet|Story|Contract|Codex|Tutorial|Journey)_+/i;
-  const looksLikeId = (s) => /^(?:BP|Recipe|Research|RCP|BLD|Customization|Customisation|BuildingSet|Story|Contract|Codex|Tutorial|Journey)_\S+$/i.test(s);
+  const ID_KIND = /^(?:Recipe|Research|RCP|BLD)_+/i;
+  const looksLikeId = (s) => /^(?:BP|Recipe|Research|RCP|BLD)_\S+$/i.test(s);
   function rowWords(id) {
     const w = idWords(String(id).trim().replace(/^BP_/i, '').replace(ID_KIND, '').slice(0, 120));
     return w && w === w.toLowerCase() ? w.replace(/\b[a-z]/g, (c) => c.toUpperCase()) : w;
@@ -113,7 +113,7 @@
   // How many rows have no name of the data's own, said once above the tab (the names shown for them are made from their ids).
   const unnamedNote = (rows, one, many) => {
     const n = rows.filter((r) => !hasName(r.name)).length;
-    return n ? ' ' + n.toLocaleString('en-US') + ' ' + (n === 1 ? one + ' has' : many + ' have') + ' no name in the portal\'s data yet and ' + (n === 1 ? 'is' : 'are') + ' shown by the words of ' + (n === 1 ? 'its' : 'their') + ' id.' : '';
+    return n ? ' ' + n.toLocaleString('en-US') + ' ' + (n === 1 ? one + ' has' : many + ' have') + ' no name in the snapshot yet and ' + (n === 1 ? 'is' : 'are') + ' shown by the words of ' + (n === 1 ? 'its' : 'their') + ' id.' : '';
   };
   // The item catalogue: the page names an item from it. Here it is the items of this snapshot: the inventory's items as the snapshot names them, then the items of the base containers and
   // the vehicle holds (the snapshot gives those by id only) named by the words of the id. An id that gives no words is left out and the page shows the id.
@@ -171,35 +171,6 @@
     return { rows };
   }
 
-  // Building sets: the sets the character owns (learned) and the ones it has waiting (the item is in an inventory, not learned yet). The sets it does not have come from the
-  // editor's catalogue (group f). Whether a set is experimental is the editor's own sorting; the group name "Experimental" is the only sign the snapshot can give.
-  function buildingSets(player) {
-    const rows = [];
-    for (const r of rowsOf(player.buildingSets)) {
-      const id = str(r.item) || str(r.name);
-      if (!id || (r.status !== 'Owned' && r.status !== 'Pending')) continue;
-      const row = { id, name: rowName(r.name, id), group: str(r.group), learned: r.status === 'Owned', inInventory: r.status === 'Pending', inCatalog: false };
-      if (row.group === 'Experimental') row.experimental = true;
-      rows.push(row);
-    }
-    rows.sort((a, b) => (a.group < b.group ? -1 : a.group > b.group ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    return { rows, newPieces: [] };
-  }
-
-  // Journey: the steps the character has started or finished, by list. The id is the step's own game name (the snapshot's key), never a database number. A step the
-  // character has not started comes from the editor's own list (group f).
-  const JOURNEY = [['story', 'Story'], ['contract', 'Contract'], ['codex', 'Codex'], ['tutorial', 'Tutorial']];
-  function journey(player) {
-    const out = {}, j = obj(player.journey);
-    for (const [group, category] of JOURNEY) {
-      out[group] = rowsOf(j[group]).map((r) => {
-        const id = str(r.key) || str(r.name), status = str(r.status);
-        return { id, name: rowName(r.name, id), category, depth: num(r.depth) !== null ? r.depth : 0, status, complete: status === 'Complete', revealed: status === 'Revealed', pendingReward: r.pendingReward === true, actionable: false };
-      }).filter((r) => r.id);
-    }
-    return out;
-  }
-
   // ---- group (b), issue 145: bases, base containers and vehicles. The answer shapes are the editor's own (tests/fixtures/tau-answers.json).
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
   const list = (v) => (Array.isArray(v) ? v : []).filter(isObj);
@@ -208,20 +179,32 @@
   // Where a thing stands is a name: its region where the data carries one (the collector works it out from the position and sends the name only), else the name of its map. The Deep Desert is
   // "Deep Desert" and nothing finer. A region text with a digit in it is not a name (it could be a position), so it is dropped. Never a number, never blank when the map is known.
   const DEEP = /deep[\s_-]*desert/i;
-  const MAP_WORDS = { haggabasin: 'Hagga Basin', arrakeen: 'Arrakeen', harkovillage: 'Harko Village' };
+  // The game's own ids of the maps that are not named like their place, as the Console words them for players (exact ids only; a name that is already words, or "HaggaBasin" and the like, is made readable below).
+  const MAP_NAMES = {
+    Survival_1: 'Hagga Basin', Overmap: 'Overland', SH_Arrakeen: 'Arrakeen', SH_HarkoVillage: 'Harko Village',
+    CB_Story_Hephaestus: 'Hephaestus', CB_Story_Ecolab_Carthag: 'Ecology Lab Carthag', CB_Story_WaterFatManor: 'Water Fat Manor', Story_ProcesVerbal: 'Proces Verbal',
+    DLC_Story_LostHarvest_EcolabA: 'Lost Harvest Ecology Lab A', DLC_Story_LostHarvest_EcolabB: 'Lost Harvest Ecology Lab B', DLC_Story_LostHarvest_ForgottenLab: 'Lost Harvest Forgotten Lab',
+    Story_ArtOfKanly: 'Art of Kanly', CB_Dungeon_Hephaestus: 'Hephaestus Dungeon', CB_Dungeon_OldCarthag: 'Old Carthag', Story_Faction_Outpost_Atre: 'Atreides Outpost', Story_Faction_Outpost_Hark: 'Harkonnen Outpost',
+    Story_HeighlinerDungeon: 'Heighliner Dungeon', CB_Dungeon_ThePit: 'The Pit', CB_Story_BanditFortress01: 'Bandit Fortress', CB_Story_DestroyedZanovar: 'Arrakeen Spaceport & Zanovar',
+    CB_Story_OrbitalMonitor: 'Sardaukar Orbital Monitor', CB_Arrakis_Story_Paranoid_PrayerRoom: 'Place of Contemplation', CB_Arrakis_Story_Glutton_DiningRoom: "The Glutton's Dining Room", CB_Arrakis_Generic_Sietch_Room: 'Sietch Talab',
+    CB_Ecolab_Bronze_Green_024: 'Bronze Green Ecology Lab 024', CB_Ecolab_Bronze_Green_089: 'Bronze Green Ecology Lab 089', CB_Ecolab_Bronze_Green_136: 'Bronze Green Ecology Lab 136',
+    CB_Ecolab_Bronze_Green_152: 'Bronze Green Ecology Lab 152', CB_Ecolab_Bronze_Green_195: 'Bronze Green Ecology Lab 195',
+    CB_Overland_M_01: 'Overland M-01', CB_Overland_S_04: 'Overland S-04', CB_Overland_S_06: 'Overland S-06', CB_Overland_S_07: 'Overland S-07', CB_Overland_S_08: 'Overland S-08',
+  };
   function mapName(text) {
     const t = str(text).trim().slice(0, 60);
-    const key = t.replace(/[\s_-]+/g, '').toLowerCase();
     if (!t || DEEP.test(t)) return t ? 'Deep Desert' : '';
-    if (Object.prototype.hasOwnProperty.call(MAP_WORDS, key)) return MAP_WORDS[key];
+    if (Object.prototype.hasOwnProperty.call(MAP_NAMES, t)) return MAP_NAMES[t];
     const stem = t.replace(/[\s_-]*[0-9]+$/, ''); // a trailing layout number is not part of the name
     if (!/^[A-Za-z][A-Za-z '_-]*$/.test(stem)) return '';
     return stem.replace(/[_-]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').split(/\s+/).filter(Boolean).join(' ');
   }
+  // The map as a player knows it: its name from the table above, else the words of its id, else (an id that cannot be made into words) the id unchanged. Never throws.
+  const mapLabel = (text) => { const t = str(text).trim().slice(0, 80); return mapName(t) || t; };
   function where(r) {
     const map = str(r.map).slice(0, 80), region = str(r.region).trim().slice(0, 80);
     if (DEEP.test(map) || DEEP.test(region)) return { map: 'Deep Desert', region: 'Deep Desert' };
-    return { map, region: region && !/[0-9]/.test(region) ? region : mapName(map) };
+    return { map: mapLabel(map), region: region && !/[0-9]/.test(region) ? region : mapName(map) };
   }
 
   // The editor files a base container by the kind of building (its own table, internal/ops/storage.go, containerGroups): the kind's name shown on the page decides the group.
@@ -268,7 +251,7 @@
       return { base_id: m.id, name: str(r.name) || str(r.type), base_type: str(r.type), owner, map: w.map, region: w.region, generators: num(r.generatorCount), pieces: num(r.buildingCount), placeables: num(r.placeableCount) };
     });
   }
-  // Power: the portal's data holds the totals of a base (how many generators, the fuel cells they hold), not the table by kind. One row of totals, drawn where the data has the
+  // Power: the snapshot holds the totals of a base (how many generators, the fuel cells they hold), not the table by kind. One row of totals, drawn where the data has the
   // generators; where it has no fuel cells "Holds" is null and the page draws a dash (never a 0 made up). The runtime is the console's own figure (the shortest reserve of the generators that hold fuel).
   function hours(seconds) {
     const m = Math.floor(seconds / 60), h = Math.floor(m / 60);
@@ -396,22 +379,20 @@
   }
 
   // What each of these tabs does not show, in words for the page (shown above the tab by the shell). Counts come from the snapshot where it has them.
+  // A note is a short lead (one or two sentences, always shown) and the rest, which the page keeps behind a More button: the two are one string, split at the first line break (source.js). No rest, no break.
+  const withMore = (lead, rest) => { const more = rest.filter((t) => t).join(' '); return more ? lead.join(' ') + '\n' + more : lead.join(' '); };
   const count = (v) => (num(v) !== null ? v : null);
   const of = (n, total) => (count(total) !== null && n <= total ? ' of ' + total.toLocaleString('en-US') : '');
   function notes(player, ids) {
-    const cr = obj(player.crafting), rs = obj(player.research), bs = obj(player.buildingSets), jn = obj(player.journey);
+    const cr = obj(player.crafting), rs = obj(player.research);
     const cut = (g) => (obj(g).truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '');
-    const nCr = crafting(player).rows.length, nRs = research(player).rows.length, nBs = buildingSets(player).rows.length;
-    const steps = JOURNEY.map(([g]) => journey(player)[g].length).reduce((a, b) => a + b, 0);
+    const nCr = crafting(player).rows.length, nRs = research(player).rows.length;
     return {
-      crafting: 'Only the recipes this character knows are listed' + (nCr ? ' (' + nCr.toLocaleString('en-US') + of(nCr, cr.total) + ')' : '') + '. The recipes it could still learn, which recipes are limited-use and how often they were used are not in the portal\'s data yet.' + unnamedNote(rowsOf(cr).filter((r) => str(r.recipe) || str(r.name)), 'recipe', 'recipes') + cut(cr),
-      research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the portal\'s data yet.' + unnamedNote(rowsOf(rs).filter((r) => str(r.key) || str(r.name)), 'entry', 'entries') + cut(rs),
-      buildingsets: 'Only the building sets this character owns or has waiting are listed' + (nBs ? ' (' + nBs.toLocaleString('en-US') + of(nBs, bs.total) + ')' : '') + '. The sets it does not have, which sets are experimental and the new buildable pieces are not in the portal\'s data yet.' + unnamedNote(rowsOf(bs).filter((r) => (str(r.item) || str(r.name)) && (r.status === 'Owned' || r.status === 'Pending')), 'set', 'sets') + cut(bs),
-      journey: 'Only the steps this character has started or finished are listed' + (steps ? ' (' + steps.toLocaleString('en-US') + ')' : '') + '. The steps it has not started and its player tags are not in the portal\'s data yet.' + unnamedNote(JOURNEY.flatMap(([g]) => rowsOf(jn[g])).filter((r) => str(r.key) || str(r.name)), 'step', 'steps') + JOURNEY.map(([g]) => cut(jn[g])).filter(Boolean).slice(0, 1).join(''),
+      crafting: 'Only the recipes this character knows are listed' + (nCr ? ' (' + nCr.toLocaleString('en-US') + of(nCr, cr.total) + ')' : '') + '. The recipes it could still learn, which recipes are limited-use and how often they were used are not in the snapshot yet.' + unnamedNote(rowsOf(cr).filter((r) => str(r.recipe) || str(r.name)), 'recipe', 'recipes') + cut(cr),
+      research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the snapshot yet.' + unnamedNote(rowsOf(rs).filter((r) => str(r.key) || str(r.name)), 'entry', 'entries') + cut(rs),
       ...notesB(player),
       ...groupD.notesD(player),
       ...notesC(player, ids),
-      ...groupEF.notesEF(player),
     };
   }
 
@@ -424,31 +405,31 @@
     const noRegion = (r) => !where(r).region;
     const hasRegion = (r) => { const t = str(r.region).trim(); return DEEP.test(str(r.map)) || DEEP.test(t) || (t !== '' && !/[0-9]/.test(t)); };
     return {
-      character: 'Inventory: the worn gear and the loadout are one group in the portal\'s data and are listed under Character, and the room (slots) is known for the backpack only. Liquid levels and augments are not in the portal\'s data yet.',
-      bases: [
-        'Only the bases this character owns are listed.',
-        ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
+      character: withMore(['Inventory: the room (slots) is known for the backpack only.', 'Liquid levels and augments are not in the snapshot yet.'], ['Unique Schematics are the schematics this character has unlocked, not items it carries, and they are counted in the total.']),
+      bases: withMore(['Only the bases this character owns are listed.', 'What the snapshot does not carry is left blank or shown as a hyphen.'], [
+        ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the snapshot yet, so it is left blank.'),
         ...sayIf(bases.some((m) => !hasRegion(m.src) && !noRegion(m.src)), 'Where the data gives no region for a base, the name of its map is shown.'),
-        'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a dash for what they hold where the fuel cells are not in the data.' : '.'),
-        ...sayIf(hasGen.length > 0, 'In the Power table, Empty is the time until the first generator that holds fuel runs out' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) === null) ? ', and Full is a dash where the data has no fuel capacity.' : '.')),
-        'Water shows all the water containers of a base as one row; their kinds are not in the portal\'s data yet.',
+        'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a hyphen for what they hold where the fuel cells are not in the data.' : '.'),
+        ...sayIf(hasGen.length > 0, 'In the Power table, the Empty column is the time until the first generator that holds fuel runs out' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) === null) ? ', and the Full column is a hyphen where the data has no fuel capacity.' : '.')),
+        'Water shows all the water containers of a base as one row; their kinds are not in the snapshot yet.',
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
           ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'Where the data has no capacity for a container, only the slots it uses are shown.'),
+          ...sayIf(obj(player.storage).truncated === true, 'The snapshot was cut short, so a container may show fewer items than it holds.'),
+          ...sayIf(boxes.some((c) => !Array.isArray(c.items)), 'A container the data gives no item list for opens as empty here; that does not mean it holds nothing.'),
           'Slots used counts stacks; the slot of an item is not in the data, and its quantity is the total of its stacks.']),
-      ].join(' '),
-      vehicles: [
-        'Only the vehicles this character owns are listed.',
-        ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.']
-          : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a dash where the portal\'s data has no fuel amount.')),
-        ...(keptCars.length ? [keptCars.length + (keptCars.length === 1 ? ' vehicle is' : ' vehicles are') + ' stored or waiting for recovery and ' + (keptCars.length === 1 ? 'is' : 'are') + ' listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the portal\'s data for ' + (keptCars.length === 1 ? 'it' : 'them') + '.'] : []),
-        ...(cars.some((r) => list(r.modules).length) ? [] : ['The parts of a vehicle are not in the portal\'s data yet.']),
-        ...(keptCars.length || all.some((r) => str(r.lifecycle_state) !== '') ? [] : ['The vehicles that are stored or waiting for recovery are not in the portal\'s data yet.']),
+      ]),
+      vehicles: withMore(['Only the vehicles this character owns are listed.', 'What the snapshot does not carry is left blank or shown as a hyphen.'], [
+        ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a hyphen: the snapshot has the fuel percentage, not the amount and the tank size.']
+          : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a hyphen where the snapshot has no fuel amount.')),
+        ...(keptCars.length ? [keptCars.length + (keptCars.length === 1 ? ' vehicle is' : ' vehicles are') + ' stored or waiting for recovery and ' + (keptCars.length === 1 ? 'is' : 'are') + ' listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the snapshot for ' + (keptCars.length === 1 ? 'it' : 'them') + '.'] : []),
+        ...(cars.some((r) => list(r.modules).length) ? [] : ['The parts of a vehicle are not in the snapshot yet.']),
+        ...(keptCars.length || all.some((r) => str(r.lifecycle_state) !== '') ? [] : ['The vehicles that are stored or waiting for recovery are not in the snapshot yet.']),
         'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank' + (cars.some((r) => isObj(r.cargo) && num(r.cargo.maxVolume) !== null) ? '.' : ' and the volume is not in the data.'),
         ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
-        ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
+        ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the snapshot yet, so it is left blank.'),
         ...sayIf(cars.some((r) => !hasRegion(r) && !noRegion(r)), 'Where the data gives no region for a vehicle, the name of its map is shown.'),
-      ].join(' '),
+      ]),
     };
   }
 
@@ -607,7 +588,7 @@
       const gone = ['Each faction\'s own progress on a house', 'whether a reward was collected', ...(nTerms ? [] : ['earlier terms']), ...(hasPool ? [] : ['the decree rotation'])];
       const joined = gone.length > 1 ? gone.slice(0, -1).join(', ') + ' and ' + gone[gone.length - 1] : gone[0];
       return [
-        joined + ' are not in the portal\'s data yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded' + (hasPool ? '.' : ', and the decree list holds only the decrees the term names.'),
+        joined + ' are not in the snapshot yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded' + (hasPool ? '.' : ', and the decree list holds only the decrees the term names.'),
         ...(nTerms ? ['The data holds ' + nTerms + (nTerms === 1 ? ' term' : ' terms') + ' (who reigned and won, the decrees and the houses taken) but not what you gave in them, and the page lists an earlier term only with a row of yours, so the Earlier terms list is empty and the page only counts the terms to say whether there are earlier ones.'] : []),
         ...(hasPool ? ['The decree list is the server\'s decree pool, with the pool flag and the rotation marked; the weight of a decree is in the data and not shown.'] : []),
       ];
@@ -615,13 +596,17 @@
     // What the Landsraad tab does not show, in words for the page.
     function notesD(player) {
       const L = obj(player.landsraad);
-      return { landsraad: [
-        'The houses, goals, tiers and the places of the houses are shown; the places are fixed game facts and not read from the save.',
-        ...(L.contributionsKnown === true ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it and the filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
+      const known = L.contributionsKnown === true;
+      return { landsraad: withMore([
+        'The houses, goals, tiers and decrees as of the last sync.',
+        ...(known ? [] : ['Your own progress is not in the snapshot for this server, so every house shows none of it.']),
+      ], [
+        'The places of the houses are shown too; the places are fixed game facts and not read from the save.',
+        ...(known ? [] : ['The filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
         ...landsraadGaps(L),
         'Ends in is the time left as of the data, not from now.',
         'The map pictures of the Hagga Basin and the Deep Desert are not shown: those places are text only.',
-      ].join(' ') };
+      ]) };
     }
     return { landsraad, withRewardItems, notesD };
   })();
@@ -641,19 +626,23 @@
   // id of the editor's own picture table (fixed, pinned, read by the shell from its own server) whose last part, put into words, is the name and whose second part is the type. A label that
   // fits no id, or more than one, or an id that two skills would take, gets no tag and so no picture; nothing is guessed.
   const skillWords = (part) => part.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  // The console's word for a kind and the game's tag part are one family: Passive is Attribute or Science, Technique is Perk, Spice effect is Spice (the same table as SKILL_CHIP, kept apart so a type is never a tag part).
+  const SKILL_FAMILY = { attribute: 'passive', science: 'passive', passive: 'passive', perk: 'technique', technique: 'technique', spice: 'spice', 'spice effect': 'spice' };
+  const skillFamily = (kind) => { const k = kind.trim().toLowerCase(); return Object.prototype.hasOwnProperty.call(SKILL_FAMILY, k) ? SKILL_FAMILY[k] : k; };
+  const skillKey = (kind, name) => skillFamily(kind) + '|' + name.toLowerCase().replace(/[^a-z0-9]/g, '');
   function skillTags(rows, ids) {
     const byLabel = new Map();
     for (const id of Array.isArray(ids) ? ids : []) {
       if (typeof id !== 'string' || id.length > 100 || !SKILL_TAG.test(id)) continue;
       const parts = id.split('.');
       if (parts.length < 3) continue;
-      const key = parts[1].toLowerCase() + '|' + skillWords(parts[parts.length - 1]);
+      const key = skillKey(parts[1], skillWords(parts[parts.length - 1]));
       byLabel.set(key, byLabel.has(key) ? null : id);
     }
     const want = new Map(), uses = new Map();
     for (const r of rows) {
       if (typeof r.module === 'string' && SKILL_TAG.test(r.module)) continue;
-      const key = str(r.type).trim().toLowerCase() + '|' + str(r.name).trim().replace(/\s+/g, ' ').toLowerCase(), id = byLabel.get(key);
+      const id = byLabel.get(skillKey(str(r.type), str(r.name)));
       if (id) { want.set(r, id); uses.set(id, (uses.get(id) || 0) + 1); }
     }
     for (const [r, id] of [...want]) if (uses.get(id) !== 1) want.delete(r);
@@ -721,7 +710,7 @@
     const answer = specsAnswer(player).rows, tracks = answer.length, listed = answer.filter((r) => r.keystones).length;
     return {
       skills: [
-        'Only the skills the portal\'s data holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the portal\'s data yet, so "to max" counts show 0 pts.',
+        'Only the skills the snapshot holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the snapshot yet, so a school is one list and no cost to max is shown.',
         ...sayIf(m.noSchool > 0, m.noSchool + (m.noSchool === 1 ? ' skill has' : ' skills have') + ' no school in the data and ' + (m.noSchool === 1 ? 'is' : 'are') + ' listed under "School not reported".'),
         ...sayIf(m.noTag > 0, (m.noTag === 1 ? 'A skill has' : m.noTag + ' skills have') + ' no picture: the portal could not tell which of the game\'s skills ' + (m.noTag === 1 ? 'it is' : 'they are') + ' from the name and type in its data.'),
         ...sayIf(m.noRank > 0, m.noRank + (m.noRank === 1 ? ' skill has' : ' skills have') + ' no rank or highest rank in the data and show "Rank unknown"; the words "Not in the catalog" on such a row mean the portal lacks the rank, not that the game does not know the skill.'),
@@ -733,46 +722,16 @@
         ...(listed
           ? [(listed === tracks ? 'Every specialization lists' : listed + ' of the ' + tracks + ' specializations list') + ' ' + (listed === tracks ? 'its' : 'their') + ' keystones by name with whether each is earned.',
             ...sayIf(listed < tracks, 'The others show only how many keystones are earned of how many.')]
-          : ['The keystone list (the name of each keystone and which are earned) is not in the portal\'s data yet: only how many are earned of how many is drawn.']),
+          : ['The keystone list (the name of each keystone and which are earned) is not in the snapshot yet: only how many are earned of how many is drawn.']),
         ...sayIf(tracks < 5, tracks === 0 ? 'The data has no specialization.' : 'The data has ' + tracks + ' of the five specializations; the others are left out.'),
       ].join(' '),
     };
   }
 
-  // ---- group (e) and (f), issue 133: the answers the page needs to start and draw in a read-only state, and the catalogue parts the portal can serve. Each answer below is one the page
-  // asks for and that would otherwise be the stand-in's empty default: the Customizations tab (it cannot draw from an empty answer) and the Help tab (it would say its pages could not be read).
+  // ---- group (e) and (f), issue 133: the answers the page needs to start and draw in a read-only state, and the catalogue parts the portal can serve. The one answer below is one the page
+  // asks for and that would otherwise be the stand-in's empty default: the Help tab (it would say its pages could not be read).
   // The start-up and header answers (the save state, the launch pass, the about line) are the chrome section below; the page in read-only mode ignores their content (no banner, no switch).
   const groupEF = (function () {
-    const slug = (v) => str(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'other';
-    const CT_MAX_ROWS = 2000;
-    // Customizations: the cosmetics the character has unlocked or has waiting, in sets (the collector's groups). The set counts are the whole set, so a card reads "N of M unlocked"; the
-    // cosmetics the character has not unlocked are not listed (only counted), and the part of the answer that says whether the character has a library is present only when the data does.
-    function customizations(player) {
-      const c = player.customizations;
-      if (!c || typeof c !== 'object' || Array.isArray(c) || !Array.isArray(c.rows)) return { rows: [], groups: [], libraryAvailable: false, libraryCount: 0 };
-      const rows = [], seen = new Set();
-      for (const r of rowsOf(c).slice(0, CT_MAX_ROWS)) {
-        const id = str(r.item).slice(0, 120) || str(r.name).slice(0, 120);
-        if (!id || seen.has(id) || (r.status !== 'Unlocked' && r.status !== 'Pending')) continue;
-        seen.add(id);
-        const group = str(r.group).trim().slice(0, 60) || 'Other';
-        rows.push({ id, name: rowName(r.name, id), group, groupId: slug(group), learned: false, inInventory: r.status === 'Pending', inCatalog: false, unlocked: r.status === 'Unlocked' });
-      }
-      rows.sort((a, b) => (a.group < b.group ? -1 : a.group > b.group ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      const groups = new Map();
-      for (const g of rowsOf({ rows: c.groups })) {
-        const name = str(g.name).trim().slice(0, 60) || 'Other', count = whole(g.total) && g.total > 0 ? g.total : 0;
-        const prev = groups.get(slug(name));
-        groups.set(slug(name), { id: slug(name), name: prev ? prev.name : name, count: (prev ? prev.count : 0) + count, requirement: '' });
-      }
-      for (const r of rows) {
-        const g = groups.get(r.groupId) || { id: r.groupId, name: r.group, count: 0, requirement: '' };
-        g.count = Math.max(g.count, rows.filter((x) => x.groupId === r.groupId).length);
-        groups.set(r.groupId, g);
-      }
-      const groupList = [...groups.values()].filter((g) => g.count > 0).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-      return { rows, groups: groupList, libraryAvailable: true, libraryCount: rows.filter((r) => r.unlocked).length };
-    }
     // Help: one page about the portal itself, in the page's own Help format (a small Markdown subset; a link to another page is the only link kind it draws). The editor's own Help pages
     // describe the editor's write features and its local program, which the portal does not have, so they are not shown here.
     const HELP_BODY = [
@@ -783,7 +742,7 @@
       '## What it shows',
       '',
       '- **Character**: the backpack and the other inventories the snapshot holds, and the standing with each faction.',
-      '- **Crafting, Research, Building sets, Customizations and Journey**: what this character knows, owns, has unlocked or has started. What it does not have is not listed; the line above each tab says so.',
+      '- **Crafting and Research**: the recipes this character knows and the research it has. What it does not have is not listed; the line above each tab says so.',
       '- **Skills and Specialization**: the skills in the data, the points, and how far each of the five specializations has come.',
       '- **Bases and Vehicles**: the character\'s own bases (power, water, containers) and own vehicles.',
       '- **Landsraad**: the houses, their goals and the tiers they pay.',
@@ -797,13 +756,7 @@
       'Anything that would let someone else find the character, such as the character\'s numbers in the game database or its position on the map, is not in the snapshot and so is not here.',
     ].join('\n');
     const help = () => ({ pages: [{ id: 'index', file: 'index.md', title: 'The Player Portal', body: HELP_BODY }] });
-    function notesEF(player) {
-      const c = customizations(player), n = c.rows.length, k = obj(player.customizations);
-      return { customizations: c.libraryAvailable
-        ? 'Only the cosmetics this character has unlocked or has waiting are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. Each set shows how many of its cosmetics the character has, out of all the set holds; the ones it does not have are not in the portal\'s data, so the Not owned view is empty and the sets\' requirements are not shown.' + unnamedNote(rowsOf(k).filter((r) => (str(r.item) || str(r.name)) && (r.status === 'Unlocked' || r.status === 'Pending')), 'cosmetic', 'cosmetics') + (k.truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '')
-        : 'The portal\'s data has no customization record for this character, so nothing is listed. The message below about a missing library describes the data, not the character.' };
-    }
-    return { customizations, help, notesEF };
+    return { help };
   })();
 
   const SAVE_STATE = () => ({ autoRefill: { waiting: false, why: '' }, blockDetail: '', blockReason: '', changedOnDisk: false, dirty: false, gameCheckError: '', gameMode: 'none', gameProcesses: null,
@@ -829,13 +782,9 @@
       '/api/catalog/items': groupD.withRewardItems(catalog(player), player),
       '/api/player/research': research(player),
       '/api/player/crafting': crafting(player),
-      '/api/player/building-sets': buildingSets(player),
-      '/api/player/journey/browse': journey(player),
-      '/api/player/tags': [],
       ...basesRoutes(player),
       '/api/vehicles': vehicles(player),
       '/api/landsraad': groupD.landsraad(player, observedAt),
-      '/api/player/customizations': groupEF.customizations(player),
       '/api/help': groupEF.help(),
       '/api/player/skills': skillsAnswer(player, ids),
       '/api/player/specs': specsAnswer(player),

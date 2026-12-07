@@ -196,6 +196,7 @@ class CharacterTabs(Base):
         self.assertEqual(player["inventory"], {"maxSlots": 40, "maxVolume": 225, "truncated": False, "rows": [
             {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack", "augments": ["T1_Augment_Test"]},
             {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},
+            {"item": "Pistol", "category": "Weapons", "stacks": 1, "quality": 2, "slot": 1, "kind": "Loadout"},
             {"item": "Plan", "stacks": 1, "kind": "Schematics"}]})  # an item without a key is dropped; no id, augment or inventory id kept
         self.assertEqual(player["customizations"], {"total": 3, "unlocked": 1, "pending": 1, "truncated": False, "groups": [
             {"name": "Atreides", "total": 2, "unlocked": 1}, {"name": "Smuggler", "total": 1, "unlocked": 0}], "rows": [

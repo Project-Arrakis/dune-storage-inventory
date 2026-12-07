@@ -25,7 +25,8 @@
    "storage": 2
   },
   "/shell/source.js": {
-   "fetch": 1
+   "fetch": 1,
+   "location change": 1
   },
   "/shell/standin.js": {
    "fetch": 1

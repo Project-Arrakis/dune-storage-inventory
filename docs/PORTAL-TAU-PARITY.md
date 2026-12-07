@@ -99,6 +99,28 @@ What this pass added to the data path: the collector reads `skill_points_spent` 
 
 These are reference constants, not fields of the feed: the XP cap (44,182) and the top level (100), and closed tables in `portal/js/reference.js`, each labelled where it is used: the five line names in Tau's order, the line each house raises (the public community tracker's table, as Tau uses it), and the decree names and effect lines (from the game's decree table through Tau). The school icons are the Console's own pictures. See `THIRD_PARTY_NOTICES.md`.
 
+## Pages the new page does not have (issue 206)
+
+The new page (`/new/`) has no Building sets, Customizations or Journey page. The operator decided on 2026-12-06 to drop all three from it (Customizations had been held until then; it is dropped, not waiting). The editor's page draws its row of Player pages from a list inside its own script, which is vendored and never edited, so the shell takes the three buttons out of the row each time the page draws it (`dropPages` in `portal/shell/source.js`), and the adapter no longer answers the routes of the three pages or writes a note for them. A view kept from before (the page puts back the page it was left on after a refresh) opens on the first page, Character. The classic page keeps its own Building sets and Journey tabs. Status: **Dropped (decided)**.
+
+| Tau page | New page | Status |
+| --- | --- | --- |
+| Building sets | none | Dropped (decided, issue 206) |
+| Customizations | none | Dropped (decided, issue 206) |
+| Journey | none | Dropped (decided, issue 206) |
+
+## The player's chrome on /new/
+
+The new page (`/new/`) carries the classic page's chrome, drawn by `portal/shell/source.js` from the profile and the datasets it already reads (issue 185). Nothing here writes, nothing is stored in the browser, and no id of an account or of the game's database is shown.
+
+| Classic page | New page | Status |
+| --- | --- | --- |
+| Character switch ("All characters", then one button per character and server) | One button per character, "Name · Server", in a bar under the header, only when the profile lists more than one dataset. A button is a link to this page with the position of the dataset in its address (`?c=2`); an address with no position, or one the reader does not have, shows the first character. The "All characters" view (Currency, Guilds) is not on this page | Adapted |
+| Snapshot pill in the header ("Snapshot 06:32, 2 min ago", "Old snapshot" past a day) | "Synced 06:32" in the header (the title of the pill has the age), "Old 28 Nov 06:32" past a day (short, so the header stays two rows on a phone), "No snapshot time" when the dataset has none | Adapted |
+| Update banner: "Updating your data. You are looking at the snapshot from ...", the late wording, "Updated. A newer snapshot of your data is ready." with "Show the new data" | The same words and the same rules (a poll of the profile every 20 s while updating, every 60 s while late, none while the page is hidden). "Show the new data" loads the page again, which reads the newer data | Done |
+| Hide names | The same names and aliases ("Character #1", "Base #2", ...). The page keeps the choice in its address (`?h=1`, with the character, so a switch keeps it) and nothing else; it is not stored. Turning it off loads the page without it | Adapted |
+| Sign out, Sign out everywhere, "Unlink and delete my data" (and its tick box) | One link, "Account page: sign out or delete data", to the signed-in home page ("Imperium home" on the classic page), where those controls and their confirmation are. They are POSTs with a per-session token that only that page holds; the new page sends no POST (its stand-in refuses every one) and never reads the home page, so no script on it can reach the token | Adapted (a link, by design) |
+
 ## Storage
 
 The Storage tab follows Tau's Bases > Inventory (a base's containers and what is in them) and the cargo hold of a vehicle (Vehicles, open row). Tau has no page of its own called Storage, so the tab gathers the two. It reads `player.storage` and `player.vehicles[].cargo` (docs/PORTAL.md item 24). Read-only.

@@ -102,7 +102,7 @@ class Table(unittest.TestCase):
         for row in rows:
             tree, _, rest = row["path"].partition("/")
             ext = os.path.splitext(rest)[1].lower()
-            if row["path"] in hosted_static.NOT_SERVED or ext not in hosted_static.TYPES:
+            if row["path"] in hosted_static.NOT_SERVED or ext not in hosted_static.TYPES or (ext == ".txt" and row["path"] not in hosted_static.SERVED_TEXT):
                 continue
             if tree == "tau":
                 expected["/" + rest] = row
@@ -161,6 +161,21 @@ class Table(unittest.TestCase):
                         for ref in re.findall(r"url\(['\"]?([^'\")]+)['\"]?\)", f.read()):
                             if not ref.startswith(("data:", "/", "#")):
                                 self.assertIsNotNone(table.get("/design/" + ref), (name, ref))
+
+    def test_the_licence_texts_are_served_as_plain_text_and_no_other_text_file_is(self):
+        table = hosted_static.Table.load(REAL)
+        with open(os.path.join(REAL, "MANIFEST.json"), encoding="utf-8") as f:
+            rows = json.load(f)["files"]
+        texts = [row["path"] for row in rows if row["path"].lower().endswith(".txt")]
+        self.assertIn("design/assets/fonts/DuneRise-OFL.txt", texts)  # a second .txt file is in the manifest and is not served
+        self.assertEqual(hosted_static.SERVED_TEXT, ("tau/notices/tau-HOSTED-NOTICES.txt",))
+        self.assertEqual(sorted(u for u in table.entries if u.endswith(".txt")), ["/notices/tau-HOSTED-NOTICES.txt"])
+        entry = table.get("/notices/tau-HOSTED-NOTICES.txt")
+        self.assertEqual((entry.content_type, entry.kind, entry.cache, entry.immutable), ("text/plain; charset=utf-8", "text", REVALIDATE, False))
+        self.assertIn(b"MIT License", entry.body)
+        self.assertIsNone(table.get("/notices/tau-art-notice.md"))
+        self.assertIsNone(table.get("/notices/tau-LICENSE"))
+        self.assertIsNone(table.get("/design/fonts/DuneRise-OFL.txt"))
 
     def test_classes_follow_the_type_and_a_picture_is_immutable_only_when_its_name_is_its_own_hash(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -390,7 +405,7 @@ class Answers(unittest.TestCase):
         self.assertEqual(set(hosted_static.NEUTRAL), asked)  # a re-pin that adds or renames a picture fails here, not in a reader's console
         self.assertEqual(len(hosted_static.NEUTRAL), len(set(hosted_static.NEUTRAL)))
         table = hosted_static.Table.load(REAL)
-        self.assertEqual(sorted(table.neutral.keys() - set(hosted_static.NEUTRAL_STANDARDS) - set(hosted_static.NEUTRAL_ITEMS)), sorted(asked))  # the 28, and the two standards of issue 149 and the 96 reward pictures of issue 192 beside them
+        self.assertEqual(sorted(table.neutral.keys() - set(hosted_static.NEUTRAL_STANDARDS)), sorted(asked))  # the 28, and the two standards of issue 149 beside them (the 96 reward pictures of issue 192 are aliases since issue 212)
         self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
         self.assertFalse(any(u.startswith("/categories/") for u in table.entries))
         for url in ("/categories/", "/categories", "/categories/combat_icon.PNG", "/categories/Combat_icon.png", "/categories/combat_icon.png/",
@@ -424,31 +439,95 @@ class Answers(unittest.TestCase):
         self.assertEqual(site.a.get("/lcc/art/standards/other.png")[0], 404)
         self.assertEqual(Browser(site.env).get(sorted(asked)[0])[0], 404)  # no session, no answer
 
-    def test_the_96_reward_picture_addresses_are_the_ones_the_vendored_board_can_ask_for_and_each_is_an_empty_200(self):
+    def test_the_96_reward_picture_addresses_are_the_ones_the_vendored_board_can_ask_for_and_each_is_the_item_picture_it_names(self):
+        """Issue 212: each reward address is an alias of the vendored item picture of that item (no new bytes), found through the item table's own ids."""
         with open(os.path.join(REAL, "tau", "lcc", "lcc.js"), encoding="utf-8") as f:
             source = f.read()
         block = re.search(r"const ITEM_PICS = new Set\(\[(.*?)\]\);", source, re.S).group(1)
-        asked = {"/lcc/art/items/" + name + ".webp" for name in re.findall(r"'([A-Za-z0-9_]+)'", block)}
+        names = re.findall(r"'([A-Za-z0-9_]+)'", block)
+        asked = {"/lcc/art/items/" + name + ".webp" for name in names}
         self.assertEqual(len(asked), 96)
-        self.assertEqual(set(hosted_static.NEUTRAL_ITEMS), asked)  # a re-pin that adds or renames a reward picture fails here, not in a reader's console
-        self.assertEqual(len(hosted_static.NEUTRAL_ITEMS), len(set(hosted_static.NEUTRAL_ITEMS)))
+        self.assertEqual(set(hosted_static.REWARD_ADDRESSES), asked)  # a re-pin that adds or renames a reward picture fails here, not in a reader's console
+        self.assertEqual(len(hosted_static.REWARD_ADDRESSES), len(set(hosted_static.REWARD_ADDRESSES)))
         self.assertIn("/lcc/art/items/T6RangeFinder.webp", asked)  # the one the preview run asked for
         table = hosted_static.Table.load(REAL)
-        self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing vendored stands behind one
+        self.assertEqual(sorted(table.entries.keys() & asked), [])  # nothing is vendored under the reward's own address
         self.assertFalse(any(u.startswith("/lcc/art/items/") for u in table.entries))
+        self.assertEqual(sorted(table.aliases), sorted(asked))  # every one resolved: none fell back to the empty answer
+        self.assertEqual(sorted(table.neutral.keys() & asked), [])
+        with open(os.path.join(REAL, "tau", "item-pictures", "map.json"), encoding="utf-8") as f:
+            item_map = json.load(f)
+        by_index = {n: t for t, n in item_map["textures"].items()}
+        files = set()
+        for name in names:
+            self.assertIn(name, item_map["ids"], name)  # the reward's name is an item id of the item table
+            index = item_map["ids"][name]
+            self.assertNotIn(index, item_map["generic"], name)  # an own texture, never one of the shared generic ones
+            target = "/item-pictures/%s.png" % by_index[index]
+            files.add(target)
+            entry, source_entry = table.get("/lcc/art/items/%s.webp" % name), table.entries[target]
+            self.assertIs(entry.body, source_entry.body, name)  # the same bytes: nothing was added
+            self.assertEqual((entry.content_type, entry.kind, entry.cache, entry.etag, entry.sha256), ("image/png", "alias", REVALIDATE, source_entry.etag, source_entry.sha256), name)
+            self.assertTrue(entry.body.startswith(b"\x89PNG\r\n\x1a\n") and entry.body, name)
+            self.assertEqual(digest(entry.body)[:12], by_index[index], name)  # and the file really is the one its hash name says
+        self.assertEqual(len(files), 92)  # 96 names, 92 distinct pictures (some rewards share one)
+        from portal_guards import load_budgets  # the picture block of the budgets file (issue 212): what the stage adds to what is served
+        pictures = load_budgets()["pictures"]
+        self.assertEqual(len(table.aliases), pictures["reward aliases"])
+        vendored = {id(e.body) for e in table.entries.values()}
+        self.assertEqual(sum(len(e.body) for e in table.aliases.values() if id(e.body) not in vendored), pictures["reward alias new bytes"])  # no byte that is not already served
+        self.assertEqual(pictures["new picture files"], 0)
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "portal", "art")), "a picture file was added: raise 'new picture files' and add portal/art/MANIFEST.json")
         for url in ("/lcc/art/items/", "/lcc/art/items", "/lcc/art/items/T6RangeFinder.WEBP", "/lcc/art/items/t6rangefinder.webp", "/lcc/art/items/T6RangeFinder.webp/",
-                    "/lcc/art/items/T6RangeFinder.png", "/lcc/art/items/Other.webp", "/lcc/art/items/../lcc.js", "/lcc/art/items//T6RangeFinder.webp", "/lcc/art/items/manifest.json"):
-            self.assertIsNone(table.get(url), url)
+                    "/lcc/art/items/T6RangeFinder.png", "/lcc/art/items/Other.webp", "/lcc/art/items/../lcc.js", "/lcc/art/items//T6RangeFinder.webp", "/lcc/art/items/manifest.json",
+                    "/lcc/art/items/StorageContainer_Patent.webp", "/lcc/art/items/T6RangeFinder.webp%2e"):
+            self.assertIsNone(table.get(url), url)  # another item of the table is not a reward address: only the fixed 96 are
         site = Site(self, vendor=REAL)
-        for url in sorted(asked):
-            entry = table.get(url)
-            self.assertEqual((entry.body, entry.content_type, entry.kind, entry.cache), (b"", "image/png", "neutral", REVALIDATE), url)
         for url in ("/lcc/art/items/T6RangeFinder.webp", sorted(asked)[0], sorted(asked)[-1]):
+            entry = table.get(url)
             status, headers, body = site.a.get(url)
-            self.assertEqual((status, body, headers["content-type"], headers["content-length"], headers["cache-control"]), (200, b"", "image/png", "0", REVALIDATE), url)
+            self.assertEqual((status, body, headers["content-type"], headers["content-length"], headers["cache-control"], headers["etag"]),
+                             (200, entry.body, "image/png", str(len(entry.body)), REVALIDATE, entry.etag), url)
             self.check_security(headers, url)
+            status, headers, body = site.a.get(url, headers={"If-None-Match": entry.etag})
+            self.assertEqual((status, body), (304, b""), url)
+            self.check_security(headers, "304 " + url)
         self.assertEqual(site.a.get("/lcc/art/items/Other.webp")[0], 404)
-        self.assertEqual(Browser(site.env).get("/lcc/art/items/T6RangeFinder.webp")[0], 404)  # no session, no answer
+        visitor = Browser(site.env)
+        self.assertEqual(visitor.get("/lcc/art/items/T6RangeFinder.webp")[0], 404)  # no session, no answer
+        status, headers, _ = visitor.get("/lcc/art/items/T6RangeFinder.webp", headers={"If-None-Match": "*"})
+        self.assertEqual((status, headers["cache-control"]), (404, "no-store"))  # a 304 would tell a visitor which names exist
+        switch(site.env, "off\n")
+        self.assertEqual(site.a.get("/lcc/art/items/T6RangeFinder.webp")[0], 404)  # one switch, all or nothing
+        switch(site.env, "on\n")
+        self.assertEqual(site.a.get("/lcc/art/items/T6RangeFinder.webp")[0], 200)
+
+    def test_a_reward_address_whose_item_the_table_cannot_resolve_is_the_old_empty_200_and_a_bad_alias_is_refused(self):
+        table = hosted_static.Table()
+        self.assertIsNone(table.item_picture_for("T6RangeFinder"))  # no table at all
+        url = hosted_static.REWARD_ADDRESSES[0]
+        table.add_neutral(url)
+        self.assertEqual(table.get(url).body, b"")
+        t = hosted_static.Table()
+        t.add("/item-pictures/map.json", b'{"ids":{"T6RangeFinder":0,"Bad":1},"textures":{"%s":0,"zz":1}}' % digest(PIC)[:12].encode(), ".json")
+        t.add(HASHED, PIC, ".png", immutable=True)
+        t.add("/app.js", b"x", ".js")
+        self.assertEqual(t.item_picture_for("T6RangeFinder"), HASHED)
+        self.assertIsNone(t.item_picture_for("Bad"))  # a texture name that is not 12 hex digits is never an address
+        self.assertIsNone(t.item_picture_for("Nobody"))
+        self.assertIsNone(t.item_picture_for("__proto__"))
+        g = hosted_static.Table()
+        g.add("/item-pictures/map.json", b'{"ids":{"G":0,"Two":1},"textures":{"%s":0,"%s":1,"bbbbbbbbbbbb":1},"generic":[0]}' % (digest(PIC)[:12].encode(), digest(OTHER)[:12].encode()), ".json")
+        g.add(HASHED, PIC, ".png", immutable=True)
+        self.assertIsNone(g.item_picture_for("G"))  # the table's own picture is a shared generic texture: never a reward's or a building's picture
+        self.assertIsNone(g.item_picture_for("Two"))  # two textures claim one index: none (the page's script agrees)
+        reward = "/lcc/art/items/T6RangeFinder.webp"
+        t.add_alias(reward, HASHED)
+        self.assertEqual((t.get(reward).body, t.get(reward).kind), (PIC, "alias"))
+        for url, target in ((reward, HASHED), ("/lcc/art/items/Other.webp", HASHED), ("/categories/combat_icon.png", HASHED), ("/lcc/art/items/T6BladePart.webp", "/app.js"),
+                            ("/lcc/art/items/T6BladePart.webp", "/item-pictures/map.json"), ("/lcc/art/items/T6BladePart.webp", "/item-pictures/aaaaaaaaaaaa.png")):
+            with self.assertRaises(ValueError, msg=(url, target)):
+                t.add_alias(url, target)  # twice, not a reward address, not under /item-pictures/, not a picture, not in the table
 
     def test_a_category_address_is_an_empty_200_with_every_header_of_a_static_answer_and_a_304_on_repeat(self):
         site = Site(self, vendor=REAL)
@@ -529,7 +608,7 @@ class Answers(unittest.TestCase):
     def test_the_data_routes_and_every_error_answer_are_no_store(self):
         site = Site(self, vendor=REAL)
         for path in ("/portal/data/profile.json", "/portal/data/d1.json", "/classic/data/profile.json", "/classic/data/d1.json",
-                     "/portal/data/d9.json", "/portal/", "/classic/", "/portal/js/main.js", "/classic/js/main.js", "/", "/nope"):
+                     "/portal/data/d9.json", "/", "/nope"):
             status, headers, _ = site.a.get(path)
             self.assertEqual(headers["cache-control"], "no-store", (path, status))
         self.assertEqual(Browser(site.env).get("/app.js")[1]["cache-control"], "no-store")
@@ -724,7 +803,7 @@ class Classic(unittest.TestCase):
             for path in ("js/load.js", "js/main.js", "css/portal.css", "css/tokens.css", "index.html"):
                 one, two = a.get("/classic/" + path), a.get("/portal/" + path)
                 self.assertEqual((one[0], one[2]), (200, two[2]), path)
-                self.assertEqual(one[1]["cache-control"], "no-store")
+                self.assertEqual(one[1]["cache-control"], REVALIDATE)  # a file of the page: revalidated with its ETag (issue 239), the data stays no-store
             self.assertIn(b'credentials: "same-origin"', a.get("/classic/js/load.js")[2])
             status, headers, body = a.get("/classic/data/profile.json")
             self.assertEqual((status, headers["cache-control"]), (200, "no-store"))
@@ -742,6 +821,104 @@ class Classic(unittest.TestCase):
             status, headers, _ = Browser(env).get("/classic/")
             self.assertEqual((status, headers["location"]), (303, "/"))
             self.assertEqual(Browser(env).get("/classic/data/d1.json")[0], 404)
+
+    def test_the_classic_files_are_cached_by_etag_and_answer_304_but_only_to_a_signed_in_player(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        paths = ["/portal/", "/classic/", "/portal/index.html", "/portal/js/main.js", "/classic/js/load.js", "/portal/css/portal.css",
+                 "/portal/img/specialization/combat.png"]
+        for path in paths:
+            status, headers, body = a.get(path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(headers["etag"], '"%s"' % digest(body), path)  # a strong ETag: the SHA-256 of the bytes sent
+            self.assertEqual((headers["cache-control"], headers["vary"]), (REVALIDATE, "Cookie"), path)
+            self.assertEqual(headers["x-content-type-options"], "nosniff")
+            self.assertNotIn("immutable", headers["cache-control"])
+            self.assertNotIn("public", headers["cache-control"])
+            csp = headers["content-security-policy"]  # the pages' own policy: no typeface here, forms nowhere
+            self.assertIn("default-src 'none'", csp)
+            self.assertIn("form-action 'none'", csp)
+            self.assertNotIn("font-src", csp)
+            self.assertNotIn("unsafe", csp)
+            for tag in (headers["etag"], "W/" + headers["etag"], '"other", ' + headers["etag"], "*"):
+                status, again, empty = a.get(path, headers={"If-None-Match": tag})
+                self.assertEqual((status, empty, again["etag"], again["cache-control"]), (304, b"", headers["etag"], REVALIDATE), (path, tag))
+            self.assertEqual(a.get(path, headers={"If-None-Match": '"nope"'})[0], 200, path)
+            visitor = Browser(env)  # no session: the plain 404 (the page itself goes to the sign-in home), never a 304 and never an ETag
+            status, h, _ = visitor.get(path, headers={"If-None-Match": headers["etag"]})
+            self.assertEqual(status, 303 if path in ("/portal/", "/classic/") else 404, path)
+            self.assertNotIn("etag", h)
+            self.assertEqual(h["cache-control"], "no-store")
+        self.assertEqual(a.get("/portal/")[1]["etag"], a.get("/classic/")[1]["etag"])
+        self.assertEqual(a.get("/portal/")[1]["etag"], a.get("/portal/index.html")[1]["etag"])
+        self.assertNotEqual(a.get("/portal/js/main.js")[1]["etag"], a.get("/portal/js/load.js")[1]["etag"])
+        self.assertIn(b'credentials: "same-origin"', a.get("/portal/js/load.js")[2])  # the one change on the way out is part of what the ETag names
+        # a head request answers the headers and no body
+        status, headers, body = a.request("HEAD", "/portal/js/main.js")[:3]
+        self.assertEqual((status, body), (200, b""))
+        self.assertEqual(headers["etag"], a.get("/portal/js/main.js")[1]["etag"])
+
+    def test_the_classic_files_are_in_the_static_buckets_and_never_charge_the_data_route(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, **{"read": (3, 0.0001), "all": (5, 0.0001)}))
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.app.limiter.buckets.clear()
+        names = hosted_pilot.classic_names(hosted_pilot.PORTAL_DIR)
+        self.assertGreater(len(names), 45)
+        statuses = collections.Counter(a.get("/portal/" + n)[0] for n in names)
+        self.assertEqual(statuses, {200: len(names)})  # far more than the data route's own budget of 3 and 5
+        self.assertEqual([k for k in env.app.limiter.buckets if k[0] in ("read", "all")], [])
+        self.assertEqual(a.get("/portal/data/profile.json")[0], 200)  # the data route still has its whole budget
+        # and the static bucket is real: when it is empty the page's files answer 429, the data route does not
+        env2 = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, **{"static": (4, 0.0001)}))
+        b = Browser(env2)
+        env2.sign_in(b, STEAM_A)
+        got = [b.get("/portal/js/%s.js" % n)[0] for n in ("main", "load", "tabs", "views", "dom", "nav")]
+        self.assertEqual(got[:4], [200] * 4)
+        self.assertEqual(got[4:], [429, 429])
+        self.assertEqual(b.get("/portal/data/profile.json")[0], 200)
+
+    def test_only_the_files_the_pattern_names_are_in_the_classic_table(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("index.html", "css/a.css", "css/B.css", "css/a.css.bak", "js/x.js", "js/notes.txt", "js/sub/y.js", "img/dec/a1.png", "img/dec/B.png",
+                         "img/dec/a1.png.bak", "img/x.png", "img/manifest.json", "sample/p.json", "vendor/v.js", "shell/s.js", "node_modules/m.js", "secret.txt"):
+                full = os.path.join(folder, *name.split("/"))
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "wb") as f:
+                    f.write(b"x")
+            link = os.path.join(folder, "js", "link.js")
+            try:
+                os.symlink(os.path.join(folder, "secret.txt"), link)
+            except (OSError, NotImplementedError, AttributeError):
+                pass
+            self.assertEqual(hosted_pilot.classic_names(folder), ["index.html", "css/a.css", "js/x.js", "img/dec/a1.png"])
+            self.assertEqual(hosted_pilot.classic_names(os.path.join(folder, "missing")), [])
+        for path in ("/portal/", "/portal", "/classic/", "/classic/index.html", "/portal/js/main.js", "/classic/css/portal.css", "/portal/img/decree/favoredsurvivors.png"):
+            self.assertIsNotNone(hosted_pilot.classic_key(path), path)
+        for path in ("/portal/data/d1.json", "/portal/js/", "/portal/js/Main.js", "/portal/js/../x.js", "/classicx/", "/classic", "/portal/sample/profile.json",
+                     "/portal/index.html/x", "/portal//index.html", "/portal/js/main.js%00", "/portal/img/decree/", "/shell/s.js", "/"):
+            self.assertIsNone(hosted_pilot.classic_key(path), path)
+
+    def test_the_classic_table_is_whole_or_not_built_and_is_the_page_the_old_server_sent(self):
+        table = hosted_pilot.build_classic(hosted_pilot.PORTAL_DIR)
+        names = hosted_pilot.classic_names(hosted_pilot.PORTAL_DIR)
+        self.assertEqual(sorted(table), sorted("/portal/" + n for n in names))
+        for name in ("js/main.js", "css/portal.css", "img/specialization/combat.png"):
+            with open(os.path.join(hosted_pilot.PORTAL_DIR, *name.split("/")), "rb") as f:
+                self.assertEqual(table["/portal/" + name].body, f.read(), name)  # a file that needs no change goes out as it is
+        self.assertNotIn(b'"omit"', table["/portal/js/load.js"].body)
+        self.assertIn(b"<title>Imperium</title>", table["/portal/index.html"].body)
+        for entry in table.values():
+            self.assertEqual(entry.etag, '"%s"' % digest(entry.body))
+        # a folder that no longer says what the server changes builds no table at all
+        with tempfile.TemporaryDirectory() as folder:
+            shutil.copytree(hosted_pilot.PORTAL_DIR, os.path.join(folder, "p"), ignore=shutil.ignore_patterns("vendor", "tests", "node_modules", "sample"))
+            load = os.path.join(folder, "p", "js", "load.js")
+            with open(load, "wb") as f:
+                f.write(b"fetch(x, { credentials: 'include' })")
+            with self.assertRaises(ValueError):
+                hosted_pilot.build_classic(os.path.join(folder, "p"))
 
     def test_each_player_reads_only_their_own_through_classic_too(self):
         env = Env(self)
@@ -870,6 +1047,43 @@ class Load(unittest.TestCase):
         # no time passes: the data route is asked at the moment the static bucket is empty
         for path in ("/portal/data/profile.json", "/portal/data/d1.json"):
             self.assertEqual(site.a.get(path)[0], 200)
+
+    def test_2c_several_players_opening_the_classic_page_in_the_same_seconds_all_get_every_file(self):
+        """Issue 239: the classic page's 47 files used to be charged to the data route's buckets, so a few players opening the page together got "Too many
+        requests" on a script file (a blank page). Now they are static requests: 20 players (each their own address), each booting the whole page and
+        reading their data, all at once, are all answered 200."""
+        players = int(os.environ.get("HOSTED_CLASSIC_PLAYERS", "20"))
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0))
+        site, cookie = self.player(limits=limits, app_kw=dict(forwarded_header="X-Forwarded-For"))
+        env = site.env
+        env.app.clock = env.app.limiter.clock = time.time
+        env.app.limiter.buckets.clear()
+        names = hosted_pilot.classic_names(hosted_pilot.PORTAL_DIR)
+        boot = ["/portal/"] + ["/portal/" + n for n in names if n.startswith(("css/", "js/"))] + ["/portal/data/profile.json", "/portal/data/d1.json"]
+        self.assertGreaterEqual(len(boot), 47)
+        results = collections.defaultdict(list)
+        lock = threading.Lock()
+
+        def one_player(n):
+            address = "203.0.%d.%d" % (n // 250, n % 250 + 1)
+            got = [get_one(env, cookie, path, address)[0] for path in boot]
+            with lock:
+                results[n] = got
+        threads = [threading.Thread(target=one_player, args=(n,), daemon=True) for n in range(players)]
+        started = time.monotonic()
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(120)
+        counts = collections.Counter(s for got in results.values() for s in got)
+        print("LOAD 2c: %d players each booting the classic page (%d requests), %d requests in %.1f s, statuses %s, refused %d" % (
+            players, len(boot), players * len(boot), time.monotonic() - started, dict(counts), env.server.refused))
+        self.assertEqual(len(results), players)
+        self.assertEqual(counts, {200: players * len(boot)})
+        self.assertEqual(env.server.refused, 0)
+        buckets = env.app.limiter.buckets
+        self.assertLessEqual(len([k for k in buckets if k[0] == "read"]), players)  # only each player's two data reads
+        self.assertGreaterEqual(buckets[("all", "*")][0], 400 - 2 * players - 5)  # "all" paid for the data requests alone
 
     def test_3_static_hammering_cannot_starve_the_data_route(self):
         clients = int(os.environ.get("HOSTED_LOAD_CLIENTS", "48"))

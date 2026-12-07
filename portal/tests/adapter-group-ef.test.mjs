@@ -1,5 +1,5 @@
-// The adapter's answers for groups (e) and (f) of issue 133: the routes the page asks for that would otherwise be the stand-in's empty default (the Customizations tab and the Help
-// tab), the skills' tags taken from the editor's own picture table, and the item names of the containers and vehicle holds. Each answer is checked against the shape of the editor's own
+// The adapter's answers for groups (e) and (f) of issue 133: the route the page asks for that would otherwise be the stand-in's empty default (the Help
+// tab; the Customizations tab is dropped from the page, issue 206), the skills' tags taken from the editor's own picture table, and the item names of the containers and vehicle holds. Each answer is checked against the shape of the editor's own
 // answer (tests/fixtures/tau-answers-group-ef.json), from the sample data, from nothing and from a dataset that is not what it should be; then for its values; then for what must never
 // be in an answer (an id of an account or of the game's database, a coordinate).
 import test from "node:test";
@@ -16,7 +16,7 @@ const ctx = vm.createContext({});
 vm.runInContext(read("../shell/adapter.js"), ctx, { filename: "adapter.js" });
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const build = (data, extras) => plain(ctx.PortalAdapter.build(data, extras));
-const CU = "/api/player/customizations", HELP = "/api/help", SKILLS = "/api/player/skills", CAT = "/api/catalog/items";
+const HELP = "/api/help", SKILLS = "/api/player/skills", CAT = "/api/catalog/items";
 
 function check(spec, value, where, errors) {
   if (typeof spec === "string") {
@@ -40,50 +40,20 @@ function check(spec, value, where, errors) {
 }
 const errorsOf = (path, answer) => check(fx.routes[path].shape, answer, path, []);
 
-const JUNK = { player: { customizations: { rows: [null, 3, "x", { item: 5 }, { status: "Unlocked" }, { item: "A", name: "A", group: 7, status: "Owned" }, { item: "B", name: "Bee", group: "Set", status: "Unlocked" },
-  { item: "B", name: "Bee again", group: "Set", status: "Pending" }], groups: [null, { name: 4, total: "9" }, { name: "Set", total: -1 }] } } };
-const DATASETS = { sample, "no data": {}, "no player": { player: {} }, "no customizations": { player: { customizations: null } }, "customizations not a record": { player: { customizations: [1] } }, junk: JUNK };
+const DATASETS = { sample, "no data": {}, "no player": { player: {} }, "no specializations": { player: { specializations: null } } };
 
-test("the shapes in the fixture accept the editor's example answers, and the checker finds a wrong one", () => {
-  for (const path of [CU, HELP]) assert.deepEqual(errorsOf(path, fx.routes[path].example), [], path);
-  const e = errorsOf(CU, { rows: [{ id: 1, unlockable: true }], groups: [], libraryAvailable: "yes" });
-  assert.ok(e.some((x) => /id: expected string/.test(x)) && e.some((x) => /unlockable: the editor's answer has no such field/.test(x)) && e.some((x) => /libraryCount: missing/.test(x)));
+test("the shape in the fixture accepts the editor's example answer, and the checker finds a wrong one", () => {
+  assert.deepEqual(errorsOf(HELP, fx.routes[HELP].example), [], HELP);
+  const e = errorsOf(HELP, { pages: [{ id: 1, unlisted: true }] });
+  assert.ok(e.some((x) => /id: expected string/.test(x)) && e.some((x) => /unlisted: the editor's answer has no such field/.test(x)) && e.some((x) => /title: missing/.test(x)));
 });
 
-test("both routes answer in the editor's shape from the sample, from nothing and from a dataset that is not what it should be", () => {
+test("the Help route answers in the editor's shape from the sample, from nothing and from a dataset that is not what it should be", () => {
   for (const [what, data] of Object.entries(DATASETS)) {
     const routes = build(data);
-    for (const path of [CU, HELP]) { assert.ok(path in routes, `${what}: ${path}`); assert.deepEqual(errorsOf(path, routes[path]), [], `${what}: ${path}`); }
+    assert.ok(HELP in routes, what);
+    assert.deepEqual(errorsOf(HELP, routes[HELP]), [], what);
   }
-});
-
-test("customizations: one row per cosmetic the character has, in sets; the set counts are the whole set; pending is 'in inventory', never 'unlocked'", () => {
-  const a = build(sample)[CU], src = sample.player.customizations;
-  assert.equal(a.libraryAvailable, true);
-  assert.equal(a.libraryCount, 2);
-  assert.deepEqual(a.rows.map((r) => [r.id, r.name, r.group, r.groupId, r.unlocked, r.inInventory]), [
-    ["Customization_AtreidesBannerRed", "Atreides Red Banner", "Atreides", "atreides", true, false],
-    ["Customization_DuneManHelmetGrey", "Dune Man Grey Helmet", "Dune Man", "dune-man", false, true],
-    ["Customization_SmugglerDyeSand", "Smuggler Sand Dye", "Smuggler", "smuggler", true, false]]);
-  assert.deepEqual(a.groups, src.groups.map((g) => ({ id: g.name.toLowerCase().replace(/ /g, "-"), name: g.name, count: g.total, requirement: "" })).sort((x, y) => (x.name < y.name ? -1 : 1)));
-  assert.ok(a.rows.every((r) => r.learned === false && r.inCatalog === false && !("unlockable" in r) && !("entitlement" in r)), "nothing can be unlocked or given here");
-  assert.ok(a.rows.every((r) => a.groups.some((g) => g.id === r.groupId)), "every row's set is a set of the answer");
-});
-
-test("customizations: no record means no library (the page says so), a record with no rows is a library with nothing in it", () => {
-  const none = build({ player: {} })[CU];
-  assert.deepEqual(none, { rows: [], groups: [], libraryAvailable: false, libraryCount: 0 });
-  const empty = build({ player: { customizations: { total: 5, rows: [], groups: [{ name: "Atreides", total: 5, unlocked: 0 }] } } })[CU];
-  assert.equal(empty.libraryAvailable, true);
-  assert.deepEqual([empty.rows.length, empty.libraryCount, empty.groups.map((g) => [g.name, g.count])], [0, 0, [["Atreides", 5]]]);
-});
-
-test("customizations: a row that is not a cosmetic of the character is dropped, a repeated id is listed once, a set the groups lack is added, a count is never below the rows", () => {
-  const a = build(JUNK)[CU];
-  assert.deepEqual(a.rows.map((r) => [r.id, r.group, r.unlocked]), [["B", "Set", true]]);
-  assert.deepEqual(a.groups.map((g) => [g.id, g.count]), [["set", 1]], "a negative or missing total is no total; the rows give at least one");
-  const b = build({ player: { customizations: { rows: [{ item: "X", name: "X", group: "Odd One!", status: "Pending" }], groups: [{ name: "Set", total: 3 }, { name: "Set", total: 2 }] } } })[CU];
-  assert.deepEqual(b.groups.map((g) => [g.id, g.count]), [["odd-one", 1], ["set", 5]]);
 });
 
 test("help: one page about the portal, in the page's own format, with no link and nothing that is not about the portal", () => {
@@ -91,25 +61,13 @@ test("help: one page about the portal, in the page's own format, with no link an
   assert.equal(h.pages.length, 1);
   assert.deepEqual([h.pages[0].id, h.pages[0].file], ["index", "index.md"]);
   assert.ok(/read-only/i.test(h.pages[0].body) && h.pages[0].body.startsWith("# "));
-  assert.ok(!/https?:|\]\(|<|\\|[A-Z]:\//.test(h.pages[0].body), "no link, no markup, no path");
+  assert.ok(!/https?:|\]\(|<|\|[A-Z]:\//.test(h.pages[0].body), "no link, no markup, no path");
   assert.ok(!("repo" in h), "no repository link: the page draws one only for the editor's own repository");
+  assert.ok(!/building sets|journey|customization/i.test(h.pages[0].body), "the page names no tab the portal does not have (issue 206)");
 });
 
-test("the answers for the two routes hold no number that could be an account or a database id, and no coordinate", () => {
-  const routes = build(sample);
-  for (const path of [CU, HELP]) assert.ok(!/\d{6,}|"x"|"y"|"z"|coord/i.test(JSON.stringify(routes[path])), path);
-  assert.ok(!/\d{6,}/.test(routes["/api/portal/notes"].customizations));
-});
-
-// ---- the notes
-test("the notes: the Customizations tab says what it leaves out, whether the data has a library or not", () => {
-  const n = build(sample)["/api/portal/notes"].customizations;
-  assert.match(n, /Only the cosmetics this character has unlocked or has waiting are listed \(3\)/);
-  assert.match(n, /Not owned view is empty/);
-  const none = build({ player: {} })["/api/portal/notes"].customizations;
-  assert.match(none, /no customization record/);
-  const cut = build({ player: { customizations: { truncated: true, rows: [{ item: "X", status: "Unlocked" }] } } })["/api/portal/notes"].customizations;
-  assert.match(cut, /cut short/);
+test("the Help answer holds no number that could be an account or a database id, and no coordinate", () => {
+  assert.ok(!/\d{6,}|"x"|"y"|"z"|coord/i.test(JSON.stringify(build(sample)[HELP])));
 });
 
 // ---- the skills' tags from the picture table
@@ -133,6 +91,16 @@ test("skill tags: no table, a table of nothing, a bad table, a mismatch of type,
   assert.deepEqual(build(two, { skillIds: ["Skills.Ability.AssaultSeeker"] })[SKILLS].modules.map((m) => m.id), ["skill-1", "skill-2"], "two skills for one id: neither takes it");
 });
 
+test("skill tags (issue 205): the console's word for a type finds the game's kind (Technique is Perk, Spice effect is Spice, Passive is Attribute or Science), punctuation in a name does not matter, a different family still does", () => {
+  const ids = ["Skills.Perk.BodyShots", "Skills.Spice.SpiceVision", "Skills.Attribute.IronGrip", "Skills.Ability.PranaBinduStrikes", "Skills.Ability.Blindspot"];
+  const row = (name, type) => ({ name, type, rank: 1, maxRank: 2, school: "Trooper" });
+  const at = (rows) => build({ player: { specializations: { skills: rows } } }, { skillIds: ids })[SKILLS].modules.map((m) => m.id);
+  assert.deepEqual(at([row("Body Shots", "Technique"), row("Spice Vision", "Spice effect"), row("Iron Grip", "Passive"), row("Prana-Bindu Strikes", "Ability")]),
+    ["Skills.Perk.BodyShots", "Skills.Spice.SpiceVision", "Skills.Attribute.IronGrip", "Skills.Ability.PranaBinduStrikes"]);
+  assert.deepEqual(at([row("Body Shots", "Ability"), row("Blindspot", "Technique"), row("Blindspot", "")]), ["skill-1", "skill-2", "skill-3"], "a name under another family, or under no type, is not guessed");
+  assert.deepEqual(at([row("Body Shots", "Perk"), row("body  shots", "technique")]), ["skill-1", "skill-2"], "two skills for one id: neither takes it");
+});
+
 test("skill tags: a tag the data itself carries is kept, and the notes say how many skills have no picture", () => {
   const d = { player: { specializations: { skills: [{ name: "A", module: "Skills.Perk.BodyShots", rank: 1, maxRank: 2, school: "Trooper" }, { name: "Unknown skill", type: "Ability", rank: 1, maxRank: 2, school: "Trooper" }] } } };
   const a = build(d, { skillIds: IDS });
@@ -153,9 +121,9 @@ test("item catalogue: an item of a base container or a vehicle hold is named by 
   assert.deepEqual(m, { IronIngot: "Plasteel Ingot", BP_CopperOre_C: "Copper Ore", CopperOre: "Copper Ore", SandBike_Engine2: "Sand Bike Engine 2" });
 });
 
-test("the routes: the two new ones are in the answer, the page's header and start-up routes are all there, and the chrome says read-only", () => {
+test("the routes: Help is in the answer, the page's header and start-up routes are all there, and the chrome says read-only", () => {
   const routes = build(sample);
-  for (const path of [CU, HELP, "/api/save/state", "/api/autopass/launch", "/api/about", "/api/portal/notes"]) assert.ok(path in routes, path);
+  for (const path of [HELP, "/api/save/state", "/api/autopass/launch", "/api/about", "/api/portal/notes"]) assert.ok(path in routes, path);
   assert.equal(routes["/api/save/state"].readOnly, "", "the editor's read-only banner is not shown in the portal");
   assert.equal(routes["/api/save/state"].saveBlocked, false);
   assert.equal(routes["/api/autopass/launch"].running, false);

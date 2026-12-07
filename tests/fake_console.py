@@ -66,6 +66,7 @@ TAB_ROUTES = {
          "max_durability": None, "augments": ["T1_Augment_Test", "../NOT-COPIED", 5]},
         {"id": "NOT-COPIED", "template_id": "Blade", "item_name": "", "category": "Weapons", "stack_size": 1, "quality_level": 3,
          "position_index": 0, "inventory_id": "NOT-COPIED", "inventory_type": 1, "current_durability": "87.5", "max_durability": 100},
+        {"template_id": "Pistol", "item_name": "", "category": "Weapons", "stack_size": 1, "quality_level": 2, "position_index": 1, "inventory_type": 15},
         {"template_id": "Plan", "stack_size": 1, "inventory_type": 30}, {"template_id": "", "stack_size": 5}]},
     "crafting-recipes": {"capabilities": {"craftingRecipes": True}, "player": {"actorId": "NOT-COPIED"}, "rows": [
         {"recipeId": "Schematic_Buggy", "displayName": "Buggy", "category": "Vehicles", "source": "Schematics", "qualityLevel": 0, "unlocked": True},
