@@ -372,6 +372,114 @@ class Pinned(unittest.TestCase):
             return f.read()
 
 
+class ConsoleBlips(unittest.TestCase):
+    """PRF-1 and PRF-2: a failure on the console's side is not the player's data being unusable, and a refresh never trades a complete
+    dataset for a degraded one."""
+
+    def text(self, rig):
+        (row,) = rig.rows()
+        with open(os.path.join(rig.datasets, row["dataset"]), encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_503_in_the_middle_of_a_first_build_keeps_the_request_and_sets_no_wait(self):
+        rig = Rig(self)
+        rig.fake.override["/api/bases/5/inventory"] = (503, {})
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (0, 0), rig.logbuf.getvalue())
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(len(rig.collector.queue), 1)  # the ask waits
+        self.assertEqual(rig.collector.negative, {})  # no hour of silence
+        self.assertIn("event=run-stopped err=ConsoleFailed", rig.logbuf.getvalue())
+        self.assertNotIn("event=unbuildable", rig.logbuf.getvalue())
+        del rig.fake.override["/api/bases/5/inventory"]
+        self.assertEqual(rig.run()["built"], 1)
+        self.assertIn("BaseAaa", self.text(rig))
+
+    def test_a_503_on_an_optional_tab_during_a_first_build_does_not_make_a_degraded_dataset(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (0, 0), rig.logbuf.getvalue())
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(len(rig.collector.queue), 1)
+        self.assertEqual(rig.collector.negative, {})
+        self.assertIn("event=run-stopped err=Degraded", rig.logbuf.getvalue())
+        del rig.fake.override["/api/players/101/vitals"]
+        self.assertEqual(rig.run()["built"], 1)
+
+    def test_a_429_that_never_ends_on_an_optional_read_is_the_consoles_failure_too(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (429, {}, [("retry-after", "1")])
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (0, 0), rig.logbuf.getvalue())
+        self.assertEqual(rig.collector.negative, {})
+        self.assertIn("event=run-stopped err=Degraded", rig.logbuf.getvalue())
+
+    def test_a_404_on_an_optional_tab_is_not_a_console_failure(self):
+        """A route the console does not have is the console's answer, not a blip: the dataset is built without that tab."""
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (404, {})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+
+    def test_the_hour_of_silence_is_for_the_players_own_data_and_the_consoles_odd_answer_waits_less(self):
+        console = hosted_collector.console_api
+        for effect, wait in ((KeyError("Aaa"), hosted_collector.NEGATIVE["unbuildable"]),
+                             (console.ConsoleError("odd answer"), hosted_collector.NEGATIVE["retry"])):
+            with self.subTest(type(effect).__name__):
+                rig = Rig(self)
+                rig.ask(SID_A)
+                with mock.patch.object(console, "fetch", side_effect=effect):
+                    counts = rig.run()
+                self.assertEqual(counts["dropped"], 1, rig.logbuf.getvalue())
+                self.assertEqual(list(rig.collector.negative.values()), [rig.now + wait])
+        self.assertLess(hosted_collector.NEGATIVE["retry"], hosted_collector.NEGATIVE["unbuildable"])
+
+    def refreshed_rig(self):
+        rig = Rig(self, refresh_hours=24)
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, encoding="utf-8") as f:
+            complete = f.read()
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        return rig, path, complete
+
+    def test_a_search_that_fails_during_a_refresh_keeps_the_complete_file(self):
+        rig, path, complete = self.refreshed_rig()
+        self.assertIn("VehAaa", complete)
+        rig.fake.override["/api/players/search?q=Aaa"] = (503, {})  # the name search of the build; the listing's own searches are others
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["refreshed"], 0)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), complete)  # not one byte of it replaced
+        lines = [t for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+        self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
+        self.assertTrue(lines[0].endswith("why=Degraded"), lines[0])
+        self.assertRegex(lines[0], hosted_collector.Log.LINE.pattern)
+        # the next ask, with the console well again, refreshes
+        del rig.fake.override["/api/players/search?q=Aaa"]
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+
+    def test_a_tab_that_fails_with_a_503_during_a_refresh_keeps_the_complete_file(self):
+        rig, path, complete = self.refreshed_rig()
+        rig.fake.override["/api/players/101/progression"] = (503, {})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), complete)
+        self.assertIn("event=refresh-skipped why=Degraded", rig.logbuf.getvalue())
+        del rig.fake.override["/api/players/101/progression"]
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1)
+
+
 class Listing(unittest.TestCase):
     """The console answers at most 50 rows per search and ignores paging: the list must still hold every player."""
 
@@ -1128,6 +1236,7 @@ class RefreshWhenOpened(unittest.TestCase):
             "TooLarge": [mock.patch.object(console, "fetch", side_effect=hosted_collector.Budget())],
             "ConsoleAnswer": [mock.patch.object(console, "fetch", side_effect=console.ConsoleError("odd answer for Aaa 101"))],
             "Unusable": [mock.patch.object(console, "fetch", side_effect=KeyError("Aaa"))],
+            "Degraded": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("Degraded"))],
         }
         self.assertEqual(set(cases) | {"Forgotten"}, set(hosted_collector.SKIP_REASONS))
         for why, patches in cases.items():

@@ -123,7 +123,8 @@ MAX_REFRESH_QUEUE = 50          # refresh asks of linked players kept waiting: t
 OPEN_REQUEST_MAX_AGE = 900      # a refresh ask older than this is not worth a console read: the player has long since looked
 MAX_ALIASES = 3                  # operator-confirmed earlier player ids one link row may name ("player_ids", issue 97)
 OPEN_REFRESH_MIN = 300         # a dataset the portal asks to have refreshed (the player opened the page) is rebuilt only if this old
-NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600}  # seconds a failed Steam id is not tried again
+NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600, "retry": 15 * 60}  # seconds a failed Steam id is not tried again
+DATA_SIDE = ("TooLarge", "Unusable")  # why a build was refused for the player's own data; the hour's wait is for these alone, not for the console's answers
 
 
 class StartError(Exception):
@@ -151,7 +152,7 @@ class Budget(Exception):
 
 
 # The one word of a skipped refresh (issue 89): the log line `refresh-skipped why=<word>` names exactly one of these and nothing else.
-SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten")
+SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten", "Degraded")
 
 
 class Unbuildable(Exception):
@@ -264,6 +265,11 @@ class Reader(console_api.Console):
     def __init__(self, url, key, pin=None, allow_http=False, sleep=time.sleep, pause=0.5, hard=400):
         super().__init__(url, key, pin, allow_http, sleep)
         self.pause, self.hard, self.used, self.failed, self.refused = pause, hard, 0, False, False
+        self.failures = 0  # how many reads failed so far: a build compares it with the count it started at, so an earlier failure is not its own
+
+    def fail(self):
+        self.failed = True
+        self.failures += 1
 
     def get(self, path, params=None):
         if scope_of(path) is None:
@@ -279,11 +285,14 @@ class Reader(console_api.Console):
             self.sleep(self.pause)
         self.used += 1
         try:
-            return super().get(path, params)
+            answer = super().get(path, params)
         except console_api.ConsoleError as e:
-            self.failed = True
+            self.fail()  # also an exhausted 429 (the parent gives up on it with this error)
             self.refused = self.refused or "refused the key" in str(e)
             raise
+        if answer[0] >= 500:
+            self.fail()  # the console itself failed: a build that reads this is not the player's data being unusable
+        return answer
 
 
 def noop(text):
@@ -589,6 +598,7 @@ class Collector:
         GET. The character is read under the actor id the Steam id matched; the name is only a search term (every per-character read goes to
         an actor-id route or must show that same actor id), and a name that now points at someone else is refused."""
         name = self.listing[actor]
+        mark = reader.failures
         # Who the viewer is was settled by the Steam id (the profile's platform id, matched in read_profiles). The name is only a search
         # term from here on: every read of this character goes to an actor-id route, and nothing is taken from a row of another actor.
         # This one check only refuses (a stale listing: the console now has this name on someone else); it never decides whose data it is.
@@ -612,13 +622,17 @@ class Collector:
                 self.log.emit("built-without-bases")  # the dataset holds no storage: the console lists no base of this id
             tabs = console_api.portal_player(reader, name, progress=noop, actor_id=actor)
             status = console_api.player_status(reader, name, progress=noop, actor_id=actor)
+            if reader.failures > mark:
+                # a read of this build failed on the console's side (a 5xx or an exhausted 429), and the optional tabs and the status
+                # answer "left out" for it: a file built from what is left would replace a complete one with a degraded one
+                raise Transient("Degraded")
             feed = build_portal.with_console_parts(feed, tabs)
             data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status,
                                                storage=storage)
         except Budget:
             raise Unbuildable("TooLarge")  # one dataset may use MAX_BUILD_READS reads; more is dropped, not retried every pass
         except console_api.ConsoleError:
-            if reader.failed:
+            if reader.failures > mark:
                 raise Transient("ConsoleFailed")
             raise Unbuildable("ConsoleAnswer")
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -699,17 +713,19 @@ class Collector:
         actors = self.actors_for(sid)
         if not actors:
             return self.drop(sid, "missing")
-        items = []
+        items, reasons = [], []
         for actor in actors:
             reader.hard = reader.used + MAX_BUILD_READS
             try:
                 text = self.build_dataset(reader, actor)
             except Unbuildable as e:
                 self.log.emit("unbuildable", err=str(e))
+                reasons.append(str(e))
                 continue
             items.append((self.new_token(state[0], rows + [{"dataset": t} for t, _, _ in items]), text, actor))
         if not items:
-            return self.drop(sid, "unbuildable")
+            # the hour is for a player whose own data cannot be built; an answer of the console's own (odd, or a stale listing) is tried again soon
+            return self.drop(sid, "unbuildable" if any(r in DATA_SIDE for r in reasons) else "retry")
         try:
             tokens = self.publish(sid, items)
         except Refused as e:
@@ -869,7 +885,12 @@ class Collector:
         if self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
             return False
         reader.hard = reader.used + MAX_BUILD_READS
-        text = self.build_dataset(reader, actor, self.aliases_for(row, actor))
+        try:
+            text = self.build_dataset(reader, actor, self.aliases_for(row, actor))
+        except Transient as e:
+            if str(e) == "Degraded":
+                self.skipped("Degraded")  # the old, complete file stays; the pass ends and the next one tries again
+            raise
         state = self.portal_state()  # again, just before the file is replaced
         _, rows = self.link_table()  # and the link table: the build may have taken a long time
         if token in state[0] or self.tombstoned(sid, state) or not self.sound_row(rows, token, sid) or not os.path.isfile(path):
