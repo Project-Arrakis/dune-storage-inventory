@@ -1,0 +1,21 @@
+# Imperium portal: the port filter (nftables). A TEMPLATE to review and copy by hand: install as /etc/imperium/portfilter.nft, loaded by
+# imperium-portfilter.service. It filters ONE port and nothing else: no default deny, so every other service on the host and SSH are
+# untouched (the table's policy is accept; only the portal's port has a drop rule).
+#
+# What it does: this machine itself (the loopback interface, which is also how a connection to this machine's own LAN address arrives) and
+# the machine your TLS front connects from may reach the portal's port; every other source is dropped without an answer, over IPv4 and
+# IPv6. The server's --trusted-proxy setting believes the client-address header only from that front, and this filter is what keeps any
+# other machine from reaching the port and sending its own.
+#
+# Replace the two documentation values before use: 8090 (the port given to hosted_pilot.py --port) and 192.0.2.30 (the machine your
+# front connects from). The same address is given to --trusted-proxy in imperium.service.
+add table inet imperium_portfilter
+delete table inet imperium_portfilter
+table inet imperium_portfilter {
+  chain input {
+    type filter hook input priority filter; policy accept;
+    iifname "lo" tcp dport 8090 accept
+    ip saddr 192.0.2.30 tcp dport 8090 accept
+    tcp dport 8090 drop
+  }
+}
