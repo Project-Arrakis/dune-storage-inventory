@@ -16,7 +16,7 @@
   let pending = null;
   async function read(name) {
     const r = await real(base + name, { cache: 'no-store', credentials: 'same-origin' });
-    if (!r.ok) throw new Error('portal data ' + r.status);
+    if (!r.ok) { const e = new Error('portal data ' + r.status); e.status = r.status; e.retryAfter = Number(r.headers.get('Retry-After')) || 0; throw e; }
     return r.json();
   }
   // ---- the player's chrome (issue 185)
@@ -139,7 +139,10 @@
       }
     }).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: MASKED_ATTRIBUTES });
   }
-  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago });
+  // A read that fails is asked for again slowly (issues 255 and 256): the wait doubles from `base` to 5 min, longer if the server says Retry-After (up to 10 min).
+  const OUT = 'out', LOST = 'The portal could not be reached to look for new data. It tries again.';
+  const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
+  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait });
 
   // What this page has read, for the chrome: the file names the profile lists, the position shown, the dataset shown, the profile's sync, and the label of each dataset read so far.
   let state = null;
@@ -150,6 +153,7 @@
     const s = q.toString();
     return win.location.pathname + (s ? '?' + s : '');
   };
+  const reload = () => win.location.reload(); // this page's own address again: the new-data button, Try again, and a first read that works after it failed
   const go = (url) => win.location.assign(url); // the one place this script leaves the page: a GET of this page's own address, with another character or the switch for the names in its query
   function el(tag, attrs, ...kids) {
     const e = win.document.createElement(tag);
@@ -182,16 +186,25 @@
     if (!host || watching) return;
     watching = true;
     const shown = state.sync ? state.sync.snapshotAt : null;
-    let said = '', timer = null, delay = syncDelay(state.sync);
+    let said = '', timer = null, delay = syncDelay(state.sync), fails = 0, out = '', last = null;
+    // Three failed polls in a row (issue 256) say so in the bar: the session ended (the server answers a reader it does not know with 404, or 401 or 403), or the portal cannot be reached. The polls back off
+    // (doubling to 5 min, longer if the server says so) and stop after eight; a poll that works takes the line away.
     const paint = (d) => {
-      const message = d.kind === 'banner' ? syncWords(d.sync) : d.kind === 'updated' ? 'Updated. A newer snapshot of your data is ready.' : '';
+      last = d;
+      const message = out || (d.kind === 'banner' ? syncWords(d.sync) : d.kind === 'updated' ? 'Updated. A newer snapshot of your data is ready.' : '');
       if (message === said) return;
       said = message;
       if (!message) { host.replaceChildren(); return; }
+      if (out) {
+        const gone = out === OUT;
+        host.replaceChildren(el('div', { class: 'd-alert bad', id: 'sync-out' }, el('span', { class: 'd-pill' }, gone ? 'Signed out' : 'No contact'),
+          gone ? el('span', null, 'You were signed out. ', el('a', { id: 'sync-signin', href: HOME }, 'Sign in again'), ' to see new data.') : el('span', null, out)));
+        return;
+      }
       const parts = [el('span', { class: 'd-pill' }, 'Update'), el('span', null, message)];
       if (d.kind === 'updated') {
         const button = el('button', { type: 'button', class: 'd-btn sm', id: 'sync-show' }, 'Show the new data');
-        button.addEventListener('click', () => win.location.reload());
+        button.addEventListener('click', reload);
         parts.push(button);
       }
       host.replaceChildren(el('div', { class: 'd-alert info' }, ...parts));
@@ -200,9 +213,15 @@
     async function tick() {
       timer = null;
       if (win.document.hidden) return arm(delay);
-      let got = null;
-      try { got = parseSync((await read('profile.json')).sync); } catch (e) { got = null; }
-      if (!got) return arm(delay); // a poll that failed changes nothing: the banner stays and the next one tries again
+      let got = null, bad = null;
+      try { got = parseSync((await read('profile.json')).sync); } catch (e) { bad = e || {}; }
+      if (bad) {
+        fails += 1;
+        if (fails >= 3) { out = [401, 403, 404].includes(bad.status) ? OUT : LOST; paint(last); }
+        return fails >= 8 ? undefined : arm(wait(delay, fails, bad));
+      }
+      if (fails) { fails = 0; if (out) { out = ''; paint(last); } }
+      if (!got) return arm(delay); // a profile with no state in it changes nothing: the banner stays and the next poll tries again
       const d = syncDecide(shown, got);
       paint(d);
       if (d.kind === 'banner') { delay = syncDelay(got); arm(delay); } // an answer ends the polling
@@ -269,10 +288,37 @@
       return map && map.skills && typeof map.skills === 'object' ? Object.keys(map.skills).slice(0, 2000) : [];
     } catch (e) { return []; }
   }
+  // The first read fails (a new link with no snapshot yet, a link that was stopped, a server that is behind): the page says so in the portal's words, with a link home, and not with the editor's "did not
+  // answer" card and its "Lost contact" banner (nothing was ever shown to be out of date). The page's own status poll asks every 5 s; the reads it causes are cut down to one at 15 s, 30 s, 60 s, 2 min and 4 min,
+  // then none until the page is loaded again. A read that works after a failure loads the page again, so the data shows without a button.
+  const RETRY_MAX = 5;
+  let miss = null; // { n, until, error }: failures in a row, when the next read may be made, and the error to give till then
+  function showEmpty(e) {
+    const main = win.document.getElementById('main'), warn = win.document.getElementById('gamewarn');
+    if (!main || main.querySelector('#portal-empty')) return;
+    const none = [404, 401, 403].includes(e && e.status), retry = el('button', { type: 'button', class: 'd-btn primary', id: 'empty-retry' }, 'Try again');
+    retry.addEventListener('click', reload);
+    main.replaceChildren(el('section', { id: 'portal-empty', class: 'card d-panel', role: 'status' },
+      el('h2', { class: 'd-head' }, none ? 'Your data is not here yet' : 'Your data could not be read'),
+      el('p', null, none ? 'The first snapshot can take a few minutes after you link your account. Try again, or come back later.' : 'Something went wrong while it was read. Try again in a moment, or come back later.'),
+      el('div', { class: 'row mt12' }, retry, el('a', { class: 'd-btn', id: 'empty-home', href: HOME }, 'Back to the home page'))));
+    if (warn) new win.MutationObserver(() => { if (!state && warn.className !== 'hide') warn.className = 'hide'; }).observe(warn, { attributes: true, attributeFilter: ['class'] });
+  }
   win.PortalStandin.install({
     async get(pathname, params) {
-      if (!pending) pending = load().catch((e) => { pending = null; throw e; }); // a failed read is tried again at the next call
-      const routes = await pending, key = win.PortalAdapter.routeKey(pathname, params); // four routes take one number in their query (the base, the container)
+      if (miss && (miss.n >= RETRY_MAX || Date.now() < miss.until)) throw miss.error;
+      if (!pending) {
+        pending = load().catch((e) => { // a failed read is tried again, later
+          pending = null;
+          const n = (miss ? miss.n : 0) + 1;
+          miss = { n, until: Date.now() + wait(15000, n - 1, e), error: e };
+          if (!state) showEmpty(e);
+          throw e;
+        });
+      }
+      const routes = await pending;
+      if (miss) { miss = null; reload(); }
+      const key = win.PortalAdapter.routeKey(pathname, params); // four routes take one number in their query (the base, the container)
       return Object.prototype.hasOwnProperty.call(routes, key) ? routes[key] : undefined;
     },
   });
