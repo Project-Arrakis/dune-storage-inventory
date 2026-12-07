@@ -37,7 +37,10 @@ What it does (threat model sections 5 to 12):
     nobody may unlink it). Several datasets for ONE Steam id are normal, not a freeze.
   * a player can sign out, sign out everywhere, and unlink and delete their data: EVERY dataset of that player is removed,
     every token is recorded as revoked (so a later push of the same file is not served), a tombstone of the player (a salted
-    hash of the Steam id) is recorded too (so the same person is not served under a NEW token either), and every session ends.
+    hash of the Steam id) is recorded too (so the same person is not served under a NEW token either), every row of the player is
+    removed from the link table (the table is rewritten whole or not at all), and every session ends. The order is fixed: the state
+    file first (the marker refuses the player whatever happens next), then the link table, then the files. A step that fails after
+    the first leaves the player refused, logs one fixed line, and is finished by `--purge-deleted-rows` or the sweep (docs/HOSTED-PORTAL-DEPLOYMENT.md, section 3a).
   * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
     shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
   * a connection lives at most REQUEST_DEADLINE seconds (HEADER_DEADLINE of them for the request line and headers), at most MAX_CONNECTIONS
@@ -53,7 +56,7 @@ What it does (threat model sections 5 to 12):
     routes as /portal/). Threat model section 11a.
 """
 import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
-import signal, socket, ssl, sys, tempfile, threading, time
+import signal, socket, ssl, stat, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -105,6 +108,7 @@ NONCE_WINDOW = 600           # seconds a sign-in assertion stays fresh; seen non
 STATE_LIFETIME = 600         # seconds from starting a sign-in to finishing it
 IDLE_EXPIRY = 12 * 3600
 ABSOLUTE_EXPIRY = 7 * 24 * 3600
+MAX_LINKS_FILE = 16 << 20    # the most the portal reads or rewrites as a link table
 MAX_BODY = 2048
 MAX_QUERY = 4096
 MAX_DATASET = 8 << 20
@@ -241,6 +245,40 @@ def tombstone(pepper, steam_id):
     return hashlib.sha256((pepper + ":" + steam_id).encode()).hexdigest()
 
 
+def rewrite_links(path, drop):
+    """Rewrite the link table without the rows for which drop(row) is true, and say how many went. The whole table or none of it: the new file is written
+    and flushed beside the old one and renamed over it (atomic_write), and nothing is written when no row matches. The file keeps its permission bits and every
+    key other than "links". A table that is not exactly an object with a "links" list is never rewritten (ValueError): it may hold the operator's own rows.
+    A missing, unreadable or too big file raises as well; the caller decides what that means."""
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LINKS_FILE:
+        raise ValueError("the link table is not a plain file of a sane size")
+    with open(path, encoding="utf-8-sig") as f:
+        value = json.load(f)
+    rows = value.get("links") if isinstance(value, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("the link table has no links list")
+    kept = [row for row in rows if not drop(row)]
+    if len(kept) == len(rows):
+        return 0
+    atomic_write(path, json.dumps(dict(value, links=kept), indent=1).encode("utf-8"), stat.S_IMODE(st.st_mode))
+    return len(rows) - len(kept)
+
+
+def purge_deleted_rows(links_path, state_path):
+    """The operator's tool: remove from the link table every row of a Steam id that has a tombstone in the state file (what unlink does for one player), and
+    return how many rows went. Needs a state file the server itself would read (read_state), so a damaged one removes nothing. Safe to run again, and while
+    the server runs. Raises ValueError or OSError with nothing changed."""
+    _, pepper, tombstones = Pilot.read_state(state_path)
+    if not pepper or not tombstones:
+        return 0
+
+    def dead(row):
+        sid = row.get("steam_id") if isinstance(row, dict) else None
+        return isinstance(sid, str) and STEAM_ID.fullmatch(sid) is not None and tombstone(pepper, sid) in tombstones
+    return rewrite_links(links_path, dead)
+
+
 # ---------------------------------------------------------------------------------------------- the link table
 
 class Links:
@@ -259,6 +297,7 @@ class Links:
 
     def __init__(self, rows, key, revoked=(), tombstones=(), pepper=None):
         self.flags, self.active, self.owned, self.named = [], {}, {}, set()
+        self.deleted_rows = 0  # rows of a Steam id that has a tombstone: refused, and noted at start (never a flag: it is not a fault of the table)
         by_token, by_player, disputed = {}, {}, set()
         bad, bad_tokens, bad_players, dead_players, dead_rows = 0, set(), set(), set(), 0
         tombstones = frozenset(tombstones)
@@ -310,9 +349,7 @@ class Links:
             self.flags.append("%d dataset%s claimed by more than one Steam id: frozen for every claimant" % (n, "" if n == 1 else "s"))
         if disputed:
             self.flags.append("%d link%s marked disputed: frozen" % (len(disputed), "" if len(disputed) == 1 else "s"))
-        if dead_rows:
-            self.flags.append("%d link row%s belong%s to a player who deleted their data: refused" % (
-                dead_rows, "" if dead_rows == 1 else "s", "s" if dead_rows == 1 else ""))
+        self.deleted_rows = dead_rows
         if cut:
             self.flags.append("%d Steam id%s linked to more than %d datasets: the rest are ignored" % (cut, "" if cut == 1 else "s", MAX_PLAYER_DATASETS))
 
@@ -645,6 +682,8 @@ class Pilot:
             self._links = Links(rows, self.key, revoked, tombstones, pepper)
             for flag in self._links.flags:
                 self.log.emit("links-flag", 200, "00000000", err="Flagged")
+            if self._links.deleted_rows:  # its own event and class: the hourly alert is for faults, and a deleted player's leftover row is not one
+                self.log.emit("links-note", 200, "00000000", err="Deleted")
             self.cache.clear()
             self.cache_bytes = 0
             self._healthy = ok
@@ -667,6 +706,12 @@ class Pilot:
     def flags(self):
         self.refresh()
         return list(self._links.flags)
+
+    def notes(self):
+        """Plain lines about the link table that are not faults (printed at start as NOTE, never alerted): rows left for a player who deleted their data."""
+        self.refresh()
+        n = self._links.deleted_rows
+        return ["%d link row%s of a player who deleted their data: refused (remove %s with --purge-deleted-rows)" % (n, "" if n == 1 else "s", "it" if n == 1 else "them")] if n else []
 
     def dataset_tokens(self, player):
         self.refresh()
@@ -1118,7 +1163,9 @@ class Pilot:
         return done
 
     def _unlink(self, player):
-        """Delete ALL of the player's datasets, record every token as revoked and the player as a tombstone, end every session.
+        """Delete ALL of the player's datasets, record every token as revoked and the player as a tombstone, remove the player's rows from the link
+        table, end every session. In that order: the state file first, so that a failure of any later step leaves the player refused; the link table
+        second (whole or not at all); the files last (a file that stays is revoked, so it is never served, and the sweep removes it).
         The tombstone (a salted hash of the Steam id, in the state file) is what keeps the player refused when the operator's
         tools later build their data under a NEW dataset name: revoking file names alone would serve it again. Refused (False)
         for a frozen or tombstoned link: a second claimant must not be able to delete the first one's data, and a player already
@@ -1138,6 +1185,10 @@ class Pilot:
             os.makedirs(os.path.dirname(os.path.abspath(self.state_path)), exist_ok=True)
             atomic_write(self.state_path, json.dumps({"revoked": revoked, "pepper": pepper, "tombstones": tombstones},
                                                      indent=1).encode("utf-8"), STATE_MODE)  # first: a failure here deletes nothing
+            try:  # second: the player's rows leave the link table (the marker above already refuses them, so a failure here keeps nobody served)
+                rewrite_links(self.links_path, lambda row: isinstance(row, dict) and row.get("steam_id") == steam_id)
+            except (OSError, ValueError, RecursionError):
+                self.log.emit("unlink", 500, "00000000", err="LinkRowsKept")  # finished by --purge-deleted-rows (the files below still go)
             for token in tokens:
                 try:
                     os.remove(os.path.join(self.datasets, token))
@@ -1177,7 +1228,9 @@ NOTICE = ("<dl class=\"facts\">"
           "and nothing else.</dd></div>"
           "<div><dt>How long it is kept</dt><dd>Until you delete it or the operator removes it. Nothing is sold or shared.</dd></div>"
           "<div><dt>Your choice</dt><dd>Sign in and press \"Unlink and delete my data\". Your character data is deleted from this site at once "
-          "and is never shown again. The operator's link record (your Steam id and a note) stays until the operator removes it, and a one-way marker of your Steam id is kept so your data is never shown again.</dd></div>"
+          "and is never shown again, and your Steam id and the operator's note are removed from the operator's link list. One thing is kept so that you are not "
+          "shown again: a scrambled copy of your Steam id (a salted hash; someone who holds that file could still test a guessed id against it). "
+          "Nightly copies made before you deleted can still hold your link row until they expire, within 30 days.</dd></div>"
           "<div><dt>Cookies</dt><dd>Only what signing in needs: one short-lived cookie while you sign in and one while you are signed in. "
           "No tracking, no ads, nothing loaded from other sites.</dd></div>"
           "</dl>")
@@ -1835,7 +1888,17 @@ def main(argv=None):
     ap.add_argument("--tls-key", help="the PEM private key of --tls-cert (readable by the service user only)")
     ap.add_argument("--switch-file", metavar="FILE", help="the file whose word 'on' turns the vendored page's files on (default: %s next to "
                     "the state file); missing, or any other content, is off" % SWITCH_FILE)
+    ap.add_argument("--purge-deleted-rows", action="store_true", help="do not start the server: remove from the link table every row of a Steam id "
+                    "that has a tombstone (what unlink does for one player; the operator's tool after a restore or a failed unlink), say how many, and stop")
     a = ap.parse_args(argv)
+    if a.purge_deleted_rows:
+        _, links, state = default_paths(a.datasets, a.links, a.state)
+        try:
+            n = purge_deleted_rows(links, state)
+        except (OSError, ValueError, RecursionError) as e:
+            sys.exit("Nothing was removed: the state file or the link table cannot be used (%s)" % e.__class__.__name__)
+        print("Removed %d link row%s of players who deleted their data." % (n, "" if n == 1 else "s"))
+        return
     if not 0 <= a.port < 65536:
         sys.exit("--port must be between 0 and 65535")
     datasets, links, state = default_paths(a.datasets, a.links, a.state)
@@ -1850,6 +1913,8 @@ def main(argv=None):
         sys.exit("Cannot listen on %s port %d (%s)" % (a.host, a.port, e.strerror or e))
     for flag in server.app.flags():
         print("FLAG:", flag, file=sys.stderr)
+    for note in server.app.notes():
+        print("NOTE:", note, file=sys.stderr)
     print("Imperium pilot: %s/ (Ctrl+C stops it); vendored page files: %s" % (server.app.origin, "on" if server.app.vendored else "off"), flush=True)
     if hasattr(signal, "SIGTERM"):  # systemd stops the service with SIGTERM: leave through the same path as Ctrl+C, so the sessions are saved
         signal.signal(signal.SIGTERM, stop_on_term)

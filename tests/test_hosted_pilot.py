@@ -1019,9 +1019,15 @@ class Surface(unittest.TestCase):
         self.assertIn('<button type="submit" class="quiet">Sign out everywhere</button>', signed_in)
         self.assertEqual(a.get("/")[1]["content-security-policy"].count("form-action 'self'"), 1)  # forms only where signed in
         self.assertIn("form-action 'none'", out.get("/")[1]["content-security-policy"])
-        # the notice does not promise more than unlink does: the operator's link record stays until the operator removes it
+        # the notice says what unlink does and keeps (issue 223): the rows go, the marker stays, and it is a salted hash, not a one-way or keyed one
         self.assertNotIn("Everything linked to you", signed_in)
-        self.assertIn("link record", signed_in)
+        self.assertNotIn("one-way", signed_in)
+        self.assertNotIn("keyed", signed_in)
+        self.assertNotIn("link record", signed_in)
+        self.assertIn("removed from the operator's link list", signed_in)
+        self.assertIn("a salted hash", signed_in)
+        self.assertIn("within 30 days", signed_in)
+        self.assertEqual(signed_in.count("a salted hash"), 1)
 
     def test_the_signed_in_portal_page_says_imperium_and_nothing_local(self):
         env = Env(self)
@@ -1790,8 +1796,10 @@ class Tombstones(unittest.TestCase):
         self.assertEqual(answers[0][0], 200)
         self.assertIn(b"Nothing was deleted", answers[0][2])
         self.assertTrue(os.path.exists(os.path.join(self.env.datasets, new)))  # nothing was touched by that
-        self.assertTrue(any("deleted their data" in f for f in self.env.app.flags()))
-        self.assertIn("event=links-flag", self.env.logbuf.getvalue())
+        self.assertFalse(any("deleted their data" in f for f in self.env.app.flags()))  # issue 223: not a fault, so not a flag ...
+        self.assertTrue(any("deleted their data" in n for n in self.env.app.notes()))  # ... a note
+        self.assertNotIn("event=links-flag", self.env.logbuf.getvalue())
+        self.assertIn("event=links-note status=200", self.env.logbuf.getvalue())
         self.assertNotIn(STEAM_A, self.env.logbuf.getvalue())
         self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)  # nobody else is touched
 
@@ -1835,6 +1843,242 @@ class Tombstones(unittest.TestCase):
         self.assertEqual(self.state(), before)
         self.assertTrue(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Aaa"])))
         self.assertEqual(self.a.get("/portal/data/d1.json")[0], 200)
+
+
+class LinkRows(unittest.TestCase):
+    """Issue 223: unlink removes the player's rows from the link table, keeps only the marker, and a failure halfway leaves the player refused."""
+
+    def setUp(self):
+        self.env = Env(self)
+        self.a, self.b = Browser(self.env), Browser(self.env)
+        self.env.sign_in(self.a, STEAM_A)
+        self.env.sign_in(self.b, STEAM_B)
+
+    def table(self):
+        with open(self.env.links_path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def raw(self, path):
+        with open(path, "rb") as f:
+            return f.read()
+
+    def state(self):
+        with open(self.env.state_path, encoding="utf-8") as f:
+            return json.load(f)
+
+    def unlink(self, browser):
+        return browser.post("/unlink", {"confirm": "delete"})
+
+    def files(self):
+        return sorted(os.listdir(os.path.dirname(self.env.links_path)))
+
+    def test_after_unlink_no_row_of_the_player_remains_and_the_others_and_the_rest_of_the_file_are_untouched(self):
+        self.env.write_links(self.env.rows + [{"steam_id": STEAM_A, "dataset": self.env.add_dataset("Aab", 3), "note": "second character"}])
+        with open(self.env.links_path, encoding="utf-8") as f:
+            whole = json.load(f)
+        whole["about"] = "kept: another key of the operator's file"
+        with open(self.env.links_path, "w", encoding="utf-8") as f:
+            json.dump(whole, f)
+        st = os.stat(self.env.links_path)
+        os.utime(self.env.links_path, ns=(st.st_atime_ns, st.st_mtime_ns + 9_000_000_000))
+        if os.name == "posix":
+            os.chmod(self.env.links_path, 0o640)
+        before = [r for r in whole["links"] if r["steam_id"] == STEAM_B]
+        self.assertEqual(self.unlink(self.a)[0], 303)
+        after = self.table()
+        self.assertEqual([r["steam_id"] for r in after["links"]], [STEAM_B])
+        self.assertEqual(after["links"], before)
+        self.assertEqual(after["about"], whole["about"])
+        text = self.raw(self.env.links_path).decode()
+        for gone in (STEAM_A, "Player Aaa", "second character", self.env.tokens["Aaa"]):
+            self.assertNotIn(gone, text)
+        self.assertNotIn(STEAM_A, self.raw(self.env.state_path).decode())  # the marker is a salted hash, not the id
+        if os.name == "posix":
+            self.assertEqual(os.stat(self.env.links_path).st_mode & 0o777, 0o640)
+        self.assertEqual([n for n in self.files() if n.startswith(".tmp-")], [])  # no temporary file left beside the table
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)  # nobody else is touched
+        self.assertFalse(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Aaa"])))
+
+    def test_the_player_stays_refused_under_a_new_dataset_name_and_a_restart_and_nothing_flags(self):
+        self.unlink(self.a)
+        self.assertEqual(self.env.app.flags(), [])
+        self.assertEqual(self.env.app.notes(), [])  # no leftover row: nothing to note either
+        token = self.env.add_dataset("Aaa", 1)  # the operator's tooling builds the same person again under a new name ...
+        self.env.write_links(self.table()["links"] + [{"steam_id": STEAM_A, "dataset": token, "note": "rebuilt"}])
+        again = Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        for path in ("/portal/data/d1.json", "/portal/data/profile.json"):
+            self.assertEqual(again.get(path)[0], 404)  # ... and the marker alone still refuses them
+        restarted = pilot_only(self.env)
+        self.assertEqual(restarted.dataset_tokens(restarted.player_for(STEAM_A)), [])
+        self.assertEqual(restarted.dataset_tokens(restarted.player_for(STEAM_B)), [self.env.tokens["Bbb"]])
+        self.assertEqual(restarted.flags(), [])  # the repeated flag is gone: the leftover row is a note
+        self.assertEqual(len(restarted.notes()), 1)
+        self.assertNotIn("event=links-flag", self.env.logbuf.getvalue())
+        self.assertEqual(self.unlink(again)[0], 200)  # and the page says nothing was deleted, as for a stranger
+
+    def test_a_real_double_claim_is_still_flagged_while_a_deleted_players_row_is_only_noted(self):
+        self.unlink(self.a)
+        token = self.env.add_dataset("Aaa", 1)
+        shared = self.env.add_dataset("Ccc", 3)
+        self.env.write_links(self.table()["links"] + [{"steam_id": STEAM_A, "dataset": token}, {"steam_id": STEAM_B, "dataset": shared},
+                                                      {"steam_id": STEAM_C, "dataset": shared}])
+        app = pilot_only(self.env)
+        self.assertEqual(len(app.flags()), 1)
+        self.assertIn("claimed by more than one Steam id", app.flags()[0])
+        self.assertEqual(len(app.notes()), 1)
+        self.assertNotIn("deleted their data", app.flags()[0])
+
+    def test_a_row_of_another_player_added_since_the_table_was_read_is_kept(self):
+        late = self.env.add_dataset("Ccc", 3)
+        with open(self.env.links_path, encoding="utf-8") as f:
+            rows = json.load(f)["links"]
+        with open(self.env.links_path, "w", encoding="utf-8") as f:  # the collector added a row; the portal has not looked yet
+            json.dump({"links": rows + [{"steam_id": STEAM_C, "dataset": late, "note": "late"}]}, f)
+        self.unlink(self.a)
+        self.assertEqual(sorted(r["steam_id"] for r in self.table()["links"]), sorted([STEAM_B, STEAM_C]))
+
+    def test_a_failure_while_the_table_is_written_leaves_the_table_whole_the_player_refused_and_the_files_deleted(self):
+        before = self.raw(self.env.links_path)
+        real = hosted_pilot.atomic_write
+
+        def failing(path, data, mode=None):
+            if os.path.abspath(path) == os.path.abspath(self.env.links_path):
+                raise OSError("the disk is full")
+            return real(path, data, mode)
+        with mock_patch.object(hosted_pilot, "atomic_write", failing):
+            status, _, _ = self.unlink(self.a)
+        self.assertEqual(status, 303)
+        self.assertEqual(self.raw(self.env.links_path), before)  # not one byte of the table changed
+        self.assertEqual([n for n in self.files() if n.startswith(".tmp-")], [])
+        self.assertIn("event=unlink status=500", self.env.logbuf.getvalue())
+        self.assertIn("err=LinkRowsKept", self.env.logbuf.getvalue())
+        self.assertEqual(self.state()["tombstones"], [digest(self.state()["pepper"], STEAM_A)])  # the marker was written first
+        self.assertFalse(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Aaa"])))  # the files still went
+        again = Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)  # the player is refused although the row is still there
+        self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)
+        self.assertTrue(any("deleted their data" in n for n in self.env.app.notes()))
+        # the operator finishes it: once, and again with nothing left to do
+        self.assertEqual(hosted_pilot.purge_deleted_rows(self.env.links_path, self.env.state_path), 1)
+        self.assertEqual([r["steam_id"] for r in self.table()["links"]], [STEAM_B])
+        self.assertEqual(hosted_pilot.purge_deleted_rows(self.env.links_path, self.env.state_path), 0)
+        self.assertNotIn(STEAM_A, self.raw(self.env.links_path).decode())
+
+    def test_a_failure_in_the_middle_of_the_rename_leaves_the_old_table_and_no_temporary_file(self):
+        before = self.raw(self.env.links_path)
+        real = os.replace
+
+        def failing(src, dst, *a, **k):
+            if os.path.abspath(dst) == os.path.abspath(self.env.links_path):
+                raise OSError("killed half way")
+            return real(src, dst, *a, **k)
+        with mock_patch.object(hosted_pilot.os, "replace", failing):
+            self.unlink(self.a)
+        self.assertEqual(self.raw(self.env.links_path), before)
+        self.assertEqual([n for n in self.files() if n.startswith(".tmp-")], [])
+        self.assertIn("err=LinkRowsKept", self.env.logbuf.getvalue())
+
+    def test_a_failure_while_the_state_is_written_deletes_nothing_and_removes_no_row(self):
+        before_table, before_state = self.raw(self.env.links_path), self.raw(self.env.state_path)
+        real = hosted_pilot.atomic_write
+
+        def failing(path, data, mode=None):
+            if os.path.abspath(path) == os.path.abspath(self.env.state_path):
+                raise OSError("the disk is full")
+            return real(path, data, mode)
+        with mock_patch.object(hosted_pilot, "atomic_write", failing):
+            with self.assertRaises(OSError):
+                self.env.app.unlink(self.env.app.player_for(STEAM_A))
+        self.assertEqual((self.raw(self.env.links_path), self.raw(self.env.state_path)), (before_table, before_state))
+        self.assertTrue(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Aaa"])))
+        self.assertEqual(self.a.get("/portal/data/d1.json")[0], 200)
+
+    def test_a_file_that_cannot_be_removed_after_the_rows_went_is_still_refused_and_swept_later(self):
+        real = os.remove
+        mine = os.path.join(self.env.datasets, self.env.tokens["Aaa"])
+
+        def failing(path, *a, **k):
+            if os.path.abspath(path) == os.path.abspath(mine):
+                raise PermissionError("in use")
+            return real(path, *a, **k)
+        with mock_patch.object(hosted_pilot.os, "remove", failing):
+            self.assertEqual(self.unlink(self.a)[0], 303)
+        self.assertEqual([r["steam_id"] for r in self.table()["links"]], [STEAM_B])  # the rows are already gone
+        self.assertTrue(os.path.exists(mine))
+        self.assertIn(self.env.tokens["Aaa"], self.state()["revoked"])  # never served: it is on the revoked list
+        again = Browser(self.env)
+        self.env.sign_in(again, STEAM_A)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)
+        self.env.app.sweep()  # the next sweep removes it
+        self.assertFalse(os.path.exists(mine))
+
+    def test_a_table_that_is_not_what_the_server_reads_is_never_rewritten(self):
+        for bad in (b"not json", b'{"links": "x"}', b"[1, 2]", b'{"other": []}', b""):
+            with open(self.env.links_path, "wb") as f:
+                f.write(bad)
+            with self.assertRaises((ValueError, OSError)):
+                hosted_pilot.rewrite_links(self.env.links_path, lambda row: True)
+            self.assertEqual(self.raw(self.env.links_path), bad)
+        with self.assertRaises(OSError):
+            hosted_pilot.rewrite_links(os.path.join(self.env.work, "missing.json"), lambda row: True)
+        with open(self.env.links_path, "wb") as f:
+            f.write(b" " * (hosted_pilot.MAX_LINKS_FILE + 1))
+        with self.assertRaises(ValueError):
+            hosted_pilot.rewrite_links(self.env.links_path, lambda row: True)
+
+    def test_rewrite_writes_nothing_when_no_row_matches_and_keeps_rows_it_does_not_understand(self):
+        weird = [{"steam_id": 5, "dataset": "x"}, "text", None, {"junk": 1}]
+        with open(self.env.links_path, "w", encoding="utf-8") as f:
+            json.dump({"links": self.env.rows + weird}, f)
+        before = self.raw(self.env.links_path)
+        self.assertEqual(hosted_pilot.rewrite_links(self.env.links_path, lambda row: False), 0)
+        self.assertEqual(self.raw(self.env.links_path), before)  # not even rewritten
+        self.assertEqual(hosted_pilot.rewrite_links(self.env.links_path, lambda row: isinstance(row, dict) and row.get("steam_id") == STEAM_A), 1)
+        self.assertEqual(self.table()["links"], [r for r in self.env.rows if r["steam_id"] == STEAM_B] + weird)
+
+    def test_the_purge_removes_only_rows_of_players_with_a_marker_and_refuses_a_state_it_cannot_read(self):
+        self.unlink(self.a)
+        self.env.write_links(self.table()["links"] + [{"steam_id": STEAM_A, "dataset": self.env.add_dataset("Aaa", 1)},
+                                                      {"steam_id": STEAM_C, "dataset": self.env.add_dataset("Ccc", 3)}])
+        # a state that is damaged removes nothing
+        self.env.write_state({"revoked": [], "x": 1})
+        before = self.raw(self.env.links_path)
+        with self.assertRaises(ValueError):
+            hosted_pilot.purge_deleted_rows(self.env.links_path, self.env.state_path)
+        self.assertEqual(self.raw(self.env.links_path), before)
+        self.env.write_state({"revoked": [self.env.tokens["Aaa"]]})  # a state with no marker: nothing to remove
+        self.assertEqual(hosted_pilot.purge_deleted_rows(self.env.links_path, self.env.state_path), 0)
+        self.assertEqual(self.raw(self.env.links_path), before)
+
+    def test_the_command_line_tool_prints_a_count_and_never_an_id(self):
+        self.unlink(self.a)
+        self.env.write_links(self.table()["links"] + [{"steam_id": STEAM_A, "dataset": self.env.add_dataset("Aaa", 1)}])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            hosted_pilot.main(["--datasets", self.env.datasets, "--links", self.env.links_path, "--state", self.env.state_path, "--purge-deleted-rows"])
+        self.assertEqual(out.getvalue().strip(), "Removed 1 link row of players who deleted their data.")
+        self.assertNotIn(STEAM_A, out.getvalue())
+        self.assertEqual([r["steam_id"] for r in self.table()["links"]], [STEAM_B])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            hosted_pilot.main(["--datasets", self.env.datasets, "--links", self.env.links_path, "--state", self.env.state_path, "--purge-deleted-rows"])
+        self.assertEqual(out.getvalue().strip(), "Removed 0 link rows of players who deleted their data.")
+        with open(self.env.state_path, "w", encoding="utf-8") as f:
+            f.write("not json")
+        with self.assertRaises(SystemExit) as stopped:
+            hosted_pilot.main(["--datasets", self.env.datasets, "--links", self.env.links_path, "--state", self.env.state_path, "--purge-deleted-rows"])
+        self.assertIn("Nothing was removed", str(stopped.exception))
+        self.assertNotIn(STEAM_B, str(stopped.exception))
+
+    def test_a_player_with_several_rows_loses_them_all_and_the_marker_is_made_once(self):
+        extra = [self.env.add_dataset("Aab", 3), self.env.add_dataset("Aac", 4)]
+        self.env.write_links(self.env.rows + [{"steam_id": STEAM_A, "dataset": t, "note": "n"} for t in extra])
+        self.unlink(self.a)
+        self.assertEqual([r["steam_id"] for r in self.table()["links"]], [STEAM_B])
+        self.assertEqual(sorted(self.state()["revoked"]), sorted([self.env.tokens["Aaa"]] + extra))
+        self.assertEqual(len(self.state()["tombstones"]), 1)
 
 
 class StrictState(unittest.TestCase):

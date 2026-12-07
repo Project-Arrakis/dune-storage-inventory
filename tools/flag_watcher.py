@@ -31,6 +31,7 @@ FIXED = {
     ("links", "500", "StateMissing"): "the revoked list is missing: NOBODY is served until it is restored",
     ("links", "500", "StateUnreadable"): "the revoked list cannot be read or has the wrong shape: NOBODY is served until it is put right",
     ("links", "500", "LinksUnreadable"): "the link table cannot be read: NOBODY is served until it is put right",
+    ("unlink", "500", "LinkRowsKept"): "a player's deletion could not remove their rows from the link table: run the pilot with --purge-deleted-rows (the player is refused meanwhile)",
     ("sweep", "500", ""): "the background sweep is failing: revoked files may not be removed",
 }
 SAME_MESSAGE_EVERY = 3600     # seconds

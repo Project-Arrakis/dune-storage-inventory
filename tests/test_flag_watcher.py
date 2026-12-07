@@ -31,6 +31,7 @@ class Messages(unittest.TestCase):
                             (event("links", 500, "StateMissing"), "NOBODY"),
                             (event("links", 500, "StateUnreadable"), "NOBODY"),
                             (event("links", 500, "LinksUnreadable"), "NOBODY"),
+                            (event("unlink", 500, "LinkRowsKept"), "--purge-deleted-rows"),
                             (event("sweep", 500, "OSError"), "sweep")):
             text = flag_watcher.message_for(line)
             self.assertIsNotNone(text, line)
@@ -38,7 +39,7 @@ class Messages(unittest.TestCase):
 
     def test_everyday_events_and_noise_are_ignored(self):
         for line in (event("home", 200), event("portal", 200), event("login", 302), event("busy", 503, "Busy"), event("tls", 400, "Handshake"),
-                     event("deadline", 408, "Deadline"), "", "random text", "Dec 02 python3[1]: something", event("links", 500, "Other")):
+                     event("deadline", 408, "Deadline"), event("links-note", 200, "Deleted"), event("unlink", 500, "DeleteFailed"), "", "random text", "Dec 02 python3[1]: something", event("links", 500, "Other")):
             self.assertIsNone(flag_watcher.message_for(line), line)
 
     def test_each_of_the_portals_five_start_up_flag_texts_is_posted(self):
