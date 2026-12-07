@@ -479,6 +479,197 @@ class ConsoleBlips(unittest.TestCase):
         rig.ask(SID_A)
         self.assertEqual(rig.run()["refreshed"], 1)
 
+    SERVER_WIDE = ("/api/admin/landsraad", "/api/exchange/stats", "/api/server/status", "/api/guilds")
+
+    def break_server_wide(self, rig):
+        for path in self.SERVER_WIDE + ("/api/players/deleted-characters", "/api/exchange/items", "/api/exchange/market",
+                                        "/api/admin/landsraad/terms", "/api/admin/landsraad/decrees"):
+            rig.fake.override[path] = (503, {})
+
+    def test_a_5xx_on_routes_that_are_the_same_for_every_player_does_not_fail_a_first_build(self):
+        """F2: server status, the market, the Landsraad and guild lists failing leave a part out; they are no reason to refuse a build."""
+        rig = Rig(self)
+        self.break_server_wide(rig)
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual(counts["built"], 1, rig.logbuf.getvalue())
+        asked = {p.split("?")[0] for _, p in rig.fake.requests}
+        for path in self.SERVER_WIDE:
+            self.assertIn(path, asked)  # the build did read it, and it failed
+        self.assertNotIn("run-stopped", rig.logbuf.getvalue())
+        self.assertIn("VehAaa", self.text(rig))
+
+    def test_a_5xx_on_routes_that_are_the_same_for_every_player_does_not_stop_a_refresh(self):
+        rig, path, complete = self.refreshed_rig()
+        self.break_server_wide(rig)
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+        self.assertNotIn("refresh-skipped", rig.logbuf.getvalue())
+        self.assertIn("VehAaa", self.text(rig))
+
+    def test_the_two_kinds_of_route_are_told_apart(self):
+        for path in ("/api/server/status", "/api/guilds", "/api/guilds/5/members", "/api/exchange/stats", "/api/exchange/items",
+                     "/api/admin/landsraad", "/api/sietches/dimensions", "/api/players/deleted-characters"):
+            self.assertTrue(hosted_collector.server_wide(path), path)
+        for path in ("/api/players/search", "/api/players/101", "/api/players/101/vitals", "/api/bases", "/api/bases/5/inventory",
+                     "/api/vehicles/5/storage"):
+            self.assertFalse(hosted_collector.server_wide(path), path)
+
+    def test_a_player_whose_reads_always_fail_does_not_hold_the_queue_for_ever(self):
+        """F1: the pass ends on the first two failures; the third sets that ask aside (15 minutes) and the next player is built."""
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A, SID_B)
+        for _ in range(2):
+            counts = rig.run()
+            self.assertEqual((counts["built"], counts["dropped"]), (0, 0), rig.logbuf.getvalue())
+            self.assertEqual(len(rig.collector.queue), 2)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (1, 1), rig.logbuf.getvalue())
+        self.assertIn("event=dropped why=retry", rig.logbuf.getvalue())
+        self.assertEqual([r["steam_id"] for r in rig.rows()], [SID_B])
+        self.assertEqual(rig.collector.queue, [])
+        self.assertEqual(rig.collector.negative[rig.collector.hash_of(SID_A)], rig.now + hosted_collector.NEGATIVE["retry"])
+        self.assertEqual(rig.collector.blips, {})
+
+    def test_a_blip_that_passes_is_forgotten(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        rig.run()
+        del rig.fake.override["/api/players/101/vitals"]
+        self.assertEqual(rig.run()["built"], 1)
+        self.assertEqual(rig.collector.blips, {})
+
+    def test_a_dataset_whose_refresh_always_fails_is_set_aside_and_the_pass_goes_on(self):
+        rig = Rig(self, refresh_hours=1)
+        rig.ask(SID_A, SID_B)
+        self.assertEqual(rig.run()["built"], 2)
+        token = {r["steam_id"]: r["dataset"] for r in rig.rows()}
+        path_b = os.path.join(rig.datasets, token[SID_B])
+        rig.collector.built[token[SID_A]]["at"] -= 10  # A is due first
+        with open(path_b, "w", encoding="utf-8") as f:
+            f.write("{}")
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.now += 3700
+        for _ in range(2):
+            rig.run()
+            self.assertEqual(open(path_b, encoding="utf-8").read(), "{}")  # the pass ended at A: B waits behind it
+        counts = rig.run()
+        self.assertEqual(counts["refreshed"], 1, rig.logbuf.getvalue())
+        self.assertNotEqual(open(path_b, encoding="utf-8").read(), "{}")  # B was refreshed in the same pass
+        self.assertEqual(rig.collector.built[token[SID_A]]["at"], int(rig.now))  # A waits another interval
+        lines = [t for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+        self.assertEqual(len(lines), 3, rig.logbuf.getvalue())
+        self.assertTrue(all(t.endswith("why=Degraded") for t in lines), lines)
+
+    def test_a_refresh_that_meets_a_failing_specs_read_logs_the_skip_too(self):
+        """F7: ConsoleFailed is logged like the other reasons, and the old file stays."""
+        rig, path, complete = self.refreshed_rig()
+        rig.fake.override["/api/players/101/specs"] = (503, {})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        lines = [t for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+        self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
+        self.assertTrue(lines[0].endswith("why=ConsoleFailed"), lines[0])
+        self.assertRegex(lines[0], hosted_collector.Log.LINE.pattern)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), complete)
+
+    def test_a_budget_that_ran_out_after_failed_reads_is_the_consoles_not_the_datasets(self):
+        """F6: a failure came first, so the dataset is not called too large."""
+        console = hosted_collector.console_api
+
+        def fetch(reader, *args, **kwargs):
+            reader.fail("/api/players/101/vitals")
+            raise hosted_collector.Budget()
+
+        rig = Rig(self)
+        rig.ask(SID_A)
+        with mock.patch.object(console, "fetch", fetch):
+            rig.run()
+        self.assertIn("event=run-stopped err=ConsoleFailed", rig.logbuf.getvalue())
+        self.assertEqual(rig.collector.negative, {})
+
+    def test_a_failed_name_search_stops_the_build_before_the_reads_that_would_follow(self):
+        """F5: no base, storage or tab read is spent once the guard search has failed."""
+        rig = Rig(self)
+        rig.fake.override["/api/players/search?q=Aaa"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        self.assertIn("event=run-stopped err=Degraded", rig.logbuf.getvalue())
+        paths = [p for _, p in rig.fake.requests]
+        self.assertFalse([p for p in paths if p.startswith("/api/bases")], paths)
+        self.assertFalse([p for p in paths if p.count("/") > 3 and p.startswith("/api/players/10")], paths)
+
+    def test_no_base_is_logged_only_for_a_dataset_that_is_kept(self):
+        """F8: a build that ends as Degraded says nothing about bases."""
+        rig = Rig(self)
+        rig.fake.bases = [b for b in rig.fake.bases if b["owner_name"] != "Aaa"]
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        self.assertNotIn("built-without-bases", rig.logbuf.getvalue())
+        del rig.fake.override["/api/players/101/vitals"]
+        rig.run()
+        self.assertIn("built-without-bases", rig.logbuf.getvalue())
+
+    def test_a_failure_before_a_build_is_not_the_builds(self):
+        """F9: the count the build starts from is the one it compares with."""
+        rig = Rig(self)
+        collector = rig.start()
+        reader = collector.make_reader()
+        collector.refresh_listing(reader)
+        collector.read_profiles(reader)
+        reader.fail("/api/players/101/vitals")  # an earlier build of the pass failed
+        self.assertIn(b"BaseAaa", collector.build_dataset(reader, "101"))
+        reader.fail("/api/players/101/vitals")  # and another
+        self.assertIn(b"BaseAaa", collector.build_dataset(reader, "101"))
+        self.assertEqual(reader.failures, 2)
+
+    def test_one_degraded_build_among_several_characters_of_one_steam_id_publishes_none(self):
+        rig = Rig(self)
+        rig.fake.players.append(("103", "Aaa Alt"))
+        rig.fake.platforms["103"] = {"platform_id": SID_A, "platform_name": "Steam"}
+        rig.fake.override["/api/players/103/vitals"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(os.listdir(rig.datasets), [])  # not one file of a half-built set
+        self.assertEqual(len(rig.collector.queue), 1)
+        del rig.fake.override["/api/players/103/vitals"]
+        self.assertEqual(rig.run()["built"], 1)
+        self.assertEqual(len(rig.rows()), 2)
+
+    def test_a_profile_that_fails_with_a_5xx_does_not_replace_the_known_steam_id(self):
+        """F3: the cached hash stays, so the refresh does not find the dataset no longer theirs and forget it for good."""
+        rig, path, complete = self.refreshed_rig()
+        known = rig.collector.profiles["101"][0]
+        rig.now += hosted_collector.PROFILE_TTL + 1
+        rig.fake.override["/api/players/101"] = (503, {})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        self.assertEqual(rig.collector.profiles["101"][0], known)
+        self.assertNotIn("why=Forgotten", rig.logbuf.getvalue())
+        self.assertEqual(len(rig.collector.built), 1)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), complete)
+        del rig.fake.override["/api/players/101"]
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+
+    def test_a_profile_never_read_is_tried_again_and_only_then_recorded_as_unread(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(hosted_collector.MAX_BLIPS - 1):
+            rig.run()
+            self.assertNotIn("101", rig.collector.profiles)
+            self.assertEqual(len(rig.collector.queue), 1)
+        rig.run()
+        self.assertEqual(rig.collector.profiles["101"][0], None)
+
 
 class Listing(unittest.TestCase):
     """The console answers at most 50 rows per search and ignores paging: the list must still hold every player."""
@@ -1237,6 +1428,7 @@ class RefreshWhenOpened(unittest.TestCase):
             "ConsoleAnswer": [mock.patch.object(console, "fetch", side_effect=console.ConsoleError("odd answer for Aaa 101"))],
             "Unusable": [mock.patch.object(console, "fetch", side_effect=KeyError("Aaa"))],
             "Degraded": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("Degraded"))],
+            "ConsoleFailed": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("ConsoleFailed"))],
         }
         self.assertEqual(set(cases) | {"Forgotten"}, set(hosted_collector.SKIP_REASONS))
         for why, patches in cases.items():

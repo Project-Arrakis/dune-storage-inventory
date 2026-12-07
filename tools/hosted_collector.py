@@ -20,8 +20,8 @@ every path is checked, and a configuration that names another method is refused 
 
 What a request has to be (every line is untrusted: the portal could be compromised, and the file could hold anything):
 exactly the shape the portal writes, a 17-digit Steam id, no older than a day. A request is dropped, never retried in a loop, when:
-the Steam id belongs to a player who deleted their data (a tombstone) or already has a row; no character on this server has it; the
-character has no base in a Sietch; or it was asked for in the last NEGATIVE seconds and failed. A player is found by reading the
+the Steam id belongs to a player who deleted their data (a tombstone) or already has a row; no character on this server has it; or it was asked for in the last NEGATIVE seconds and failed (a character with no base still gets a dataset, without storage; a console failure is
+not the player's failure: the ask waits, and is set aside only after MAX_BLIPS passes in a row). A player is found by reading the
 console's player list (GET only) and then each profile (GET /api/players/<actor id>), keeping only a keyed hash of each platform id
 in memory; the console has no GET route that maps a Steam id to a character directly (see docs/HOSTED-PORTAL-DEPLOYMENT.md).
 
@@ -70,6 +70,16 @@ ROUTES = (
 )
 _ROUTE_RES = tuple((scope, re.compile(pattern)) for scope, pattern in ROUTES)
 SCOPES = tuple(sorted({scope for scope, _ in ROUTES}))
+
+
+SERVER_WIDE_SCOPES = ("Server", "Guilds", "Exchange", "Landsraad", "Sietches")  # reads that hold nothing of one character
+
+
+def server_wide(path):
+    """True for a route that says something about the whole server (its status, the market, the Landsraad, guild lists, Sietch
+    names, deleted characters), not about one character. A 5xx on these leaves a part out of every build alike; it is no reason to
+    refuse one player's build."""
+    return path == "/api/players/deleted-characters" or scope_of(path) in SERVER_WIDE_SCOPES
 
 
 def scope_of(path):
@@ -124,6 +134,8 @@ OPEN_REQUEST_MAX_AGE = 900      # a refresh ask older than this is not worth a c
 MAX_ALIASES = 3                  # operator-confirmed earlier player ids one link row may name ("player_ids", issue 97)
 OPEN_REFRESH_MIN = 300         # a dataset the portal asks to have refreshed (the player opened the page) is rebuilt only if this old
 NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600, "retry": 15 * 60}  # seconds a failed Steam id is not tried again
+MAX_BLIPS = 3                # times one player's build (or one dataset's refresh) may end the whole pass on a console failure before it is set aside
+MAX_BLIP_KEYS = 2000         # blip counters kept at most
 DATA_SIDE = ("TooLarge", "Unusable")  # why a build was refused for the player's own data; the hour's wait is for these alone, not for the console's answers
 
 
@@ -152,11 +164,11 @@ class Budget(Exception):
 
 
 # The one word of a skipped refresh (issue 89): the log line `refresh-skipped why=<word>` names exactly one of these and nothing else.
-SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten", "Degraded")
+SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten", "Degraded", "ConsoleFailed")
 
 
 class Unbuildable(Exception):
-    """This player's data cannot be built now (no base in a Sietch, an unusable answer): drop the request, try later."""
+    """This player's data cannot be built now (an unusable or too large answer, a name that moved): drop the request, try later."""
 
 
 # ---------------------------------------------------------------------------------------------- logging
@@ -265,11 +277,17 @@ class Reader(console_api.Console):
     def __init__(self, url, key, pin=None, allow_http=False, sleep=time.sleep, pause=0.5, hard=400):
         super().__init__(url, key, pin, allow_http, sleep)
         self.pause, self.hard, self.used, self.failed, self.refused = pause, hard, 0, False, False
-        self.failures = 0  # how many reads failed so far: a build compares it with the count it started at, so an earlier failure is not its own
+        # How many reads failed so far, by the kind of route. A build compares `failures` (the reads of one character: profile, specs,
+        # inventory, vehicles, bases, status, boxes) with the count it started at, so an earlier failure is not its own. `server_wide`
+        # counts the same failures on routes that are the same for every player (status, market, Landsraad, guilds, Sietch names).
+        self.failures = self.server_wide_failures = 0
 
-    def fail(self):
+    def fail(self, path):
         self.failed = True
-        self.failures += 1
+        if server_wide(path):
+            self.server_wide_failures += 1
+        else:
+            self.failures += 1
 
     def get(self, path, params=None):
         if scope_of(path) is None:
@@ -287,11 +305,11 @@ class Reader(console_api.Console):
         try:
             answer = super().get(path, params)
         except console_api.ConsoleError as e:
-            self.fail()  # also an exhausted 429 (the parent gives up on it with this error)
+            self.fail(path)  # also an exhausted 429 (the parent gives up on it with this error)
             self.refused = self.refused or "refused the key" in str(e)
             raise
         if answer[0] >= 500:
-            self.fail()  # the console itself failed: a build that reads this is not the player's data being unusable
+            self.fail(path)  # the console itself failed: a build that reads this is not the player's data being unusable
         return answer
 
 
@@ -378,10 +396,20 @@ class Collector:
         self.dropped = set()                     # tokens a refresh forgot: never adopted again (until a restart)
         self.adopt_skip = {}                     # keyed hash of a Steam id -> when adoption may look at it again
         self.fail_streak = 0
+        # console failures in a row, in memory only: ("s", hash of a Steam id) for a first build, ("t", dataset file name) for a
+        # refresh, ("p", actor id) for a profile read. One player whose own reads always fail must not end every pass for ever.
+        self.blips = {}
         self.lock_fd = None
         self.load_state()
 
     # -- own state ---------------------------------------------------------------------------------------------
+    def blip(self, key):
+        """Count one more console failure for this key and say how many in a row there are now."""
+        if key not in self.blips and len(self.blips) >= MAX_BLIP_KEYS:
+            self.blips.clear()
+        self.blips[key] = self.blips.get(key, 0) + 1
+        return self.blips[key]
+
     def hash_of(self, steam_id):
         return hmac.new(self.pepper, steam_id.encode("ascii"), hashlib.sha256).hexdigest()
 
@@ -578,7 +606,20 @@ class Collector:
                 continue
             if reader.used >= self.max_reads:
                 return False
+            before = reader.failures
             sid, why = make_links.platform_of(reader, actor)
+            if reader.failures > before:
+                # The console failed on this read (a 5xx), which says nothing about the player. A good entry is kept (its Steam id does
+                # not change), not overwritten with "no Steam id": a refresh would otherwise find the dataset no longer theirs and
+                # forget it for ever. With no entry yet the read is tried again, MAX_BLIPS times, and then recorded as unread.
+                if have is not None and have[0] is not None:
+                    self.profiles[actor] = (have[0], now)
+                    continue
+                if self.blip(("p", actor)) < MAX_BLIPS:
+                    return False
+                self.blips.pop(("p", actor), None)
+            else:
+                self.blips.pop(("p", actor), None)
             if why and why.startswith("the key may not read"):
                 failed += 1
                 if failed >= 5 and not ok:
@@ -605,6 +646,15 @@ class Collector:
         found = console_api._find_player(reader, name, noop, "collector")
         if found is not None and found[0] != actor:
             raise Unbuildable("NameMoved")
+
+        def degraded():
+            # A read of this character failed on the console's side (a 5xx or an exhausted 429). The optional tabs and the status
+            # answer "left out" for it, so a file built from what is left would replace a complete one with a degraded one. Checked
+            # after each step so the reads that would follow are not spent. Server-wide routes are counted apart and never come here.
+            if reader.failures > mark:
+                raise Transient("Degraded")
+
+        degraded()
         try:
             # the ids a base's owner list may name for this viewer: the controller the console ties to this character, and any the
             # operator wrote into the link row; never an id the console lists as a character of its own
@@ -618,18 +668,18 @@ class Collector:
             feed = console_api.fetch(reader, name, True, None, progress=noop, player_id=actor, bases_optional=True,
                                      also_ids=ids)
             storage = build_hosted.storage_view(feed)  # before the console's tabs replace the bases (their ids are what joins boxes)
-            if not feed["player"]["bases"]:
-                self.log.emit("built-without-bases")  # the dataset holds no storage: the console lists no base of this id
+            degraded()
             tabs = console_api.portal_player(reader, name, progress=noop, actor_id=actor)
             status = console_api.player_status(reader, name, progress=noop, actor_id=actor)
-            if reader.failures > mark:
-                # a read of this build failed on the console's side (a 5xx or an exhausted 429), and the optional tabs and the status
-                # answer "left out" for it: a file built from what is left would replace a complete one with a degraded one
-                raise Transient("Degraded")
+            degraded()
+            if not feed["player"]["bases"]:
+                self.log.emit("built-without-bases")  # the dataset holds no storage: the console lists no base of this id
             feed = build_portal.with_console_parts(feed, tabs)
             data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status,
                                                storage=storage)
         except Budget:
+            if reader.failures > mark:
+                raise Transient("ConsoleFailed")  # reads that failed were spent again: the console, not the dataset, used them up
             raise Unbuildable("TooLarge")  # one dataset may use MAX_BUILD_READS reads; more is dropped, not retried every pass
         except console_api.ConsoleError:
             if reader.failures > mark:
@@ -722,6 +772,14 @@ class Collector:
                 self.log.emit("unbuildable", err=str(e))
                 reasons.append(str(e))
                 continue
+            except Transient as e:
+                # The console failed on this player's reads. The pass ends and the ask waits, but only MAX_BLIPS times in a row: a
+                # route that always fails for this one player must not hold the head of the queue and end every pass for ever.
+                if str(e) not in ("Degraded", "ConsoleFailed") or self.blip(("s", self.hash_of(sid))) < MAX_BLIPS:
+                    raise
+                self.blips.pop(("s", self.hash_of(sid)), None)
+                self.log.emit("unbuildable", err=str(e))
+                return self.drop(sid, "retry")
             items.append((self.new_token(state[0], rows + [{"dataset": t} for t, _, _ in items]), text, actor))
         if not items:
             # the hour is for a player whose own data cannot be built; an answer of the console's own (odd, or a stale listing) is tried again soon
@@ -730,6 +788,7 @@ class Collector:
             tokens = self.publish(sid, items)
         except Refused as e:
             return self.drop(sid, str(e)) if str(e) == "refused" else str(e)
+        self.blips.pop(("s", self.hash_of(sid)), None)
         for token in tokens:
             self.built[token] = {"actor": next(a for t, _, a in items if t == token), "at": int(now)}
         return "built"
@@ -888,9 +947,15 @@ class Collector:
         try:
             text = self.build_dataset(reader, actor, self.aliases_for(row, actor))
         except Transient as e:
-            if str(e) == "Degraded":
-                self.skipped("Degraded")  # the old, complete file stays; the pass ends and the next one tries again
-            raise
+            if str(e) not in ("Degraded", "ConsoleFailed"):
+                raise
+            self.skipped(str(e))  # the old, complete file stays
+            if self.blip(("t", token)) < MAX_BLIPS:
+                raise  # the pass ends and the next one tries again
+            # the same dataset failed this way MAX_BLIPS passes in a row: set it aside for one interval, and the pass goes on
+            self.blips.pop(("t", token), None)
+            return None
+        self.blips.pop(("t", token), None)
         state = self.portal_state()  # again, just before the file is replaced
         _, rows = self.link_table()  # and the link table: the build may have taken a long time
         if token in state[0] or self.tombstoned(sid, state) or not self.sound_row(rows, token, sid) or not os.path.isfile(path):
