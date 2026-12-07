@@ -53,14 +53,14 @@
 @container not (min-width: 940px) {
   .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) :is(.lcc-pl-std-a, .lcc-pl-std-h) { display: none; }
   .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) .lcc-pl-standing::after { content: "Top contributors: names not shown"; display: block; margin-top: 4px; font: italic 500 12px/1.3 var(--t-body, sans-serif); letter-spacing: 0; text-transform: none; color: var(--lcc-cream); opacity: .85; }
-  .lcc-plaque .lcc-pl-nameplate { font-size: 12px; letter-spacing: 0; padding: 4px 10px; align-self: center; }
+  .lcc-plaque .lcc-pl-nameplate { font-size: 12px; letter-spacing: 0; padding: 4px 10px; align-self: start; }
   .lcc-plaque .lcc-pl-faction { grid-template-rows: minmax(32px, 1fr) auto; }
 }
 @container (max-width: 520px) {
   .lcc-plaque .lcc-pl-held { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: flex-start; gap: 2px .7em; text-align: left; }
 }
 @container (min-width: 600px) and (max-width: 939px) {
-  .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) { grid-template-areas: "hd hd hd" "tk tk tk" "fa ss fh" "fa st fh" "bg bg bg"; }
+  .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) { grid-template-areas: "hd hd hd" "tk tk tk" "fa ss fh" "fa st fh" "bg bg bg"; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); }
   .lcc-plaque .lcc-track { width: min(100%, 560px); justify-self: center; }
 }
 
