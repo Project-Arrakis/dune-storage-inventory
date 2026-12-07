@@ -1388,15 +1388,14 @@ class PortalShell(unittest.TestCase):
         for size in self.WIDTHS[:1] + self.WIDTHS[3:4]:
             page = self.open(viewport=size)
             self.open_landsraad(page)
-            banners = page.evaluate("""() => [...document.querySelectorAll('.lcc-standard-none')].map(e => ({ dash: getComputedStyle(e).fontSize, note: getComputedStyle(e, '::after').content,
-                size: parseFloat(getComputedStyle(e, '::after').fontSize), room: e.getBoundingClientRect().width, hover: e.getAttribute('title') }))""")
+            banners = page.evaluate("""() => [...document.querySelectorAll('.lcc-standard-none')].map(e => ({ text: e.textContent, size: parseFloat(getComputedStyle(e).fontSize), generated: getComputedStyle(e, '::after').content, hover: e.getAttribute('title') }))""")
             self.assertEqual(len(banners), 2, size)
-            for b in banners:
-                self.assertEqual((b["dash"], b["note"], b["hover"]), ("0px", '"Names not shown"', "Not in the save"), (size, b))
-                self.assertGreaterEqual(b["size"], 11, (size, b))
-            key = page.evaluate("getComputedStyle(document.querySelector('.lcc-bd-headlines'), '::after').content")
-            self.assertEqual(key, '"Filled number = tier earned, delivery not recorded"', size)
-            self.assertIn("?", page.inner_text(".lcc-hc-t.uncertain"))  # the box the key speaks of is on the board
+            for b in banners:  # the words are in the page (issue 261), not generated over a hidden dash
+                self.assertEqual((b["text"], b["generated"], b["hover"]), ("Names not shown", "none", "Not in the save"), (size, b))
+                self.assertGreaterEqual(b["size"], 12, (size, b))
+            key = page.evaluate("""() => { const k = document.querySelector('.lcc-bd-headlines .tier-key'); return [k.textContent, parseFloat(getComputedStyle(k).fontSize), getComputedStyle(k.parentNode, '::after').content]; }""")
+            self.assertEqual(key, ["Filled number = tier earned, delivery not recorded", 12, "none"], size)
+            self.assertGreater(page.locator(".lcc-hc-t.uncertain").count(), 0)  # the box the key speaks of is on the board
 
     # ---- issue 208: the Landsraad banner reads cleanly at every width
 
@@ -1446,14 +1445,14 @@ class PortalShell(unittest.TestCase):
                 self.assertLess(row["plaqueTop"], 400, row)  # the banner starts on the first screen
         self.assert_clean()
 
-    def test_the_tier_boxes_of_an_earned_tier_with_no_delivery_record_show_the_number_of_the_tier_and_keep_the_question_mark_for_a_screen_reader(self):
+    def test_the_tier_boxes_of_an_earned_tier_with_no_delivery_record_show_the_number_of_the_tier_as_real_text_and_are_named_for_a_screen_reader(self):
         page = self.open()
         self.open_landsraad(page)
-        boxes = page.evaluate("""() => [...document.querySelectorAll('.lcc-hc-t.uncertain')].map(e => ({ size: getComputedStyle(e).fontSize, before: getComputedStyle(e, '::before').content, beforeSize: getComputedStyle(e, '::before').fontSize, w: Math.round(e.getBoundingClientRect().width), text: e.textContent.trim(), label: e.getAttribute('aria-label') }))""")
+        boxes = page.evaluate("""() => [...document.querySelectorAll('.lcc-hc-t.uncertain')].map(e => ({ size: getComputedStyle(e).fontSize, generated: getComputedStyle(e, '::before').content, w: Math.round(e.getBoundingClientRect().width), text: e.textContent.trim(), label: e.getAttribute('aria-label'), role: e.getAttribute('role') }))""")
         self.assertGreater(len(boxes), 0)
-        for b in boxes:
-            self.assertEqual((b["size"], b["beforeSize"], b["text"]), ("0px", "12px", "?"), b)
-            self.assertIn("counter", b["before"], b)
+        for b in boxes:  # the number is text in the box (issue 261), the box is still one picture with a name that says why it is filled
+            self.assertEqual((b["size"], b["generated"], b["role"]), ("12px", "none", "img"), b)
+            self.assertEqual(b["text"], re.search(r", tier (\d+),", b["label"]).group(1), b)
             self.assertGreaterEqual(b["w"], 18, b)
             self.assertIn("no delivery record", b["label"].lower(), b)
         self.assert_clean()
@@ -1553,6 +1552,54 @@ class PortalShell(unittest.TestCase):
             self.assertEqual(page.evaluate("document.activeElement.id"), "portal-note-btn")
             self.assertEqual(page.get_attribute("#portal-note-btn", "aria-expanded"), "true")
             self.assertEqual(self.problems, [])
+
+    def every_tab(self, page, visit):
+        """Opens each top tab and, in it, each sub tab (by script, so a tab that scrolls out of the row is no problem), and calls visit(name) once the tab has drawn."""
+        for tab in page.eval_on_selector_all("#nav button[data-tab]", "els => els.map(e => e.getAttribute('data-tab'))"):
+            page.evaluate("t => document.querySelector('#nav button[data-tab=\"' + t + '\"]').click()", tab)
+            page.wait_for_timeout(400)
+            for sub in [None] + page.eval_on_selector_all(".sub button[data-sub]", "els => els.map(e => e.getAttribute('data-sub'))"):
+                if sub:
+                    page.evaluate("t => { const b = document.querySelector('.sub button[data-sub=\"' + t + '\"]'); if (b) b.click(); }", sub)
+                    page.wait_for_timeout(400)
+                visit("%s/%s" % (tab, sub))
+
+    def test_names_and_headings_are_12_px_a_summary_row_is_24_px_and_on_a_phone_sortable_headers_and_the_landsraad_switches_are_44_px(self):
+        """Issue 261, at both widths, in every tab: no heading under 12 px; every About row at least 24 px (44 on a phone); a sortable header 44 px high and the Landsraad's Grid, List and All 44 px wide on a phone."""
+        for phone in (False, True):
+            page = self.open(viewport=self.PHONE if phone else None)
+            seen = {"small": [], "summary": [], "sortable": [], "switch": []}
+            def visit(name):
+                seen["small"] += [(name, t) for t in page.evaluate("""() => [...document.querySelectorAll('#main h2, #main h3')].filter(e => e.getBoundingClientRect().width && parseFloat(getComputedStyle(e).fontSize) < 12).map(e => e.tagName + ' ' + e.textContent.trim().slice(0, 30))""")]
+                seen["summary"] += page.evaluate("() => [...document.querySelectorAll('#main details > summary')].filter(e => e.getBoundingClientRect().width).map(e => e.getBoundingClientRect().height)")
+                seen["sortable"] += page.evaluate("() => [...document.querySelectorAll('#main th[aria-sort]')].filter(e => e.getBoundingClientRect().width).map(e => e.getBoundingClientRect().height)")
+                seen["switch"] += page.evaluate("() => [...document.querySelectorAll('#main .lcc-bd-layout button, #main .lcc-k-tab')].filter(e => e.getBoundingClientRect().width).map(e => e.getBoundingClientRect().width)")
+            visit("summary")
+            self.every_tab(page, visit)
+            self.assertEqual(seen["small"], [], phone)
+            self.assertGreater(len(seen["summary"]), 0)
+            self.assertGreaterEqual(min(seen["summary"]), 44 if phone else 24, seen["summary"])
+            if phone:
+                self.assertGreater(len(seen["sortable"]), 0)
+                self.assertGreaterEqual(min(seen["sortable"]), 44, seen["sortable"])
+                self.assertGreater(len(seen["switch"]), 0)
+                self.assertGreaterEqual(min(seen["switch"]), 44, seen["switch"])
+            self.assertEqual(self.problems, [])
+
+    def test_with_motion_off_the_fade_at_the_edge_of_a_row_that_scrolls_sideways_still_follows_the_scrolling(self):
+        """Issue 261: the design module stops every animation when Motion is Off, which also stopped the fade that shows there is more to scroll; a fade that follows the scrolling is not motion."""
+        page = self.open(viewport=self.PHONE)
+        page.evaluate("document.documentElement.setAttribute('data-motion', 'off')")
+        read = "e => { const c = getComputedStyle(e); return [e.scrollLeft, e.scrollWidth > e.clientWidth, c.getPropertyValue('--fl'), c.getPropertyValue('--fr'), c.maskImage !== 'none', c.animationName]; }"
+        for sel in ("#sumcard .grid", "#sumcard ~ .sub"):
+            box = page.query_selector(sel)
+            self.assertEqual(page.evaluate(read, box), [0, True, "0px", "28px", True, "shell-cue-l, shell-cue-r"], sel)
+            page.evaluate("e => { e.scrollLeft = 10000; }", box)
+            page.wait_for_timeout(100)
+            left, scrolls, fl, fr, masked, name = page.evaluate(read, box)
+            self.assertEqual((scrolls, fl, fr, masked), (True, "28px", "0px", True), sel)
+        self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#sumcard .card h3')).animationName"), "none")  # nothing else animates: the rule is for the five rows only
+        self.assertEqual(self.problems, [])
 
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
         page = self.open()

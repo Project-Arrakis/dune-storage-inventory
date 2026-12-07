@@ -1,10 +1,8 @@
-// The portal's data source for the stand-in: reads the portal's own data from this server (the profile, then the dataset the address asks for, the first by default) with the fetch the browser had before the
-// stand-in took its place, shapes it with the adapter and answers the page's reads from that. These reads (and the editor's skill and item picture tables, asked for once) are the only requests the shell makes
-// beyond its own files. After the stand-in is installed it asks it once for /api/portal/notes (the adapter's own answer) and shows, above each tab that lists only what the character has and above the Landsraad
-// board, one line saying what the tab does not show. The data folder is named by <meta name="portal-data"> (a plain path under this server).
-// The player's chrome (issue 185) is drawn from the same reads, in the bar under the header (#chrome) and the time in the header (#synced): the character switch (a link to this page with the position of another
-// dataset in its address, so a switch is a new page), the sync banner with the classic page's words and rules, the Hide names switch (names replaced by aliases; the address keeps the choice, nothing is stored)
-// and one link to the signed-in home, where Sign out and "Unlink and delete my data" are (POSTs with a token, which this page cannot send). A dataset that is not shown is read only for its label, one after the other.
+// The portal's data source for the stand-in: reads the portal's own data from this server (the profile, then the dataset the address asks for), shapes it with the adapter and answers the page's reads from that.
+// These reads (and the editor's skill and item picture tables, asked for once) are the only requests the shell makes beyond its own files. It also shows, above each tab that lists only what the character has and
+// above the Landsraad board, one line saying what the tab does not show (the adapter's /api/portal/notes). The player's chrome (issue 185) is drawn from the same reads, in the bar under the header (#chrome) and
+// the time in the header (#synced): the character switch (a link to this page with the position in its address, so a switch is a new page), the sync banner, Hide names (names replaced by aliases; the address
+// keeps the choice, nothing is stored) and one link to the signed-in home, where Sign out and "Unlink and delete my data" are (POSTs with a token, which this page cannot send).
 (function (win) {
   'use strict';
   const real = win.fetch.bind(win);
@@ -140,7 +138,7 @@
   // A read that fails is asked for again slowly (issues 255 and 256): the wait doubles from `base` to 5 min, longer if the server says Retry-After (up to 10 min).
   const OUT = 'out', LOST = 'The portal could not be reached to look for new data. It tries again.';
   const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
-  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported, nameTables });
+  win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait, sayNotReported, nameTables, realWords });
 
   // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page-specific part ("Player - Skills") is kept.
   const tabTitle = win.document.querySelector('title');
@@ -408,6 +406,14 @@
       if (name) t.setAttribute('aria-label', name);
     }
   }
+  // Issue 261: words the style sheet used to draw over a hidden dash or "?" are real text now. An empty Top contributors banner says "Names not shown"; a tier box earned with no delivery record (a "?" in a box whose
+  // name says so) shows the number of its tier; the key to the board says what that filled number means.
+  function realWords(main) {
+    for (const p of main.querySelectorAll('.lcc-standard-none')) if (p.textContent === '—') p.textContent = 'Names not shown';
+    for (const b of main.querySelectorAll('.lcc-hc-t.uncertain')) { const n = /, tier (\d+),/.exec(b.getAttribute('aria-label') || ''); if (n && b.textContent === '?') b.textContent = n[1]; }
+    const key = main.querySelector('.lcc-bd-headlines');
+    if (key && !key.querySelector('.tier-key')) key.append(el('span', { class: 'tier-key' }, 'Filled number = tier earned, delivery not recorded'));
+  }
   // Three Player pages of the editor's page are not part of the portal (issue 206): Building sets, Customizations and Journey. The page draws its row of pages from a list in its own script (never edited here), so
   // the shell takes the three buttons out each time the page draws it. A view kept on one of them is moved to Character by pressing that page's own button.
   const DROPPED_PAGES = ['buildingsets', 'customizations', 'journey'];
@@ -478,7 +484,7 @@
   function tidy() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); nameTables(main); boxPictures(main); boxMarks(main); boxReveal(main); skillPlates(main); };
+    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); nameTables(main); realWords(main); boxPictures(main); boxMarks(main); boxReveal(main); skillPlates(main); };
     new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
     boxClicks(main);
     run();
