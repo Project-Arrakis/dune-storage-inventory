@@ -115,9 +115,35 @@ test("location is a name: the region of the data where it is a name, else the ma
     { name: "E", map: "HaggaBasin", region: "Hagga Rift" }, { name: "F", map: "HaggaBasin" }, { name: "G", map: "DeepDesert" }, { name: "H", map: "Arrakeen", region: "Arrakeen" }, { name: "I", map: "HarkoVillage" }, { name: "J", map: "Hagga Basin", region: "Rift 7" }, { name: "K" }],
     vehicles: [{ type: "Buggy", map: "DeepDesert_1", region: "H7" }, { type: "Sandbike", map: "Hagga Basin", region: "Red Valley" }, { type: "Orni", map: "HaggaBasin", region: "Eastern Shield Wall" }, { type: "Truck", map: "PolarCap_1" }, { type: "Odd", map: "Map 12 x 7" }] }));
   assert.deepEqual(dd["/api/bases/list"].map((b) => [b.map, b.region]), [["Deep Desert", "Deep Desert"], ["Deep Desert", "Deep Desert"], ["Hagga Basin", "Windtrap Basin"], ["Hagga Basin", "Hagga Basin"],
-    ["HaggaBasin", "Hagga Rift"], ["HaggaBasin", "Hagga Basin"], ["Deep Desert", "Deep Desert"], ["Arrakeen", "Arrakeen"], ["HarkoVillage", "Harko Village"], ["Hagga Basin", "Hagga Basin"], ["", ""]]);
-  assert.deepEqual(dd["/api/vehicles"].vehicles.map((v) => [v.map, v.region]), [["Deep Desert", "Deep Desert"], ["Hagga Basin", "Red Valley"], ["HaggaBasin", "Eastern Shield Wall"], ["PolarCap_1", "Polar Cap"], ["Map 12 x 7", ""]]);
+    ["Hagga Basin", "Hagga Rift"], ["Hagga Basin", "Hagga Basin"], ["Deep Desert", "Deep Desert"], ["Arrakeen", "Arrakeen"], ["Harko Village", "Harko Village"], ["Hagga Basin", "Hagga Basin"], ["", ""]]);
+  assert.deepEqual(dd["/api/vehicles"].vehicles.map((v) => [v.map, v.region]), [["Deep Desert", "Deep Desert"], ["Hagga Basin", "Red Valley"], ["Hagga Basin", "Eastern Shield Wall"], ["Polar Cap", "Polar Cap"], ["Map 12 x 7", ""]]);
   for (const row of [...dd["/api/bases/list"], ...dd["/api/vehicles"].vehicles]) assert.doesNotMatch(row.region, /[0-9]/, "a region is a name, never a number");
+});
+
+test("the map column is a name a player knows, never the game's id (issue 207): bases, vehicles and the character's own map", () => {
+  const ids = { Survival_1: "Hagga Basin", Overmap: "Overland", SH_Arrakeen: "Arrakeen", SH_HarkoVillage: "Harko Village", DeepDesert_1: "Deep Desert", CB_Dungeon_ThePit: "The Pit", CB_Dungeon_OldCarthag: "Old Carthag", Story_ArtOfKanly: "Art of Kanly" };
+  const raw = Object.keys(ids);
+  const out = build(withPlayer({ overview: { characterName: "A", map: "Survival_1" }, bases: raw.map((map, i) => ({ name: "B" + i, map })), vehicles: raw.map((map) => ({ type: "Buggy", map })) }));
+  const want = Object.values(ids);
+  assert.deepEqual(out["/api/bases/list"].map((b) => b.map), want);
+  assert.deepEqual(out["/api/bases/list"].map((b) => b.region), want, "no region in the data: the region is the map's name, not the id's words ('Survival')");
+  assert.deepEqual(out["/api/vehicles"].vehicles.map((v) => v.map), want);
+  assert.equal(out["/api/player/summary"].map, "Hagga Basin");
+  assert.equal(build(withPlayer({ overview: { map: "DeepDesert_1" } }))["/api/player/summary"].map, "Deep Desert");
+  assert.equal(build(withPlayer({ overview: { map: "Hagga Basin" } }))["/api/player/summary"].map, "Hagga Basin", "a name that is already words is left as it is");
+});
+
+test("an unknown map id is made into words where it can be and is left as it is where it cannot; it never throws and is never lost", () => {
+  const odd = ["Mystery_Place", "PolarCap_1", "Map 12 x 7", "CB_Unlisted_Dungeon", "X9y", "__proto__", "constructor", "toString", "hasOwnProperty", "x".repeat(200)];
+  let out;
+  assert.doesNotThrow(() => { out = build(withPlayer({ overview: { map: "Zq9_3x" }, bases: odd.map((map) => ({ name: "B", map })), vehicles: [{ type: "Buggy", map: 5 }, { type: "Buggy", map: null }, { type: "Buggy", map: { a: 1 } }, { type: "Buggy" }] })); });
+  const maps = out["/api/bases/list"].map((b) => b.map);
+  assert.deepEqual(maps.slice(0, 7), ["Mystery Place", "Polar Cap", "Map 12 x 7", "CB Unlisted Dungeon", "X9y", "__proto__", "constructor"], "words where the id has them, else the id as it is");
+  assert.equal(maps[7], "to String");
+  assert.equal(maps[8], "has Own Property");
+  assert.ok(maps[9].length <= 80, "a long text is cut, not passed on whole");
+  assert.equal(out["/api/player/summary"].map, "Zq9_3x");
+  assert.deepEqual(out["/api/vehicles"].vehicles.map((v) => v.map), ["", "", "", ""]);
 });
 
 test("power: one row of the totals the data has, drawn where it has the generators; no fuel cells in the data is a null, never a made-up 0", () => {
