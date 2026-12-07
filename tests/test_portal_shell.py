@@ -1099,11 +1099,15 @@ class PortalShell(unittest.TestCase):
         self.open_player_tab(page, "skills", "#skout .sk-row")
         page.wait_for_selector("#skout img.skimg", timeout=10000)
         page.wait_for_load_state("networkidle")
+        plates_js = "#skhead .sk-ic, #skschool .sk-ic, #skout .sk-ic"
+        # every plate is settled: a picture plate has its picture loaded (a picture the page asked for after a tab press can still be on its way when the network is idle), a plain plate has its initials
+        settled = "sel => { const ps = [...document.querySelectorAll(sel)]; return ps.length > 0 && ps.every(p => { const i = p.querySelector('img'); return i ? i.complete : p.textContent.trim() !== ''; }); }"
         look = """() => [...document.querySelectorAll('#skhead .sk-ic, #skschool .sk-ic, #skout .sk-ic')].map(p => { const img = p.querySelector('img'), r = p.getBoundingClientRect(), row = p.closest('.sk-row, .sk-tab, .sk-shead');
-            return { name: ((row.querySelector('.sk-nm, .sk-tt b, .sk-sname') || {}).textContent || '').trim(), picture: !!img && img.complete && img.naturalWidth > 0, text: p.textContent.trim(), plain: p.classList.contains('sk-ph'),
+            return { name: ((row.querySelector('.sk-nm, .sk-tt b, .sk-sname') || {}).textContent || '').trim(), picture: !!img && img.complete && img.naturalWidth > 0, src: img ? img.getAttribute('src') : null, text: p.textContent.trim(), plain: p.classList.contains('sk-ph'),
                      size: [r.width, r.height], fits: p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight, font: parseFloat(getComputedStyle(p).fontSize), dashed: getComputedStyle(p).borderStyle }; })"""
 
         def check(label):
+            page.wait_for_function(settled, arg=plates_js, timeout=10000)
             plates = page.evaluate(look)
             self.assertTrue(plates, label)
             for p in plates:
@@ -1120,7 +1124,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(trooper["Iron Grip"]["text"], "IG")
         page.click('button[data-skgrp="Unplaced"]')
         page.wait_for_selector('button[data-skgrp="Unplaced"][aria-selected="true"]', timeout=10000)
-        page.wait_for_load_state("networkidle")
+        page.wait_for_function(settled, arg=plates_js, timeout=10000)
         plates = page.evaluate(look)
         self.assertTrue([p for p in plates if p["name"] == "School not reported" and p["text"] == "?"], plates)  # the tab, and the heading of the school
         self.assertEqual(len([p for p in plates if p["text"] == "?"]), 2)
