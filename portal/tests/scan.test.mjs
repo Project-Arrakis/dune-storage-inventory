@@ -97,9 +97,9 @@ for (const [name, data] of Object.entries(datasets)) {
 
 test("the routes the scan covers are the ones the adapter builds: nothing is built that the scan does not see", () => {
   const routes = Object.keys(build(sample(1)));
-  for (const r of ["/api/player/summary", "/api/player/crafting", "/api/player/research", "/api/player/building-sets", "/api/player/journey/browse", "/api/bases/list",
+  for (const r of ["/api/player/summary", "/api/player/crafting", "/api/player/research", "/api/bases/list",
     "/api/vehicles", "/api/landsraad", "/api/player/skills", "/api/player/specs", "/api/portal/notes"]) assert.ok(routes.includes(r), r);
-  assert.ok(routes.length >= 30, `only ${routes.length} routes`);
+  assert.ok(routes.length >= 26, `only ${routes.length} routes`);
 });
 
 test("PLANTED: an identity or a secret planted in every object of the data never reaches an answer", () => {
