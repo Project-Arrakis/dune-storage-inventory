@@ -6,8 +6,8 @@
    Only the two registered values and the two keyframes are outside it, and they style nothing by themselves. It covers a touch-size hit area, a header of at most two rows, a Player summary of two
    rows that scrolls sideways, and a fade at the edge of every row or table that scrolls sideways. */
 
-/* The version button says "Read-only"; the second pill ("Read-only view") says the same, so it goes while that button is shown, at every width. Without the button it is the one pill. */
-#verlabel:not([hidden]) ~ span.d-pill { display: none; }
+/* Issue 254: the editor's version button (its About dialog has no Close button here) is never drawn; "Read-only view" is the one pill. */
+#verlabel { display: none; }
 
 /* The player's chrome (issue 185). The time of the snapshot in the header is an element the design module's pill rule would show even with its hidden attribute set. The bar under the header holds the
    sync banner, the character switch, Hide names and the link home; a switch of several characters wraps instead of cutting a name. */

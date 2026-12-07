@@ -144,6 +144,11 @@
   const wait = (base, n, e) => Math.max(Math.min(300000, base * 2 ** n), Math.min(600000, ((e && e.retryAfter) || 0) * 1000));
   win.PortalChrome = Object.freeze({ collect, masker, parseSync, syncWords, syncDecide, syncDelay, stamp, ago, wait });
 
+  // The tab and the history say "Player Portal", not the editor's name, which its code writes into the title on every tab change (issue 253); the page-specific part ("Player - Skills") is kept.
+  const tabTitle = win.document.querySelector('title');
+  const rename = () => { const t = win.document.title; if (t.includes('Tabr Tau')) win.document.title = t.replace(/Tabr Tau/g, 'Player Portal'); };
+  if (tabTitle && win.MutationObserver) { new win.MutationObserver(rename).observe(tabTitle, { childList: true, characterData: true, subtree: true }); rename(); }
+
   // What this page has read, for the chrome: the file names the profile lists, the position shown, the dataset shown, the profile's sync, and the label of each dataset read so far.
   let state = null;
   const link = (pos, hide) => {
