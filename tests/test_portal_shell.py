@@ -199,6 +199,32 @@ class PortalShell(unittest.TestCase):
         # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
         self.assertTrue(plant_inline_style(page))  # one or two events, by directive; not none
 
+    # ---- issue 253: the tab's title names the portal, not the editor
+
+    def test_the_tab_title_names_the_portal_on_every_tab_at_desktop_and_phone_width(self):
+        for size in (None, {"width": 390, "height": 844}):
+            page = self.open(viewport=size)
+            self.assertEqual(page.title(), "Player - Character - Player Portal")  # the page-specific part is kept
+            titles = {page.title()}
+            for tab in page.eval_on_selector_all("#nav button[data-tab]", "b => b.map(x => x.getAttribute('data-tab'))"):
+                page.click('#nav button[data-tab="%s"]' % tab)
+                page.wait_for_load_state("networkidle")
+                page.wait_for_timeout(150)
+                title = page.title()
+                titles.add(title)
+                self.assertTrue(title == "Player Portal" or title.endswith(" - Player Portal"), (size, tab, title))
+                self.assertNotIn("Tabr Tau", title, (size, tab))
+            page.click('button[data-sub="player:skills"]') if page.query_selector('button[data-sub="player:skills"]') else None
+            page.wait_for_timeout(150)
+            self.assertTrue(page.title().endswith("Player Portal"), page.title())
+            self.assertNotIn("Tabr Tau", page.title())
+            self.assertGreater(len(titles), 1, "the page-specific part of the title is kept")
+            self.assertTrue(any(" - " in t for t in titles), titles)
+            # the editor's own writing of its name is rewritten at once, whatever the page-specific part is
+            self.assertEqual(page.evaluate("async () => { document.title = 'Landsraad - Tabr Tau'; await new Promise(r => setTimeout(r, 0)); return document.title; }"), "Landsraad - Player Portal")
+            self.assertEqual(page.evaluate("async () => { document.title = 'Tabr Tau'; await new Promise(r => setTimeout(r, 0)); return document.title; }"), "Player Portal")
+            self.assertEqual(self.problems, [])
+
     def test_nothing_is_written_to_cookies_or_browser_storage(self):
         page = self.open()
         self.open_reputation(page)
