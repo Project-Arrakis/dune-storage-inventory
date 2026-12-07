@@ -475,7 +475,7 @@
   function tidy() {
     const main = win.document.getElementById('main');
     if (!main || typeof win.MutationObserver !== 'function') return;
-    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); boxPictures(main); boxMarks(main); boxReveal(main); };
+    const run = () => { dropPages(main); fitRails(main); sayNotReported(main); boxPictures(main); boxMarks(main); boxReveal(main); skillPlates(main); };
     new win.MutationObserver(run).observe(main, { childList: true, subtree: true });
     boxClicks(main);
     run();
@@ -510,6 +510,16 @@
       if (!own) button.click();
       boxReveal(main);
     });
+  }
+  // Issue 205: the Skills tab. A skill, or a school, with no picture is the editor's hatched empty square; here the plate is a plain one with the skill's initials (a school the data does not give: "?"), so no square is
+  // empty. And the data has no cost of a rank, so the page's "0 pts to max" in a card's line is never true: it is taken out. Only text, classes and attributes are set.
+  function skillPlates(main) {
+    for (const plate of main.querySelectorAll('.sk-ic.sk-ph:not([data-mono])')) {
+      const at = plate.closest('.sk-row, .sk-tab, .sk-shead'), name = at && at.querySelector('.sk-nm, .sk-tt b, .sk-sname'), words = (name ? name.textContent : '').match(/[A-Za-z0-9]+/g) || [];
+      plate.setAttribute('data-mono', '');
+      plate.textContent = /not reported/i.test(name ? name.textContent : '') || !words.length ? '?' : (words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase();
+    }
+    for (const sub of main.querySelectorAll('.sk-sub')) if (/ · \d+ pts? to max/.test(sub.textContent)) sub.textContent = sub.textContent.replace(/ · \d+ pts? to max/, '');
   }
   // the page's body does not exist yet while this script runs in the head
   if (win.document.readyState === 'loading') win.document.addEventListener('DOMContentLoaded', () => { showNotes(); tidy(); }, { once: true });

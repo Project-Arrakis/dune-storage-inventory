@@ -2,11 +2,11 @@
   "about": "Size and first-paint budgets of the new shell page (served at /new/). Each limit is the size measured when it was set plus a small margin (about 10 percent on the shell's own files, about 5 percent on the vendored editor files, which only change with a vendor sync; counts of files are exact, and the count of requests of a boot has one spare). 'static' is read by portal/tests/shell-budget.test.mjs from the files and the page's own markup; 'runtime' is read by tests/test_portal_shell_hosted.py from one real boot in a headless browser (its time to the first drawn tab is only a hang catcher, set about twenty times the usual time, because time depends on the machine; the byte and request limits are what hold the first paint). Going over fails the build. Raising a limit means changing this file in the same pull request, with the reason in its description.",
   "static": {
     "shell page bytes": 3800,
-    "shell scripts bytes": 125000,
+    "shell scripts bytes": 126900,
     "file readonly.js": 600,
     "file standin.js": 5000,
     "file adapter.js": 74500,
-    "file source.js": 37400,
+    "file source.js": 38700,
     "file livemap-stub.js": 700,
     "file shell.css": 12000,
     "blocking bytes": 613000,
