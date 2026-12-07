@@ -1674,6 +1674,152 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(len([u for u in self.requests if u.endswith("/portal/data/profile.json")]), asked)  # nothing polls when nothing is being made
         self.assert_clean()
 
+    # ---- issues 255 and 256: a first read that fails, and polls that fail after the page was drawn
+
+    def advance(self, page, ms, step=5000):
+        """The page's clock goes forward `ms` in steps of the page's own status poll (5 s), with a moment of real time after each so that the answers of its requests come in."""
+        for _ in range(ms // step):
+            page.clock.run_for(step)
+            page.wait_for_timeout(60)
+
+    def profile_reads(self):
+        return len([u for u in self.requests if u.endswith("/portal/data/profile.json")])
+
+    def open_unread(self, status=404, headers=None, viewport=None):
+        """The shell on a clock the test drives, when the profile cannot be read (`self.profile_state['status']` changes what the server answers from then on). The page is not expected to draw the summary."""
+        self.profile_state = {"status": status, "headers": headers or {}}
+        self.context = self.browser.new_context(viewport=viewport or {"width": 1400, "height": 1000})
+        self.addCleanup(self.context.close)
+        page = self.context.new_page()
+        self.problems, self.requests = [], []
+        Handler.log.clear()
+        page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        page.on("request", lambda r: self.requests.append(r.url))
+        self.net = NetworkGuard(page, self.origin, self.static, ("/", "/index.html"), data=data_routes(3))
+        self.addCleanup(self.net.assert_clean, self)
+
+        def answer(route):
+            st = self.profile_state
+            if st["status"] == 200:
+                route.fulfill(status=200, content_type="application/json", body=self.sample_profile({"state": "current", "snapshotAt": "2026-11-30T14:32:00+00:00"}))
+            else:
+                route.fulfill(status=st["status"], content_type="text/plain", body="Not found", headers=st["headers"])
+        page.route("**/portal/data/profile.json", answer)
+        page.clock.install()
+        page.goto(self.origin + "/", wait_until="networkidle")
+        page.wait_for_selector("#portal-empty", timeout=10000)
+        return page
+
+    def test_a_first_read_that_fails_says_so_once_in_the_portals_words_with_a_way_home_and_asks_slowly_at_both_widths(self):
+        for size in (None, self.PHONE):
+            page = self.open_unread(viewport=size)
+            main = page.text_content("#main")  # the heading is drawn in capitals by the design module; the words are as written
+            self.assertIn("Your data is not here yet", main)
+            self.assertIn("The first snapshot can take a few minutes after you link your account. Try again, or come back later.", main)
+            self.assertEqual(page.locator("#portal-empty").count(), 1)
+            self.assertEqual(self.profile_reads(), 1, size)  # every call of the page at the start shares one read
+            home = page.locator("#empty-home")
+            self.assertEqual(home.get_attribute("href"), "/")
+            self.assertTrue(home.is_visible() and page.locator("#empty-retry").is_visible())
+            if size:  # a finger-size target on a phone, and nothing runs out of the window
+                for sel in ("#empty-home", "#empty-retry"):
+                    box = page.locator(sel).bounding_box()
+                    self.assertGreaterEqual(box["height"], 43.5, sel)
+                    self.assertLessEqual(box["x"] + box["width"], size["width"] + 1, sel)
+            self.advance(page, 60000)  # a minute of the page's own status poll (every 5 s): at most the first read and two more
+            self.assertLessEqual(self.profile_reads(), 3, size)
+            self.advance(page, 1200000)  # twenty minutes: it gives up after five reads, until the page is loaded again
+            self.assertEqual(self.profile_reads(), 5, size)
+            # nothing the page says names the editor or claims a contact that was never there
+            text = page.evaluate("document.body.innerText")
+            for word in ("did not answer", "Lost contact", "editor", "Tabr Tau"):
+                self.assertNotIn(word.lower(), text.lower(), (size, word))
+            self.assertNotEqual(page.get_attribute("#gamewarn", "class"), "warn")
+            self.assertFalse(page.locator("#gamewarn").is_visible())
+            self.assertFalse([e for e in Handler.log if e[0] != "GET"])
+        self.assertEqual([p for p in self.problems if not p.startswith("error: Failed to load resource")], [])  # the browser's own line about the 404 is the only console text
+
+    def test_a_server_that_fails_with_retry_after_is_not_asked_before_that_time_and_the_message_says_it_could_not_be_read(self):
+        page = self.open_unread(status=503, headers={"Retry-After": "120"})
+        self.assertIn("Your data could not be read", page.text_content("#main"))
+        self.assertEqual(page.locator("#empty-home").get_attribute("href"), "/")
+        self.advance(page, 100000)
+        self.assertEqual(self.profile_reads(), 1)  # the server said 120 s
+        self.advance(page, 30000)
+        self.assertEqual(self.profile_reads(), 2)
+
+    def test_a_profile_that_comes_back_after_a_failed_first_read_loads_the_page_without_a_button(self):
+        page = self.open_unread()
+        self.profile_state["status"] = 200
+        try:
+            self.advance(page, 60000)  # the next read is due after 15 s; the page loads itself again when it works
+        except Exception:  # the clock call of a page that is going away
+            pass
+        page.wait_for_selector("#sumcard", timeout=10000)
+        self.assertEqual(page.locator("#portal-empty").count(), 0)
+        self.assertEqual(page.locator("#gamewarn.warn").count(), 0)
+
+    def test_try_again_loads_the_page_again_and_reads_at_once(self):
+        page = self.open_unread()
+        self.profile_state["status"] = 200
+        page.click("#empty-retry")
+        page.wait_for_selector("#sumcard", timeout=10000)
+        self.assertEqual(self.profile_reads(), 2)
+
+    def test_three_failed_polls_in_a_row_after_the_page_was_drawn_say_signed_out_with_a_link_and_the_polls_back_off_and_stop_at_both_widths(self):
+        for size in (None, self.PHONE):
+            ctl = {"status": 200}
+
+            def handler(route, _request=None):
+                if ctl["status"] == 200:
+                    route.fulfill(status=200, content_type="application/json", body=self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))
+                else:
+                    route.fulfill(status=ctl["status"], content_type="text/plain", body="Not found")
+            page = self.open(viewport=size, routes=[("**/portal/data/profile.json", handler)], clock=True)
+            page.wait_for_selector("#sync .d-alert", timeout=10000)
+            base = self.profile_reads()
+            ctl["status"] = 404
+            self.advance(page, 25000)  # poll 1 (20 s)
+            self.assertEqual(self.profile_reads(), base + 1)
+            self.assertNotIn("signed out", page.inner_text("#sync"))
+            self.advance(page, 40000)  # poll 2, 40 s later
+            self.assertEqual(self.profile_reads(), base + 2)
+            self.assertNotIn("signed out", page.inner_text("#sync"))
+            self.advance(page, 80000)  # poll 3, 80 s later: the line is there
+            self.assertEqual(self.profile_reads(), base + 3)
+            self.assertEqual(page.text_content("#sync-out > span:last-child").strip(), "You were signed out. Sign in again to see new data.")
+            self.assertEqual(page.get_attribute("#sync-signin", "href"), "/")
+            self.assertEqual(page.get_attribute("#sync", "role"), "status")
+            if size:
+                self.assertTrue(page.evaluate("document.querySelector('#chrome').scrollWidth <= document.querySelector('#chrome').clientWidth + 1"))
+                box = page.locator("#sync-signin").bounding_box()
+                self.assertTrue(box and box["x"] >= 0 and box["x"] + box["width"] <= size["width"] + 1)
+            self.advance(page, 3600000, 60000)  # an hour: the polls double to five minutes and stop after eight in all
+            self.assertEqual(self.profile_reads(), base + 8)
+            self.assertIn("You were signed out", page.inner_text("#sync"))
+            self.assertEqual(page.locator("#sumcard").count(), 1)  # the data that was shown stays
+        self.assertEqual([p for p in self.problems if not p.startswith("error: Failed to load resource")], [])  # the browser's own line about each failed read is the only console text
+
+    def test_a_poll_that_works_again_takes_the_signed_out_line_away_and_a_failure_that_is_not_a_missing_page_says_the_portal_could_not_be_reached(self):
+        ctl = {"status": 200}
+
+        def handler(route):
+            if ctl["status"] == 200:
+                route.fulfill(status=200, content_type="application/json", body=self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))
+            else:
+                route.fulfill(status=ctl["status"], content_type="text/plain", body="x")
+        page = self.open(routes=[("**/portal/data/profile.json", handler)], clock=True)
+        page.wait_for_selector("#sync .d-alert", timeout=10000)
+        ctl["status"] = 500
+        self.advance(page, 160000)
+        self.assertIn("The portal could not be reached to look for new data. It tries again.", page.inner_text("#sync"))
+        self.assertNotIn("signed out", page.inner_text("#sync"))
+        ctl["status"] = 200
+        self.advance(page, 400000)
+        self.assertNotIn("could not be reached", page.inner_text("#sync"))
+        self.assertIn("Updating your data", page.inner_text("#sync"))
+
     def test_on_a_phone_the_bar_and_the_header_fit_and_every_control_of_the_bar_is_44_px(self):
         for size in (self.PHONE, {"width": 320, "height": 700}):
             page = self.open(viewport=size, routes=[self.profile_route(lambda: self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))])
