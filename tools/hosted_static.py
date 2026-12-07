@@ -12,7 +12,7 @@ Nothing here opens a socket. tools/hosted_pilot.py asks this module for an answe
     `private, max-age=31536000, immutable`, because new content is a new name; everything else (a font, a map picture, an SVG, a picture
     with an ordinary name) is `private, no-cache` with the ETag. Never `public`: the edge in front of the portal must not store a file for
     a visitor who has no session.
-  * THE SHELL: the portal's own page and its five scripts (portal/shell/), served beside the vendored files from a second fixed table: the page
+  * THE SHELL: the portal's own page, its five scripts and its style sheet (portal/shell/), served beside the vendored files from a second fixed table: the page
     at /new/ and the scripts at /shell/<name>. They are pinned the same way, by portal/shell/MANIFEST.json (size and SHA-256 of each),
     and they are part of the same table: one switch, all or nothing. Any other name under /shell/ is not in the table, so it is a 404.
   * THE CATEGORY PICTURES (issue 142): the Research and Crafting rails ask for 28 small pictures under /categories/ that are not vendored (the art
@@ -32,10 +32,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 VENDOR_DIR = os.path.join(os.path.dirname(HERE), "portal", "vendor")
 SHELL_DIR = os.path.join(os.path.dirname(HERE), "portal", "shell")
 
-# The shell page and its scripts: file in portal/shell/ -> address. These six files are the whole of it; the manifest must name exactly these
+# The shell page and its scripts: file in portal/shell/ -> address. These seven files are the whole of it; the manifest must name exactly these
 # and nothing else is ever served under /shell/. The page is at /new/ (the classic pages are at /classic/).
 SHELL_FILES = {"index.html": "/new/", "readonly.js": "/shell/readonly.js", "standin.js": "/shell/standin.js", "adapter.js": "/shell/adapter.js",
-               "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js"}
+               "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js", "shell.css": "/shell/shell.css"}
 SHELL_PREFIX = "/shell/"
 
 # The category pictures of the Research and Crafting rails (issue 142). These 28 addresses (the 14 categories of the editor's CATICONS table, each
@@ -148,7 +148,7 @@ class Table:
         self.entries[url] = Entry(url, body, content_type, kind, immutable, hashlib.sha256(body).hexdigest())
 
     def add_shell(self, name, body):
-        """Put one of the shell's six files in the table, at its fixed address. Never a name that is not in SHELL_FILES."""
+        """Put one of the shell's seven files in the table, at its fixed address. Never a name that is not in SHELL_FILES."""
         url = SHELL_FILES.get(name)
         if url is None:
             raise ValueError("%s is not one of the shell's files" % name)
@@ -167,7 +167,7 @@ class Table:
 
     @classmethod
     def load(cls, vendor_dir=VENDOR_DIR, not_served=NOT_SERVED, shell_dir=SHELL_DIR):
-        """The table of every file the manifest names that may be served, and the shell's six files. Raises ValueError (with a plain message)
+        """The table of every file the manifest names that may be served, and the shell's seven files. Raises ValueError (with a plain message)
         when a manifest is not what it should be or any file differs from it; the caller then serves nothing at all."""
         table = cls()
         try:
@@ -217,7 +217,7 @@ class Table:
 
 
 def read_shell(shell_dir=SHELL_DIR):
-    """The shell's files by name, each read and checked against portal/shell/MANIFEST.json (size and SHA-256). The manifest must name exactly the six
+    """The shell's files by name, each read and checked against portal/shell/MANIFEST.json (size and SHA-256). The manifest must name exactly the seven
     files of SHELL_FILES. Raises ValueError with a plain message for anything else: a file that differs, a missing or extra row, a link out of the
     folder, a manifest that cannot be read."""
     try:

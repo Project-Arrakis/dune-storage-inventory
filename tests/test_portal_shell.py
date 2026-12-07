@@ -19,7 +19,7 @@ from portal_guards import NetworkGuard, plant_inline_style, write_controls  # no
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
        "font-src 'self'; base-uri 'none'; form-action 'none'")
-SHELL_FILES = {"readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js"}
+SHELL_FILES = {"readonly.js", "standin.js", "adapter.js", "source.js", "livemap-stub.js", "shell.css"}
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
          ".json": "application/json", ".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".woff2": "font/woff2",
          ".woff": "font/woff", ".ttf": "font/ttf"}
@@ -121,10 +121,10 @@ class PortalShell(unittest.TestCase):
         cls.origin = "http://127.0.0.1:%d" % server.server_port
         cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL)  # every file this server may be asked for, besides the page and the data
 
-    def open(self, dataset=None):
+    def open(self, dataset=None, viewport=None):
         """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
-        the sample (the browser answers the request for the first dataset with it)."""
-        self.context = self.browser.new_context(viewport={"width": 1400, "height": 1000})
+        the sample (the browser answers the request for the first dataset with it). `viewport` sets the window (default 1400 x 1000)."""
+        self.context = self.browser.new_context(viewport=viewport or {"width": 1400, "height": 1000})
         self.addCleanup(self.context.close)
         page = self.context.new_page()
         self.problems, self.requests = [], []
@@ -894,6 +894,99 @@ class PortalShell(unittest.TestCase):
         self.assertIn("Skills.Ability.AssaultSeeker", ids)
         self.assertEqual(self.requests.count(self.origin + "/skill-pictures/map.json") >= 1, True)
         self.assert_clean()
+
+    # ---- the phone layout (issue 190): portal/shell/shell.css, loaded after the editor page's style sheets
+
+    PHONE = {"width": 390, "height": 844}
+
+    def test_the_shell_style_sheet_is_the_last_one_and_is_served(self):
+        page = self.open(viewport=self.PHONE)
+        sheets = page.evaluate("[...document.querySelectorAll('link[rel=stylesheet]')].map(l => new URL(l.href).pathname)")
+        self.assertEqual(sheets[-1], "/shell/shell.css")  # after the editor page's own sheets, so that it can adjust them
+        self.assertIn(("GET", "/shell/shell.css", 200), Handler.log)
+        self.assertTrue(page.evaluate("[...document.styleSheets].some(s => s.href.endsWith('/shell/shell.css') && s.cssRules.length > 0)"))
+
+    def test_on_a_phone_the_summary_is_compact_and_the_tab_starts_on_the_first_screen(self):
+        page = self.open(viewport=self.PHONE)
+        page.wait_for_selector("#portal-note")  # the tab under the summary is drawn
+        box = page.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect();
+            return { summary: r('#sumcard').height, sub: r('#sumcard ~ .sub').top, note: r('#portal-note').top, tiles: document.querySelectorAll('#sumcard .kv').length,
+                     grid: getComputedStyle(document.querySelector('#sumcard .grid')).gridTemplateRows.split(' ').length }; }""")
+        self.assertEqual(box["tiles"], 17)  # nothing is dropped: every tile is still in the page
+        self.assertEqual(box["grid"], 2)  # two rows of tiles, the rest scrolls sideways
+        self.assertLess(box["summary"], 260)  # it was 1,215 px (17 tiles in one column)
+        self.assertLess(box["note"], self.PHONE["height"] // 2)  # the line above the tab, and so the tab, is on the first screen
+        for key, ready in (("bases", 'button[data-bstab="power"]'), ("vehicles", "#main tr.vrow")):
+            self.open_player_tab(page, key, ready)
+            self.assertLess(page.evaluate("document.querySelector('#pbody .card').getBoundingClientRect().top"), self.PHONE["height"], key)
+
+    def test_on_a_phone_the_header_is_at_most_two_rows_and_the_two_read_only_pills_are_one(self):
+        page = self.open(viewport=self.PHONE)
+        rows = page.evaluate("""() => { const kids = [...document.querySelectorAll('header.d-bar > *')].filter(e => e.getBoundingClientRect().height > 0)
+            .map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top); const rows = [];
+            for (const r of kids) { if (!rows.length || r.top >= rows[rows.length - 1] - 2) rows.push(r.bottom); else rows[rows.length - 1] = Math.max(rows[rows.length - 1], r.bottom); } return rows.length; }""")
+        self.assertLessEqual(rows, 2)
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).length"), 1)
+        self.assertLessEqual(page.evaluate("document.querySelector('header.d-bar').getBoundingClientRect().height"), 104)
+
+    def test_on_a_phone_the_tab_rows_theme_button_and_sub_tab_buttons_are_44_px(self):
+        page = self.open(viewport=self.PHONE)  # a fine pointer on purpose: the size follows the width, not only the pointer
+        small = page.evaluate("""() => [...document.querySelectorAll('#nav button, .sub button, #theme-bulb, #theme-btn, #verlabel, #pbody input:not([type=checkbox]), #pbody select')]
+            .filter(e => e.getBoundingClientRect().height > 0 && (e.getBoundingClientRect().height < 43.5 || e.getBoundingClientRect().width < 43.5))
+            .map(e => (e.id || e.textContent.trim().slice(0, 20)) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height))""")
+        self.assertEqual(small, [])
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.assertEqual(page.evaluate("[...document.querySelectorAll('#pbody .sub button, #pbody td button')].filter(e => e.getBoundingClientRect().height < 43.5).length"), 0)
+
+    def test_on_a_phone_every_row_and_table_that_scrolls_sideways_shows_it_at_the_edge(self):
+        page = self.open(viewport=self.PHONE)
+        read = "e => { const c = getComputedStyle(e); return [e.scrollLeft, e.scrollWidth > e.clientWidth, c.getPropertyValue('--fl'), c.getPropertyValue('--fr'), c.maskImage !== 'none']; }"
+        for sel in ("#sumcard .grid", "#sumcard ~ .sub"):
+            box = page.query_selector(sel)
+            self.assertEqual(page.evaluate(read, box), [0, True, "0px", "28px", True], sel)  # at the start: nothing hidden on the left, a fade on the right
+            page.evaluate("e => { e.scrollLeft = 10000; }", box)
+            page.wait_for_timeout(100)
+            left, scrolls, fl, fr, masked = page.evaluate(read, box)
+            self.assertEqual((scrolls, fl, fr, masked), (True, "28px", "0px", True), sel)  # at the end: a fade on the left, none on the right
+        nav = page.query_selector("#nav")  # a row that fits has no fade at all
+        self.assertEqual(page.evaluate("e => e.scrollWidth <= e.clientWidth", nav), True)
+        self.assertEqual(page.evaluate(read, nav)[2:4], ["0px", "0px"])
+        # a wide table is the same, and its first column goes under the left fade when it scrolls
+        page.wait_for_selector("#pbody .scroll table")  # the page opens on Inventory; no click, so no redraw can replace the table under the check
+        table = page.query_selector("#pbody .scroll")
+        self.assertEqual(page.evaluate(read, table)[1:], [True, "0px", "28px", True])
+
+    def test_on_a_phone_the_bases_list_keeps_its_open_button_in_view_and_the_region_column_can_be_scrolled_to(self):
+        page = self.open(viewport=self.PHONE)
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        box = page.query_selector("#pbody .scroll")
+        geometry = """e => { const s = e.getBoundingClientRect(), o = [...e.querySelectorAll('td button, td .tag')].map(x => x.getBoundingClientRect()),
+            region = [...e.querySelectorAll('th')].find(h => h.textContent.trim() === 'Region').getBoundingClientRect();
+            return { scrolls: e.scrollWidth > e.clientWidth, open: o.every(r => r.left >= s.left && r.right <= s.right + 1), region: region.left >= s.left && region.right <= s.right + 1 }; }"""
+        start = page.evaluate(geometry, box)
+        self.assertTrue(start["scrolls"])  # the table is wider than a phone: it scrolls
+        self.assertTrue(start["open"])  # the Open column stays at the right edge
+        self.assertFalse(start["region"])  # the Region column is not in view yet ...
+        page.evaluate("e => { e.scrollLeft = 10000; }", box)
+        page.wait_for_timeout(100)
+        end = page.evaluate(geometry, box)
+        self.assertTrue(end["region"])  # ... and is reached by scrolling, with the Open button still in view
+        self.assertTrue(end["open"])
+
+    def test_above_720_px_the_page_is_what_it_was(self):
+        page = self.open()  # 1400 x 1000
+        look = page.evaluate("""() => { const c = s => getComputedStyle(document.querySelector(s));
+            return { hit: c(':root').getPropertyValue('--hit').trim(), cols: c('#sumcard .grid').gridTemplateColumns.split(' ').length, rows: c('#sumcard .grid').gridTemplateRows.split(' ').length,
+                     mask: [c('#sumcard .grid').maskImage, c('#nav').maskImage, c('.sub').maskImage], anim: c('.sub').animationName,
+                     pills: [...document.querySelectorAll('header .d-pill')].filter(e => e.getBoundingClientRect().height > 0).length, header: document.querySelector('header.d-bar').getBoundingClientRect().height }; }""")
+        self.assertEqual(look["hit"], "32px")
+        self.assertGreaterEqual(look["cols"], 4)
+        self.assertEqual(look["mask"], ["none", "none", "none"])
+        self.assertEqual(look["anim"], "none")
+        self.assertEqual(look["pills"], 2)  # both pills, as before
+        self.assertLessEqual(look["header"], 60)
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.assertEqual(page.evaluate("[getComputedStyle(document.querySelector('#pbody .scroll')).maskImage, getComputedStyle(document.querySelector('#pbody .scroll td:last-child')).position]"), ["none", "static"])
 
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
         page = self.open()

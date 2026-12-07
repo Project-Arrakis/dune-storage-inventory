@@ -17,7 +17,7 @@ from test_hosted_static import CSP, REVALIDATE, REAL, SYNTHETIC, Site, switch, w
 
 SHELL = os.path.join(ROOT, "portal", "shell")
 FILES = {"index.html": "/new/", "readonly.js": "/shell/readonly.js", "standin.js": "/shell/standin.js", "adapter.js": "/shell/adapter.js",
-         "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js"}
+         "source.js": "/shell/source.js", "livemap-stub.js": "/shell/livemap-stub.js", "shell.css": "/shell/shell.css"}
 URLS = sorted(FILES.values())
 
 
@@ -35,7 +35,7 @@ def copy_shell(test):
 
 
 class ShellTable(unittest.TestCase):
-    def test_the_manifest_names_exactly_the_six_files_and_each_matches_its_hash(self):
+    def test_the_manifest_names_exactly_the_seven_files_and_each_matches_its_hash(self):
         with open(os.path.join(SHELL, "MANIFEST.json"), encoding="utf-8") as f:
             manifest = json.load(f)
         self.assertEqual(manifest["schema"], 1)
@@ -55,8 +55,8 @@ class ShellTable(unittest.TestCase):
             self.assertFalse(entry.immutable)
         self.assertEqual(table.get("/new/").content_type, "text/html; charset=utf-8")
         for url in URLS[1:]:
-            self.assertEqual(table.get(url).content_type, "text/javascript; charset=utf-8" if url.endswith(".js") else "text/html; charset=utf-8")
-        self.assertEqual(len(table), len(table.entries) + 6 + len(hosted_static.ALL_NEUTRAL))  # the shell's six, the category pictures' 28 empty answers (issue 142) and the two standards' (issue 149)
+            self.assertEqual(table.get(url).content_type, "text/javascript; charset=utf-8" if url.endswith(".js") else "text/css; charset=utf-8")
+        self.assertEqual(len(table), len(table.entries) + 7 + len(hosted_static.ALL_NEUTRAL))  # the shell's seven (the page, five scripts and the style sheet), the category pictures' 28 empty answers (issue 142) and the two standards' (issue 149)
         self.assertEqual([u for u in table.entries if u.startswith(("/shell", "/new"))], [])  # the vendored files never use these addresses
         for url in table.shell:
             self.assertFalse(hosted_static.reserved(url), url)
@@ -81,7 +81,7 @@ class ShellTable(unittest.TestCase):
             with self.assertRaises(ValueError):
                 hosted_static.Table.load(folder)  # a vendored folder that would shadow a shell script builds no table
         with self.assertRaises(ValueError):
-            hosted_static.Table().add_shell("MANIFEST.json", b"x")  # only the six
+            hosted_static.Table().add_shell("MANIFEST.json", b"x")  # only the seven
         with self.assertRaises(ValueError):
             hosted_static.Table().add_shell("../app.js", b"x")
 
@@ -163,7 +163,7 @@ class ShellAnswers(unittest.TestCase):
             status, headers, body = site.a.get(url)
             self.assertEqual(status, 200, url)
             self.assertEqual(body, read(name), url)
-            self.assertEqual(headers["content-type"], "text/html; charset=utf-8" if name.endswith(".html") else "text/javascript; charset=utf-8", url)
+            self.assertEqual(headers["content-type"], {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}[os.path.splitext(name)[1]], url)
             self.assertEqual(headers["etag"], '"%s"' % hashlib.sha256(body).hexdigest(), url)
             self.assertEqual(headers["content-length"], str(len(body)), url)
             self.check_headers(headers, url)
@@ -207,19 +207,19 @@ class ShellAnswers(unittest.TestCase):
 
         def answers():
             return [site.a.get(u)[0] for u in URLS]
-        self.assertEqual(answers(), [404] * 6)  # no file
+        self.assertEqual(answers(), [404] * len(URLS))  # no file
         self.assertIsNone(env.app.vendored)
         switch(env, "on\n")
-        self.assertEqual(answers(), [200] * 6)
+        self.assertEqual(answers(), [200] * len(URLS))
         switch(env, "off\n")
-        self.assertEqual(answers(), [404] * 6)
+        self.assertEqual(answers(), [404] * len(URLS))
         for text in ("ON", "yes", "1", "", "on please", "x" * 1000, b"\xff\xfe"):
             switch(env, text)
-            self.assertEqual(answers(), [404] * 6, repr(text))
+            self.assertEqual(answers(), [404] * len(URLS), repr(text))
         switch(env, "on")
-        self.assertEqual(answers(), [200] * 6)
+        self.assertEqual(answers(), [200] * len(URLS))
         switch(env, None)
-        self.assertEqual(answers(), [404] * 6)
+        self.assertEqual(answers(), [404] * len(URLS))
         for url in URLS:  # off: not even a conditional answer
             self.assertEqual(site.a.get(url, headers={"If-None-Match": "*"})[0], 404)
 
@@ -282,7 +282,7 @@ class ShellAnswers(unittest.TestCase):
                 a.get(url)
             Browser(env).get("/new/")  # a visitor too
         after = {k: v[0] for k, v in env.app.limiter.buckets.items()}
-        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 20 * 7)
+        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 20 * (len(URLS) + 1))
         self.assertEqual(before[("all", "*")], after[("all", "*")])
         self.assertEqual([k for k in after if k[0] == "read" and after[k] != before.get(k)], [])
 
