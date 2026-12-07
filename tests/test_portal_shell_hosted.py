@@ -28,7 +28,8 @@ def dataset(tag, n):
         {"item": "Literjon", "name": "Literjon " + tag, "category": "Water", "stacks": 3 + n, "slot": 0, "kind": "Backpack"},
         {"item": "ProcessedIce", "name": "Ice " + tag, "category": "Resources", "stacks": 4000 + n, "slot": 1, "kind": "Backpack"},
         {"item": "StillsuitBody", "name": "Suit " + tag, "category": "Armor", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear",
-         "durability": 400 + n, "maxDurability": 500}]}
+         "durability": 400 + n, "maxDurability": 500},
+        {"item": "Maula", "name": "Pistol " + tag, "category": "Weapons", "stacks": 1, "quality": 2, "slot": 1, "kind": "Loadout", "durability": 90, "maxDurability": 90}]}
     f["player"]["reputation"] = [{"faction": "Atreides", "reputation": 8000 + n, "rank": 4, "rankLimit": 10000},
                                  {"faction": "Harkonnen", "reputation": 100 + n, "rank": 1, "rankLimit": 1000}]
     f["player"]["crafting"] = {"total": 40, "unlocked": 2, "truncated": False, "rows": [
@@ -121,6 +122,11 @@ class Hosted(unittest.TestCase):
         page.wait_for_selector('button[data-invg="character"].on', timeout=10000)
         gear = [r for r in mine["inventory"]["rows"] if r["kind"] == "Gear"]
         self.assertEqual([row[1] for row in self.table(page)], [r["name"] for r in gear])
+        page.click('button[data-invg="loadout"]')  # issue 202: the loadout survives the hosted build and is its own list
+        page.wait_for_selector('button[data-invg="loadout"].on', timeout=10000)
+        loadout = [r for r in mine["inventory"]["rows"] if r["kind"] == "Loadout"]
+        self.assertEqual(len(loadout), 1)
+        self.assertEqual([row[1] for row in self.table(page)], [r["name"] for r in loadout])
         page.click('button[data-sub="char:reputation"]')
         page.wait_for_selector("#main :text-is('Faction reputation')", timeout=10000)
         page.wait_for_load_state("networkidle")

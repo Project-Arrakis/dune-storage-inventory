@@ -77,10 +77,10 @@
     return (Array.isArray(player.reputation) ? player.reputation : []).map((r) => ({ name: str(obj(r).faction), reputation: num(obj(r).reputation) }));
   }
 
-  // Inventory: the snapshot's rows in the editor's shape. The editor files an item by the type of the inventory it is in: 0 the backpack, 1 the character's worn gear and loadout
-  // (the snapshot keeps them as one group, "Gear"), 30 the unique schematics. The numbers that join an item to its inventory and one item to another are positions in this
+  // Inventory: the snapshot's rows in the editor's shape. The editor files an item by the type of the inventory it is in: 0 the backpack, 1 the character's worn gear, 15 its loadout, 30 the unique schematics
+  // (a snapshot made before the loadout had its own kind, "Loadout", keeps worn gear and loadout together as "Gear", which is filed as 1). The numbers that join an item to its inventory and one item to another are positions in this
   // answer (1, 2, 3 ...), never a number of the game's database. The capacity is the backpack's only, because that is all the snapshot holds.
-  const TYPE = { Backpack: 0, Gear: 1, Schematics: 30 };
+  const TYPE = { Backpack: 0, Gear: 1, Loadout: 15, Schematics: 30 };
   function inventory(player) {
     const inv = obj(player.inventory);
     const rows = (Array.isArray(inv.rows) ? inv.rows : []).filter((r) => r && typeof r === 'object' && typeof r.item === 'string' && Object.prototype.hasOwnProperty.call(TYPE, r.kind));
@@ -393,7 +393,7 @@
     const noRegion = (r) => !where(r).region;
     const hasRegion = (r) => { const t = str(r.region).trim(); return DEEP.test(str(r.map)) || DEEP.test(t) || (t !== '' && !/[0-9]/.test(t)); };
     return {
-      character: 'Inventory: the worn gear and the loadout are one group in the portal\'s data and are listed under Character, and the room (slots) is known for the backpack only. Liquid levels and augments are not in the portal\'s data yet.',
+      character: withMore(['Inventory: the room (slots) is known for the backpack only.', 'Liquid levels and augments are not in the portal\'s data yet.'], ['Unique Schematics are the schematics this character has unlocked, not items it carries, and they are counted in the total.']),
       bases: withMore(['Only the bases this character owns are listed.', 'What the portal\'s data does not carry is left blank or shown as a dash.'], [
         ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
         ...sayIf(bases.some((m) => !hasRegion(m.src) && !noRegion(m.src)), 'Where the data gives no region for a base, the name of its map is shown.'),

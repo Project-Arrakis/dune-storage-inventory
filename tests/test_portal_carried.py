@@ -71,13 +71,17 @@ class CarriedTabs(unittest.TestCase):
         self.assertIn("(name from the game's key)", text)  # the item without a console name
         self.assertNotIn("null", text.lower())
         self.assertNotIn("undefined", text.lower())
-        self.assertEqual(panel.locator(".seg button").count(), 4)  # All and the three groups
-        loadout = panel.locator(".seg button", has_text="Character and loadout")
-        loadout.click()
-        self.assertEqual(panel.locator("tbody tr").count(), 2)
-        self.assertEqual(loadout.get_attribute("aria-pressed"), "true")
+        self.assertEqual(panel.locator(".seg button").count(), 5)  # All and the four groups
+        character = panel.locator(".seg button", has_text="Character")
+        character.click()
+        self.assertEqual(panel.locator("tbody tr").count(), 1)  # the worn gear alone
+        self.assertEqual(character.get_attribute("aria-pressed"), "true")
         self.assertEqual(panel.locator(".seg button", has_text="All").first.get_attribute("aria-pressed"), "false")
-        self.assertEqual(panel.locator("[role=status]").inner_text(), "2 items")  # the result is announced
+        self.assertEqual(panel.locator("[role=status]").inner_text(), "1 item")  # the result is announced
+        loadout = panel.locator(".seg button", has_text="Loadout")
+        loadout.click()
+        self.assertEqual(panel.locator("tbody tr").count(), 1)  # the pistol, kept apart from the worn gear (issue 202)
+        self.assertIn("Maula Pistol", panel.locator("tbody").inner_text())
         panel.locator(".seg button", has_text="All").first.click()
         panel.locator("#inv-q").fill("pistol")
         self.assertEqual(panel.locator("tbody tr").count(), 1)

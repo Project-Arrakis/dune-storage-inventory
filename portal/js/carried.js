@@ -15,7 +15,8 @@ export function words(key) {
 
 export const GROUPS = [
   { kind: "Backpack", label: "Backpack" },
-  { kind: "Gear", label: "Character and loadout" },
+  { kind: "Gear", label: "Character" },
+  { kind: "Loadout", label: "Loadout" },
   { kind: "Schematics", label: "Unique schematics" },
 ];
 const KIND = new Map(GROUPS.map((g) => [g.kind, g]));
