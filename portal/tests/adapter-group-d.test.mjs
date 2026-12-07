@@ -138,7 +138,7 @@ test("where the collector could not read the character's contribution, every hou
   for (const h of d.player.landsraad.houses) h.mine = null;
   const t = board(d).tasks;
   assert.ok(t.every((x) => x.my_contribution === 0 && x.my_recorded === false && x.rewards.every((r) => r.reached === false && r.reward_state === "not_reached")));
-  assert.match(build(d)["/api/portal/notes"].landsraad, /Your own progress is not in the portal's data for this server/);
+  assert.match(build(d)["/api/portal/notes"].landsraad, /Your own progress is not in the snapshot for this server/);
   assert.doesNotMatch(build(sample)["/api/portal/notes"].landsraad, /Your own progress/);
   const flagOff = clone(sample);
   flagOff.player.landsraad.contributionsKnown = false;  // the flag decides, not the numbers that happen to be there
@@ -257,7 +257,7 @@ test("the item catalogue names the reward items (as the words of their ids, unti
 test("the note says what the tab leaves out and is the only note this group adds", () => {
   const n = build(sample)["/api/portal/notes"];
   assert.match(n.landsraad, /the places are fixed game facts/);
-  assert.match(n.landsraad, /earlier terms and the decree rotation are not in the portal's data yet/);
+  assert.match(n.landsraad, /earlier terms and the decree rotation are not in the snapshot yet/);
   assert.match(n.landsraad, /Ends in is the time left as of the data/);
   assert.match(n.landsraad, /Hagga Basin and the Deep Desert are not shown/);
 });

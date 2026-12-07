@@ -166,14 +166,14 @@
     return { pos, text: server ? name + ' · ' + server : name };
   }
 
-  // The time of the snapshot, in the header: one short pill (its title has the long form). A snapshot of more than a day is called old in words ("Old 28 Nov 06:32"), not only in colour.
+  // The time of the snapshot, in the header: one short pill (its title has the long form). A snapshot of more than a day is called old in words with its age ("Old 6 d ago"; the title has the date and year), not only in colour.
   function drawSynced() {
     const pill = win.document.getElementById('synced'), at = iso(state.dataset.observedAt);
     if (!pill) return;
     if (!at) { pill.textContent = 'No snapshot time'; pill.setAttribute('title', 'Snapshot time not reported'); pill.hidden = false; return; }
-    pill.textContent = (isOld(at) ? 'Old ' : 'Synced ') + stamp(at); // short: on a phone the header is two rows, with the theme buttons
+    pill.textContent = isOld(at) ? 'Old ' + ago(at) : 'Synced ' + stamp(at); // short: on a phone the header is two rows, with the theme buttons
     pill.setAttribute('datetime', at);
-    pill.setAttribute('title', (isOld(at) ? 'Old snapshot ' : 'Snapshot ') + stamp(at) + ', ' + ago(at));
+    pill.setAttribute('title', (isOld(at) ? 'Old snapshot ' : 'Snapshot ') + new Date(at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) + ', ' + ago(at));
     pill.hidden = false;
   }
 

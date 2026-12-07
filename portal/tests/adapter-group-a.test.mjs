@@ -117,7 +117,7 @@ test("crafting: the recipes the character knows, in the editor's order, with a n
     ["Recipe_Maula", "Maula Pistol", "Combat", "Schematics", true],
     ["Recipe_Sandbike", "Sandbike", "Vehicles", "Schematics", true],
     ["Recipe_StillsuitBody", "Stillsuit Body", "Essentials", "Schematics", true]]);
-  for (const r of rows) for (const k of ["limited", "uses", "listed", "outcome"]) assert.ok(!(k in r), `${k} is not in the portal's data, so it is not made up`);
+  for (const r of rows) for (const k of ["limited", "uses", "listed", "outcome"]) assert.ok(!(k in r), `${k} is not in the snapshot, so it is not made up`);
 });
 
 test("the notes say what each tab leaves out, with the snapshot's own counts", () => {

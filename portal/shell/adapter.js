@@ -113,7 +113,7 @@
   // How many rows have no name of the data's own, said once above the tab (the names shown for them are made from their ids).
   const unnamedNote = (rows, one, many) => {
     const n = rows.filter((r) => !hasName(r.name)).length;
-    return n ? ' ' + n.toLocaleString('en-US') + ' ' + (n === 1 ? one + ' has' : many + ' have') + ' no name in the portal\'s data yet and ' + (n === 1 ? 'is' : 'are') + ' shown by the words of ' + (n === 1 ? 'its' : 'their') + ' id.' : '';
+    return n ? ' ' + n.toLocaleString('en-US') + ' ' + (n === 1 ? one + ' has' : many + ' have') + ' no name in the snapshot yet and ' + (n === 1 ? 'is' : 'are') + ' shown by the words of ' + (n === 1 ? 'its' : 'their') + ' id.' : '';
   };
   // The item catalogue: the page names an item from it. Here it is the items of this snapshot: the inventory's items as the snapshot names them, then the items of the base containers and
   // the vehicle holds (the snapshot gives those by id only) named by the words of the id. An id that gives no words is left out and the page shows the id.
@@ -251,7 +251,7 @@
       return { base_id: m.id, name: str(r.name) || str(r.type), base_type: str(r.type), owner, map: w.map, region: w.region, generators: num(r.generatorCount), pieces: num(r.buildingCount), placeables: num(r.placeableCount) };
     });
   }
-  // Power: the portal's data holds the totals of a base (how many generators, the fuel cells they hold), not the table by kind. One row of totals, drawn where the data has the
+  // Power: the snapshot holds the totals of a base (how many generators, the fuel cells they hold), not the table by kind. One row of totals, drawn where the data has the
   // generators; where it has no fuel cells "Holds" is null and the page draws a dash (never a 0 made up). The runtime is the console's own figure (the shortest reserve of the generators that hold fuel).
   function hours(seconds) {
     const m = Math.floor(seconds / 60), h = Math.floor(m / 60);
@@ -388,8 +388,8 @@
     const cut = (g) => (obj(g).truncated === true ? ' The snapshot was cut short, so this is not the whole list.' : '');
     const nCr = crafting(player).rows.length, nRs = research(player).rows.length;
     return {
-      crafting: 'Only the recipes this character knows are listed' + (nCr ? ' (' + nCr.toLocaleString('en-US') + of(nCr, cr.total) + ')' : '') + '. The recipes it could still learn, which recipes are limited-use and how often they were used are not in the portal\'s data yet.' + unnamedNote(rowsOf(cr).filter((r) => str(r.recipe) || str(r.name)), 'recipe', 'recipes') + cut(cr),
-      research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the portal\'s data yet.' + unnamedNote(rowsOf(rs).filter((r) => str(r.key) || str(r.name)), 'entry', 'entries') + cut(rs),
+      crafting: 'Only the recipes this character knows are listed' + (nCr ? ' (' + nCr.toLocaleString('en-US') + of(nCr, cr.total) + ')' : '') + '. The recipes it could still learn, which recipes are limited-use and how often they were used are not in the snapshot yet.' + unnamedNote(rowsOf(cr).filter((r) => str(r.recipe) || str(r.name)), 'recipe', 'recipes') + cut(cr),
+      research: 'Only the research entries this character has are listed' + (nRs ? ' (' + nRs.toLocaleString('en-US') + of(nRs, rs.total) + ')' : '') + '. The Water Discipline tab and the entries the character has no record for are not in the snapshot yet.' + unnamedNote(rowsOf(rs).filter((r) => str(r.key) || str(r.name)), 'entry', 'entries') + cut(rs),
       ...notesB(player),
       ...groupD.notesD(player),
       ...notesC(player, ids),
@@ -405,13 +405,13 @@
     const noRegion = (r) => !where(r).region;
     const hasRegion = (r) => { const t = str(r.region).trim(); return DEEP.test(str(r.map)) || DEEP.test(t) || (t !== '' && !/[0-9]/.test(t)); };
     return {
-      character: withMore(['Inventory: the room (slots) is known for the backpack only.', 'Liquid levels and augments are not in the portal\'s data yet.'], ['Unique Schematics are the schematics this character has unlocked, not items it carries, and they are counted in the total.']),
-      bases: withMore(['Only the bases this character owns are listed.', 'What the portal\'s data does not carry is left blank or shown as a dash.'], [
-        ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the portal\'s data yet, so it is left blank.'),
+      character: withMore(['Inventory: the room (slots) is known for the backpack only.', 'Liquid levels and augments are not in the snapshot yet.'], ['Unique Schematics are the schematics this character has unlocked, not items it carries, and they are counted in the total.']),
+      bases: withMore(['Only the bases this character owns are listed.', 'What the snapshot does not carry is left blank or shown as a hyphen.'], [
+        ...sayIf(bases.some((m) => noRegion(m.src)), 'The region of a base is not in the snapshot yet, so it is left blank.'),
         ...sayIf(bases.some((m) => !hasRegion(m.src) && !noRegion(m.src)), 'Where the data gives no region for a base, the name of its map is shown.'),
-        'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a dash for what they hold where the fuel cells are not in the data.' : '.'),
-        ...sayIf(hasGen.length > 0, 'In the Power table, Empty is the time until the first generator that holds fuel runs out' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) === null) ? ', and Full is a dash where the data has no fuel capacity.' : '.')),
-        'Water shows all the water containers of a base as one row; their kinds are not in the portal\'s data yet.',
+        'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a hyphen for what they hold where the fuel cells are not in the data.' : '.'),
+        ...sayIf(hasGen.length > 0, 'In the Power table, the Empty column is the time until the first generator that holds fuel runs out' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) === null) ? ', and the Full column is a hyphen where the data has no fuel capacity.' : '.')),
+        'Water shows all the water containers of a base as one row; their kinds are not in the snapshot yet.',
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
           ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'Where the data has no capacity for a container, only the slots it uses are shown.'),
@@ -419,15 +419,15 @@
           ...sayIf(boxes.some((c) => !Array.isArray(c.items)), 'A container the data gives no item list for opens as empty here; that does not mean it holds nothing.'),
           'Slots used counts stacks; the slot of an item is not in the data, and its quantity is the total of its stacks.']),
       ]),
-      vehicles: withMore(['Only the vehicles this character owns are listed.', 'What the portal\'s data does not carry is left blank or shown as a dash.'], [
-        ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a dash: the portal\'s data has the fuel percentage, not the amount and the tank size.']
-          : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a dash where the portal\'s data has no fuel amount.')),
-        ...(keptCars.length ? [keptCars.length + (keptCars.length === 1 ? ' vehicle is' : ' vehicles are') + ' stored or waiting for recovery and ' + (keptCars.length === 1 ? 'is' : 'are') + ' listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the portal\'s data for ' + (keptCars.length === 1 ? 'it' : 'them') + '.'] : []),
-        ...(cars.some((r) => list(r.modules).length) ? [] : ['The parts of a vehicle are not in the portal\'s data yet.']),
-        ...(keptCars.length || all.some((r) => str(r.lifecycle_state) !== '') ? [] : ['The vehicles that are stored or waiting for recovery are not in the portal\'s data yet.']),
+      vehicles: withMore(['Only the vehicles this character owns are listed.', 'What the snapshot does not carry is left blank or shown as a hyphen.'], [
+        ...(cars.every((r) => num(r.fuel) === null) ? ['Fuel shows a hyphen: the snapshot has the fuel percentage, not the amount and the tank size.']
+          : sayIf(cars.some((r) => num(r.fuel) === null), 'Fuel shows a hyphen where the snapshot has no fuel amount.')),
+        ...(keptCars.length ? [keptCars.length + (keptCars.length === 1 ? ' vehicle is' : ' vehicles are') + ' stored or waiting for recovery and ' + (keptCars.length === 1 ? 'is' : 'are') + ' listed under Waiting for recovery, not here; no chassis durability, cargo or place is in the snapshot for ' + (keptCars.length === 1 ? 'it' : 'them') + '.'] : []),
+        ...(cars.some((r) => list(r.modules).length) ? [] : ['The parts of a vehicle are not in the snapshot yet.']),
+        ...(keptCars.length || all.some((r) => str(r.lifecycle_state) !== '') ? [] : ['The vehicles that are stored or waiting for recovery are not in the snapshot yet.']),
         'A vehicle with no cargo record is shown with no hold; in a hold the quantity of an item is the total of its stacks, its slot is blank' + (cars.some((r) => isObj(r.cargo) && num(r.cargo.maxVolume) !== null) ? '.' : ' and the volume is not in the data.'),
         ...sayIf(cars.some((r) => r.condition_estimated === true), 'The durability of ' + cars.filter((r) => r.condition_estimated === true).length + ' of them is an estimate.'),
-        ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the portal\'s data yet, so it is left blank.'),
+        ...sayIf(cars.some(noRegion), 'The region of a vehicle is not in the snapshot yet, so it is left blank.'),
         ...sayIf(cars.some((r) => !hasRegion(r) && !noRegion(r)), 'Where the data gives no region for a vehicle, the name of its map is shown.'),
       ]),
     };
@@ -588,7 +588,7 @@
       const gone = ['Each faction\'s own progress on a house', 'whether a reward was collected', ...(nTerms ? [] : ['earlier terms']), ...(hasPool ? [] : ['the decree rotation'])];
       const joined = gone.length > 1 ? gone.slice(0, -1).join(', ') + ' and ' + gone[gone.length - 1] : gone[0];
       return [
-        joined + ' are not in the portal\'s data yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded' + (hasPool ? '.' : ', and the decree list holds only the decrees the term names.'),
+        joined + ' are not in the snapshot yet: a taken house shows its winner\'s progress only, an open house reads 0 for both factions, an earned tier reads as having no delivery recorded' + (hasPool ? '.' : ', and the decree list holds only the decrees the term names.'),
         ...(nTerms ? ['The data holds ' + nTerms + (nTerms === 1 ? ' term' : ' terms') + ' (who reigned and won, the decrees and the houses taken) but not what you gave in them, and the page lists an earlier term only with a row of yours, so the Earlier terms list is empty and the page only counts the terms to say whether there are earlier ones.'] : []),
         ...(hasPool ? ['The decree list is the server\'s decree pool, with the pool flag and the rotation marked; the weight of a decree is in the data and not shown.'] : []),
       ];
@@ -599,7 +599,7 @@
       const known = L.contributionsKnown === true;
       return { landsraad: withMore([
         'The houses, goals, tiers and decrees as of the last sync.',
-        ...(known ? [] : ['Your own progress is not in the portal\'s data for this server, so every house shows none of it.']),
+        ...(known ? [] : ['Your own progress is not in the snapshot for this server, so every house shows none of it.']),
       ], [
         'The places of the houses are shown too; the places are fixed game facts and not read from the save.',
         ...(known ? [] : ['The filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
@@ -710,7 +710,7 @@
     const answer = specsAnswer(player).rows, tracks = answer.length, listed = answer.filter((r) => r.keystones).length;
     return {
       skills: [
-        'Only the skills the portal\'s data holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the portal\'s data yet, so a school is one list and no cost to max is shown.',
+        'Only the skills the snapshot holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the snapshot yet, so a school is one list and no cost to max is shown.',
         ...sayIf(m.noSchool > 0, m.noSchool + (m.noSchool === 1 ? ' skill has' : ' skills have') + ' no school in the data and ' + (m.noSchool === 1 ? 'is' : 'are') + ' listed under "School not reported".'),
         ...sayIf(m.noTag > 0, (m.noTag === 1 ? 'A skill has' : m.noTag + ' skills have') + ' no picture: the portal could not tell which of the game\'s skills ' + (m.noTag === 1 ? 'it is' : 'they are') + ' from the name and type in its data.'),
         ...sayIf(m.noRank > 0, m.noRank + (m.noRank === 1 ? ' skill has' : ' skills have') + ' no rank or highest rank in the data and show "Rank unknown"; the words "Not in the catalog" on such a row mean the portal lacks the rank, not that the game does not know the skill.'),
@@ -722,7 +722,7 @@
         ...(listed
           ? [(listed === tracks ? 'Every specialization lists' : listed + ' of the ' + tracks + ' specializations list') + ' ' + (listed === tracks ? 'its' : 'their') + ' keystones by name with whether each is earned.',
             ...sayIf(listed < tracks, 'The others show only how many keystones are earned of how many.')]
-          : ['The keystone list (the name of each keystone and which are earned) is not in the portal\'s data yet: only how many are earned of how many is drawn.']),
+          : ['The keystone list (the name of each keystone and which are earned) is not in the snapshot yet: only how many are earned of how many is drawn.']),
         ...sayIf(tracks < 5, tracks === 0 ? 'The data has no specialization.' : 'The data has ' + tracks + ' of the five specializations; the others are left out.'),
       ].join(' '),
     };

@@ -338,7 +338,7 @@ class PortalShell(unittest.TestCase):
         self.assertIn("faction reputation", text.lower())  # the heading is set in capitals by the style, not in the text
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
-        # the page asked the stand-in for exactly this and the portal's data: one profile, the dataset it shows and the others
+        # the page asked the stand-in for exactly this and the snapshot: one profile, the dataset it shows and the others
         self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), sorted(data_routes(3)))  # the sample has three characters: the two others are read for the names on the switch
         self.assertIn("/api/player/factions", page.evaluate("PortalStandin.stats().paths"))
 
@@ -426,7 +426,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual({r[4] for r in got}, {"Known"})
         note = page.inner_text("#portal-note")
         self.assertIn("recipes this character knows", note)
-        self.assertIn("1 recipe has no name in the portal's data yet", note)
+        self.assertIn("1 recipe has no name in the snapshot yet", note)
         self.assertIn("(%d of %d)" % (len(rows), sample["total"]), note)
         self.assertEqual(page.locator("#portal-note").count(), 1)
         self.assert_rail_shows_names(page, "#crhead")
@@ -527,8 +527,8 @@ class PortalShell(unittest.TestCase):
     def test_on_a_phone_the_more_button_is_a_44_px_button_that_opens_and_closes_the_rest_of_the_note(self):
         page = self.open(viewport=self.PHONE)
         for key, facts in (("bases", ("listed under Storage", "Water shows all the water containers", "Slots used counts stacks")),
-                           ("vehicles", ("Fuel shows a dash: the portal's data has the fuel percentage", "The parts of a vehicle are not in the portal's data yet", "A vehicle with no cargo record")),
-                           ("landsraad", ("Ends in is the time left as of the data", "earlier terms and the decree rotation are not in the portal's data yet", "text only"))):
+                           ("vehicles", ("Fuel shows a hyphen: the snapshot has the fuel percentage", "The parts of a vehicle are not in the snapshot yet", "A vehicle with no cargo record")),
+                           ("landsraad", ("Ends in is the time left as of the data", "earlier terms and the decree rotation are not in the snapshot yet", "text only"))):
             if key == "landsraad":
                 self.open_landsraad(page)
             else:
@@ -576,7 +576,7 @@ class PortalShell(unittest.TestCase):
             h["mine"] = None
         page = self.open(d, viewport=self.PHONE)
         self.open_landsraad(page)
-        self.assertIn("Your own progress is not in the portal's data for this server", page.inner_text("#portal-note"))  # the one gap that changes how the board reads is in the lead, not behind More
+        self.assertIn("Your own progress is not in the snapshot for this server", page.inner_text("#portal-note"))  # the one gap that changes how the board reads is in the lead, not behind More
         self.assertNotIn("What is left, Not started", page.inner_text("#portal-note"))
         self.assertIn("What is left, Not started", self.note_text(page))
         self.assert_clean()
@@ -642,7 +642,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("#main [data-act]:not([data-act=openInv])").count(), 0)  # no button that writes
         note = self.note_text(page)
         self.assertIn("Only the bases this character owns are listed.", note)
-        self.assertIn("not in the portal's data yet", note)
+        self.assertIn("not in the snapshot yet", note)
         self.assertIn("Where the data gives no region for a base, the name of its map is shown.", note)
         self.assert_clean()
 
@@ -680,13 +680,13 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(self.card_rows(page, "Power"), [["Generators", "4", "1,996", "-", "in 5 h 40 min"]])  # the time left is its own cell (the Empty column), not part of the name
         self.open_base_tab(page, "water", "Water")
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "2", "2,400", "6,000", "40%"]])
-        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page draws a dash for what they hold
+        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page draws a hyphen for what they hold
         page.wait_for_selector('#main h3:text-is("Water")', timeout=10000)
         page.wait_for_function("() => [...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
         self.open_base_tab(page, "power", "Power")
         self.assertEqual(self.card_rows(page, "Power"), [["Generators", "2", "-", "-", "in 4.9 days"]])  # no fuel cells in the data: a dash, never NaN or a made-up 0
-        self.assertIn("Full is a dash where the data has no fuel capacity", self.note_text(page))  # the one line that says why Full is a dash
+        self.assertIn("the Full column is a hyphen where the data has no fuel capacity", self.note_text(page))  # the one line that says why Full is a dash
         self.assertNotIn("NaN", page.inner_text("#main"))
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Refill power, no Refill water
         self.assert_clean()
@@ -825,7 +825,7 @@ class PortalShell(unittest.TestCase):
         page.wait_for_selector("#vdetail5:not([hidden])", timeout=10000)
         self.assertIn("no cargo hold (no storage part)", page.inner_text("#vdetail5"))
         note = self.note_text(page)
-        self.assertIn("Fuel shows a dash", note)
+        self.assertIn("Fuel shows a hyphen", note)
         self.assert_clean()
 
     def test_no_answer_of_the_bases_and_vehicles_tabs_carries_an_id_or_a_position(self):
@@ -892,8 +892,8 @@ class PortalShell(unittest.TestCase):
         self.assertRegex(term, r"Decree pool . 2 decrees")  # the two decrees the term names; the rotation is not in the data
         self.assertEqual(page.eval_on_selector("#portal-note", "n => n.parentElement.id"), "main")
         note = self.note_text(page)
-        self.assertIn("earlier terms and the decree rotation are not in the portal's data yet", note)
-        self.assertNotIn("Your own progress is not in the portal's data", note)  # the sample has it
+        self.assertIn("earlier terms and the decree rotation are not in the snapshot yet", note)
+        self.assertNotIn("Your own progress is not in the snapshot", note)  # the sample has it
         # read-only: no control that writes, no faction chosen to act for, no apply, no decree drop-down
         self.assertEqual(page.locator("#main [data-lb], #main [data-act], #main [data-lcb=fac], #main [data-lcb=settier], #main select, #main input[type=checkbox]").count(), 0)
         for word in ("Fill", "Apply", "Complete", "Reopen"):
@@ -970,7 +970,7 @@ class PortalShell(unittest.TestCase):
             h["mine"] = None
         page = self.open(d)
         self.open_landsraad(page)
-        self.assertIn("Your own progress is not in the portal's data for this server", self.note_text(page))
+        self.assertIn("Your own progress is not in the snapshot for this server", self.note_text(page))
         counts = sorted(set(c[2] for c in self.cells(page)))
         self.assertEqual([c for c in counts if re.match(r"[1-9][0-9]*/", c)], [], counts)  # no tier is claimed for the character: the count reads 0 or says there are no tiers
         self.assert_clean()
@@ -1034,7 +1034,7 @@ class PortalShell(unittest.TestCase):
         page.fill("#skQ", "no such skill")
         page.wait_for_selector("#skout .sk-nomatch", timeout=10000)
         note = page.inner_text("#portal-note")
-        self.assertIn("Only the skills the portal's data holds are listed (%d)" % len(spec["skills"]), note)
+        self.assertIn("Only the skills the snapshot holds are listed (%d)" % len(spec["skills"]), note)
         self.assertIn('listed under "School not reported"', note)
         self.assertEqual(page.locator("#portal-note").count(), 1)
         self.assert_clean()
@@ -1670,8 +1670,11 @@ class PortalShell(unittest.TestCase):
         self.assertRegex(pill.get_attribute("title"), r"^Snapshot .*, [3-7] min ago$")
         self.assertEqual(pill.evaluate("e => e.localName"), "time")
         page = self.open(dataset=dict(fresh, observedAt=self.iso_ago(days=3)))
-        self.assertRegex(page.text_content("header #synced"), r"^Old \d{1,2} \w{3} \d\d:\d\d$")  # the word changes with the age, so colour is never the only signal
-        self.assertRegex(page.get_attribute("header #synced", "title"), r"^Old snapshot ")
+        self.assertRegex(page.text_content("header #synced"), r"^Old [23] d ago$")  # the word and the age change with the snapshot, so colour is never the only signal (issue 258)
+        self.assertRegex(page.get_attribute("header #synced", "title"), r"^Old snapshot \d{1,2} \w{3} \d{4}, \d\d:\d\d, [23] d ago$")
+        page = self.open(dataset=dict(fresh, observedAt=self.iso_ago(days=400)))
+        self.assertRegex(page.text_content("header #synced"), r"^Old 40\d d ago$")
+        self.assertRegex(page.get_attribute("header #synced", "title"), r"^Old snapshot \d{1,2} \w{3} \d{4}, \d\d:\d\d, 40\d d ago$")
         page = self.open(dataset=dict(fresh, observedAt=""))
         self.assertEqual(page.text_content("header #synced"), "No snapshot time")
         self.assertEqual(page.get_attribute("header #synced", "title"), "Snapshot time not reported")
