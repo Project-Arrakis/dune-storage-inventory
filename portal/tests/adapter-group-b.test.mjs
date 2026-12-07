@@ -225,7 +225,10 @@ test("every field the page cannot do without is on every row", () => {
 test("the notes say what each of these tabs leaves out, and only what is true of the data", () => {
   const n = build(sample)["/api/portal/notes"];
   assert.deepEqual(Object.keys(n).sort(), ["bases", "character", "crafting", "landsraad", "research", "skills", "specialization", "vehicles"]);
-  assert.match(n.character, /one group/);
+  assert.doesNotMatch(n.character, /one group/, "the loadout is its own group now (issue 202)");
+  assert.match(n.character, /^Inventory: the room \(slots\) is known for the backpack only\./);
+  assert.match(n.character.split("\n")[1], /^Unique Schematics are the schematics this character has unlocked, not items it carries, and they are counted in the total\.$/, "issue 203: the schematics are unlocks, said in the rest of the note");
+  assert.ok(n.character.split("\n")[0].length <= 180 && n.character.split("\n").length === 2);
   assert.match(n.bases, /^Only the bases this character owns are listed\./);
   assert.match(n.bases, /Where the data gives no region for a base, the name of its map is shown/, "the sample has maps and no regions");
   assert.doesNotMatch(n.bases, /region of a base is not in the portal's data yet/, "a base with a map is never left blank");
@@ -262,7 +265,7 @@ test("the notes of Bases, Vehicles and Landsraad are a short lead and the rest, 
   }
   assert.match(n.bases.split("\n")[0], /^Only the bases this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
   assert.match(n.vehicles.split("\n")[0], /^Only the vehicles this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
-  for (const key of ["crafting", "research", "character", "skills", "specialization"]) assert.ok(!n[key].includes("\n"), key + " is one line of text, as before");
+  for (const key of ["crafting", "research", "skills", "specialization"]) assert.ok(!n[key].includes("\n"), key + " is one line of text, as before");
   const none = build({ player: { overview: {} } })["/api/portal/notes"];
   for (const key of ["bases", "vehicles", "landsraad"]) assert.ok(none[key].split("\n").length <= 2 && !/\n\s*$/.test(none[key]), key + " never ends in a bare line break");
 });

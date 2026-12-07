@@ -62,7 +62,7 @@ export function renderInventory(feed) {
       h("div", { class: "tiles" }, tile("Backpack slots", slots), tile("Backpack volume capacity", n(inv.maxVolume)), tile("Carried items", `${inv.truncated ? "at least " : ""}${number(inv.rows.length)}`)),
       h("div", { class: "sk-filters", role: "search" }, h("label", { class: "find-wrap" }, h("span", { class: "tile-label" }, "Filter by name or category"), search), seg, count),
       status, out, h("div", null, more),
-      h("p", { class: "note" }, "The console reports the worn items and the loadout together, so they are one group here. Liquid fill and augments are not in this copy, and nothing here repairs, gives or changes an item. A grade or durability a row does not carry is left empty.")));
+      h("p", { class: "note" }, "Unique schematics are the ones this character has unlocked, not items it carries, and they are counted in the total. Liquid fill and augments are not in this copy, and nothing here repairs, gives or changes an item. A grade or durability a row does not carry is left empty.")));
 }
 
 export function renderReputation(feed) {
