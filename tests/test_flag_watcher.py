@@ -31,14 +31,24 @@ class Messages(unittest.TestCase):
                             (event("links", 500, "StateMissing"), "NOBODY"),
                             (event("links", 500, "StateUnreadable"), "NOBODY"),
                             (event("links", 500, "LinksUnreadable"), "NOBODY"),
-                            (event("sweep", 500, "OSError"), "sweep")):
+                            (event("sweep", 500, "OSError"), "sweep"),
+                            (event("vendored", 500, "TableRefused"), "refused"),
+                            (event("sessions", 500, "KeyUnusable"), "session key"),
+                            (event("sessions", 500, "NotSaved"), "session store"),
+                            (event("sessions", 500, "StaleKept"), "session store"),
+                            (event("sessions", 500, "Unreadable"), "saved sessions"),
+                            (event("spool", 503, "Full"), "spool is full"),
+                            (event("spool", 503, "Failed"), "spool"),
+                            (event("spool", 500, "Failed"), "spool"),
+                            (event("unlink", 500, "DeleteFailed"), "could not be removed")):
             text = flag_watcher.message_for(line)
             self.assertIsNotNone(text, line)
             self.assertIn(words, text)
 
     def test_everyday_events_and_noise_are_ignored(self):
         for line in (event("home", 200), event("portal", 200), event("login", 302), event("busy", 503, "Busy"), event("tls", 400, "Handshake"),
-                     event("deadline", 408, "Deadline"), "", "random text", "Dec 02 python3[1]: something", event("links", 500, "Other")):
+                     event("deadline", 408, "Deadline"), event("sessions", 500, "KeyChanged"), event("spool", 429, "Busy"),
+                     event("unlink", 500, "LinkChanged"), "", "random text", "Dec 02 python3[1]: something", event("links", 500, "Other")):
             self.assertIsNone(flag_watcher.message_for(line), line)
 
     def test_each_of_the_portals_five_start_up_flag_texts_is_posted(self):
@@ -71,6 +81,44 @@ class Messages(unittest.TestCase):
         import hosted_pilot
         self.assertRegex(event("links-flag", 200, "Flagged"), hosted_pilot.Log.LINE)
         self.assertIsNotNone(flag_watcher.EVENT.fullmatch(event("links-flag", 200, "Flagged")))
+
+    def test_every_error_class_the_portal_logs_for_these_events_is_either_posted_or_known_to_be_quiet(self):
+        """The table must not drift from the portal: read the portal's source for each (event, status, error) it can log."""
+        source = open(os.path.join(ROOT, "tools", "hosted_pilot.py"), encoding="utf-8").read()
+        found = set(re.findall(r'emit\("(sessions|spool|vendored|unlink)", (\d+), "00000000", err="([A-Za-z]+)"', source))
+        found |= {("sessions", "500", e) for e in re.findall(r'err="StaleKept" if stale else "(NotSaved)"', source)}
+        found |= {("spool", "503", e) for e in ("Full", "Failed")}
+        quiet = {("sessions", "500", "KeyChanged"), ("spool", "429", "Busy"), ("unlink", "500", "LinkChanged")}
+        self.assertTrue(found)
+        for key in found:
+            if key not in quiet:
+                self.assertIn(key, flag_watcher.FIXED, key)
+
+    def test_the_collectors_log_shape_is_its_own_and_what_it_writes_is_understood(self):
+        import hosted_collector
+        sink = io.StringIO()
+        log = hosted_collector.Log(sink, clock=lambda: 0)
+        log.emit("run-stopped", err="ConsoleFailed")
+        log.emit("run", built=1, waiting=0)
+        log.emit("stopped", err="KeyRefused")
+        lines = sink.getvalue().splitlines()
+        for line in lines:
+            self.assertIsNotNone(flag_watcher.COLLECTOR_EVENT.fullmatch(line), line)
+        self.assertIsNone(flag_watcher.message_for(lines[0]))
+        self.assertIsNone(flag_watcher.message_for(lines[1]))
+        self.assertIn("key", flag_watcher.message_for(lines[2]))
+        self.assertIsNone(flag_watcher.message_for("1970-01-01T00:00:00Z collector event=stopped err=Other"))
+
+    def test_a_collector_that_cannot_start_is_said_without_its_text(self):
+        text = flag_watcher.message_for("collector: the configuration file cannot be read as JSON")
+        self.assertIn("could not start", text)
+        self.assertNotIn("JSON", text)
+        for line in ("collector:", "xcollector: abc", "collector: " + "x" * 400, "collector: bad\x00"):
+            self.assertIsNone(flag_watcher.message_for(line), line)
+
+    def test_the_backups_kept_line_is_exactly_its_shape(self):
+        self.assertTrue(flag_watcher.BACKUP_KEPT.fullmatch("imperium-backup: kept 20261207T032015Z"))
+        self.assertFalse(flag_watcher.BACKUP_KEPT.fullmatch("imperium-backup: kept 20261207T032015Z and more"))
 
 
 class Sending(unittest.TestCase):
@@ -160,6 +208,175 @@ class Sending(unittest.TestCase):
         for n in range(200):
             w.handle("FLAG: %d datasets claimed by more than one Steam id: frozen for every claimant" % n)
         self.assertLessEqual(len(w.pending), flag_watcher.MAX_PENDING)
+
+
+def collector_line(name, **fields):
+    return " ".join(["%s collector event=%s" % (STAMP, name)] + ["%s=%s" % kv for kv in fields.items()])
+
+
+class Watching(unittest.TestCase):
+    """The counts and timers the watcher keeps: repeated events, collector passes, silence."""
+
+    def watcher(self, **kw):
+        self.sent, self.clock, self.err = [], Clock(), io.StringIO()
+
+        def send(text):
+            self.sent.append(text)
+            return None
+        return flag_watcher.Watcher(send, self.clock, self.err, **kw)
+
+    def test_one_busy_line_is_normal_and_three_in_five_minutes_are_said(self):
+        w = self.watcher()
+        w.handle(event("busy", 503, "Busy"))
+        self.clock.now += 10
+        w.handle(event("busy", 503, "Busy"))
+        self.assertEqual(self.sent, [])
+        self.clock.now += 10
+        w.handle(event("busy", 503, "Busy"))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("turning connections away", self.sent[0])
+
+    def test_busy_lines_spread_over_an_hour_are_never_said(self):
+        w = self.watcher()
+        for _ in range(30):
+            self.clock.now += 200
+            w.handle(event("busy", 503, "Busy"))
+        self.assertEqual(self.sent, [])
+
+    def test_deadline_lines_need_ten_in_five_minutes(self):
+        w = self.watcher()
+        for _ in range(9):
+            w.handle(event("deadline", 408, "Deadline"))
+            self.clock.now += 5
+        self.assertEqual(self.sent, [])
+        w.handle(event("deadline", 408, "Headers"))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("cut off", self.sent[0])
+
+    def test_the_busy_message_is_not_repeated_within_the_hour(self):
+        w = self.watcher()
+        for _ in range(20):
+            self.clock.now += 10
+            w.handle(event("busy", 503, "Busy"))
+        self.assertEqual(len(self.sent), 1)
+
+    def test_key_refused_is_said_at_once(self):
+        w = self.watcher()
+        w.handle(collector_line("stopped", err="KeyRefused"))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("refused the collector's key", self.sent[0])
+
+    def test_three_passes_in_a_row_that_stopped_early_are_said_and_a_clean_pass_starts_again(self):
+        w = self.watcher()
+
+        def failing():
+            w.handle(collector_line("run-stopped", err="ConsoleFailed"))
+            w.handle(collector_line("run", built=0, waiting=2))
+        failing()
+        failing()
+        w.handle(collector_line("run", built=1, waiting=0))  # a clean pass
+        failing()
+        failing()
+        self.assertEqual(self.sent, [])
+        failing()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("stopped early", self.sent[0])
+
+    def test_two_run_stopped_lines_in_one_pass_count_as_one_pass(self):
+        w = self.watcher()
+        for _ in range(2):
+            w.handle(collector_line("run-stopped", err="ConsoleFailed"))
+            w.handle(collector_line("run-stopped", err="StateNotSaved"))
+            w.handle(collector_line("run", built=0, waiting=0))
+        self.assertEqual(self.sent, [])
+
+    def test_a_silent_collector_is_said_after_the_limit_and_a_pass_resets_it(self):
+        w = self.watcher(collector_silence=90 * 60)
+        self.clock.now += 90 * 60 - 1
+        w.check_silence()
+        self.assertEqual(self.sent, [])
+        w.handle(collector_line("run", built=0, waiting=0))
+        self.clock.now += 90 * 60 - 1
+        w.check_silence()
+        self.assertEqual(self.sent, [])
+        self.clock.now += 2
+        w.check_silence()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("no pass", self.sent[0])
+        self.clock.now += 600
+        w.check_silence()  # still silent: not said again within the hour
+        self.assertEqual(len(self.sent), 1)
+        self.clock.now += 3600
+        w.check_silence()
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_silent_backup_is_said_and_a_kept_line_resets_it(self):
+        w = self.watcher(backup_silence=36 * 3600)
+        self.clock.now += 35 * 3600
+        w.handle("imperium-backup: kept 20261207T032015Z")
+        self.clock.now += 35 * 3600
+        w.check_silence()
+        self.assertEqual(self.sent, [])
+        self.clock.now += 3600 + 1
+        w.check_silence()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("backup", self.sent[0])
+
+    def test_nothing_is_watched_for_silence_unless_asked(self):
+        w = self.watcher()
+        self.clock.now += 10 * 86400
+        w.check_silence()
+        self.assertEqual(self.sent, [])
+
+    def test_the_run_loop_checks_the_timers_while_lines_keep_coming(self):
+        sent = []
+
+        def lines():
+            for _ in range(30):
+                yield event("home", 200) + "\n"
+                time.sleep(0.02)
+        w = flag_watcher.Watcher(lambda t: sent.append(t) or None, time.time, io.StringIO(), collector_silence=0.1)
+        flag_watcher.run(lines(), w, tick=0.1)
+        self.assertTrue(any("no pass" in t for t in sent))
+
+
+class Hook(unittest.TestCase):
+    """--notify NAME: the failure hook of the collector's and the backup's units."""
+
+    def test_each_hook_posts_its_own_fixed_text_once_and_exits_zero(self):
+        for name in ("collector", "backup"):
+            sent = []
+            self.assertEqual(flag_watcher.notify(name, lambda t: sent.append(t) or None, sleep=lambda s: None), 0)
+            self.assertEqual(sent, [flag_watcher.NOTIFY[name]])
+
+    def test_a_failed_post_is_tried_three_times_then_exits_one(self):
+        sent, slept = [], []
+        self.assertEqual(flag_watcher.notify("backup", lambda t: sent.append(t) or "Http500", sleep=slept.append), 1)
+        self.assertEqual((len(sent), len(slept)), (3, 2))
+
+    def test_a_second_try_that_works_exits_zero(self):
+        results = ["OSError", None]
+        self.assertEqual(flag_watcher.notify("collector", lambda t: results.pop(0), sleep=lambda s: None), 0)
+
+    def test_only_the_two_known_names_are_accepted_and_the_texts_hold_nothing_but_words(self):
+        self.assertEqual(sorted(flag_watcher.NOTIFY), ["backup", "collector"])
+        for text in flag_watcher.NOTIFY.values():
+            self.assertNotRegex(text, r"[/\\@:]|https?|[0-9]{5}")
+
+    def test_main_refuses_an_unknown_name_and_posts_for_a_known_one(self):
+        path = os.path.join(tempfile.mkdtemp(), "hook")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(GOOD_URL)
+        if os.name == "posix":
+            os.chmod(path, 0o600)
+        with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
+            flag_watcher.main(["--webhook-file", path, "--notify", "portal"])
+        self.assertEqual(caught.exception.code, 2)
+        sent = []
+        with mock.patch.object(flag_watcher, "post", lambda url, text: sent.append(text) or None):
+            self.assertEqual(flag_watcher.main(["--webhook-file", path, "--notify", "collector"]), 0)
+        self.assertEqual(sent, [flag_watcher.NOTIFY["collector"]])
 
 
 class Secret(unittest.TestCase):
@@ -277,6 +494,62 @@ class Units(unittest.TestCase):
         self.assertIn("d /var/backups/imperium 0700 root root", self.read("imperium-tmpfiles.conf"))
         self.assertIn("PrivateNetwork=yes", self.read("imperium-backup.service"))
         self.assertIn("WantedBy=timers.target", self.read("imperium-backup.timer"))
+
+    def settings(self, text):
+        found = {}
+        for raw in text.replace("\\\n", " ").splitlines():
+            if "=" in raw and not raw.lstrip().startswith("#"):
+                name, _, value = raw.partition("=")
+                found.setdefault(name.strip(), []).append(value.strip())
+        return found
+
+    def collector_unit(self):
+        with open(os.path.join(ROOT, "deploy", "hosted-collector", "imperium-collector.service"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_collector_and_the_backup_both_have_a_failure_hook_that_names_the_alert_unit(self):
+        self.assertEqual(self.settings(self.collector_unit()).get("OnFailure"), ["imperium-alert-collector.service"])
+        self.assertEqual(self.settings(self.read("imperium-backup.service")).get("OnFailure"), ["imperium-alert-backup.service"])
+
+    def test_the_hooks_are_in_the_unit_section_where_systemd_reads_them(self):
+        for text in (self.collector_unit(), self.read("imperium-backup.service")):
+            self.assertLess(text.index("OnFailure="), text.index("[Service]"))
+
+    def test_the_collector_has_no_start_limit_given_its_five_minute_wait(self):
+        collector = self.settings(self.collector_unit())
+        self.assertEqual(collector.get("StartLimitIntervalSec"), ["0"])
+        self.assertNotIn("StartLimitBurst", collector)
+        self.assertEqual(collector.get("RestartSec"), ["300"])
+        self.assertEqual(collector.get("Restart"), ["on-failure"])
+
+    def test_each_alert_unit_is_a_oneshot_that_posts_its_own_fixed_text_as_the_watchers_user(self):
+        for name in ("collector", "backup"):
+            text = self.read("imperium-alert-%s.service" % name)
+            s = self.settings(text)
+            self.assertEqual(s["Type"], ["oneshot"])
+            self.assertEqual(s["User"], ["imperium-flags"])
+            self.assertNotIn("[Install]", text)  # started by the hooks only
+            self.assertIn("ConditionPathExists=/etc/imperium/discord-webhook", text)
+            exec_start = " ".join(s["ExecStart"])
+            self.assertIn("flag_watcher.py", exec_start)
+            self.assertTrue(exec_start.endswith("--notify " + name), exec_start)
+            for key, value in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateTmp", "yes"), ("CapabilityBoundingSet", ""),
+                               ("RestrictAddressFamilies", "AF_INET AF_INET6 AF_UNIX")):
+                self.assertEqual(s.get(key), [value], key)
+
+    def test_every_hook_target_is_a_shipped_unit_and_names_a_text_the_tool_has(self):
+        for name, text in (("collector", self.collector_unit()), ("backup", self.read("imperium-backup.service"))):
+            target = self.settings(text)["OnFailure"]
+            self.assertEqual(target, ["imperium-alert-%s.service" % name])
+            self.assertTrue(os.path.exists(os.path.join(ROOT, "deploy", "imperium", target[0])), target)
+            self.assertIn(name, flag_watcher.NOTIFY)
+
+    def test_the_watcher_reads_the_three_units_it_needs_and_asks_for_the_silence_checks(self):
+        names = [flag_watcher.JOURNAL[i + 1] for i, a in enumerate(flag_watcher.JOURNAL) if a == "-u"]
+        self.assertEqual(names, ["imperium", "imperium-collector", "imperium-backup"])
+        exec_start = " ".join(self.settings(self.read("imperium-flags.service"))["ExecStart"])
+        self.assertIn("--collector-silence-minutes 90", exec_start)
+        self.assertIn("--backup-silence-hours 36", exec_start)
 
 
 class Source(unittest.TestCase):
