@@ -278,7 +278,7 @@ Two parts, kept apart on purpose: what the repository's code and files do (check
 - **Console reads.** GET only, and only the routes of the action list in 8.4a (eight scopes: Players, Bases, Vehicles, Sietches, Server, Guilds, Exchange, Landsraad); any other path is refused before a request is made. A character's tabs and status are read by the actor id the Steam id was matched to, never by a second search for the name (issue 217). A 5xx answer, or a 429 that never ends, on one of the player's own reads is counted as a console failure, not as the player's data being unusable, and a refresh keeps the complete file it has (issue 218).
 - **What it writes.** The dataset files, the link row, its own queue file in its own folder, and nothing about a player who never asked. No position is read or kept; a base or vehicle carries a region name only (threat model, section 9).
 - **The key.** The operator's console key, age-encrypted, decrypted into memory at start only. The collector does not check the key's scopes at start (the console offers no route that lists them); `--check-key` asks the console whether the key can read what is needed and cannot show that the key cannot write.
-- **The unit file's limits** (the template, not a record of the host): its own user, no capabilities, `ProtectSystem=strict`, four writable folders, a network allow-list of this machine and the console, `MemoryMax=512M`, `TasksMax=32`, `CPUQuota=50%`, and `Restart=on-failure` after a five-minute wait.
+- **The unit file's limits** (the template, not a record of the host): its own user, no capabilities, `ProtectSystem=strict`, four writable folders, a network allow-list of this machine and the console, `MemoryMax=512M`, `TasksMax=32`, `CPUQuota=50%`, and `Restart=on-failure` after a five-minute wait with no start limit (issue 232), plus `OnFailure=` pointing at an alert unit.
 - **What it does not do.** It has no inbound port, never writes to the console, the game or a character, and is not told about a deletion by anything but the portal's state file and link table.
 
 **Operator to record on the host** (tick and date; this repository cannot see the host):
@@ -290,4 +290,5 @@ Two parts, kept apart on purpose: what the repository's code and files do (check
 - [ ] The player-list check of 8.5 step 12 was done: `listed` equals the server's own count. Date: ____
 - [ ] A player other than the operator was built by the collector and their row's last four digits matched their Steam id (section 4, issue 53). Date: ____
 - [ ] The deletion drill for a collector-built player was done (8.5 step 13, issue 51). Date: ____
+- [ ] The alert hooks of issue 232 are installed (`imperium-alert-collector.service`, `imperium-alert-backup.service`, section 7, "FLAG watcher") and a test message arrived (`--self-test`). Date: ____
 - [ ] The next key rotation is on the calendar (8.6, every 90 days). Date due: ____
