@@ -98,7 +98,7 @@ test("research: one row per entry the character has, with what the editor derive
   const by = Object.fromEntries(rows.map((r) => [r.itemKey, r]));
   assert.deepEqual(by.Research_Stillsuit, { itemKey: "Research_Stillsuit", name: "Stillsuit Mk1", category: "Essentials", productGroup: "Stillsuits", type: "Item", state: "Purchased", unlockKind: "group",
     purchased: true, unlocked: true, needsRepair: false, locked: false, actionable: false });
-  assert.equal(by.Research_WaterSealing.name, "Research_WaterSealing", "an entry with no name is named by its key");
+  assert.equal(by.Research_WaterSealing.name, "Water Sealing", "an entry with no name is named by the words of its key");
   assert.equal(by.Research_WaterSealing.purchased, false);
   assert.equal(by.Research_Sandbike.unlocked, false, "the console's own flag says the unlock is not in place");
 });
@@ -121,8 +121,8 @@ test("research: a recipe or building entry is judged by its state, a locked stat
 test("crafting: the recipes the character knows, in the editor's order, with a name for each", () => {
   const { rows } = build(sample)["/api/player/crafting"];
   assert.deepEqual(rows.map((r) => [r.recipeId, r.name, r.category, r.source, r.known]), [
+    ["Recipe_FoundationBasic", "Foundation Basic", "Construction", "Building Patents", true],
     ["Recipe_Maula", "Maula Pistol", "Combat", "Schematics", true],
-    ["Recipe_FoundationBasic", "Recipe_FoundationBasic", "Construction", "Building Patents", true],
     ["Recipe_Sandbike", "Sandbike", "Vehicles", "Schematics", true],
     ["Recipe_StillsuitBody", "Stillsuit Body", "Essentials", "Schematics", true]]);
   for (const r of rows) for (const k of ["limited", "uses", "listed", "outcome"]) assert.ok(!(k in r), `${k} is not in the portal's data, so it is not made up`);
@@ -148,7 +148,7 @@ test("journey: the four lists hold the steps the character has begun, named by t
     ["Story_DeepDesert", "The Deep Desert", 1, "Revealed", false, true, false, "Story"]]);
   assert.deepEqual(j.contract.map((r) => r.id), ["Contract_Spice"]);
   assert.deepEqual(j.codex, []);
-  assert.deepEqual(j.tutorial.map((r) => [r.id, r.name, r.depth]), [["Tutorial_Move", "Tutorial_Move", 2]]);
+  assert.deepEqual(j.tutorial.map((r) => [r.id, r.name, r.depth]), [["Tutorial_Move", "Move", 2]]);
   assert.equal(j.story.every((r) => r.actionable === false), true);
   assert.deepEqual(build(sample)["/api/player/tags"], []);
 });
