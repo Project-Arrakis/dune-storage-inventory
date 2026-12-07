@@ -102,10 +102,12 @@ class Table(unittest.TestCase):
         for row in rows:
             tree, _, rest = row["path"].partition("/")
             ext = os.path.splitext(rest)[1].lower()
-            if row["path"] in hosted_static.NOT_SERVED or ext not in hosted_static.TYPES:
+            if row["path"] in hosted_static.NOT_SERVED or ext not in hosted_static.TYPES or (ext == ".txt" and row["path"] not in hosted_static.SERVED_TEXT):
                 continue
             if tree == "tau":
                 expected["/" + rest] = row
+            elif tree == "notices":
+                expected["/notices/" + rest] = row
             elif tree == "design" and rest.startswith("assets/"):
                 expected["/design/" + rest[len("assets/"):]] = row
         self.assertEqual(sorted(table.entries), sorted(expected))
@@ -118,12 +120,12 @@ class Table(unittest.TestCase):
         table = hosted_static.Table.load(REAL)
         for url in ("/app.js", "/app.css", "/lcc/lcc.js", "/favicon.svg", "/design/tokens-fremen.css", "/design/components.css",
                     "/design/fonts/DuneRise.ttf", "/design/icons.svg", "/item-pictures/map.json", "/row-pictures/map.json",
-                    "/skill-pictures/map.json", "/maps/arrakeen.png", "/maps/harko-village.png"):
+                    "/skill-pictures/map.json", "/maps/arrakeen.png", "/maps/harko-village.png", "/notices/tau-HOSTED-NOTICES.txt"):
             self.assertIsNotNone(table.get(url), url)
         for url in ("/index.html", "/locked.html", "/", "/maps/hagga-basin.png", "/maps/deep-desert.png", "/maps/sink-basin.png",
                     "/maps/icons/Base.webp", "/design/CHANGELOG.md", "/design/LICENSE", "/design/NOTICE", "/design/VERSION",
                     "/design/PROVENANCE.md", "/design/fonts/DuneRise-OFL.txt", "/design/fonts/SHA256SUMS", "/design/assets/tokens.css",
-                    "/notices/tau-LICENSE", "/notices/tau-art-notice.md", "/notices/tau-HOSTED-NOTICES.txt", "/MANIFEST.json",
+                    "/notices/tau-LICENSE", "/notices/tau-art-notice.md", "/MANIFEST.json",
                     "/tau/app.js", "/design/assets/tokens-fremen.css"):
             self.assertIsNone(table.get(url), url)
 
@@ -161,6 +163,21 @@ class Table(unittest.TestCase):
                         for ref in re.findall(r"url\(['\"]?([^'\")]+)['\"]?\)", f.read()):
                             if not ref.startswith(("data:", "/", "#")):
                                 self.assertIsNotNone(table.get("/design/" + ref), (name, ref))
+
+    def test_the_licence_texts_are_served_as_plain_text_and_no_other_text_file_is(self):
+        table = hosted_static.Table.load(REAL)
+        with open(os.path.join(REAL, "MANIFEST.json"), encoding="utf-8") as f:
+            rows = json.load(f)["files"]
+        texts = [row["path"] for row in rows if row["path"].lower().endswith(".txt")]
+        self.assertIn("design/assets/fonts/DuneRise-OFL.txt", texts)  # a second .txt file is in the manifest and is not served
+        self.assertEqual(hosted_static.SERVED_TEXT, ("notices/tau-HOSTED-NOTICES.txt",))
+        self.assertEqual(sorted(u for u in table.entries if u.endswith(".txt")), ["/notices/tau-HOSTED-NOTICES.txt"])
+        entry = table.get("/notices/tau-HOSTED-NOTICES.txt")
+        self.assertEqual((entry.content_type, entry.kind, entry.cache, entry.immutable), ("text/plain; charset=utf-8", "text", REVALIDATE, False))
+        self.assertIn(b"MIT License", entry.body)
+        self.assertIsNone(table.get("/notices/tau-art-notice.md"))
+        self.assertIsNone(table.get("/notices/tau-LICENSE"))
+        self.assertIsNone(table.get("/design/fonts/DuneRise-OFL.txt"))
 
     def test_classes_follow_the_type_and_a_picture_is_immutable_only_when_its_name_is_its_own_hash(self):
         with tempfile.TemporaryDirectory() as folder:

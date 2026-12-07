@@ -97,6 +97,10 @@ def shown(item):
     return re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", item)
 
 
+# What the eye reads in a cell: the words only a screen reader gets (the ones in a .sr span, issue 257) are left out. A JS function, to be called with the cell.
+EYE = "c => { const h = [...c.querySelectorAll('.sr')]; h.forEach(e => { e.hidden = true; }); const t = c.innerText.trim(); h.forEach(e => { e.hidden = false; }); return t; }"
+
+
 class PortalShell(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -334,7 +338,7 @@ class PortalShell(unittest.TestCase):
         self.assertIn("faction reputation", text.lower())  # the heading is set in capitals by the style, not in the text
         self.assertEqual(self.problems, [])
         self.assertEqual(page.evaluate("window.__violations"), [])
-        # the page asked the stand-in for exactly this and the portal's data: one profile, the dataset it shows and the others
+        # the page asked the stand-in for exactly this and the snapshot: one profile, the dataset it shows and the others
         self.assertEqual(sorted(e[1] for e in Handler.log if e[1].startswith("/portal/data/")), sorted(data_routes(3)))  # the sample has three characters: the two others are read for the names on the switch
         self.assertIn("/api/player/factions", page.evaluate("PortalStandin.stats().paths"))
 
@@ -422,7 +426,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual({r[4] for r in got}, {"Known"})
         note = page.inner_text("#portal-note")
         self.assertIn("recipes this character knows", note)
-        self.assertIn("1 recipe has no name in the portal's data yet", note)
+        self.assertIn("1 recipe has no name in the snapshot yet", note)
         self.assertIn("(%d of %d)" % (len(rows), sample["total"]), note)
         self.assertEqual(page.locator("#portal-note").count(), 1)
         self.assert_rail_shows_names(page, "#crhead")
@@ -523,8 +527,8 @@ class PortalShell(unittest.TestCase):
     def test_on_a_phone_the_more_button_is_a_44_px_button_that_opens_and_closes_the_rest_of_the_note(self):
         page = self.open(viewport=self.PHONE)
         for key, facts in (("bases", ("listed under Storage", "Water shows all the water containers", "Slots used counts stacks")),
-                           ("vehicles", ("Fuel shows a dash: the portal's data has the fuel percentage", "The parts of a vehicle are not in the portal's data yet", "A vehicle with no cargo record")),
-                           ("landsraad", ("Ends in is the time left as of the data", "earlier terms and the decree rotation are not in the portal's data yet", "text only"))):
+                           ("vehicles", ("Fuel shows a hyphen: the snapshot has the fuel percentage", "The parts of a vehicle are not in the snapshot yet", "A vehicle with no cargo record")),
+                           ("landsraad", ("Ends in is the time left as of the data", "earlier terms and the decree rotation are not in the snapshot yet", "text only"))):
             if key == "landsraad":
                 self.open_landsraad(page)
             else:
@@ -534,7 +538,7 @@ class PortalShell(unittest.TestCase):
             self.assertEqual((closed["buttons"], closed["label"], closed["expanded"], closed["type"]), (1, "More", "false", "button"), key)
             self.assertGreaterEqual(closed["height"], 44, key)
             self.assertTrue(closed["restHidden"] and not closed["restShown"], key)
-            self.assertEqual((closed["hasStyle"], closed["ids"]), (False, 0), key)  # no inline style, no id inside the note
+            self.assertEqual((closed["hasStyle"], closed["ids"]), (False, 2), key)  # no inline style; the two ids inside the note are the button's and the rest's, for aria-controls and the focus (issue 262)
             for fact in facts:
                 self.assertIn(fact, self.note_text(page), key)  # nothing is dropped: the rest is in the page while it is hidden
                 self.assertNotIn(fact, page.inner_text("#portal-note"), key)  # and it is not on the screen
@@ -572,7 +576,7 @@ class PortalShell(unittest.TestCase):
             h["mine"] = None
         page = self.open(d, viewport=self.PHONE)
         self.open_landsraad(page)
-        self.assertIn("Your own progress is not in the portal's data for this server", page.inner_text("#portal-note"))  # the one gap that changes how the board reads is in the lead, not behind More
+        self.assertIn("Your own progress is not in the snapshot for this server", page.inner_text("#portal-note"))  # the one gap that changes how the board reads is in the lead, not behind More
         self.assertNotIn("What is left, Not started", page.inner_text("#portal-note"))
         self.assertIn("What is left, Not started", self.note_text(page))
         self.assert_clean()
@@ -616,7 +620,7 @@ class PortalShell(unittest.TestCase):
     def card_rows(self, page, heading):
         """The rows of the table in the card whose heading starts with the text, as the cells' texts; None when there is no such card."""
         return page.evaluate("""h => { const c = [...document.querySelectorAll('#main .card')].find(c => { const t = c.querySelector('h3'); return t && t.textContent.trim().startsWith(h); });
-            return c ? [...c.querySelectorAll('tbody tr')].map(r => [...r.children].map(x => x.innerText.trim())) : null; }""", heading)
+            return c ? [...c.querySelectorAll('tbody tr')].map(r => [...r.children].map(%s)) : null; }""".replace("%s", EYE), heading)  # the words only a screen reader gets (issue 257) are not part of what the eye reads
 
     def open_base_tab(self, page, tab, heading):
         page.click('button[data-bstab="%s"]' % tab)
@@ -638,7 +642,7 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.locator("#main [data-act]:not([data-act=openInv])").count(), 0)  # no button that writes
         note = self.note_text(page)
         self.assertIn("Only the bases this character owns are listed.", note)
-        self.assertIn("not in the portal's data yet", note)
+        self.assertIn("not in the snapshot yet", note)
         self.assertIn("Where the data gives no region for a base, the name of its map is shown.", note)
         self.assert_clean()
 
@@ -661,7 +665,7 @@ class PortalShell(unittest.TestCase):
         for game_map in ids[:2]:
             self.assertNotIn(game_map, page.inner_text("#main"))
         self.open_player_tab(page, "vehicles", "#main tr.vrow")
-        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(" + EYE + "))")
         for row, name in zip(rows, ["Hagga Basin", "The Pit", "Arrakeen", "Zq9_3x", "Deep Desert"]):
             self.assertIn(name, row[0])  # the map is in the first cell, beside the vehicle's name
             self.assertEqual(row[4], name if name != "Zq9_3x" else "")  # the Location column is the region: the map's name here, blank for an id with no name
@@ -676,13 +680,13 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(self.card_rows(page, "Power"), [["Generators", "4", "1,996", "-", "in 5 h 40 min"]])  # the time left is its own cell (the Empty column), not part of the name
         self.open_base_tab(page, "water", "Water")
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "2", "2,400", "6,000", "40%"]])
-        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page draws a dash for what they hold
+        page.click('button[data-bsopen="2"]')  # the second base: its generators are in the data, their fuel cells are not, so the page draws a hyphen for what they hold
         page.wait_for_selector('#main h3:text-is("Water")', timeout=10000)
         page.wait_for_function("() => [...document.querySelectorAll('#main tbody tr')].some(r => /Water containers/.test(r.textContent) && /8,100/.test(r.textContent))", timeout=10000)
         self.assertEqual(self.card_rows(page, "Water"), [["Water containers", "1", "8,100", "10,000", "81%"]])
         self.open_base_tab(page, "power", "Power")
         self.assertEqual(self.card_rows(page, "Power"), [["Generators", "2", "-", "-", "in 4.9 days"]])  # no fuel cells in the data: a dash, never NaN or a made-up 0
-        self.assertIn("Full is a dash where the data has no fuel capacity", self.note_text(page))  # the one line that says why Full is a dash
+        self.assertIn("the Full column is a hyphen where the data has no fuel capacity", self.note_text(page))  # the one line that says why Full is a dash
         self.assertNotIn("NaN", page.inner_text("#main"))
         self.assertEqual(page.locator("#main [data-act]").count(), 0)  # no Refill power, no Refill water
         self.assert_clean()
@@ -797,7 +801,7 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         sample = read_json("sample", "d1.json")["player"]["vehicles"]
         self.open_player_tab(page, "vehicles", "#main tr.vrow")
-        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(c => c.innerText.trim()))")
+        rows = page.eval_on_selector_all("#main tr.vrow", "rows => rows.map(r => [...r.children].map(" + EYE + "))")
         self.assertEqual(len(rows), len(sample))
         game = {"BP_ContainerVehicle": "Carrier Ornithopter Cargo Container", "BP_WaterContainerVehicle": "Carrier Ornithopter Water Container"}  # the classic portal's names for the blueprint keys (issue 191)
         for row, v in zip(rows, sample):
@@ -821,7 +825,7 @@ class PortalShell(unittest.TestCase):
         page.wait_for_selector("#vdetail5:not([hidden])", timeout=10000)
         self.assertIn("no cargo hold (no storage part)", page.inner_text("#vdetail5"))
         note = self.note_text(page)
-        self.assertIn("Fuel shows a dash", note)
+        self.assertIn("Fuel shows a hyphen", note)
         self.assert_clean()
 
     def test_no_answer_of_the_bases_and_vehicles_tabs_carries_an_id_or_a_position(self):
@@ -888,8 +892,8 @@ class PortalShell(unittest.TestCase):
         self.assertRegex(term, r"Decree pool . 2 decrees")  # the two decrees the term names; the rotation is not in the data
         self.assertEqual(page.eval_on_selector("#portal-note", "n => n.parentElement.id"), "main")
         note = self.note_text(page)
-        self.assertIn("earlier terms and the decree rotation are not in the portal's data yet", note)
-        self.assertNotIn("Your own progress is not in the portal's data", note)  # the sample has it
+        self.assertIn("earlier terms and the decree rotation are not in the snapshot yet", note)
+        self.assertNotIn("Your own progress is not in the snapshot", note)  # the sample has it
         # read-only: no control that writes, no faction chosen to act for, no apply, no decree drop-down
         self.assertEqual(page.locator("#main [data-lb], #main [data-act], #main [data-lcb=fac], #main [data-lcb=settier], #main select, #main input[type=checkbox]").count(), 0)
         for word in ("Fill", "Apply", "Complete", "Reopen"):
@@ -966,7 +970,7 @@ class PortalShell(unittest.TestCase):
             h["mine"] = None
         page = self.open(d)
         self.open_landsraad(page)
-        self.assertIn("Your own progress is not in the portal's data for this server", self.note_text(page))
+        self.assertIn("Your own progress is not in the snapshot for this server", self.note_text(page))
         counts = sorted(set(c[2] for c in self.cells(page)))
         self.assertEqual([c for c in counts if re.match(r"[1-9][0-9]*/", c)], [], counts)  # no tier is claimed for the character: the count reads 0 or says there are no tiers
         self.assert_clean()
@@ -1030,7 +1034,7 @@ class PortalShell(unittest.TestCase):
         page.fill("#skQ", "no such skill")
         page.wait_for_selector("#skout .sk-nomatch", timeout=10000)
         note = page.inner_text("#portal-note")
-        self.assertIn("Only the skills the portal's data holds are listed (%d)" % len(spec["skills"]), note)
+        self.assertIn("Only the skills the snapshot holds are listed (%d)" % len(spec["skills"]), note)
         self.assertIn('listed under "School not reported"', note)
         self.assertEqual(page.locator("#portal-note").count(), 1)
         self.assert_clean()
@@ -1117,6 +1121,51 @@ class PortalShell(unittest.TestCase):
         self.assertIn("Skills.Ability.AssaultSeeker", ids)
         self.assertEqual(self.requests.count(self.origin + "/skill-pictures/map.json") >= 1, True)
         self.assert_clean()
+
+    def check_no_empty_skill_square(self, viewport):
+        """Issue 205: every plate of the Skills tab (the school tabs, the school's heading, each skill) holds a picture that loaded or, where the portal has none, initials (a school the data does not give: a question mark);
+        none is the editor's hatched empty square. No card line says "pts to max" (the data has no cost of a rank, so the figure would be a 0 made up)."""
+        page = self.open(viewport=viewport)
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        page.wait_for_selector("#skout img.skimg", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        plates_js = "#skhead .sk-ic, #skschool .sk-ic, #skout .sk-ic"
+        # every plate is settled: a picture plate has its picture loaded (a picture the page asked for after a tab press can still be on its way when the network is idle), a plain plate has its initials
+        settled = "sel => { const ps = [...document.querySelectorAll(sel)]; return ps.length > 0 && ps.every(p => { const i = p.querySelector('img'); return i ? i.complete : p.textContent.trim() !== ''; }); }"
+        look = """() => [...document.querySelectorAll('#skhead .sk-ic, #skschool .sk-ic, #skout .sk-ic')].map(p => { const img = p.querySelector('img'), r = p.getBoundingClientRect(), row = p.closest('.sk-row, .sk-tab, .sk-shead');
+            return { name: ((row.querySelector('.sk-nm, .sk-tt b, .sk-sname') || {}).textContent || '').trim(), picture: !!img && img.complete && img.naturalWidth > 0, src: img ? img.getAttribute('src') : null, text: p.textContent.trim(), plain: p.classList.contains('sk-ph'),
+                     size: [r.width, r.height], fits: p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight, font: parseFloat(getComputedStyle(p).fontSize), dashed: getComputedStyle(p).borderStyle }; })"""
+
+        def check(label):
+            page.wait_for_function(settled, arg=plates_js, timeout=10000)
+            plates = page.evaluate(look)
+            self.assertTrue(plates, label)
+            for p in plates:
+                self.assertTrue(p["picture"] or (p["plain"] and 1 <= len(p["text"]) <= 2), "%s: an empty square: %r" % (label, p))
+                self.assertGreater(min(p["size"]), 20, "%s: %r" % (label, p))
+                if not p["picture"]:
+                    self.assertTrue(p["fits"] and p["font"] >= 12 and p["dashed"] == "solid", "%s: %r" % (label, p))
+            self.assertNotIn("to max", page.inner_text("#skout"), label)
+            return {p["name"]: p for p in plates}
+
+        trooper = check("Trooper")
+        self.assertTrue(trooper["Assault Seeker"]["picture"])
+        self.assertEqual((trooper["Shigawire Claw"]["picture"], trooper["Shigawire Claw"]["text"]), (False, "SC"))  # no picture in the table for it: its initials
+        self.assertEqual(trooper["Iron Grip"]["text"], "IG")
+        page.click('button[data-skgrp="Unplaced"]')
+        page.wait_for_selector('button[data-skgrp="Unplaced"][aria-selected="true"]', timeout=10000)
+        page.wait_for_function(settled, arg=plates_js, timeout=10000)
+        plates = page.evaluate(look)
+        self.assertTrue([p for p in plates if p["name"] == "School not reported" and p["text"] == "?"], plates)  # the tab, and the heading of the school
+        self.assertEqual(len([p for p in plates if p["text"] == "?"]), 2)
+        check("School not reported")
+        self.assert_clean()
+
+    def test_on_a_desktop_no_square_of_the_skills_tab_is_empty_and_no_card_says_pts_to_max(self):
+        self.check_no_empty_skill_square(None)
+
+    def test_on_a_phone_no_square_of_the_skills_tab_is_empty_and_no_card_says_pts_to_max(self):
+        self.check_no_empty_skill_square(self.PHONE)
 
     # ---- the phone layout (issue 190): portal/shell/shell.css, loaded after the editor page's style sheets
 
@@ -1339,15 +1388,14 @@ class PortalShell(unittest.TestCase):
         for size in self.WIDTHS[:1] + self.WIDTHS[3:4]:
             page = self.open(viewport=size)
             self.open_landsraad(page)
-            banners = page.evaluate("""() => [...document.querySelectorAll('.lcc-standard-none')].map(e => ({ dash: getComputedStyle(e).fontSize, note: getComputedStyle(e, '::after').content,
-                size: parseFloat(getComputedStyle(e, '::after').fontSize), room: e.getBoundingClientRect().width, hover: e.getAttribute('title') }))""")
+            banners = page.evaluate("""() => [...document.querySelectorAll('.lcc-standard-none')].map(e => ({ text: e.textContent, size: parseFloat(getComputedStyle(e).fontSize), generated: getComputedStyle(e, '::after').content, hover: e.getAttribute('title') }))""")
             self.assertEqual(len(banners), 2, size)
-            for b in banners:
-                self.assertEqual((b["dash"], b["note"], b["hover"]), ("0px", '"Names not shown"', "Not in the save"), (size, b))
-                self.assertGreaterEqual(b["size"], 11, (size, b))
-            key = page.evaluate("getComputedStyle(document.querySelector('.lcc-bd-headlines'), '::after').content")
-            self.assertEqual(key, '"Filled number = tier earned, delivery not recorded"', size)
-            self.assertIn("?", page.inner_text(".lcc-hc-t.uncertain"))  # the box the key speaks of is on the board
+            for b in banners:  # the words are in the page (issue 261), not generated over a hidden dash
+                self.assertEqual((b["text"], b["generated"], b["hover"]), ("Names not shown", "none", "Not in the save"), (size, b))
+                self.assertGreaterEqual(b["size"], 12, (size, b))
+            key = page.evaluate("""() => { const k = document.querySelector('.lcc-bd-headlines .tier-key'); return [k.textContent, parseFloat(getComputedStyle(k).fontSize), getComputedStyle(k.parentNode, '::after').content]; }""")
+            self.assertEqual(key, ["Filled number = tier earned, delivery not recorded", 12, "none"], size)
+            self.assertGreater(page.locator(".lcc-hc-t.uncertain").count(), 0)  # the box the key speaks of is on the board
 
     # ---- issue 208: the Landsraad banner reads cleanly at every width
 
@@ -1397,14 +1445,14 @@ class PortalShell(unittest.TestCase):
                 self.assertLess(row["plaqueTop"], 400, row)  # the banner starts on the first screen
         self.assert_clean()
 
-    def test_the_tier_boxes_of_an_earned_tier_with_no_delivery_record_show_the_number_of_the_tier_and_keep_the_question_mark_for_a_screen_reader(self):
+    def test_the_tier_boxes_of_an_earned_tier_with_no_delivery_record_show_the_number_of_the_tier_as_real_text_and_are_named_for_a_screen_reader(self):
         page = self.open()
         self.open_landsraad(page)
-        boxes = page.evaluate("""() => [...document.querySelectorAll('.lcc-hc-t.uncertain')].map(e => ({ size: getComputedStyle(e).fontSize, before: getComputedStyle(e, '::before').content, beforeSize: getComputedStyle(e, '::before').fontSize, w: Math.round(e.getBoundingClientRect().width), text: e.textContent.trim(), label: e.getAttribute('aria-label') }))""")
+        boxes = page.evaluate("""() => [...document.querySelectorAll('.lcc-hc-t.uncertain')].map(e => ({ size: getComputedStyle(e).fontSize, generated: getComputedStyle(e, '::before').content, w: Math.round(e.getBoundingClientRect().width), text: e.textContent.trim(), label: e.getAttribute('aria-label'), role: e.getAttribute('role') }))""")
         self.assertGreater(len(boxes), 0)
-        for b in boxes:
-            self.assertEqual((b["size"], b["beforeSize"], b["text"]), ("0px", "12px", "?"), b)
-            self.assertIn("counter", b["before"], b)
+        for b in boxes:  # the number is text in the box (issue 261), the box is still one picture with a name that says why it is filled
+            self.assertEqual((b["size"], b["generated"], b["role"]), ("12px", "none", "img"), b)
+            self.assertEqual(b["text"], re.search(r", tier (\d+),", b["label"]).group(1), b)
             self.assertGreaterEqual(b["w"], 18, b)
             self.assertIn("no delivery record", b["label"].lower(), b)
         self.assert_clean()
@@ -1441,6 +1489,140 @@ class PortalShell(unittest.TestCase):
             self.assertEqual(cells[:5], ["Building", "Built", "Holds", "Full", "Empty"])
             self.assertNotIn("", cells, cells)  # no empty cell
             self.assertNotIn("fuel for at least", cells[5], cells)  # the time left is not in the row's name
+
+    SAYS_NOTHING = """() => [...document.querySelectorAll('#main td, #main .kv > span')].filter(c => !c.querySelector('img, svg, button, a, input, select')).map(c => {
+        const read = n => n.nodeType === 3 ? n.nodeValue : n.nodeType === 1 && n.getAttribute('aria-hidden') !== 'true' ? [...n.childNodes].map(read).join('') : '';
+        return [read(c).trim(), c.textContent.trim()]; }).filter(([heard]) => /^[-–—]?$/.test(heard)).map(([, seen]) => seen)"""
+
+    def test_no_table_cell_or_summary_tile_is_empty_to_a_screen_reader_and_a_dash_stays_visible(self):
+        """Issue 257: a cell with nothing in it, or a bare dash, is read as "Not reported" (the dash is not read), and the eye still sees the dash."""
+        sparse = read_json("sample", "d1.json")
+        sparse["player"].pop("console")  # no vitals, skill points or intel: those tiles are dashes
+        for viewport in (None, {"width": 390, "height": 844}):
+            page = self.open(dataset=sparse, viewport=viewport)
+            tiles = page.eval_on_selector_all("#sumcard .kv > span", "els => els.map(e => [e.textContent.trim(), e.querySelector('.sr') !== null])")
+            self.assertTrue(any(seen.startswith("-") and said for seen, said in tiles), tiles)  # a summary tile with a dash says so too
+            self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "summary")
+            seen = 0
+            self.open_reputation(page)
+            self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "reputation")
+            self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+            for tab in (None, "water", "inventory"):
+                if tab:
+                    page.click('button[data-bstab="%s"]' % tab)
+                    page.wait_for_load_state("networkidle")
+                self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "bases %s" % tab)
+                seen += page.locator("#main td .sr").count()
+            self.open_player_tab(page, "vehicles", "#main tr.vrow")
+            self.assertEqual(page.evaluate(self.SAYS_NOTHING), [], "vehicles")
+            seen += page.locator("#main td .sr").count()
+            self.assertGreater(seen, 0)  # the sample has dashes and blanks in these tables: the check above looked at something
+            dash = page.locator("#main td > span[aria-hidden=true]").first
+            self.assertRegex(dash.inner_text(), r"^[-–—]$")  # the dash stays visible
+            self.assertEqual(page.locator("#main td > span[aria-hidden=true] + .sr").first.text_content(), "Not reported")
+            self.assertEqual(self.problems, [])
+
+    def test_the_page_has_a_skip_link_named_landmarks_column_headers_and_a_named_more_button_that_keeps_the_focus(self):
+        """Issue 262, at both widths: the first Tab stop skips to the content; the navigation, the bar and the note are named; header cells have a scope, tables a name; the More button is named and controls the rest."""
+        for viewport in (None, {"width": 390, "height": 844}):
+            page = self.open(viewport=viewport)
+            self.assertLess(page.locator(".skip").bounding_box()["y"], 0)  # above the page until it has the focus
+            page.keyboard.press("Tab")
+            self.assertEqual(page.evaluate("document.activeElement.className"), "d-btn skip")
+            self.assertGreaterEqual(page.locator(".skip").bounding_box()["y"], 0)
+            page.keyboard.press("Enter")
+            self.assertEqual(page.evaluate("document.activeElement.id"), "main")  # the content, past the header, the bar and the tab row
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('nav, main, #chrome')].map(e => [e.id, e.getAttribute('role'), e.getAttribute('aria-label')])"),
+                             [["chrome", "region", "Character, names and account"], ["nav", None, "Portal sections"], ["main", None, None]])
+            self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('#main thead th')].filter(th => th.getAttribute('scope') !== 'col').length"), 0)
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('#main table')].filter(t => !(t.getAttribute('aria-label') || '').trim()).length"), 0)
+            label, heading = page.evaluate("() => { const t = document.querySelector('#main table'); return [t.getAttribute('aria-label'), t.closest('.card').querySelector('h3').textContent.trim()]; }")
+            self.assertEqual(label, heading)
+            note, button = page.locator("#portal-note"), page.locator("#portal-note-btn")
+            self.assertEqual((note.get_attribute("role"), note.get_attribute("aria-label")), ("note", "About this tab"))
+            self.assertEqual((button.inner_text(), button.get_attribute("aria-label"), button.get_attribute("aria-expanded")), ("More", "More about this tab", "false"))
+            self.assertTrue(page.evaluate("() => { const b = document.getElementById('portal-note-btn'); return document.getElementById(b.getAttribute('aria-controls')).parentNode === b.parentNode; }"))
+            button.click()
+            self.assertEqual((button.inner_text(), button.get_attribute("aria-label"), button.get_attribute("aria-expanded")), ("Less", "Less about this tab", "true"))
+            # the page draws the tab again while the button has the focus: the new button gets it back, and an opened note stays open
+            page.focus("#portal-note-btn")
+            page.evaluate("window.__old = document.getElementById('portal-note-btn'); document.querySelector('button[data-bstab=\"water\"]').click()")
+            page.wait_for_function("() => document.getElementById('portal-note-btn') !== window.__old", timeout=10000)
+            self.assertEqual(page.evaluate("document.activeElement.id"), "portal-note-btn")
+            self.assertEqual(page.get_attribute("#portal-note-btn", "aria-expanded"), "true")
+            self.assertEqual(self.problems, [])
+
+    def every_tab(self, page, visit):
+        """Opens each top tab and, in it, each sub tab (by script, so a tab that scrolls out of the row is no problem), and calls visit(name) once the tab has drawn."""
+        for tab in page.eval_on_selector_all("#nav button[data-tab]", "els => els.map(e => e.getAttribute('data-tab'))"):
+            page.evaluate("t => document.querySelector('#nav button[data-tab=\"' + t + '\"]').click()", tab)
+            page.wait_for_timeout(400)
+            for sub in [None] + page.eval_on_selector_all(".sub button[data-sub]", "els => els.map(e => e.getAttribute('data-sub'))"):
+                if sub:
+                    page.evaluate("t => { const b = document.querySelector('.sub button[data-sub=\"' + t + '\"]'); if (b) b.click(); }", sub)
+                    page.wait_for_timeout(400)
+                visit("%s/%s" % (tab, sub))
+
+    def test_names_and_headings_are_12_px_a_summary_row_is_24_px_and_on_a_phone_sortable_headers_and_the_landsraad_switches_are_44_px(self):
+        """Issue 261, at both widths, in every tab: no heading under 12 px; every About row at least 24 px (44 on a phone); a sortable header 44 px high and the Landsraad's Grid, List and All 44 px wide on a phone."""
+        for phone in (False, True):
+            page = self.open(viewport=self.PHONE if phone else None)
+            seen = {"small": [], "summary": [], "sortable": [], "switch": []}
+            def visit(name):
+                seen["small"] += [(name, t) for t in page.evaluate("""() => [...document.querySelectorAll('#main h2, #main h3')].filter(e => e.getBoundingClientRect().width && parseFloat(getComputedStyle(e).fontSize) < 12).map(e => e.tagName + ' ' + e.textContent.trim().slice(0, 30))""")]
+                seen["summary"] += page.evaluate("() => [...document.querySelectorAll('#main details > summary')].filter(e => e.getBoundingClientRect().width).map(e => e.getBoundingClientRect().height)")
+                seen["sortable"] += page.evaluate("() => [...document.querySelectorAll('#main th[aria-sort]')].filter(e => e.getBoundingClientRect().width).map(e => e.getBoundingClientRect().height)")
+                seen["switch"] += page.evaluate("() => [...document.querySelectorAll('#main .lcc-bd-layout button, #main .lcc-k-tab')].filter(e => e.getBoundingClientRect().width).map(e => e.getBoundingClientRect().width)")
+            visit("summary")
+            self.every_tab(page, visit)
+            self.assertEqual(seen["small"], [], phone)
+            self.assertGreater(len(seen["summary"]), 0)
+            self.assertGreaterEqual(min(seen["summary"]), 44 if phone else 24, seen["summary"])
+            if phone:
+                self.assertGreater(len(seen["sortable"]), 0)
+                self.assertGreaterEqual(min(seen["sortable"]), 44, seen["sortable"])
+                self.assertGreater(len(seen["switch"]), 0)
+                self.assertGreaterEqual(min(seen["switch"]), 44, seen["switch"])
+            self.assertEqual(self.problems, [])
+
+    def test_with_motion_off_the_fade_at_the_edge_of_a_row_that_scrolls_sideways_still_follows_the_scrolling(self):
+        """Issue 261: the design module stops every animation when Motion is Off, which also stopped the fade that shows there is more to scroll; a fade that follows the scrolling is not motion."""
+        page = self.open(viewport=self.PHONE)
+        page.evaluate("document.documentElement.setAttribute('data-motion', 'off')")
+        read = "e => { const c = getComputedStyle(e); return [e.scrollLeft, e.scrollWidth > e.clientWidth, c.getPropertyValue('--fl'), c.getPropertyValue('--fr'), c.maskImage !== 'none', c.animationName]; }"
+        for sel in ("#sumcard .grid", "#sumcard ~ .sub"):
+            box = page.query_selector(sel)
+            self.assertEqual(page.evaluate(read, box), [0, True, "0px", "28px", True, "shell-cue-l, shell-cue-r"], sel)
+            page.evaluate("e => { e.scrollLeft = 10000; }", box)
+            page.wait_for_timeout(100)
+            left, scrolls, fl, fr, masked, name = page.evaluate(read, box)
+            self.assertEqual((scrolls, fl, fr, masked), (True, "28px", "0px", True), sel)
+        self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#sumcard .card h3')).animationName"), "none")  # nothing else animates: the rule is for the five rows only
+        self.assertEqual(self.problems, [])
+
+    def test_on_a_phone_the_player_summary_is_a_named_region_the_keyboard_can_enter_and_scroll_and_on_a_desktop_it_is_not_a_tab_stop(self):
+        """Issue 260: 17 tiles sit in a box that scrolls sideways with no scrollbar and no focusable child; the box takes the focus, is named, and the arrow keys move it."""
+        page = self.open(viewport=self.PHONE)
+        grid = page.locator("#sumcard .grid")
+        self.assertEqual([grid.get_attribute("tabindex"), grid.get_attribute("role"), grid.get_attribute("aria-label")], ["0", "region", "Player summary tiles"])
+        self.assertTrue(page.evaluate("e => e.scrollWidth > e.clientWidth * 2", grid.element_handle()))  # it does scroll sideways, by a lot
+        page.focus("#sumcard .grid")
+        self.assertEqual(page.evaluate("document.activeElement === document.querySelector('#sumcard .grid')"), True)
+        for _ in range(3):
+            page.keyboard.press("ArrowRight")
+        page.wait_for_timeout(300)
+        self.assertGreater(page.evaluate("document.querySelector('#sumcard .grid').scrollLeft"), 0)  # the tiles behind the edge can be reached by keyboard
+        page.keyboard.press("Tab")  # and the tab order goes on, not stuck in the box
+        self.assertNotEqual(page.evaluate("document.activeElement === document.querySelector('#sumcard .grid')"), True)
+        page.set_viewport_size({"width": 1400, "height": 1000})  # the window grows past the phone width: the box wraps and is a plain box again
+        page.wait_for_function("() => !document.querySelector('#sumcard .grid').hasAttribute('tabindex')", timeout=10000)
+        self.assertEqual([grid.get_attribute("role"), grid.get_attribute("aria-label")], [None, None])
+        page.set_viewport_size(self.PHONE)  # and back
+        page.wait_for_function("() => document.querySelector('#sumcard .grid').getAttribute('tabindex') === '0'", timeout=10000)
+        desktop = self.open()
+        self.assertEqual(desktop.locator("#sumcard .grid").get_attribute("tabindex"), None)
+        self.assertEqual(self.problems, [])
 
     def test_the_items_of_a_container_and_a_vehicle_hold_are_named_by_the_words_of_the_id(self):
         page = self.open()
@@ -1488,8 +1670,11 @@ class PortalShell(unittest.TestCase):
         self.assertRegex(pill.get_attribute("title"), r"^Snapshot .*, [3-7] min ago$")
         self.assertEqual(pill.evaluate("e => e.localName"), "time")
         page = self.open(dataset=dict(fresh, observedAt=self.iso_ago(days=3)))
-        self.assertRegex(page.text_content("header #synced"), r"^Old \d{1,2} \w{3} \d\d:\d\d$")  # the word changes with the age, so colour is never the only signal
-        self.assertRegex(page.get_attribute("header #synced", "title"), r"^Old snapshot ")
+        self.assertRegex(page.text_content("header #synced"), r"^Old [23] d ago$")  # the word and the age change with the snapshot, so colour is never the only signal (issue 258)
+        self.assertRegex(page.get_attribute("header #synced", "title"), r"^Old snapshot \d{1,2} \w{3} \d{4}, \d\d:\d\d, [23] d ago$")
+        page = self.open(dataset=dict(fresh, observedAt=self.iso_ago(days=400)))
+        self.assertRegex(page.text_content("header #synced"), r"^Old 40\d d ago$")
+        self.assertRegex(page.get_attribute("header #synced", "title"), r"^Old snapshot \d{1,2} \w{3} \d{4}, \d\d:\d\d, 40\d d ago$")
         page = self.open(dataset=dict(fresh, observedAt=""))
         self.assertEqual(page.text_content("header #synced"), "No snapshot time")
         self.assertEqual(page.get_attribute("header #synced", "title"), "Snapshot time not reported")
@@ -1545,7 +1730,7 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         link = page.locator("#chrome #home-link")
         self.assertEqual((link.evaluate("e => e.localName"), link.get_attribute("href")), ("a", "/"))
-        self.assertEqual(link.text_content(), "Sign out or delete data")
+        self.assertEqual(link.text_content(), "Account page: sign out or delete data")  # its purpose is in its words (issue 262), not only in the hover text
         for word in ("Imperium home", "Sign out", "Sign out everywhere", "Unlink and delete my data"):  # the classic wording of the home page's controls, in the link's title
             self.assertIn(word, link.get_attribute("title"))
         self.assertEqual(page.locator("#chrome form, #chrome input, #chrome select, #chrome textarea").count(), 0)
@@ -1586,6 +1771,18 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [[], [], ""])  # nothing is kept: the address is the whole of it
         self.assert_clean()
 
+    def test_hide_names_hides_a_name_that_starts_with_a_letter_that_is_two_in_lower_case_in_text_title_and_aria(self):
+        """Issue 248: the dotted capital I is two letters in lower case; the name stays hidden at its start, in a title and in an aria-label."""
+        data = read_json("sample", "d1.json")
+        data["player"]["overview"]["characterName"] = "\u0130stanbul Scout"
+        page = self.open(dataset=data, path="/?h=1")
+        page.evaluate("() => { const e = document.querySelector('#chrome'); e.setAttribute('title', '\u0130STANBUL SCOUT'); e.setAttribute('aria-label', 'about \u0130stanbul Scout'); e.append(document.createTextNode(' \u0130stanbul Scout')); }")  # put in after the first pass: the observer hides it too
+        page.wait_for_function("() => { const e = document.querySelector('#chrome'); return !/stanbul/i.test(e.getAttribute('title') + e.getAttribute('aria-label') + e.textContent); }", timeout=10000)
+        text = self.hidden_text(page)
+        self.assertNotIn("stanbul", text.lower())
+        self.assertIn("Character #1", text)
+        self.assert_clean()
+
     def test_hide_names_from_the_address_hides_the_first_draw_too(self):
         page = self.open(path="/?h=1")
         text = self.hidden_text(page)
@@ -1619,6 +1816,50 @@ class PortalShell(unittest.TestCase):
         self.assertFalse([e for e in Handler.log if e[0] != "GET"])
         self.assert_clean()
 
+    def arrived(self, page, words):
+        """The page that loads after a switch, Hide names or the new-data button: the focus is on the work area, the live line says what changed, and the mark in the address is gone."""
+        page.wait_for_selector("#sumcard", timeout=10000)
+        page.wait_for_function("w => document.getElementById('sr').textContent === w", arg=words, timeout=10000)
+        self.assertEqual(page.evaluate("document.activeElement.id"), "main")
+        self.assertEqual(page.evaluate("location.hash"), "")
+
+    def test_after_a_character_switch_hide_names_or_the_new_data_button_the_focus_is_on_the_work_area_and_the_change_is_said_at_both_widths(self):
+        """Issue 259: these load the page again; the focus no longer starts over at the top with nothing said."""
+        for viewport in (None, self.PHONE):
+            plain = self.open(viewport=viewport)
+            self.assertEqual((plain.evaluate("document.activeElement.localName"), plain.evaluate("document.getElementById('sr').textContent"), plain.evaluate("location.hash")), ("body", "", ""))  # an ordinary load says nothing and moves nothing
+            plain.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+            plain.click('#chrome .d-seg button[data-pos="2"]')
+            plain.wait_for_function("() => location.search === '?c=2'", timeout=10000)
+            self.arrived(plain, "Showing Test Scout · Example Harko Server")
+            plain.wait_for_selector("#hide-names", timeout=10000)
+            plain.click("#hide-names")
+            plain.wait_for_function("() => location.search === '?c=2&h=1'", timeout=10000)
+            self.arrived(plain, "Names hidden")
+            plain.click("#hide-names")
+            plain.wait_for_function("() => location.search === '?c=2'", timeout=10000)
+            self.arrived(plain, "Names shown")
+            self.assertEqual(self.problems, [])
+        state = {"sync": {"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00", "requestedAt": "2026-12-01T10:00:00+00:00"}}
+        page = self.open(routes=[self.profile_route(lambda: self.sample_profile(state["sync"]))], clock=True, viewport=self.PHONE)
+        page.wait_for_selector("#sync .d-alert", timeout=10000)
+        state["sync"] = {"state": "current", "snapshotAt": "2026-12-01T10:05:00+00:00"}
+        page.clock.fast_forward(21000)
+        page.wait_for_selector("#sync-show", timeout=10000)
+        page.click("#sync-show")
+        self.arrived(page, "Showing the new data")
+        self.assertEqual(self.problems, [])
+
+    def test_the_status_region_of_the_update_banner_is_there_empty_before_the_first_banner_is_put_in_it(self):
+        """Issue 259: a live region that is created and filled in one step is probably not announced."""
+        page = self.open(routes=[self.profile_route(lambda: self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00", "requestedAt": "2026-12-01T10:00:00+00:00"}))], clock=True,
+                         init="window.__sync = []; new MutationObserver(() => { const s = document.getElementById('sync'); if (s && !window.__sync.length) window.__sync.push(s.textContent); }).observe(document, { childList: true, subtree: true });")
+        page.wait_for_selector("#sync .d-alert", timeout=10000)
+        self.assertEqual(page.evaluate("window.__sync"), [""])  # empty when first seen, with the role already on it
+        self.assertEqual(page.get_attribute("#sync", "role"), "status")
+        self.assertIn("Updating your data", page.text_content("#sync"))
+        self.assertEqual(self.problems, [])
+
     def test_a_current_profile_that_is_no_newer_says_nothing_and_the_banner_is_polled_only_while_it_is_up(self):
         page = self.open(routes=[self.profile_route(lambda: self.sample_profile({"state": "current", "snapshotAt": "2026-11-30T14:32:00+00:00"}))], clock=True)
         page.wait_for_selector("#home-link", timeout=10000)
@@ -1628,6 +1869,152 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.inner_text("#sync"), "")
         self.assertEqual(len([u for u in self.requests if u.endswith("/portal/data/profile.json")]), asked)  # nothing polls when nothing is being made
         self.assert_clean()
+
+    # ---- issues 255 and 256: a first read that fails, and polls that fail after the page was drawn
+
+    def advance(self, page, ms, step=5000):
+        """The page's clock goes forward `ms` in steps of the page's own status poll (5 s), with a moment of real time after each so that the answers of its requests come in."""
+        for _ in range(ms // step):
+            page.clock.run_for(step)
+            page.wait_for_timeout(60)
+
+    def profile_reads(self):
+        return len([u for u in self.requests if u.endswith("/portal/data/profile.json")])
+
+    def open_unread(self, status=404, headers=None, viewport=None):
+        """The shell on a clock the test drives, when the profile cannot be read (`self.profile_state['status']` changes what the server answers from then on). The page is not expected to draw the summary."""
+        self.profile_state = {"status": status, "headers": headers or {}}
+        self.context = self.browser.new_context(viewport=viewport or {"width": 1400, "height": 1000})
+        self.addCleanup(self.context.close)
+        page = self.context.new_page()
+        self.problems, self.requests = [], []
+        Handler.log.clear()
+        page.on("console", lambda m: self.problems.append("%s: %s" % (m.type, m.text)) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        page.on("request", lambda r: self.requests.append(r.url))
+        self.net = NetworkGuard(page, self.origin, self.static, ("/", "/index.html"), data=data_routes(3))
+        self.addCleanup(self.net.assert_clean, self)
+
+        def answer(route):
+            st = self.profile_state
+            if st["status"] == 200:
+                route.fulfill(status=200, content_type="application/json", body=self.sample_profile({"state": "current", "snapshotAt": "2026-11-30T14:32:00+00:00"}))
+            else:
+                route.fulfill(status=st["status"], content_type="text/plain", body="Not found", headers=st["headers"])
+        page.route("**/portal/data/profile.json", answer)
+        page.clock.install()
+        page.goto(self.origin + "/", wait_until="networkidle")
+        page.wait_for_selector("#portal-empty", timeout=10000)
+        return page
+
+    def test_a_first_read_that_fails_says_so_once_in_the_portals_words_with_a_way_home_and_asks_slowly_at_both_widths(self):
+        for size in (None, self.PHONE):
+            page = self.open_unread(viewport=size)
+            main = page.text_content("#main")  # the heading is drawn in capitals by the design module; the words are as written
+            self.assertIn("Your data is not here yet", main)
+            self.assertIn("The first snapshot can take a few minutes after you link your account. Try again, or come back later.", main)
+            self.assertEqual(page.locator("#portal-empty").count(), 1)
+            self.assertEqual(self.profile_reads(), 1, size)  # every call of the page at the start shares one read
+            home = page.locator("#empty-home")
+            self.assertEqual(home.get_attribute("href"), "/")
+            self.assertTrue(home.is_visible() and page.locator("#empty-retry").is_visible())
+            if size:  # a finger-size target on a phone, and nothing runs out of the window
+                for sel in ("#empty-home", "#empty-retry"):
+                    box = page.locator(sel).bounding_box()
+                    self.assertGreaterEqual(box["height"], 43.5, sel)
+                    self.assertLessEqual(box["x"] + box["width"], size["width"] + 1, sel)
+            self.advance(page, 60000)  # a minute of the page's own status poll (every 5 s): at most the first read and two more
+            self.assertLessEqual(self.profile_reads(), 3, size)
+            self.advance(page, 1200000)  # twenty minutes: it gives up after five reads, until the page is loaded again
+            self.assertEqual(self.profile_reads(), 5, size)
+            # nothing the page says names the editor or claims a contact that was never there
+            text = page.evaluate("document.body.innerText")
+            for word in ("did not answer", "Lost contact", "editor", "Tabr Tau"):
+                self.assertNotIn(word.lower(), text.lower(), (size, word))
+            self.assertNotEqual(page.get_attribute("#gamewarn", "class"), "warn")
+            self.assertFalse(page.locator("#gamewarn").is_visible())
+            self.assertFalse([e for e in Handler.log if e[0] != "GET"])
+        self.assertEqual([p for p in self.problems if not p.startswith("error: Failed to load resource")], [])  # the browser's own line about the 404 is the only console text
+
+    def test_a_server_that_fails_with_retry_after_is_not_asked_before_that_time_and_the_message_says_it_could_not_be_read(self):
+        page = self.open_unread(status=503, headers={"Retry-After": "120"})
+        self.assertIn("Your data could not be read", page.text_content("#main"))
+        self.assertEqual(page.locator("#empty-home").get_attribute("href"), "/")
+        self.advance(page, 100000)
+        self.assertEqual(self.profile_reads(), 1)  # the server said 120 s
+        self.advance(page, 30000)
+        self.assertEqual(self.profile_reads(), 2)
+
+    def test_a_profile_that_comes_back_after_a_failed_first_read_loads_the_page_without_a_button(self):
+        page = self.open_unread()
+        self.profile_state["status"] = 200
+        try:
+            self.advance(page, 60000)  # the next read is due after 15 s; the page loads itself again when it works
+        except Exception:  # the clock call of a page that is going away
+            pass
+        page.wait_for_selector("#sumcard", timeout=10000)
+        self.assertEqual(page.locator("#portal-empty").count(), 0)
+        self.assertEqual(page.locator("#gamewarn.warn").count(), 0)
+
+    def test_try_again_loads_the_page_again_and_reads_at_once(self):
+        page = self.open_unread()
+        self.profile_state["status"] = 200
+        page.click("#empty-retry")
+        page.wait_for_selector("#sumcard", timeout=10000)
+        self.assertEqual(self.profile_reads(), 2)
+
+    def test_three_failed_polls_in_a_row_after_the_page_was_drawn_say_signed_out_with_a_link_and_the_polls_back_off_and_stop_at_both_widths(self):
+        for size in (None, self.PHONE):
+            ctl = {"status": 200}
+
+            def handler(route, _request=None):
+                if ctl["status"] == 200:
+                    route.fulfill(status=200, content_type="application/json", body=self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))
+                else:
+                    route.fulfill(status=ctl["status"], content_type="text/plain", body="Not found")
+            page = self.open(viewport=size, routes=[("**/portal/data/profile.json", handler)], clock=True)
+            page.wait_for_selector("#sync .d-alert", timeout=10000)
+            base = self.profile_reads()
+            ctl["status"] = 404
+            self.advance(page, 25000)  # poll 1 (20 s)
+            self.assertEqual(self.profile_reads(), base + 1)
+            self.assertNotIn("signed out", page.inner_text("#sync"))
+            self.advance(page, 40000)  # poll 2, 40 s later
+            self.assertEqual(self.profile_reads(), base + 2)
+            self.assertNotIn("signed out", page.inner_text("#sync"))
+            self.advance(page, 80000)  # poll 3, 80 s later: the line is there
+            self.assertEqual(self.profile_reads(), base + 3)
+            self.assertEqual(page.text_content("#sync-out > span:last-child").strip(), "You were signed out. Sign in again to see new data.")
+            self.assertEqual(page.get_attribute("#sync-signin", "href"), "/")
+            self.assertEqual(page.get_attribute("#sync", "role"), "status")
+            if size:
+                self.assertTrue(page.evaluate("document.querySelector('#chrome').scrollWidth <= document.querySelector('#chrome').clientWidth + 1"))
+                box = page.locator("#sync-signin").bounding_box()
+                self.assertTrue(box and box["x"] >= 0 and box["x"] + box["width"] <= size["width"] + 1)
+            self.advance(page, 3600000, 60000)  # an hour: the polls double to five minutes and stop after eight in all
+            self.assertEqual(self.profile_reads(), base + 8)
+            self.assertIn("You were signed out", page.inner_text("#sync"))
+            self.assertEqual(page.locator("#sumcard").count(), 1)  # the data that was shown stays
+        self.assertEqual([p for p in self.problems if not p.startswith("error: Failed to load resource")], [])  # the browser's own line about each failed read is the only console text
+
+    def test_a_poll_that_works_again_takes_the_signed_out_line_away_and_a_failure_that_is_not_a_missing_page_says_the_portal_could_not_be_reached(self):
+        ctl = {"status": 200}
+
+        def handler(route):
+            if ctl["status"] == 200:
+                route.fulfill(status=200, content_type="application/json", body=self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))
+            else:
+                route.fulfill(status=ctl["status"], content_type="text/plain", body="x")
+        page = self.open(routes=[("**/portal/data/profile.json", handler)], clock=True)
+        page.wait_for_selector("#sync .d-alert", timeout=10000)
+        ctl["status"] = 500
+        self.advance(page, 160000)
+        self.assertIn("The portal could not be reached to look for new data. It tries again.", page.inner_text("#sync"))
+        self.assertNotIn("signed out", page.inner_text("#sync"))
+        ctl["status"] = 200
+        self.advance(page, 400000)
+        self.assertNotIn("could not be reached", page.inner_text("#sync"))
+        self.assertIn("Updating your data", page.inner_text("#sync"))
 
     def test_on_a_phone_the_bar_and_the_header_fit_and_every_control_of_the_bar_is_44_px(self):
         for size in (self.PHONE, {"width": 320, "height": 700}):

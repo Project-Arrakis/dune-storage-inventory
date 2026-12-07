@@ -10,6 +10,7 @@ import * as format from "../js/format.js";
 import * as names from "../js/names.js";
 import { parseProfile } from "../js/profile.js";
 import { parseFeed } from "../js/feed.js";
+import { SKIP_NO_DOM, loadDom } from "./helpers/shell-page.mjs";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const plain = (v) => JSON.parse(JSON.stringify(v)); // a value made inside the fake window has that window's Object: copy it before a deep comparison
@@ -98,6 +99,16 @@ test("a name is replaced only as a whole word, case ignored, and hiding twice gi
   assert.equal(chrome.masker(chrome.collect([]))("nothing to hide"), "nothing to hide");
 });
 
+test("a name whose letter is two in lower case is hidden at the start, inside and at the end, and a Greek final sigma still matches (issue 248)", () => {
+  const dot = "\u0130";  // the dotted capital I: "i" and a combining dot in lower case
+  const hide = chrome.masker(chrome.collect([{ player: { overview: { characterName: dot + "stanbul Scout", guild: "Al" + dot + " Guild" }, bases: [{ name: "\u039f\u0394\u039f\u03a3" }] } }]));
+  assert.equal(hide(dot + "stanbul Scout, \u0130STANBUL SCOUT and " + dot.toLowerCase() + "stanbul scout"), "Character #1, Character #1 and Character #1");
+  assert.equal(hide("the Al" + dot + " Guild met"), "the Guild #1 met");
+  assert.equal(hide("\u039f\u0394\u039f\u03a3 and \u03bf\u03b4\u03bf\u03c2 and \u03bf\u03b4\u03bf\u03c3"), "Base #1 and Base #1 and Base #1");
+  assert.equal(hide("x" + dot + "stanbul Scout"), "x" + dot + "stanbul Scout", "only as a whole word");
+  assert.equal(hide("\u{1F600} " + dot + "stanbul Scout \u{1F600}"), "\u{1F600} Character #1 \u{1F600}");
+});
+
 test("a thing named like one of the page's own words is not hidden, and a box named like its type is the type", () => {
   const aliases = chrome.collect([{ player: { overview: { characterName: "Base" }, bases: [{ name: "Vehicle" }, { name: "Home" }], storage: { bases: [{ name: "Home", containers: [{ name: "Chest", type: "Chest" }, { name: "Stash", type: "Chest" }] }] } } }]);
   const hide = chrome.masker(aliases);
@@ -118,4 +129,97 @@ test("the script leaves the page in one place, by one function, and sends nothin
   assert.equal((src.match(/location\.reload\(/g) || []).length, 1);
   assert.ok(!/\.(post|put|delete|patch)\b|"POST"|'POST'|FormData|\.submit\(|<form|createElement\(['"](form|input|select|textarea)/i.test(src), "the chrome makes no write and no field");
   assert.equal((src.match(/\breal\(/g) || []).length, 3, "the reads of the data source, of the editor's skill picture table and of its item picture table (container pictures, issue 212) are the only reads");
+});
+
+test("a failed read is asked for again after a wait that doubles to five minutes, longer when the server says Retry-After (never over ten minutes), whatever the header holds (issues 255 and 256)", () => {
+  const w = chrome.wait;
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((n) => w(15000, n)), [15000, 30000, 60000, 120000, 240000, 300000, 300000]);
+  assert.deepEqual([1, 2, 3, 4].map((n) => w(20000, n)), [40000, 80000, 160000, 300000]); // the banner's polls start from their own 20 s
+  assert.equal(w(15000, 0, { retryAfter: 120 }), 120000);
+  assert.equal(w(15000, 3, { retryAfter: 5 }), 120000); // a short Retry-After never shortens the back-off
+  assert.equal(w(15000, 0, { retryAfter: 100000 }), 600000);
+  for (const odd of [NaN, -5, 0, undefined, null]) assert.equal(w(15000, 1, { retryAfter: odd }), 30000, String(odd));
+  assert.equal(w(15000, 1), 30000);
+});
+
+// source.js in a fake window whose document is a real (parsed) one, for the functions that tidy a drawn table. The page's observers are not made (no MutationObserver in the fake window).
+const dom = await loadDom();
+function inPage(html, extra = {}) {
+  const { document } = dom.parseHTML(html);
+  const win = { location: { search: "", pathname: "/new/", href: "https://portal.test/new/", origin: "https://portal.test" }, URL, URLSearchParams, Response, Request, setTimeout, document, PortalStandin: { install() {} }, PortalAdapter: { build: () => ({}), routeKey: () => "" }, ...extra };
+  win.fetch = async () => new Response("{}");
+  win.window = win;
+  vm.runInContext(read("../shell/source.js"), vm.createContext(win), { filename: "source.js" });
+  return { win, document };
+}
+
+test("a cell or a summary tile with nothing in it, or a bare dash, says Not reported to a screen reader and keeps its dash for the eye (issue 257)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  const { win, document } = inPage(`<main id="main"><div id="sumcard"><div class="kv"><b>Funcom id</b><span>-</span></div><div class="kv"><b>Level</b><span>12</span></div></div>
+    <table><tbody><tr><td>Generators</td><td></td><td>-</td><td>–</td><td>0</td><td> </td><td><button>Open</button></td><td><img alt=""></td><td><span class="sr">Not reported</span></td></tr></tbody></table></main>`);
+  const main = document.getElementById("main");
+  win.PortalChrome.sayNotReported(main);
+  const cells = [...main.querySelectorAll("td")];
+  const heard = (c) => [...c.childNodes].map((n) => (n.nodeType === 3 ? n.textContent : n.getAttribute("aria-hidden") === "true" ? "" : n.textContent)).join("").trim();
+  assert.deepEqual(cells.map(heard), ["Generators", "Not reported", "Not reported", "Not reported", "0", "Not reported", "Open", "", "Not reported"]);
+  assert.deepEqual(cells.map((c) => c.textContent.replace("Not reported", "").trim()), ["Generators", "", "-", "–", "0", "", "Open", "", ""], "the eye still sees the dash, and a blank cell stays blank");
+  assert.equal(cells[1].querySelectorAll(".sr").length, 1);
+  assert.equal(cells[2].querySelector("[aria-hidden=true]").textContent, "-");
+  assert.equal(cells[6].querySelector(".sr"), null, "a cell with a control is left alone");
+  assert.equal(cells[8].querySelectorAll(".sr").length, 1, "a cell that says it already is not changed");
+  const tiles = [...main.querySelectorAll(".kv > span")];
+  assert.equal(tiles[0].querySelector(".sr").textContent, "Not reported");
+  assert.equal(tiles[1].querySelector(".sr"), null, "a tile with a value is left alone");
+  const once = main.innerHTML;
+  win.PortalChrome.sayNotReported(main);
+  assert.equal(main.innerHTML, once, "doing it twice changes nothing");
+});
+
+test("a header cell gets a column scope and a table with no name takes its card's heading, and nothing a page already named is changed (issue 262)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  const { win, document } = inPage(`<main id="main"><div class="card"><h3> Power </h3><table><thead><tr><th>Building</th><th scope="colgroup">Held</th></tr></thead><tbody><tr><th>Row</th><td>1</td></tr></tbody></table></div>
+    <div class="card"><h3>Own</h3><table aria-label="Named by the page"></table></div><table id="loose"></table><div class="card"><table id="no-heading"></table></div></main>`);
+  const main = document.getElementById("main");
+  win.PortalChrome.nameTables(main);
+  assert.deepEqual([...main.querySelectorAll("thead th")].map((th) => th.getAttribute("scope")), ["col", "colgroup"]);
+  assert.equal(main.querySelector("tbody th").getAttribute("scope"), null, "a row's own header is left to the page");
+  assert.deepEqual([...main.querySelectorAll("table")].map((t) => t.getAttribute("aria-label")), ["Power", "Named by the page", null, null]);
+  const once = main.innerHTML;
+  win.PortalChrome.nameTables(main);
+  assert.equal(main.innerHTML, once);
+});
+
+test("the words the style sheet used to draw over a hidden dash or question mark are real text: Names not shown, the tier number, the key to the board (issue 261)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  const { win, document } = inPage(`<main id="main"><p class="lcc-standard-none" title="Not in the save">—</p><p class="lcc-standard-none">Kept words</p>
+    <span class="lcc-hc-t uncertain" role="img" aria-label="House Atreides, tier 3, 5,000, earned, no delivery record">?</span><span class="lcc-hc-t uncertain" aria-label="no number here">?</span>
+    <span class="lcc-hc-t delivered">✓</span><div class="lcc-bd-headlines"><b>3</b></div></main>`);
+  const main = document.getElementById("main");
+  win.PortalChrome.realWords(main);
+  assert.deepEqual([...main.querySelectorAll(".lcc-standard-none")].map((p) => p.textContent), ["Names not shown", "Kept words"]);
+  assert.equal(main.querySelector(".lcc-standard-none").getAttribute("title"), "Not in the save", "the page's hover text stays");
+  assert.deepEqual([...main.querySelectorAll(".lcc-hc-t")].map((b) => b.textContent), ["3", "?", "✓"], "a box with no tier number in its name, and a delivered box, are left alone");
+  assert.equal(main.querySelectorAll(".lcc-bd-headlines .tier-key").length, 1);
+  assert.equal(main.querySelector(".tier-key").textContent, "Filled number = tier earned, delivery not recorded");
+  const once = main.innerHTML;
+  win.PortalChrome.realWords(main);
+  assert.equal(main.innerHTML, once, "doing it twice changes nothing");
+});
+
+test("on a phone the Player summary's box is a named region the keyboard can enter, and above a phone it is a plain box again (issue 260)", { skip: dom ? false : SKIP_NO_DOM }, () => {
+  let narrow = true;
+  const { win, document } = inPage(`<main id="main"><div id="sumcard"><div class="card"><div class="grid"><div class="kv"><b>Level</b><span>12</span></div></div></div></div><div class="grid" id="elsewhere"></div></main>`, { matchMedia: () => ({ get matches() { return narrow; } }) });
+  const main = document.getElementById("main"), grid = main.querySelector("#sumcard .grid");
+  win.PortalChrome.reachSummary(main);
+  assert.deepEqual([grid.getAttribute("tabindex"), grid.getAttribute("role"), grid.getAttribute("aria-label")], ["0", "region", "Player summary tiles"]);
+  assert.equal(main.querySelector("#elsewhere").hasAttribute("tabindex"), false, "another grid is left alone");
+  narrow = false;
+  win.PortalChrome.reachSummary(main);
+  assert.deepEqual([grid.hasAttribute("tabindex"), grid.hasAttribute("role"), grid.hasAttribute("aria-label")], [false, false, false]);
+});
+
+test("what is said after a character switch, Hide names or the new-data button is the change, and nothing for a mark it does not know (issue 259)", () => {
+  assert.equal(chrome.said("shown", "Test Scout · Example Server", false), "Showing Test Scout · Example Server");
+  assert.equal(chrome.said("shown", "", false), "Showing the character");
+  assert.equal(chrome.said("names", "x", true), "Names hidden");
+  assert.equal(chrome.said("names", "x", false), "Names shown");
+  assert.equal(chrome.said("new", "x", false), "Showing the new data");
+  for (const odd of ["", "constructor", "__proto__", "toString", undefined]) assert.equal(chrome.said(odd, "x", false), "", String(odd));
 });

@@ -1,13 +1,14 @@
-/* The portal's own look, loaded after the editor page's style sheets. Two parts.
-   First, the few rules that hold at every width (issue 192), each one listed in portal/tests/shell-css.test.mjs so that nothing else can slip in: one Read-only pill in the header, a Player summary
-   tile that does not break a word in two, the Landsraad plaque (the two house nameplates stay on their ribbon, an empty Top contributors banner says "Names not shown") and one line in the key to the
-   board for the "?" tier box, and the player's chrome (issue 185: the snapshot's time in the header, the bar under it).
-   Second, the phone look. Nothing in it changes a window wider than 720 px (the editor page's own phone breakpoint): every rule that styles a part sits inside the one media block further down.
-   Only the two registered values and the two keyframes are outside it, and they style nothing by themselves. It covers a touch-size hit area, a header of at most two rows, a Player summary of two
-   rows that scrolls sideways, and a fade at the edge of every row or table that scrolls sideways. */
+/* The portal's own look, loaded after the editor page's style sheets. Two parts. First, the few rules that hold at every width (issues 185, 192, 208, 262), each listed in portal/tests/shell-css.test.mjs so that
+   nothing else can slip in: the Read-only pill, a summary tile that does not break a word, the Landsraad plaque and its key, the player's chrome, the skip link. Second, the phone look: every rule that styles a part
+   sits inside the one media block (max-width 720px, the editor page's own breakpoint) further down, so a wider window is drawn as before. Only the registered values and the two keyframes are outside it. */
 
-/* Issue 254: the editor's version button (its About dialog has no Close button here) is never drawn; "Read-only view" is the one pill. */
+
+/* Issue 254: the editor's version button is never drawn; "Read-only view" is the one pill. */
 #verlabel { display: none; }
+
+/* Issue 262: the skip link is above the page until it has the focus. */
+.skip { position: fixed; left: 8px; top: -80px; z-index: 50; }
+.skip:focus { top: 8px; }
 
 /* The player's chrome (issue 185). The time of the snapshot in the header is an element the design module's pill rule would show even with its hidden attribute set. The bar under the header holds the
    sync banner, the character switch, Hide names and the link home; a switch of several characters wraps instead of cutting a name. */
@@ -25,39 +26,39 @@ tr:has(> td > .boxpic) > td { vertical-align: middle; }
 tr.boxrow { cursor: pointer; }
 tr.boxrow-on > td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
 
+/* Issue 205: a skill or school with no picture is a plain plate with initials (source.js), not the editor's hatched empty square. */
+.sk-ic.sk-ph { border-style: solid; background: var(--c-sunken); color: var(--mut); font: 700 12px/1 var(--t-display, sans-serif); letter-spacing: .02em; }
+.sk-s72.sk-ph { font-size: 24px; }
+
 /* A tile of the Player summary may wrap between words, never inside one ("frostbite s / tacks"); a very long word still breaks rather than overflow. */
 #sumcard .kv span { word-break: normal; overflow-wrap: break-word; }
 
-/* Landsraad (issues 192 and 208). The line above the board is a lead and a More button on one row. The portal never carries another player's name, so the two Top contributors banners are always
-   empty: they say "Names not shown" (the hover text of the banner is the page's own) and on a narrow plaque, where they were two boxes with nothing in them, they are one quiet line under the standing.
-   The tier boxes an earned tier with no delivery record draws as "?" show the number of the tier instead, filled like an earned tier; the key to the board says what that fill means. No word of the plaque is under 12 px. */
+/* Landsraad (issues 192, 208). The line above the board is a lead and a More button on one row. The two Top contributors banners are always empty (the portal never carries another player's name): they say
+   "Names not shown" (real text, put there by source.js) and on a narrow plaque are one quiet line under the standing. A tier box earned with no delivery record shows the number of the tier on the earned
+   fill (source.js writes it), and the key says so. No word of the plaque is under 12 px. */
 #main > #portal-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0 0 12px; }
 #main > #portal-note > p { margin: 0; }
 #main > #portal-note > p:first-child { flex: 1 1 18em; min-width: 0; }
 #main > #portal-note > button { flex: none; }
 #main > #portal-note > p:last-child:not(:first-child) { flex: 1 1 100%; }
-.lcc-plaque .lcc-standard-none { font-size: 0; line-height: 0; }
-.lcc-plaque .lcc-standard-none::after { content: "Names not shown"; display: block; font: italic 500 12px/1.3 var(--t-body, sans-serif); text-align: center; }
-.lcc-hc-tiers { counter-reset: tier; }
-.lcc-hc-t { counter-increment: tier; }
-.lcc-hc-t.uncertain { font-size: 0; }
-.lcc-hc-t.uncertain::before { content: counter(tier); font: 800 12px/22px var(--lcc-sans); }
-.lcc-bd-headlines::after { content: "Filled number = tier earned, delivery not recorded"; font: 700 12px/1.2 var(--lcc-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--lcc-dim); }
+.lcc-plaque .lcc-standard-none { font: italic 500 12px/1.3 var(--t-body, sans-serif); text-align: center; }
+.lcc-hc-t.uncertain { font: 800 12px/22px var(--lcc-sans); }
+.lcc-bd-headlines .tier-key { font: 700 12px/1.2 var(--lcc-sans); letter-spacing: .06em; text-transform: uppercase; color: var(--lcc-dim); }
 
-/* The wide plaque (the page's artwork, from a plaque 940 px wide) sizes its words by the plaque's width and had nothing below 11 px: the words now stop at 12 px, the nameplates are a little tighter so
-   HOUSE HARKONNEN stays on its ribbon, and the heading and the note of an empty banner fit the banner. */
+/* Issue 261: names and headings are 12 px (the editor draws a card's heading at 11 px), and a summary row is a target of at least 24 px. */
+.card h3, h2.d-head { font-size: var(--t-sm); }
+details > summary { padding-block: 4px; }
+
+/* The wide plaque (from a plaque 940 px wide) sizes its words by the plaque's width and had nothing below 11 px: they stop at 12 px, the nameplates are tighter so HOUSE HARKONNEN stays on its ribbon. */
 @container (min-width: 940px) {
   .lcc-plaque .lcc-pl-nameplate { font-size: clamp(12px, 1.1cqw, 24px); letter-spacing: 0; }
   .lcc-plaque .lcc-pl-effect { font-size: clamp(12px, 1.2cqw, 26px); }
   .lcc-plaque .lcc-pl-std-a, .lcc-plaque .lcc-pl-std-h { padding: 0 .3%; }
   .lcc-plaque .lcc-pl-std-a .lcc-standard-h, .lcc-plaque .lcc-pl-std-h .lcc-standard-h { font-size: clamp(12px, .8cqw, 17px); letter-spacing: -.01em; }
-  .lcc-plaque .lcc-pl-std-a .lcc-standard-none, .lcc-plaque .lcc-pl-std-h .lcc-standard-none { padding-inline: 7%; }
-  .lcc-plaque .lcc-standard-none::before { font-size: clamp(12px, 1.05cqw, 22px); }
-  .lcc-plaque .lcc-standard-none::after { font-size: clamp(12px, 1.05cqw, 22px); }
+  .lcc-plaque .lcc-pl-std-a .lcc-standard-none, .lcc-plaque .lcc-pl-std-h .lcc-standard-none { padding-inline: 7%; font-size: clamp(12px, 1.05cqw, 22px); }
 }
 
-/* The narrow plaque (under 940 px, a phone and a small window): the same words in a column. Empty banners are not drawn; one line says so. Both nameplates have the same height and their counts stand level
-   whatever one name does; the line "held by" is one row. A plaque with names keeps its banners. */
+/* The narrow plaque (under 940 px): the same words in a column. Empty banners are not drawn; one line says so. Both nameplates have the same height and the "held by" line is one row. */
 @container not (min-width: 940px) {
   .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) :is(.lcc-pl-std-a, .lcc-pl-std-h) { display: none; }
   .lcc-plaque:has(.lcc-pl-std-a .lcc-standard-none):has(.lcc-pl-std-h .lcc-standard-none) .lcc-pl-standing::after { content: "Top contributors: names not shown"; display: block; margin-top: 4px; font: italic 500 12px/1.3 var(--t-body, sans-serif); letter-spacing: 0; text-transform: none; color: var(--lcc-cream); opacity: .85; }
@@ -89,6 +90,8 @@ tr.boxrow-on > td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
   #chrome { padding: 0 12px; }
   #chrome .row { margin: 2px 0; }
   #chrome .d-btn, #chrome .d-seg button { min-height: var(--hit); }
+  #home-link { flex: 1 1 0; min-width: 0; line-height: 1.15; } /* the longer words of the link home (issue 262) wrap inside the row instead of making a second one */
+  #portal-empty .d-btn { min-height: var(--hit); } /* the buttons of the message for a first read that failed (issue 255) */
   /* The character switch is one row that scrolls sideways (with the fade at its edge, below), so the bar stays two rows tall and the tab under it is still on the first screen. */
   #chrome .d-seg { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; width: 100%; }
   #chrome .d-seg button { flex: none; white-space: nowrap; }
@@ -117,6 +120,13 @@ tr.boxrow-on > td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
   /* A table with an action column at its end (Bases: Open) keeps that column at the right edge while the other columns scroll under it. */
   .scroll:has(th:last-child:empty) { -webkit-mask-image: none; mask-image: none; animation: none; }
   .scroll th:last-child:empty, .scroll:has(th:last-child:empty) td:last-child { position: sticky; right: 0; background-color: var(--panel); box-shadow: -8px 0 8px -6px color-mix(in srgb, var(--acc) 45%, transparent); }
+  /* Issue 261: a sortable header and the three Landsraad switches (Grid, List, All) are finger size too. */
+  th[aria-sort] { height: var(--hit); }
+  .lcc-bd-layout button, .lcc-k-tab { min-width: var(--hit); }
+  /* Issue 261: the fade that says there is more to scroll is not motion, so it stays when Motion is Off (the design module stops every animation there). */
+  html[data-motion="off"] :is(#nav, .sub, .scroll, #sumcard .grid, #chrome .d-seg) {
+    animation: shell-cue-l linear both, shell-cue-r linear both !important; animation-timeline: scroll(self inline), scroll(self inline) !important; animation-range: 0px 28px, calc(100% - 28px) 100% !important;
+  }
   /* Issue 199: the Open button keeps its word (a design-module button breaks anywhere, so its column shrank to one letter). */
   .scroll:has(th:last-child:empty) td:last-child .d-btn { white-space: nowrap; overflow-wrap: normal; }
   /* Issue 199: the banner point's picture is hidden (not served), leaving an empty band under the open-edged cloth; drop the band, close the cloth. */

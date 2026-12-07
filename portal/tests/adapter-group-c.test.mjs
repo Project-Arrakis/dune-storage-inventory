@@ -156,12 +156,12 @@ test("specialization: a number the data lacks is null, a track named twice is li
 // ---- the notes
 test("the notes say what these two tabs leave out, and only what is true of the data", () => {
   const n = build(sample)["/api/portal/notes"];
-  assert.match(n.skills, /^Only the skills the portal's data holds are listed \(12\)\./);
-  assert.match(n.skills, /trees of a school and the cost of a rank are not in the portal's data yet, so "to max" counts show 0 pts/);
+  assert.match(n.skills, /^Only the skills the snapshot holds are listed \(12\)\./);
+  assert.match(n.skills, /trees of a school and the cost of a rank are not in the snapshot yet, so a school is one list and no cost to max is shown/);
   assert.match(n.skills, /1 skill has no school in the data and is listed under "School not reported"/);
   assert.match(n.skills, /12 skills have no picture: the portal could not tell which of the game's skills they are/);
   assert.doesNotMatch(n.skills, /Rank unknown|key rows|point total/);
-  assert.match(n.specialization, /keystone list .* is not in the portal's data yet: only how many are earned of how many is drawn/);
+  assert.match(n.specialization, /keystone list .* is not in the snapshot yet: only how many are earned of how many is drawn/);
   assert.doesNotMatch(n.specialization, /of the five specializations/, "the sample has all five tracks");
   const odd = build(withSpec({ tracks: [{ name: "Combat" }], skills: [{ name: "A", type: "Key" }, { name: "B", school: "Hidden" }, { name: "C", school: "Mentat", rank: 1 }, { name: "D", school: "Mentat", module: "Skills.Ability.D", rank: 1, maxRank: 2 }] }))["/api/portal/notes"];
   assert.match(odd.skills, /\(2\)/);

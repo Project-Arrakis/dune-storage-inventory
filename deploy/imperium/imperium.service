@@ -1,0 +1,89 @@
+# Imperium portal (the hosted server, tools/hosted_pilot.py). A TEMPLATE to review and copy by hand: nothing here is installed by this
+# repository, and nothing in it describes the live host. Install as /etc/systemd/system/imperium.service.
+#
+# The unit's NAME is required: the alert watcher reads the journal of "imperium" (tools/flag_watcher.py) and starts before it
+# (imperium-flags.service has Before=imperium.service). Do not rename it.
+#
+# One checkout path in every file of deploy/: /opt/imperium/app (a read-only checkout of this repository, deployed at a named commit and
+# checked with imperium-verify-commit.sh, docs/HOSTED-PORTAL-DEPLOYMENT.md section 7a). One data root: /var/lib/imperium.
+#
+# Replace the three documentation values before use: 192.0.2.20 (this machine's one LAN address: never a wildcard), 192.0.2.30 (the
+# machine your TLS front connects from) and portal.example.test (the https address players use). Name the front's client-address header
+# (--forwarded-header) only after you have checked what your front passes through (deployment page, section 5, item 4); until then
+# delete that line and everyone behind the front shares one rate-limit bucket. To encrypt the hop from the front add
+# --tls-cert FILE --tls-key FILE (deployment page, section 7); the key file must be readable by the "imperium" user alone.
+[Unit]
+Description=Imperium portal: the hosted Player Portal server
+Documentation=https://github.com/Project-Arrakis/dune-storage-inventory/blob/main/docs/HOSTED-PORTAL-DEPLOYMENT.md
+After=network-online.target imperium-portfilter.service
+Wants=network-online.target
+# the port filter is part of the trusted-proxy setting (the filter is what keeps other machines off this port): no filter, no portal
+Requires=imperium-portfilter.service
+
+[Service]
+Type=simple
+User=imperium
+Group=imperium
+# the group the collector's user belongs to as well: it owns the datasets, links and spool folders (deployment page, 8.4)
+SupplementaryGroups=imperium-data
+UMask=0077
+ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/hosted_pilot.py \
+  --datasets /var/lib/imperium/datasets \
+  --links /var/lib/imperium/links/hosted-links.json \
+  --state /var/lib/imperium/state/hosted-revoked.json \
+  --spool /var/lib/imperium/spool \
+  --host 192.0.2.20 --port 8090 --allow-network \
+  --public-url https://portal.example.test \
+  --trusted-proxy 192.0.2.30 \
+  --forwarded-header CF-Connecting-IP \
+  --keep-sessions
+# a failure restarts it after a short wait; systemd stops it with SIGTERM, which the server handles (it saves the sessions)
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+# who it is and what it can touch
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+# ONLY these folders are writable: the datasets (a deleted player's files go), the link table's own folder (unlink takes the player's rows
+# out of the table, deployment page 3a: without this folder the removal fails), the state folder (the revoked list and the sessions
+# files) and the spool (the portal appends requests there). The checkout is read-only.
+ReadWritePaths=/var/lib/imperium/datasets /var/lib/imperium/links /var/lib/imperium/state /var/lib/imperium/spool
+ReadOnlyPaths=/opt/imperium/app
+
+# the network: the server listens on one address and its only outbound connection is Steam's sign-in check, which is reached by name,
+# so there is no address allow-list here (the port filter limits who may connect IN, not what goes out)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+# size. The server uses UP TO THREE threads for each connection it serves (the request, and two timers: the 30 second deadline and the
+# 10 second header deadline) and serves at most 256 connections at once (MAX_CONNECTIONS in tools/hosted_pilot.py), so a page boot
+# needs hundreds of tasks: do NOT copy the collector's TasksMax=32, which would stop a page from loading. 1024 is 3 x 256 and a margin.
+# MemoryMax is a starting figure, not a measurement: read the peak on the host (systemctl status) and set the cap to about twice it.
+TasksMax=1024
+MemoryMax=512M
+MemorySwapMax=0
+LimitNOFILE=1024
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

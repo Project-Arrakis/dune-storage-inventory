@@ -32,17 +32,19 @@
 <script src="/skin-boot.js"></script>
 </head>
 <body>
+<a class="d-btn skip" href="#main">Skip to the content</a>
 <!-- The editor's page shape, trimmed to what read-only mode draws: the header (its title, the Read-only pill, the time of the snapshot, the theme menu), the player's bar (the sync banner, the character switch, Hide names, the link home; the shell's script draws it), the bars, the tab rail, the work area, the
      dialog, the toast and the screen-reader line. The save name, the queue, Discard and Auto-refresh are not here: read-only mode removes them, so a shell without them is the same page. -->
 <header class="d-bar">
   <svg class="mark" viewBox="0 0 24 24" role="presentation"><path d="M16.5 4.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 1 0 0-6.4zM1.5 18.5c3.6-5.4 7.4-5.6 10.4-2.4 2.4 2.5 5.8 2.7 10.6-1.6v7H1.5z"/></svg>
   <h1>Player Portal</h1><span id="verlabel" class="mut d-pill" hidden></span><span class="mut d-pill">Read-only view</span><time class="mut d-pill" id="synced" hidden></time>
+  <a class="d-btn sm" id="notices-link" href="/new/notices">Notices</a>
   <span class="theme-host" id="theme-host"></span>
 </header>
-<div id="chrome" hidden></div>
+<div id="chrome" role="region" aria-label="Character, names and account" hidden></div>
 <div id="gamewarn" class="hide"></div>
-<nav id="nav" class="d-nav"></nav>
-<main id="main"><p class="mut" id="loading" role="status">Loading the save...</p></main>
+<nav id="nav" class="d-nav" aria-label="Portal sections"></nav>
+<main id="main" tabindex="-1"><p class="mut" id="loading" role="status">Loading the save...</p></main>
 <div id="ask" class="hide"></div>
 <div id="toast" class="d-toasts" aria-live="polite"></div>
 <div id="sr" class="sr" role="status" aria-live="polite"></div>

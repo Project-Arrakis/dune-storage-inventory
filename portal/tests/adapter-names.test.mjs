@@ -44,12 +44,12 @@ test("the sample data: no row of any list the page names rows from is named by a
 
 test("the line above a tab says how many rows have no name of the data's own, and says nothing when every row has one", () => {
   const n = plain(ctx.PortalAdapter.build(sample))["/api/portal/notes"];
-  assert.match(n.crafting, / 1 recipe has no name in the portal's data yet and is shown by the words of its id\./);
-  assert.match(n.research, / 1 entry has no name in the portal's data yet and is shown by the words of its id\./);
+  assert.match(n.crafting, / 1 recipe has no name in the snapshot yet and is shown by the words of its id\./);
+  assert.match(n.research, / 1 entry has no name in the snapshot yet and is shown by the words of its id\./);
   const named = plain(ctx.PortalAdapter.build({ player: { crafting: { rows: [{ recipe: "Recipe_A", name: "A" }] }, research: { rows: [{ key: "RCP_B", name: "B", state: "Purchased" }] } } }))["/api/portal/notes"];
   assert.ok(!/no name in the portal/.test(named.crafting + named.research));
   const two = plain(ctx.PortalAdapter.build({ player: { crafting: { rows: [{ recipe: "Recipe_A" }, { recipe: "Recipe_B" }] } } }))["/api/portal/notes"];
-  assert.match(two.crafting, / 2 recipes have no name in the portal's data yet and are shown by the words of their id\./);
+  assert.match(two.crafting, / 2 recipes have no name in the snapshot yet and are shown by the words of their id\./);
 });
 
 // ---- vehicles: the classic portal's rule

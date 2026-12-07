@@ -1034,7 +1034,8 @@ class Surface(unittest.TestCase):
         self.assertEqual(signed_in.count("a salted hash"), 1)
         # issue 224: the five lines say what the code does (the notice is pinned word for word in test_the_notice_is_true_line_by_line)
         self.assertIn("lists the players on the server and reads each one's profile", signed_in)
-        self.assertIn("Cloudflare", signed_in)
+        self.assertIn("third-party service that ends the secure connection for the operator", signed_in)
+        self.assertNotIn("Cloudflare", signed_in)  # the notice describes the front and does not name it (operator, 2026-12-07)
         self.assertIn("14 days", signed_in)
         self.assertIn("up to 30 days", signed_in)
         self.assertIn("local and session storage", signed_in)
@@ -1057,13 +1058,30 @@ class Surface(unittest.TestCase):
         self.assertEqual(hosted_pilot.REFRESH_ASK_INTERVAL, 5 * 60)
         self.assertIn("at most every five minutes", facts["When it is read"])
         self.assertIn("every few hours", facts["When it is read"])
-        # 3. who: the operator and the third party that ends TLS (the front the deployment page names)
-        self.assertIn("third-party service that ends the secure connection", facts["Who can see it"])
-        self.assertIn("Cloudflare", facts["Who can see it"])
+        # 3. who: the operator and the third party that ends TLS (described, not named; the deployment page documents which front it is)
+        self.assertIn("third-party service that ends the secure connection for the operator", facts["Who can see it"])
+        self.assertIn("can technically see what is sent", facts["Who can see it"])
+        self.assertNotIn("Cloudflare", notice)
         self.assertIn("return address of your Steam sign-in", facts["Who can see it"])
         with open(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"), encoding="utf-8") as f:
             deployment = f.read()
-        self.assertIn("Cloudflare Tunnel", deployment)  # the front the notice names is the one the deployment page documents
+        self.assertIn("Cloudflare Tunnel", deployment)  # the front the notice describes is the one the deployment page documents; if it is replaced, the notice changes with it
+        with open(os.path.join(ROOT, "docs", "HOSTED-PORTAL-THREAT-MODEL.md"), encoding="utf-8") as f:
+            threat = f.read()
+        with open(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DECISIONS.md"), encoding="utf-8") as f:
+            decisions = f.read()
+        # the reading of players who have not signed in is in the notice, the threat model and the decisions page alike; a Console lookup by platform id
+        # (issue 288) is to replace it, and the three change together (the decisions page says so)
+        self.assertIn("read in passing", notice)
+        self.assertIn("a player who never signs in **is read** in passing", threat)
+        self.assertIn("third-party front that ends TLS", threat)
+        self.assertIn("Players who never sign in are read in passing", decisions)
+        self.assertIn("This sentence is to change", decisions)
+        self.assertIn("issue 288", decisions)
+        self.assertIn("Recorded, not yet the operator's word", decisions)  # the basis for reading unlinked players is still the operator's to confirm
+        section = decisions.split("## Reading players who have not linked", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("Cloudflare", section)  # the sentences added for issue 224 describe the front and do not name it
+        self.assertNotIn("Cloudflare", threat[threat.index("Linking is **opt-in for what is kept**"):].split("\n- **Deletion on request", 1)[0])
         # 4. how long: the two periods of the design (logs 14 days, the nightly copies 30 days), pinned to the code that enforces the second
         self.assertIn("**14 days**", deployment)  # the operator's answer on log retention (deployment page, decision 8)
         self.assertIn("kept for 14 days", facts["How long it is kept"])

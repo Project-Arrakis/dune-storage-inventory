@@ -2,7 +2,7 @@
 
 1. The rules of the network guard (tests/portal_guards.py), tried on planted lists of requests: each rule fires on the failure it exists for, and a clean list is clean.
 2. The identifier and secret scan (rules: portal/tests/fixtures/scan-rules.json; the Node side is portal/tests/scan.test.mjs, which scans every adapter answer), tried on planted
-   values and keys, and then run over every file the hosted server can serve for the new page: the vendored editor files and the shell's own six, by value (the bytes of the
+   values and keys, and then run over every file the hosted server can serve for the new page: the vendored editor files and the shell's own eight, by value (the bytes of the
    pictures and the font too), and by key for the files that are data.
 3. What the scripts that are served can ask the network for (docs/HOSTED-PORTAL-THREAT-MODEL.md section 11a, "a test that reads every vendored script for a request to anything but
    this server's GET routes"): every use of fetch, XMLHttpRequest, WebSocket, a beacon, a worker, a dynamic import, a form, a window open, and every web address in a served text file, counted per
@@ -108,6 +108,7 @@ class ScanRules(unittest.TestCase):
 # ---- the files the server can serve for the new page
 
 MAPS = ("/item-pictures/map.json", "/row-pictures/map.json")
+PUBLIC_COMMITS = {"/notices/tau-HOSTED-NOTICES.txt": ("ca618636c97afe717a9c69a2317b6bb8b1e62af4",)}  # the one commit id a served file holds; any other 32-digit hex run in it is still a finding
 TEXT_TYPES = (".js", ".html", ".css", ".json", ".svg", ".txt", ".md")
 CODE_TYPES = (".js", ".html")
 
@@ -123,14 +124,17 @@ def summarize(found):
 
 
 def served():
-    """(url, bytes) for every file of the table: the vendored files, the shell's seven, the 30 empty answers (which have no bytes to scan) and the 96 reward aliases (item pictures under another address)."""
+    """(url, bytes) for every file of the table: the vendored files, the shell's eight, the 30 empty answers (which have no bytes to scan) and the 96 reward aliases (item pictures under another address)."""
     table = hosted_static.Table.load(REAL)
     out = [(u, e.body) for u, e in sorted(table.entries.items())] + [(u, e.body) for u, e in sorted(table.shell.items())] + [(u, e.body) for u, e in sorted(table.neutral.items())] + [(u, e.body) for u, e in sorted(table.aliases.items())]
     return out
 
 
+PAGES = ("/new/", "/new/notices")  # the shell page and the Notices page: read as text by the scan, like a file with an extension
+
+
 def is_text(url):
-    return url.endswith(TEXT_TYPES)
+    return url.endswith(TEXT_TYPES) or url in PAGES  # the shell's two pages have no extension in their address but are text
 
 
 class ServedFiles(unittest.TestCase):
@@ -141,7 +145,7 @@ class ServedFiles(unittest.TestCase):
     def test_the_scan_covers_every_file_the_server_can_serve(self):
         urls = [u for u, _ in self.files]
         self.assertGreater(len(urls), 2200)
-        for u in SHELL_SCRIPTS + ("/new/",) + tuple(hosted_static.ALL_NEUTRAL[:2]):
+        for u in SHELL_SCRIPTS + PAGES + tuple(hosted_static.ALL_NEUTRAL[:2]):
             self.assertIn(u, urls)
         self.assertEqual(len(urls), len(set(urls)))
         self.assertEqual(len(self.files), len(hosted_static.Table.load(REAL)))
@@ -151,6 +155,9 @@ class ServedFiles(unittest.TestCase):
         for url, body in self.files:
             if is_text(url):
                 text = body.decode("utf-8", errors="replace")
+                for commit in PUBLIC_COMMITS.get(url, ()):  # the licence texts name the commit of a public repository whose notice they reproduce: 40 hex digits, a commit id and not a token
+                    self.assertIn(commit, text, url)
+                    text = text.replace(commit, "<commit id>")
                 found.extend((url, rule, sample) for rule, sample in scan_text(text) if not (url in MAPS and rule.startswith("mixed-case token")))  # a long CamelCase item name is not a token
             else:  # a picture or a font: the rules that make sense for bytes (a path or a name written into the metadata of a picture is the usual leak)
                 found.extend((url, rule, sample) for rule, sample in scan_bytes(body))

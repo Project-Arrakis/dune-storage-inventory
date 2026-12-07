@@ -257,27 +257,27 @@ test("the notes say what each of these tabs leaves out, and only what is true of
   assert.ok(n.character.split("\n")[0].length <= 180 && n.character.split("\n").length === 2);
   assert.match(n.bases, /^Only the bases this character owns are listed\./);
   assert.match(n.bases, /Where the data gives no region for a base, the name of its map is shown/, "the sample has maps and no regions");
-  assert.doesNotMatch(n.bases, /region of a base is not in the portal's data yet/, "a base with a map is never left blank");
-  assert.match(n.bases, /a dash for what they hold where the fuel cells are not in the data/, "the second base has generators and no fuel cells");
+  assert.doesNotMatch(n.bases, /region of a base is not in the snapshot yet/, "a base with a map is never left blank");
+  assert.match(n.bases, /a hyphen for what they hold where the fuel cells are not in the data/, "the second base has generators and no fuel cells");
   assert.match(n.bases, /listed under Storage/, "the sample's containers of the second base have no kind");
   assert.match(n.bases, /no capacity for a container, only the slots it uses are shown/);
   assert.match(n.vehicles, /^Only the vehicles this character owns are listed\./);
-  assert.match(n.vehicles, /Fuel shows a dash/);
+  assert.match(n.vehicles, /Fuel shows a hyphen/);
   assert.match(n.vehicles, /Where the data gives no region for a vehicle, the name of its map is shown/);
   assert.doesNotMatch(n.vehicles, /estimate/);
   const full = build(withPlayer({ overview: {}, bases: [{ name: "B", map: "Hagga Basin", region: "Red Valley", generatorCount: 1, fuelCells: 3 }],
     storage: { bases: [{ name: "B", containers: [{ name: "c", type: "Chest", maxSlots: 20 }] }] }, vehicles: [{ type: "Buggy", region: "Red Valley", condition_estimated: true }, { type: "Bike", condition_estimated: true, region: "Red Valley" }] }))["/api/portal/notes"];
-  assert.doesNotMatch(full.bases, /region of a base|no region for a base|a dash for what they hold|listed under Storage|no capacity for a container/);
+  assert.doesNotMatch(full.bases, /region of a base|no region for a base|a hyphen for what they hold|listed under Storage|no capacity for a container/);
   assert.match(full.bases, /Slots used counts stacks/);
   assert.match(full.vehicles, /durability of 2 of them is an estimate/);
   assert.doesNotMatch(full.vehicles, /region of a vehicle|no region for a vehicle/);
   const blank = build(withPlayer({ bases: [{ name: "B" }], vehicles: [{ type: "Buggy" }] }))["/api/portal/notes"];
-  assert.match(blank.bases, /region of a base is not in the portal's data yet, so it is left blank/, "no region and no map: blank, and the tab says so");
-  assert.match(blank.vehicles, /region of a vehicle is not in the portal's data yet, so it is left blank/);
+  assert.match(blank.bases, /region of a base is not in the snapshot yet, so it is left blank/, "no region and no map: blank, and the tab says so");
+  assert.match(blank.vehicles, /region of a vehicle is not in the snapshot yet, so it is left blank/);
   assert.match(build({ player: { bases: [{ name: "B" }] } })["/api/portal/notes"].bases, /no storage data, so no container is listed/);
 });
 
-// ---- issue 209: a container opens from its row (the page's own Open, answered from the portal's data); where the data cannot say what a container holds, the note says so.
+// ---- issue 209: a container opens from its row (the page's own Open, answered from the snapshot); where the data cannot say what a container holds, the note says so.
 test("the contents of a container answer for its number, and the Bases note says where the data cannot say what a container holds", () => {
   const two = withPlayer({ bases: [{ name: "B" }], storage: { bases: [{ name: "B", containers: [{ name: "a", type: "Chest", items: [{ item: "SpiceMelange", quantity: 5, stacks: 1 }] }, { name: "b", type: "Chest", items: [] }] }] } });
   const r = build(two);
@@ -303,8 +303,8 @@ test("the notes of Bases, Vehicles and Landsraad are a short lead and the rest, 
     assert.ok(rest.length > lead.length, key + " keeps the facts in the rest");
     assert.ok(!/\s{2,}/.test(lead + " " + rest), key + " has no stray blanks");
   }
-  assert.match(n.bases.split("\n")[0], /^Only the bases this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
-  assert.match(n.vehicles.split("\n")[0], /^Only the vehicles this character owns are listed\. What the portal's data does not carry is left blank or shown as a dash\.$/);
+  assert.match(n.bases.split("\n")[0], /^Only the bases this character owns are listed\. What the snapshot does not carry is left blank or shown as a hyphen\.$/);
+  assert.match(n.vehicles.split("\n")[0], /^Only the vehicles this character owns are listed\. What the snapshot does not carry is left blank or shown as a hyphen\.$/);
   for (const key of ["crafting", "research", "skills", "specialization"]) assert.ok(!n[key].includes("\n"), key + " is one line of text, as before");
   const none = build({ player: { overview: {} } })["/api/portal/notes"];
   for (const key of ["bases", "vehicles", "landsraad"]) assert.ok(none[key].split("\n").length <= 2 && !/\n\s*$/.test(none[key]), key + " never ends in a bare line break");
