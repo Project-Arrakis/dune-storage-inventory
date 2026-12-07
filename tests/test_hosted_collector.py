@@ -518,7 +518,7 @@ class ConsoleBlips(unittest.TestCase):
     def test_a_player_whose_reads_always_fail_does_not_hold_the_queue_for_ever(self):
         """F1: the pass ends on the first two failures; the third sets that ask aside (15 minutes) and the next player is built."""
         rig = Rig(self)
-        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.fake.override["/api/players/101/specs"] = (503, {})  # a required read: an optional one is published without, see below
         rig.ask(SID_A, SID_B)
         for _ in range(2):
             counts = rig.run()
@@ -561,8 +561,7 @@ class ConsoleBlips(unittest.TestCase):
         self.assertNotEqual(open(path_b, encoding="utf-8").read(), "{}")  # B was refreshed in the same pass
         self.assertEqual(rig.collector.built[token[SID_A]]["at"], int(rig.now))  # A waits another interval
         lines = [t for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
-        self.assertEqual(len(lines), 3, rig.logbuf.getvalue())
-        self.assertTrue(all(t.endswith("why=Degraded") for t in lines), lines)
+        self.assertEqual([t.split("why=")[1] for t in lines], ["Degraded", "Degraded", "SetAside"], rig.logbuf.getvalue())
 
     def test_a_refresh_that_meets_a_failing_specs_read_logs_the_skip_too(self):
         """F7: ConsoleFailed is logged like the other reasons, and the old file stays."""
@@ -669,6 +668,129 @@ class ConsoleBlips(unittest.TestCase):
             self.assertEqual(len(rig.collector.queue), 1)
         rig.run()
         self.assertEqual(rig.collector.profiles["101"][0], None)
+
+    def test_a_refresh_does_not_wait_for_an_unrelated_profile_the_console_cannot_answer(self):
+        """Review 2, finding 1: a new character whose profile answers 503 holds back nobody's refresh and logs no ReadsRanOut."""
+        rig = Rig(self, refresh_hours=24)
+        rig.ask(SID_A, SID_B)
+        self.assertEqual(rig.run()["built"], 2)
+        paths = {r["steam_id"]: os.path.join(rig.datasets, r["dataset"]) for r in rig.rows()}
+        for path in paths.values():
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{}")
+        rig.fake.players.append(("105", "Eee"))
+        rig.fake.platforms["105"] = {"platform_id": SID_C, "platform_name": "Steam"}
+        rig.fake.override["/api/players/105"] = (503, {})
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A, SID_B)
+        self.assertEqual(rig.run()["refreshed"], 2, rig.logbuf.getvalue())
+        for path in paths.values():
+            self.assertNotEqual(open(path, encoding="utf-8").read(), "{}")
+        self.assertNotIn("refresh-skipped", rig.logbuf.getvalue())
+        self.assertNotIn("105", rig.collector.profiles)  # not known yet, and not recorded as "no Steam id"
+
+    def test_a_first_build_waits_while_a_profile_is_unknown_and_counts_passes_not_calls(self):
+        rig = Rig(self)
+        rig.fake.players.append(("105", "Eee"))
+        rig.fake.platforms["105"] = {"platform_id": SID_C, "platform_name": "Steam"}
+        rig.fake.override["/api/players/105"] = (503, {})
+        rig.ask(SID_A, SID_B)
+        for _ in range(2):
+            counts = rig.run()
+            self.assertEqual((counts["built"], counts["dropped"]), (0, 0))
+            self.assertEqual(len(rig.collector.queue), 2)
+        self.assertEqual(rig.collector.blips[("p", "105")][0], 2)  # two passes, though each pass read the profile for two asks
+        self.assertEqual(rig.run()["built"], 2, rig.logbuf.getvalue())
+
+    def test_a_dataset_that_fails_on_an_optional_read_is_set_aside_with_its_own_word_through_the_open_ask(self):
+        for route, word in (("vitals", "SetAside"), ("specs", "ConsoleFailed")):
+            with self.subTest(route):
+                rig, path, complete = self.refreshed_rig()
+                (token,) = rig.collector.built
+                rig.fake.override["/api/players/101/" + route] = (503, {})
+                for _ in range(3):
+                    rig.ask(SID_A)
+                    rig.run()
+                with open(path, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), complete)  # the old file is never replaced by a degraded one
+                self.assertEqual(rig.collector.built[token]["at"], int(rig.now))  # waits another interval; the pass was not ended
+                lines = [t.split("why=")[1] for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+                self.assertEqual(lines, ["Degraded" if route == "vitals" else "ConsoleFailed"] * 2 + [word])
+                self.assertEqual(rig.logbuf.getvalue().count("run-stopped"), 2)
+                self.assertNotIn(("t", token), rig.collector.blips)
+
+    def test_a_first_build_whose_optional_read_keeps_failing_publishes_without_it_on_the_third_pass(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(2):
+            self.assertEqual(rig.run()["built"], 0)
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+        self.assertIn("event=built-degraded", rig.logbuf.getvalue())
+        text = self.text(rig)
+        for word in ("VehAaa", "BaseAaa", "OilAaa"):
+            self.assertIn(word, text)
+        self.assertEqual(rig.collector.blips, {})
+
+    def test_a_first_build_that_failed_on_a_required_read_is_not_published_degraded(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/specs"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(3):
+            rig.run()
+        self.assertEqual(rig.rows(), [])
+        self.assertIn("event=dropped why=retry", rig.logbuf.getvalue())
+        self.assertNotIn("built-degraded", rig.logbuf.getvalue())
+
+    def test_a_blip_is_forgotten_at_every_end_of_the_request_or_the_refresh(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(len(rig.collector.blips), 1)
+        del rig.fake.override["/api/players/101/vitals"]
+        with open(rig.links, "w", encoding="utf-8") as f:  # the player now has a row: the request is simply answered
+            json.dump({"links": [{"steam_id": SID_A, "dataset": "a" * 32 + ".json", "status": "active"}]}, f)
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(rig.collector.blips, {})
+        rig, path, complete = self.refreshed_rig()
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(len(rig.collector.blips), 1)
+        del rig.fake.override["/api/players/101/vitals"]
+        rig.ask(SID_A)
+        with mock.patch.object(hosted_collector.Collector, "sound_row", return_value=False):
+            rig.run()  # the dataset is forgotten
+        self.assertEqual(rig.collector.blips, {})
+
+    def test_the_blip_table_drops_its_oldest_key_when_full(self):
+        rig = Rig(self)
+        collector = rig.start()
+        with mock.patch.object(hosted_collector, "MAX_BLIP_KEYS", 3):
+            for n in range(5):
+                collector.blip(("s", "k%d" % n))
+        self.assertEqual(list(collector.blips), [("s", "k2"), ("s", "k3"), ("s", "k4")])
+
+    def test_a_transport_error_or_a_429_that_never_ends_on_the_name_search_logs_the_skip(self):
+        rig, path, complete = self.refreshed_rig()
+        rig.fake.override["/api/players/search?q=Aaa"] = (429, {}, [("retry-after", "1")])
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 0)
+        lines = [t for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+        self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
+        self.assertTrue(lines[0].endswith("why=ConsoleFailed"), lines[0])
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), complete)
+
+    def test_a_key_the_console_refuses_during_a_build_is_fatal_not_a_degraded_pass(self):
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (401, {"error": "no"})
+        rig.ask(SID_A)
+        with self.assertRaises(hosted_collector.Fatal):
+            rig.run()
 
 
 class Listing(unittest.TestCase):
@@ -1430,7 +1552,7 @@ class RefreshWhenOpened(unittest.TestCase):
             "Degraded": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("Degraded"))],
             "ConsoleFailed": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("ConsoleFailed"))],
         }
-        self.assertEqual(set(cases) | {"Forgotten"}, set(hosted_collector.SKIP_REASONS))
+        self.assertEqual(set(cases) | {"Forgotten", "SetAside"}, set(hosted_collector.SKIP_REASONS))  # these two have tests of their own
         for why, patches in cases.items():
             with self.subTest(why):
                 rig, path, lines = self.gave_up(*patches)
