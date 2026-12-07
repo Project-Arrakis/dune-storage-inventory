@@ -204,7 +204,7 @@ class PortalShell(unittest.TestCase):
     def test_the_tab_title_names_the_portal_on_every_tab_at_desktop_and_phone_width(self):
         for size in (None, {"width": 390, "height": 844}):
             page = self.open(viewport=size)
-            self.assertEqual(page.title(), "Player Portal")
+            self.assertEqual(page.title(), "Player - Character - Player Portal")  # the page-specific part is kept
             titles = {page.title()}
             for tab in page.eval_on_selector_all("#nav button[data-tab]", "b => b.map(x => x.getAttribute('data-tab'))"):
                 page.click('#nav button[data-tab="%s"]' % tab)
