@@ -99,6 +99,16 @@ test("a name is replaced only as a whole word, case ignored, and hiding twice gi
   assert.equal(chrome.masker(chrome.collect([]))("nothing to hide"), "nothing to hide");
 });
 
+test("a name whose letter is two in lower case is hidden at the start, inside and at the end, and a Greek final sigma still matches (issue 248)", () => {
+  const dot = "\u0130";  // the dotted capital I: "i" and a combining dot in lower case
+  const hide = chrome.masker(chrome.collect([{ player: { overview: { characterName: dot + "stanbul Scout", guild: "Al" + dot + " Guild" }, bases: [{ name: "\u039f\u0394\u039f\u03a3" }] } }]));
+  assert.equal(hide(dot + "stanbul Scout, \u0130STANBUL SCOUT and " + dot.toLowerCase() + "stanbul scout"), "Character #1, Character #1 and Character #1");
+  assert.equal(hide("the Al" + dot + " Guild met"), "the Guild #1 met");
+  assert.equal(hide("\u039f\u0394\u039f\u03a3 and \u03bf\u03b4\u03bf\u03c2 and \u03bf\u03b4\u03bf\u03c3"), "Base #1 and Base #1 and Base #1");
+  assert.equal(hide("x" + dot + "stanbul Scout"), "x" + dot + "stanbul Scout", "only as a whole word");
+  assert.equal(hide("\u{1F600} " + dot + "stanbul Scout \u{1F600}"), "\u{1F600} Character #1 \u{1F600}");
+});
+
 test("a thing named like one of the page's own words is not hidden, and a box named like its type is the type", () => {
   const aliases = chrome.collect([{ player: { overview: { characterName: "Base" }, bases: [{ name: "Vehicle" }, { name: "Home" }], storage: { bases: [{ name: "Home", containers: [{ name: "Chest", type: "Chest" }, { name: "Stash", type: "Chest" }] }] } } }]);
   const hide = chrome.masker(aliases);

@@ -1771,6 +1771,18 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage), document.cookie]"), [[], [], ""])  # nothing is kept: the address is the whole of it
         self.assert_clean()
 
+    def test_hide_names_hides_a_name_that_starts_with_a_letter_that_is_two_in_lower_case_in_text_title_and_aria(self):
+        """Issue 248: the dotted capital I is two letters in lower case; the name stays hidden at its start, in a title and in an aria-label."""
+        data = read_json("sample", "d1.json")
+        data["player"]["overview"]["characterName"] = "\u0130stanbul Scout"
+        page = self.open(dataset=data, path="/?h=1")
+        page.evaluate("() => { const e = document.querySelector('#chrome'); e.setAttribute('title', '\u0130STANBUL SCOUT'); e.setAttribute('aria-label', 'about \u0130stanbul Scout'); e.append(document.createTextNode(' \u0130stanbul Scout')); }")  # put in after the first pass: the observer hides it too
+        page.wait_for_function("() => { const e = document.querySelector('#chrome'); return !/stanbul/i.test(e.getAttribute('title') + e.getAttribute('aria-label') + e.textContent); }", timeout=10000)
+        text = self.hidden_text(page)
+        self.assertNotIn("stanbul", text.lower())
+        self.assertIn("Character #1", text)
+        self.assert_clean()
+
     def test_hide_names_from_the_address_hides_the_first_draw_too(self):
         page = self.open(path="/?h=1")
         text = self.hidden_text(page)
