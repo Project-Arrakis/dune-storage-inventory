@@ -25,6 +25,10 @@ tr:has(> td > .boxpic) > td { vertical-align: middle; }
 tr.boxrow { cursor: pointer; }
 tr.boxrow-on > td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
 
+/* Issue 205: a skill or school with no picture is a plain plate with initials (source.js), not the editor's hatched empty square. */
+.sk-ic.sk-ph { border-style: solid; background: var(--c-sunken); color: var(--mut); font: 700 12px/1 var(--t-display, sans-serif); letter-spacing: .02em; }
+.sk-s72.sk-ph { font-size: 24px; }
+
 /* A tile of the Player summary may wrap between words, never inside one ("frostbite s / tacks"); a very long word still breaks rather than overflow. */
 #sumcard .kv span { word-break: normal; overflow-wrap: break-word; }
 

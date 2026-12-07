@@ -626,19 +626,23 @@
   // id of the editor's own picture table (fixed, pinned, read by the shell from its own server) whose last part, put into words, is the name and whose second part is the type. A label that
   // fits no id, or more than one, or an id that two skills would take, gets no tag and so no picture; nothing is guessed.
   const skillWords = (part) => part.replace(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+  // The console's word for a kind and the game's tag part are one family: Passive is Attribute or Science, Technique is Perk, Spice effect is Spice (the same table as SKILL_CHIP, kept apart so a type is never a tag part).
+  const SKILL_FAMILY = { attribute: 'passive', science: 'passive', passive: 'passive', perk: 'technique', technique: 'technique', spice: 'spice', 'spice effect': 'spice' };
+  const skillFamily = (kind) => { const k = kind.trim().toLowerCase(); return Object.prototype.hasOwnProperty.call(SKILL_FAMILY, k) ? SKILL_FAMILY[k] : k; };
+  const skillKey = (kind, name) => skillFamily(kind) + '|' + name.toLowerCase().replace(/[^a-z0-9]/g, '');
   function skillTags(rows, ids) {
     const byLabel = new Map();
     for (const id of Array.isArray(ids) ? ids : []) {
       if (typeof id !== 'string' || id.length > 100 || !SKILL_TAG.test(id)) continue;
       const parts = id.split('.');
       if (parts.length < 3) continue;
-      const key = parts[1].toLowerCase() + '|' + skillWords(parts[parts.length - 1]);
+      const key = skillKey(parts[1], skillWords(parts[parts.length - 1]));
       byLabel.set(key, byLabel.has(key) ? null : id);
     }
     const want = new Map(), uses = new Map();
     for (const r of rows) {
       if (typeof r.module === 'string' && SKILL_TAG.test(r.module)) continue;
-      const key = str(r.type).trim().toLowerCase() + '|' + str(r.name).trim().replace(/\s+/g, ' ').toLowerCase(), id = byLabel.get(key);
+      const id = byLabel.get(skillKey(str(r.type), str(r.name)));
       if (id) { want.set(r, id); uses.set(id, (uses.get(id) || 0) + 1); }
     }
     for (const [r, id] of [...want]) if (uses.get(id) !== 1) want.delete(r);
@@ -706,7 +710,7 @@
     const answer = specsAnswer(player).rows, tracks = answer.length, listed = answer.filter((r) => r.keystones).length;
     return {
       skills: [
-        'Only the skills the portal\'s data holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the portal\'s data yet, so "to max" counts show 0 pts.',
+        'Only the skills the portal\'s data holds are listed' + (n ? ' (' + n.toLocaleString('en-US') + ')' : '') + '. The skills this character has not learned, the trees of a school and the cost of a rank are not in the portal\'s data yet, so a school is one list and no cost to max is shown.',
         ...sayIf(m.noSchool > 0, m.noSchool + (m.noSchool === 1 ? ' skill has' : ' skills have') + ' no school in the data and ' + (m.noSchool === 1 ? 'is' : 'are') + ' listed under "School not reported".'),
         ...sayIf(m.noTag > 0, (m.noTag === 1 ? 'A skill has' : m.noTag + ' skills have') + ' no picture: the portal could not tell which of the game\'s skills ' + (m.noTag === 1 ? 'it is' : 'they are') + ' from the name and type in its data.'),
         ...sayIf(m.noRank > 0, m.noRank + (m.noRank === 1 ? ' skill has' : ' skills have') + ' no rank or highest rank in the data and show "Rank unknown"; the words "Not in the catalog" on such a row mean the portal lacks the rank, not that the game does not know the skill.'),

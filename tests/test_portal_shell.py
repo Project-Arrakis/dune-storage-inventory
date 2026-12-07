@@ -1092,6 +1092,47 @@ class PortalShell(unittest.TestCase):
         self.assertEqual(self.requests.count(self.origin + "/skill-pictures/map.json") >= 1, True)
         self.assert_clean()
 
+    def check_no_empty_skill_square(self, viewport):
+        """Issue 205: every plate of the Skills tab (the school tabs, the school's heading, each skill) holds a picture that loaded or, where the portal has none, initials (a school the data does not give: a question mark);
+        none is the editor's hatched empty square. No card line says "pts to max" (the data has no cost of a rank, so the figure would be a 0 made up)."""
+        page = self.open(viewport=viewport)
+        self.open_player_tab(page, "skills", "#skout .sk-row")
+        page.wait_for_selector("#skout img.skimg", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        look = """() => [...document.querySelectorAll('#skhead .sk-ic, #skschool .sk-ic, #skout .sk-ic')].map(p => { const img = p.querySelector('img'), r = p.getBoundingClientRect(), row = p.closest('.sk-row, .sk-tab, .sk-shead');
+            return { name: ((row.querySelector('.sk-nm, .sk-tt b, .sk-sname') || {}).textContent || '').trim(), picture: !!img && img.complete && img.naturalWidth > 0, text: p.textContent.trim(), plain: p.classList.contains('sk-ph'),
+                     size: [r.width, r.height], fits: p.scrollWidth <= p.clientWidth && p.scrollHeight <= p.clientHeight, font: parseFloat(getComputedStyle(p).fontSize), dashed: getComputedStyle(p).borderStyle }; })"""
+
+        def check(label):
+            plates = page.evaluate(look)
+            self.assertTrue(plates, label)
+            for p in plates:
+                self.assertTrue(p["picture"] or (p["plain"] and 1 <= len(p["text"]) <= 2), "%s: an empty square: %r" % (label, p))
+                self.assertGreater(min(p["size"]), 20, "%s: %r" % (label, p))
+                if not p["picture"]:
+                    self.assertTrue(p["fits"] and p["font"] >= 12 and p["dashed"] == "solid", "%s: %r" % (label, p))
+            self.assertNotIn("to max", page.inner_text("#skout"), label)
+            return {p["name"]: p for p in plates}
+
+        trooper = check("Trooper")
+        self.assertTrue(trooper["Assault Seeker"]["picture"])
+        self.assertEqual((trooper["Shigawire Claw"]["picture"], trooper["Shigawire Claw"]["text"]), (False, "SC"))  # no picture in the table for it: its initials
+        self.assertEqual(trooper["Iron Grip"]["text"], "IG")
+        page.click('button[data-skgrp="Unplaced"]')
+        page.wait_for_selector('button[data-skgrp="Unplaced"][aria-selected="true"]', timeout=10000)
+        page.wait_for_load_state("networkidle")
+        plates = page.evaluate(look)
+        self.assertTrue([p for p in plates if p["name"] == "School not reported" and p["text"] == "?"], plates)  # the tab, and the heading of the school
+        self.assertEqual(len([p for p in plates if p["text"] == "?"]), 2)
+        check("School not reported")
+        self.assert_clean()
+
+    def test_on_a_desktop_no_square_of_the_skills_tab_is_empty_and_no_card_says_pts_to_max(self):
+        self.check_no_empty_skill_square(None)
+
+    def test_on_a_phone_no_square_of_the_skills_tab_is_empty_and_no_card_says_pts_to_max(self):
+        self.check_no_empty_skill_square(self.PHONE)
+
     # ---- the phone layout (issue 190): portal/shell/shell.css, loaded after the editor page's style sheets
 
     PHONE = {"width": 390, "height": 844}
