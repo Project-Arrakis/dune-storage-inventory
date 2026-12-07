@@ -717,6 +717,49 @@ class PortalShell(unittest.TestCase):
         self.assertIn("listed under Storage", self.note_text(page))
         self.assert_clean()
 
+    def check_a_container_row_opens_its_container(self, viewport):
+        """Issue 209: pressing a container's row (its name, not only its Open button) opens that container's contents under the table, brings the card into view, puts the focus on its
+        heading and marks the open row; the Open button does the same; a container with no items says so. Nothing is written and nothing is styled from script (assert_clean, the CSP)."""
+        page = self.open(viewport=viewport)
+        boxes = read_json("sample", "d1.json")["player"]["storage"]["bases"][0]["containers"]
+        self.open_player_tab(page, "bases", 'button[data-bstab="power"]')
+        self.open_base_tab(page, "inventory", "Inventory")
+        page.wait_for_selector('button[data-act="openInv"]')
+        rows = page.locator('#main table:has(th:text-is("Slots used")) tbody tr')
+        self.assertEqual(rows.count(), 4)
+        self.assertEqual(page.locator("#inv h3").count(), 0)  # nothing is open yet
+        self.assertEqual(page.locator("tr.boxrow").count(), 4)
+        in_view = "name => { const h = document.querySelector('#inv h3'), r = h && h.getBoundingClientRect(); return !!h && h.textContent.trim() === name && r.top >= -1 && r.bottom <= innerHeight && document.activeElement === h; }"
+        marked = "() => [...document.querySelectorAll('#main table tbody tr')].filter(r => r.classList.contains('boxrow-on')).map(r => r.cells[0].innerText.trim())"
+
+        def items_of(name):
+            return [x for x in boxes if x["name"] == name][0]["items"]
+
+        rows.nth(2).locator("td").first.click()  # the name of the third row: Ore vault
+        page.wait_for_function(in_view, arg="Inventory: Ore vault", timeout=10000)
+        page.wait_for_load_state("networkidle")
+        got = self.card_rows(page, "Inventory: Ore vault")
+        self.assertEqual(len(got), len(items_of("Ore vault")))
+        for row, item in zip(got, items_of("Ore vault")):
+            self.assertIn(shown(item["item"]), row[1])
+        self.assertEqual(page.evaluate(marked), ["Ore vault"])
+        page.locator('button[data-act="openInv"]').first.click()  # the Open button of the first row (Spice store) does the same, and the card under the table is brought into view
+        page.wait_for_function(in_view, arg="Inventory: Spice store", timeout=10000)
+        self.assertEqual(page.evaluate(marked), ["Spice store"])
+        self.assertEqual(len(self.card_rows(page, "Inventory: Spice store")), len(items_of("Spice store")))
+        rows.nth(1).locator("td").nth(1).click()  # the Type cell of Main chest, which holds nothing
+        page.wait_for_function(in_view, arg="Inventory: Main chest", timeout=10000)
+        self.assertIn("This container is empty.", page.inner_text("#inv"))
+        self.assertEqual(page.evaluate(marked), ["Main chest"])
+        self.assertEqual(page.locator("#inv input, #inv select, #inv [data-act=delItem], #inv [data-act=giveInv]").count(), 0)  # read-only: nothing to change
+        self.assert_clean()
+
+    def test_on_a_desktop_a_container_row_opens_its_container_and_brings_it_into_view(self):
+        self.check_a_container_row_opens_its_container(None)
+
+    def test_on_a_phone_a_container_row_opens_its_container_and_brings_it_into_view(self):
+        self.check_a_container_row_opens_its_container(self.PHONE)
+
     def test_the_inventory_tab_of_a_base_draws_the_picture_of_each_container_type_that_has_one_and_nothing_for_the_others(self):
         """Issue 212: the Type of a row is the building's name; a row whose type is on the shell's list gets the editor's row-picture plate with the picture of the building's item (from the item
         picture table), at phone width too; Mineral Vault, Quantum Locker and Recycler (not on the list) get no slot at all; nothing is styled from script."""

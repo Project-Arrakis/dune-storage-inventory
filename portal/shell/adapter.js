@@ -415,6 +415,8 @@
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
           ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'Where the data has no capacity for a container, only the slots it uses are shown.'),
+          ...sayIf(obj(player.storage).truncated === true, 'The snapshot was cut short, so a container may show fewer items than it holds.'),
+          ...sayIf(boxes.some((c) => !Array.isArray(c.items)), 'A container the data gives no item list for opens as empty here; that does not mean it holds nothing.'),
           'Slots used counts stacks; the slot of an item is not in the data, and its quantity is the total of its stacks.']),
       ]),
       vehicles: withMore(['Only the vehicles this character owns are listed.', 'What the portal\'s data does not carry is left blank or shown as a dash.'], [
