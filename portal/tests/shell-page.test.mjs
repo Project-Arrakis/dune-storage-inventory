@@ -63,7 +63,7 @@ test("the shell's five scripts come first, in the documented order, before any e
 test("every script and style sheet the page names is a file the server can give, and every file of the shell's manifest is used", { skip }, () => {
   const names = resources(doc()).map((r) => r.path);
   for (const p of names) assert.ok(table.has(p), `${p} is not in the shell or vendor manifest`);
-  const shell = JSON.parse(read("shell/MANIFEST.json")).files.map((f) => f.path).filter((p) => p !== "index.html").sort();
+  const shell = JSON.parse(read("shell/MANIFEST.json")).files.map((f) => f.path).filter((p) => !p.endsWith(".html")).sort();
   assert.deepEqual(names.filter((p) => p.startsWith("/shell/")).map((p) => p.slice(7)).sort(), shell);
 });
 
@@ -115,4 +115,14 @@ test("the page starts with a skip link to the work area, and its navigation, con
   assert.equal(d.getElementById("chrome").getAttribute("role"), "region");
   assert.match(d.getElementById("chrome").getAttribute("aria-label") ?? "", /\S/);
   assert.equal(d.querySelectorAll("main").length, 1);
+});
+
+// The Notices page (issue 186) is reached from the page's header, by a plain link to a file the server can give; the link is the shell's own, so no editor file changes.
+test("the header links to the Notices page, a file the server can give, and the page draws no other link but the skip link", { skip }, () => {
+  const links = [...doc().querySelectorAll("a")].filter((a) => a.getAttribute("href") !== "#main"); // the skip link (issue 262) goes to the work area on the same page
+  assert.deepEqual(links.map((a) => [a.id, a.getAttribute("href")]), [["notices-link", "/new/notices"]]);
+  assert.ok(links[0].closest("header"), "the link is in the header");
+  assert.ok(table.has("/new/notices"), "/new/notices is not a file the server can give");
+  assert.equal(links[0].textContent.trim(), "Notices");
+  assert.ok(!links[0].hasAttribute("target"), "the link opens in the same tab");
 });
