@@ -199,6 +199,32 @@ class PortalShell(unittest.TestCase):
         # the control: a style attribute written as text IS a violation, so the silence above is not a blind spot
         self.assertTrue(plant_inline_style(page))  # one or two events, by directive; not none
 
+    # ---- issue 253: the tab's title names the portal, not the editor
+
+    def test_the_tab_title_names_the_portal_on_every_tab_at_desktop_and_phone_width(self):
+        for size in (None, {"width": 390, "height": 844}):
+            page = self.open(viewport=size)
+            self.assertEqual(page.title(), "Player - Character - Player Portal")  # the page-specific part is kept
+            titles = {page.title()}
+            for tab in page.eval_on_selector_all("#nav button[data-tab]", "b => b.map(x => x.getAttribute('data-tab'))"):
+                page.click('#nav button[data-tab="%s"]' % tab)
+                page.wait_for_load_state("networkidle")
+                page.wait_for_timeout(150)
+                title = page.title()
+                titles.add(title)
+                self.assertTrue(title == "Player Portal" or title.endswith(" - Player Portal"), (size, tab, title))
+                self.assertNotIn("Tabr Tau", title, (size, tab))
+            page.click('button[data-sub="player:skills"]') if page.query_selector('button[data-sub="player:skills"]') else None
+            page.wait_for_timeout(150)
+            self.assertTrue(page.title().endswith("Player Portal"), page.title())
+            self.assertNotIn("Tabr Tau", page.title())
+            self.assertGreater(len(titles), 1, "the page-specific part of the title is kept")
+            self.assertTrue(any(" - " in t for t in titles), titles)
+            # the editor's own writing of its name is rewritten at once, whatever the page-specific part is
+            self.assertEqual(page.evaluate("async () => { document.title = 'Landsraad - Tabr Tau'; await new Promise(r => setTimeout(r, 0)); return document.title; }"), "Landsraad - Player Portal")
+            self.assertEqual(page.evaluate("async () => { document.title = 'Tabr Tau'; await new Promise(r => setTimeout(r, 0)); return document.title; }"), "Player Portal")
+            self.assertEqual(self.problems, [])
+
     def test_nothing_is_written_to_cookies_or_browser_storage(self):
         page = self.open()
         self.open_reputation(page)
@@ -1315,7 +1341,32 @@ class PortalShell(unittest.TestCase):
         for size in self.WIDTHS:
             page = self.open(viewport=size)
             shown = page.evaluate("[...document.querySelectorAll('header .d-pill:not(#synced)')].filter(e => e.getBoundingClientRect().height > 0).map(e => e.textContent.trim())")
-            self.assertEqual(shown, ["Read-only"], size)
+            self.assertEqual(shown, ["Read-only view"], size)
+
+    # ---- issue 254: the Read-only pill is plain text; the editor's About dialog (its name, "not recorded" rows, no Close button) cannot be opened
+
+    def test_the_read_only_pill_is_plain_text_and_the_editors_about_dialog_cannot_be_opened_by_mouse_touch_or_keyboard(self):
+        for size in self.WIDTHS:
+            page = self.open(viewport=size)
+            self.assertEqual(page.evaluate("[...document.querySelectorAll('header button, header [role=button], header [aria-haspopup], header [tabindex]')].filter(e => !e.closest('.theme-host')).length"), 0, size)  # nothing in the header but the theme menu is a control
+            pill = page.locator("header .d-pill:not(#synced)")
+            self.assertEqual(pill.count(), 2)  # the editor's hidden version element and the one pill
+            self.assertEqual(page.evaluate("getComputedStyle(document.getElementById('verlabel')).display"), "none", size)
+            self.assertEqual(page.evaluate("document.getElementById('verlabel').localName"), "span")
+            visible = pill.filter(has_text="Read-only view")
+            self.assertEqual(visible.count(), 1)
+            visible.click()  # a tap or a click on the pill opens nothing
+            page.wait_for_timeout(200)
+            self.assertEqual(page.evaluate("document.getElementById('ask').className"), "hide", size)
+            page.keyboard.press("Tab")  # the keyboard never lands on the hidden element
+            for _ in range(8):
+                self.assertNotEqual(page.evaluate("document.activeElement && document.activeElement.id"), "verlabel", size)
+                page.keyboard.press("Tab")
+            self.assertEqual(page.evaluate("document.getElementById('ask').className"), "hide", size)
+            text = page.evaluate("document.body.innerText")  # the tab's title is issue 253's
+            for word in ("About Tabr Tau", "not recorded", "Tabr Tau"):
+                self.assertNotIn(word.lower(), text.lower(), (size, word))
+            self.assertEqual(self.problems, [])
 
     def test_the_house_nameplates_of_the_landsraad_plaque_stay_on_their_ribbon_at_every_width(self):
         for size in self.WIDTHS:
