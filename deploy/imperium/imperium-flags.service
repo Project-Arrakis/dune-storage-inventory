@@ -5,14 +5,17 @@ Wants=network-online.target
 # start before the portal, so its start-up FLAG lines are not missed
 Before=imperium.service
 # does nothing until the operator has put the webhook address in this file; creating the file does not start the unit:
-# run "systemctl enable --now imperium-flags" afterwards
+# run "systemctl enable --now imperium-flags" afterwards.
+# It reads the journal of the portal (imperium), the collector (imperium-collector) and the backup (imperium-backup): those unit names
+# are required. 90 minutes: the collector logs a pass at least once an hour, even while failing. 36 hours: the backup runs nightly.
+# On a host without a collector, delete --collector-silence-minutes 90 (a missing collector would be said as silent).
 ConditionPathExists=/etc/imperium/discord-webhook
 
 [Service]
 User=imperium-flags
 Group=imperium-flags
 SupplementaryGroups=systemd-journal
-ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook
+ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook --collector-silence-minutes 90 --backup-silence-hours 36
 Restart=on-failure
 RestartSec=10
 UMask=0077

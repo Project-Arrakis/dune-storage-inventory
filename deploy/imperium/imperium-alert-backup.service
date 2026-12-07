@@ -1,0 +1,38 @@
+[Unit]
+Description=Imperium portal: tell the operator on Discord that the backup unit failed (its failure hook)
+After=network-online.target
+Wants=network-online.target
+# does nothing while the webhook file is missing; the watcher's own unit explains how it is made
+ConditionPathExists=/etc/imperium/discord-webhook
+
+# Started by OnFailure= of imperium-backup.service; never enabled, never started by hand. "--notify backup" picks one fixed text inside the
+# tool, which refuses any other name. The text holds no log line. (One file per unit, not a template: a template's instance name
+# looks like an e-mail address to tools/check-public-safe.sh.)
+[Service]
+Type=oneshot
+User=imperium-flags
+Group=imperium-flags
+ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook --notify backup
+UMask=0077
+TimeoutStartSec=90
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=100M
