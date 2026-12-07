@@ -211,7 +211,9 @@ class Hosted(unittest.TestCase):
         self.addCleanup(context.close)
         page = self.open(context, draws=False)
         self.assertEqual(page.locator("#sumcard, #main table, #nav button").count(), 0)
-        self.assertEqual([s for u, s, _ in self.responses if u == self.origin + "/new/"], [404])
+        self.assertEqual([s for u, s, _ in self.responses if u == self.origin + "/new/"], [403])  # issue 256: a small page, not a bare "Not found"
+        self.assertEqual(page.locator('a[href="/login"]').count(), 1)  # with the sign-in link
+        self.assertIn("signed in", page.inner_text("main").lower())
         self.assertEqual([u for u, _, _ in self.responses if "/shell/" in u or "/portal/data/" in u], [])  # it never got far enough to ask
         for path in ("/shell/adapter.js", "/portal/data/profile.json", "/portal/data/d1.json"):
             got = page.evaluate("async p => { const r = await fetch(p, {credentials: 'same-origin'}); const t = await r.text(); return [r.status, /Char|TAU_READ_ONLY|PortalStandin|PortalAdapter/.test(t)]; }", path)
@@ -222,7 +224,8 @@ class Hosted(unittest.TestCase):
         context = self.reader(STEAM_A)
         switch(self.env, "off\n")
         page = self.open(context, draws=False)
-        self.assertEqual([s for u, s, _ in self.responses if u == self.origin + "/new/"], [404])
+        self.assertEqual([s for u, s, _ in self.responses if u == self.origin + "/new/"], [503])  # issue 256: "temporarily off", for a signed-in player
+        self.assertIn("temporarily off", page.inner_text("main").lower())
         self.assertEqual(page.locator("#sumcard").count(), 0)
         for path in ("/shell/adapter.js", "/shell/readonly.js", "/app.js"):
             self.assertEqual(page.evaluate("p => fetch(p).then(r => r.status)", path), 404, path)
