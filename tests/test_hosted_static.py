@@ -106,6 +106,8 @@ class Table(unittest.TestCase):
                 continue
             if tree == "tau":
                 expected["/" + rest] = row
+            elif tree == "notices":
+                expected["/notices/" + rest] = row
             elif tree == "design" and rest.startswith("assets/"):
                 expected["/design/" + rest[len("assets/"):]] = row
         self.assertEqual(sorted(table.entries), sorted(expected))
@@ -168,7 +170,7 @@ class Table(unittest.TestCase):
             rows = json.load(f)["files"]
         texts = [row["path"] for row in rows if row["path"].lower().endswith(".txt")]
         self.assertIn("design/assets/fonts/DuneRise-OFL.txt", texts)  # a second .txt file is in the manifest and is not served
-        self.assertEqual(hosted_static.SERVED_TEXT, ("tau/notices/tau-HOSTED-NOTICES.txt",))
+        self.assertEqual(hosted_static.SERVED_TEXT, ("notices/tau-HOSTED-NOTICES.txt",))
         self.assertEqual(sorted(u for u in table.entries if u.endswith(".txt")), ["/notices/tau-HOSTED-NOTICES.txt"])
         entry = table.get("/notices/tau-HOSTED-NOTICES.txt")
         self.assertEqual((entry.content_type, entry.kind, entry.cache, entry.immutable), ("text/plain; charset=utf-8", "text", REVALIDATE, False))

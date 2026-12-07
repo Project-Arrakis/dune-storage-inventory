@@ -26,6 +26,7 @@ export function routes() {
   for (const f of JSON.parse(read("vendor/MANIFEST.json")).files) {
     if (f.path.startsWith("tau/")) table.set("/" + f.path.slice(4), "vendor/" + f.path);
     else if (f.path.startsWith("design/assets/")) table.set("/design/" + f.path.slice("design/assets/".length), "vendor/" + f.path);
+    else if (f.path === "notices/tau-HOSTED-NOTICES.txt") table.set("/" + f.path, "vendor/" + f.path); // the licence texts, the one file of the notices folder the server gives (SERVED_TEXT)
   }
   return table;
 }

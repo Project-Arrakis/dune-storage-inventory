@@ -404,7 +404,7 @@ class Hosted(unittest.TestCase):
         self.assertEqual(page.locator("form, input, button, select, textarea, img, iframe").count(), 0)  # no control of any kind, and no picture
         self.assertEqual(write_controls(page), 0)
         self.assertEqual(page.eval_on_selector_all("script", "s => s.map(x => x.getAttribute('src'))"), ["/look-boot.js"])  # none of the shell's scripts, nothing inline
-        self.assertEqual(page.eval_on_selector_all("a", "a => a.map(x => x.getAttribute('href'))"), ["/new/", "/"])
+        self.assertEqual(page.eval_on_selector_all("a", "a => a.map(x => x.getAttribute('href'))"), ["/new/", "/notices/tau-HOSTED-NOTICES.txt", "/"])
         self.assertEqual(page.evaluate("window.__violations"), [])
         self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage)]"), [list(k) for k in storage])  # the page writes nothing: what the tab held before is all there is
         # no player's data: neither reader's character, guild, base or numbers, and nothing the scan rules know
@@ -456,6 +456,24 @@ class Hosted(unittest.TestCase):
         got = context.request.get(self.origin + "/new/notices")
         self.assertEqual(got.status, 404)
         self.assertNotIn("Funcom", got.text())
+        got = context.request.get(self.origin + "/notices/tau-HOSTED-NOTICES.txt")
+        self.assertEqual(got.status, 404)
+        self.assertNotIn("MIT License", got.text())
+
+    def test_the_licence_texts_the_page_links_to_are_one_plain_text_file_for_a_signed_in_reader(self):
+        context = self.reader(STEAM_A)
+        page = self.open(context, "/new/notices", draws=False)
+        self.assertEqual(page.get_attribute("#licences-link", "href"), "/notices/tau-HOSTED-NOTICES.txt")
+        got = context.request.get(self.origin + "/notices/tau-HOSTED-NOTICES.txt")
+        self.assertEqual(got.status, 200)
+        self.assertEqual((got.headers.get("content-type"), got.headers.get("x-content-type-options"), got.headers.get("cache-control")), ("text/plain; charset=utf-8", "nosniff", "private, no-cache"))
+        self.assertEqual(got.headers.get("content-security-policy"), hosted_static.STATIC_POLICY)
+        with open(os.path.join(ROOT, "portal", "vendor", "notices", "tau-HOSTED-NOTICES.txt"), "rb") as f:
+            self.assertEqual(got.body(), f.read())  # byte for byte the vendored file
+        self.assertIn("MIT License", got.text())
+        self.assertEqual(scan_text(got.text()), [])
+        for name in ("tau-art-notice.md", "tau-LICENSE"):
+            self.assertEqual(context.request.get(self.origin + "/notices/" + name).status, 404, name)  # the rest of the folder is not served
 
     def test_the_data_the_server_sends_and_the_page_it_draws_pass_the_scan(self):
         page = self.open(self.reader(STEAM_A))

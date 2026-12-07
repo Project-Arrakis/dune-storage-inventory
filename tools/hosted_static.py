@@ -26,7 +26,7 @@ Nothing here opens a socket. tools/hosted_pilot.py asks this module for an answe
     already holds for that item: the same bytes as /item-pictures/<hash>.png, found through the item picture table's own ids (`/item-pictures/map.json`), served as image/png with
     `private, no-cache` and an ETag (the name is not a hash). No file is added. An address whose item the table cannot resolve is answered with an empty 200 of type image/png instead
     (the old answer: the tooltip's own error handler hides the picture); any other name under that folder stays a 404.
-  * THE LICENCE TEXTS (issue 186): one text file of the notices folder, `notices/tau-HOSTED-NOTICES.txt` (SERVED_TEXT), is served as text/plain at /notices/tau-HOSTED-NOTICES.txt, so the Notices
+  * THE LICENCE TEXTS (issue 186): one text file of the notices folder, `notices/tau-HOSTED-NOTICES.txt` of the vendor manifest (SERVED_TEXT), is served as text/plain at /notices/tau-HOSTED-NOTICES.txt, so the Notices
     page can link to the licences of the work the site is built from. It is a manifest file like any other (size and SHA-256 checked); no other .txt file is ever served.
   * WHAT is left out: the editor's own index.html and locked.html (the portal serves its own shell page instead), the design module's
     notes and licence files, and the rest of the notices (the art notice and the editor's own licence file are not served as files; the Notices page says what they say).
@@ -106,7 +106,7 @@ ITEM_FILE_PREFIX = "/item-pictures/"
 
 # manifest tree -> (folder inside the tree that is served, address prefix). The editor's server answers its own page at the root and its
 # design module under /design/ (the module's `assets/` folder), so the vendored page asks for exactly these addresses.
-TREES = {"tau": ("", "/"), "design": ("assets/", "/design/")}
+TREES = {"tau": ("", "/"), "design": ("assets/", "/design/"), "notices": ("", "/notices/")}  # the notices tree only ever gives SERVED_TEXT: its other files have no served type
 
 # extension -> (Content-Type, kind). Only these are ever served; the kind picks the cache class.
 TYPES = {".js": ("text/javascript; charset=utf-8", "script"), ".css": ("text/css; charset=utf-8", "style"),
@@ -115,7 +115,7 @@ TYPES = {".js": ("text/javascript; charset=utf-8", "script"), ".css": ("text/css
          ".ttf": ("font/ttf", "other"), ".txt": ("text/plain; charset=utf-8", "text")}
 
 # The one .txt file that is served (the licence texts, issue 186): a .txt file of the manifest that is not on this list is left out, whatever tree it is in.
-SERVED_TEXT = ("tau/notices/tau-HOSTED-NOTICES.txt",)
+SERVED_TEXT = ("notices/tau-HOSTED-NOTICES.txt",)
 
 # manifest files that are in the table's trees and of a served type, and still not served, with the reason
 NOT_SERVED = {"tau/index.html": "the editor's own page; the portal serves its shell page, which sets the read-only mode first",

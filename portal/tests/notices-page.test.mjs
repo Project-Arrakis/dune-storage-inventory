@@ -201,7 +201,8 @@ test("the page links to the licence texts, a plain text file the server can give
   assert.equal(link.getAttribute("href"), "/notices/tau-HOSTED-NOTICES.txt");
   assert.ok(!link.hasAttribute("target"));
   assert.ok(table.has("/notices/tau-HOSTED-NOTICES.txt"), "the licence texts are not a file the server can give");
-  assert.ok(vendored.includes("tau/notices/tau-HOSTED-NOTICES.txt"));
+  assert.ok(vendored.includes("notices/tau-HOSTED-NOTICES.txt"));
+  assert.ok(!table.has("/notices/tau-art-notice.md") && !table.has("/notices/tau-LICENSE"), "no other notices file is served");
   const licences = read("vendor/notices/tau-HOSTED-NOTICES.txt");
   assert.match(licences, /MIT License/);
   assert.match(licences, /reproduces each\s+licence in full/);
