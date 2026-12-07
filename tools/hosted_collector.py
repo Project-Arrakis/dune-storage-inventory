@@ -150,6 +150,10 @@ class Budget(Exception):
     """The run's console reads are used up."""
 
 
+# The one word of a skipped refresh (issue 89): the log line `refresh-skipped why=<word>` names exactly one of these and nothing else.
+SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "NoBase", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten")
+
+
 class Unbuildable(Exception):
     """This player's data cannot be built now (no base in a Sietch, an unusable answer): drop the request, try later."""
 
@@ -754,7 +758,7 @@ class Collector:
             except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
                 raise  # the pass ends; what was rebuilt so far is already counted
             except Unbuildable as e:
-                self.log.emit("refresh-skipped", why=str(e))
+                self.skipped(str(e))
                 self.built[token]["at"] = int(now)
                 continue
             except Exception:  # anything unforeseen in one dataset: that dataset waits another interval, the others go on
@@ -812,8 +816,13 @@ class Collector:
             adopted += 1
         return adopted
 
+    def skipped(self, why):
+        """The one log line of a refresh that gave up: a word from SKIP_REASONS (any other word is logged as Unusable), no data."""
+        self.log.emit("refresh-skipped", why=why if why in SKIP_REASONS else "Unusable")
+
     def forget(self, token):
         """Drop a dataset from the refresh list for good (until a restart): the portal's files no longer support it."""
+        self.skipped("Forgotten")
         self.built.pop(token, None)
         self.dropped.add(token)
 
@@ -846,12 +855,16 @@ class Collector:
             return False
         actor = self.built[token]["actor"]
         reader.hard = self.max_reads
-        self.refresh_listing(reader)
+        try:
+            self.refresh_listing(reader)
+        except Budget:
+            self.skipped("ReadsRanOut")  # the pass still ends (the callers let Budget through); the line says why nothing was rebuilt
+            raise
         if actor not in self.listing:
-            self.log.emit("refresh-skipped", why="NotListed")  # a short listing, or a character the console no longer lists
+            self.skipped("NotListed")  # a short listing, or a character the console no longer lists
             return None  # not known now: not a reason to forget it, try again later
         if not self.read_profiles(reader):
-            self.log.emit("refresh-skipped", why="ReadsRanOut")
+            self.skipped("ReadsRanOut")
             return None
         if self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
             return False
@@ -963,7 +976,7 @@ class Collector:
                     try:
                         ok = self.refresh_one(token, reader)
                     except Unbuildable as e:
-                        self.log.emit("refresh-skipped", why=str(e))
+                        self.skipped(str(e))
                         self.built[token]["at"] = int(self.clock())  # the old file stays; try again after another interval
                         continue
                     if ok is None:

@@ -994,6 +994,63 @@ class RefreshWhenOpened(unittest.TestCase):
         self.assertIn("event=refresh-skipped why=NotListed", rig.logbuf.getvalue())
         self.assertEqual(self.content(path), "{}")
 
+    def gave_up(self, *patches):
+        """A built dataset whose player opens the page, with the patches in force while the pass runs: (rig, path, the log's
+        refresh-skipped lines)."""
+        rig = Rig(self, refresh_hours=24)
+        row, path = self.built(rig)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            rig.run()
+        return rig, path, [t for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+
+    def test_every_skip_reason_is_logged_once_with_its_word_and_no_data(self):
+        """Issue 89: one fixed-shape line per skipped refresh, the reason one word of SKIP_REASONS, the old file kept."""
+        console, collector = hosted_collector.console_api, hosted_collector.Collector
+        cases = {
+            "NotListed": [mock.patch.object(collector, "refresh_listing", lambda self, reader: setattr(self, "listing", {}))],
+            "ReadsRanOut": [mock.patch.object(collector, "read_profiles", return_value=False)],
+            "NameMoved": [mock.patch.object(console, "_find_player", return_value=("999", {}))],
+            "TooLarge": [mock.patch.object(console, "fetch", side_effect=hosted_collector.Budget())],
+            "ConsoleAnswer": [mock.patch.object(console, "fetch", side_effect=console.ConsoleError("odd answer for Aaa 101"))],
+            "Unusable": [mock.patch.object(console, "fetch", side_effect=KeyError("Aaa"))],
+        }
+        self.assertEqual(set(cases) | {"NoBase", "Forgotten"}, set(hosted_collector.SKIP_REASONS))
+        for why, patches in cases.items():
+            with self.subTest(why):
+                rig, path, lines = self.gave_up(*patches)
+                self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
+                self.assertTrue(lines[0].endswith("event=refresh-skipped why=%s" % why), lines[0])
+                self.assertRegex(lines[0], hosted_collector.Log.LINE.pattern)
+                for word in ("Aaa", "Bbb", "101", "102", "999", "odd answer", SID_A, rig.work, "127.0.0.1", ".json"):
+                    self.assertNotIn(word, lines[0])
+                self.assertEqual(self.content(path), "{}")
+
+    def test_a_refresh_that_runs_out_of_reads_while_listing_says_so(self):
+        rig, path, lines = self.gave_up(mock.patch.object(hosted_collector.Collector, "refresh_listing",
+                                                          side_effect=hosted_collector.Budget()))
+        self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
+        self.assertTrue(lines[0].endswith("why=ReadsRanOut"), lines[0])
+        self.assertEqual(self.content(path), "{}")
+
+    def test_a_dataset_the_portals_files_no_longer_support_is_forgotten_with_a_line(self):
+        rig, path, lines = self.gave_up(mock.patch.object(hosted_collector.Collector, "sound_row", return_value=False))
+        self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
+        self.assertTrue(lines[0].endswith("why=Forgotten"), lines[0])
+
+    def test_a_word_outside_the_fixed_set_is_logged_as_unusable(self):
+        rig = Rig(self)
+        rig.start().skipped("Aaa 101 /some/path")
+        self.assertRegex(rig.logbuf.getvalue(), r"event=refresh-skipped why=Unusable\n$")
+
+    def test_a_refresh_that_succeeds_logs_no_skip_line(self):
+        rig, path, lines = self.gave_up()
+        self.assertEqual(lines, [])
+        self.assertIn("BaseAaa", self.content(path))
+
     def test_the_operators_player_ids_in_the_link_row_reach_the_fetch(self):
         """Issue 97: "player_ids" in a link row (written by the operator) are passed to the fetch as further ids of the viewer."""
         rig = Rig(self, refresh_hours=24)
