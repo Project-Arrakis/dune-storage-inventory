@@ -139,6 +139,50 @@ class LateAppend(unittest.TestCase):
         self.assertEqual((kept, queued(rig.collector)), (0, sorted([SID_A, SID_B])))  # read again, queued once
         self.assertEqual(os.listdir(rig.spool), [])
 
+    def test_a_state_file_that_cannot_be_saved_for_twice_the_number_of_passes_leaves_no_held_file_behind(self):
+        rig = Rig(self)
+        self.launch(rig)
+        rig.ask(SID_A)
+        rig.collector.ingest()
+        self.assertEqual(len(held_files(rig)), 1)
+        state = os.path.join(rig.workdir, hosted_collector.STATE_FILE)
+        os.remove(state)
+        os.mkdir(state)  # the state file cannot be written from now on
+        for _ in range(2 * hosted_collector.SPOOL_KEEP_PASSES):
+            rig.ask(SID_B)
+            rig.collector.ingest()
+        self.assertEqual(held_files(rig), [])  # let go after the set number of passes, like the work file: nothing piles up
+        self.assertIn("event=spool err=StateNotSaved why=Released", rig.logbuf.getvalue())
+
+    def test_two_held_files_are_both_read_in_one_pass_whatever_their_names_sort_like(self):
+        for swap in (False, True):
+            rig = Rig(self)
+            self.launch(rig)
+            first = line(SID_C, rig.now)  # an ask that was already read: the held names say so
+            ids = (SID_B, SID_A) if swap else (SID_A, SID_B)  # which file holds which ask changes with `swap`, the names do not
+            for name, sid, before in ((hosted_spool.held_name(0), ids[0], b""), (hosted_spool.held_name(len(first)), ids[1], first)):  # "-0" sorts before "-<length>"
+                with open(os.path.join(rig.spool, name), "wb") as f:
+                    f.write(before + line(sid, rig.now))
+            kept, _ = rig.collector.ingest()
+            self.assertEqual((kept, queued(rig.collector)), (2, sorted([SID_A, SID_B])), swap)  # not SID_C: it is before the offset
+            self.assertEqual(os.listdir(rig.spool), [])
+            self.die(rig.collector)
+
+    def test_a_held_file_of_the_name_the_work_file_would_get_is_read_before_it_is_replaced(self):
+        rig = Rig(self)
+        self.launch(rig)
+        rig.ask(SID_A)
+        size = os.path.getsize(os.path.join(rig.spool, hosted_spool.FILE))
+        with open(os.path.join(rig.spool, hosted_spool.held_name(size)), "wb") as f:
+            f.write(line(SID_B, rig.now) + line(SID_C, rig.now))  # something is already held under the name the work file will get
+        with mock.patch.object(hosted_collector.Collector, "held_over", lambda self, now: (0, 0)):  # as if the start of the pass had not read it
+            kept, _ = rig.collector.ingest()
+        self.assertEqual((kept, queued(rig.collector)), (2, sorted([SID_A, SID_C])))  # its tail is queued; the work file's ask too
+        (name,) = held_files(rig)
+        with open(os.path.join(rig.spool, name), "rb") as f:
+            self.assertEqual(f.read(), line(SID_A, rig.now))  # and the work file now holds the name
+        self.assertEqual(queued(self.restart(rig)), sorted([SID_A, SID_C]))
+
     def test_a_link_a_pipe_or_a_folder_in_the_files_place_is_cleared_at_once_and_not_held(self):
         rig = Rig(self)
         self.launch(rig)
