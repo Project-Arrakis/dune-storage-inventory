@@ -45,7 +45,7 @@ What it does (threat model sections 5 to 12):
   * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
     shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
   * a connection lives at most REQUEST_DEADLINE seconds (HEADER_DEADLINE of them for the request line and headers), at most MAX_CONNECTIONS
-    are served at once and one client has at most MAX_PER_CLIENT in flight (and one signed-in player at most MAX_PER_PLAYER) once its headers are read; a timer sweeps revoked
+    are served at once and one client has at most MAX_PER_CLIENT in flight (and one signed-in player at most MAX_PER_PLAYER, not counting the static files, which have their own limits) once its headers are read; a timer sweeps revoked
     files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
@@ -145,7 +145,7 @@ TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake
 REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
 HEADER_DEADLINE = 10         # of those, seconds a client gets to finish the request line and headers: no address is known before that, so a slow start must not hold a place for the whole 30
 MAX_PER_CLIENT = 96          # connections one client (the limiter's key: an address, so possibly several players behind it) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json), so two players sharing an address can both boot at once
-MAX_PER_PLAYER = 48          # connections one signed-in player may have in flight, from any number of addresses: one page boot and room for a second tab's first requests
+MAX_PER_PLAYER = 48          # connections one signed-in player may have in flight, from any number of addresses (the static files of the pages are not counted: they have their own limits); room for a second tab's data and page requests
 ROWS_RETRY_EVERY = 3600      # seconds between the portal's own tries to remove the link rows of a player who deleted their data
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 NEW_ENTRY = "/new/"          # the new page's one entry address: the only address that explains itself to a visitor with no session or while the switch is off
@@ -1793,12 +1793,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
             else:
                 self.client_key = key
-                if self.sess is not None and method != "POST" and not self.server.enter_player(self.sess["player"]):  # one account may not hold more than a player may, from any number of addresses; a POST (sign out everywhere) always gets through
-                    self.event, self.err = "limited", "Busy"
-                    self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
-                else:
-                    self.player_key = self.sess["player"] if self.sess is not None and method != "POST" else None
-                    self.route(method)
+                self.route(method)
         except Exception as e:  # nothing about the failure reaches the browser or the log but its class
             self.err = re.sub(r"[^A-Za-z]", "", type(e).__name__)[:40] or "Unknown"
             try:
@@ -1845,6 +1840,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         key = classic_key(path) if method == "GET" else None
         if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
             return self.classic(key, path)
+        if self.sess is not None and method != "POST":  # one account may not hold more than a player may, from any number of addresses. Taken here, after the static files (they have their own limits, so a second tab's page start cannot starve the first one's scripts, issue 341); a POST (sign out everywhere) always gets through
+            if not self.server.enter_player(self.sess["player"]):
+                self.event, self.err = "limited", "Busy"
+                return self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
+            self.player_key = self.sess["player"]
         app.refresh()  # the link table and the revoked list, when either file changed (a revoked file that has come back is the timer's, issue 237)
         sid, session = self.sid, self.sess  # looked up before anything is charged: a valid session decides what a request draws on
         self.ref = session["ref"] if session else None

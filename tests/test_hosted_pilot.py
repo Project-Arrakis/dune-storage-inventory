@@ -3075,6 +3075,19 @@ class SessionBudgets(unittest.TestCase):
         env.server.leave_player(player)
         self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.43", a), 200)
 
+    def test_the_static_files_of_a_page_are_not_counted_in_the_players_places(self):
+        env, a = self.fresh()
+        player = next(iter(env.app.sessions.values()))["player"]
+        for _ in range(env.server.per_player):
+            self.assertTrue(env.server.enter_player(player))  # a second tab, or a second device, is in the middle of its own page start
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.60", a), 503)  # data and pages: refused while the places are held
+        self.assertEqual(self.at(env, "/", "198.51.100.61", a), 503)
+        for path in ("/portal/js/main.js", "/portal/index.html", "/portal/", "/classic/js/main.js"):
+            self.assertEqual(self.at(env, path, "198.51.100.62", a), 200, path)  # the files of the page: never refused for this, or the tab stays blank
+        self.assertEqual(env.server.in_flight_players, {player: env.server.per_player})  # and they took no place of the player's
+        env.server.leave_player(player)
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.63", a), 200)
+
     def test_a_post_always_gets_through_while_the_players_places_are_all_held(self):
         env, a = self.fresh()
         token = a.csrf()
