@@ -1524,6 +1524,28 @@ class Hardening(unittest.TestCase):
         self.assertNotIn("err=ValueError", env.logbuf.getvalue())
         self.assertNotIn("status=500", env.logbuf.getvalue())
 
+    def test_a_refused_target_is_charged_to_the_limiter_like_any_request_that_finds_nothing(self):
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, anon=(3, 0.0001), read=(3, 0.0001))
+        env = Env(self, limits=limits)
+        target = b"GET /a\\b HTTP/1.0"  # a backslash is a target the server never serves: refused before any route
+        self.assertEqual([self.status_of(env, target) for _ in range(6)], [404, 404, 404, 429, 429, 429])  # a visitor: the anon bucket
+        browser = Browser(env)
+        (status, _, _), _, _ = env.sign_in(browser, STEAM_A)
+        self.assertEqual(status, 303)
+        cookie = ("Cookie: %s=%s\r\n" % (env.app.cookie_session, browser.jar[env.app.cookie_session])).encode()
+        self.assertEqual([self.status_of(env, target, cookie) for _ in range(6)], [404, 404, 404, 429, 429, 429])  # a signed-in player: the read bucket
+        self.assertNotIn("status=500", env.logbuf.getvalue())
+
+    def test_a_refused_body_length_is_charged_to_the_limiter_too(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, post=(2, 0.0001)))
+        browser = Browser(env)
+        (status, _, _), _, _ = env.sign_in(browser, STEAM_A)
+        self.assertEqual(status, 303)
+        cookie = ("Cookie: %s=%s\r\n" % (env.app.cookie_session, browser.jar[env.app.cookie_session])).encode()
+        form = b"Content-Type: application/x-www-form-urlencoded\r\n" + cookie + b"Content-Length: \xb2\r\n"
+        self.assertEqual([self.status_of(env, b"POST /logout HTTP/1.0", form, b"csrf=") for _ in range(4)], [400, 400, 429, 429])
+        self.assertNotIn("status=500", env.logbuf.getvalue())
+
     def test_a_target_the_parser_refuses_is_a_404_not_a_failure(self):
         # Honest note: the standard library already turns a leading // into one slash before the route sees it, and urlsplit refuses nothing that
         # starts with a single slash, so over a real connection neither the two-slash refusal nor this branch can be reached on current Python.
