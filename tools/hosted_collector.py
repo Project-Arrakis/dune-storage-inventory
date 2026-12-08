@@ -25,11 +25,12 @@ not the player's failure: the ask waits, and is set aside only after MAX_BLIPS p
 console's player list (GET only) and then each profile (GET /api/players/<actor id>), keeping only a keyed hash of each platform id
 in memory; the console has no GET route that maps a Steam id to a character directly (see docs/HOSTED-PORTAL-DEPLOYMENT.md).
 
-Limits per run: console reads (and a pause between them), datasets built, requests kept in the queue, rows in the link table. A 429
-makes the console client wait as the console asks; a console that keeps failing makes the whole run stop and the next one wait
-longer. The log holds event names and counts only: never an id, a name, a path or a key.
+Limits per run: console reads (and a pause between them), datasets built, wall-clock seconds, requests kept in the queue, rows in the
+link table. A 429 makes the console client wait as the console asks, but only for a total of --max-slow-seconds in one pass; a pass
+that has used --max-seconds starts no new read, keeps its queue and ends (`run-cut err=TimeUp` or `err=SlowDown`), and the next one
+goes on, first-time players first (a pass cut inside the player list keeps the queries answered so far and the next one asks the next, issue 317); a console that keeps failing makes the whole run stop and the next one wait longer. The log holds event names and counts only: never an id, a name, a path or a key.
 """
-import argparse, collections, hashlib, hmac, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
+import argparse, collections, hashlib, hmac, itertools, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -111,7 +112,11 @@ PROBES = (
 )
 STATE_FILE, LOCK_FILE = "collector-state.json", "collector.lock"
 FILE_MODE = 0o640            # datasets and the link table: the portal's user reads them through the shared group
-LIST_TTL = 300               # seconds a read of the console's player list is reused
+LIST_TTL = 480               # seconds a COMPLETE read of the console's player list is reused at least: more than a default pass (PASS_SECONDS) plus the default interval, plus LIST_SLACK
+LIST_SLACK = 120             # seconds added to a pass plus the interval for the list's reuse time (a read already under way is not held to the pass's limit)
+LIST_PARTIAL_TTL = 3600      # seconds a partly read list is gone on from in a later pass; a walk that began longer ago starts again from the first query
+ALONE_SHARE = 0.9            # a first-time build counts as having had the pass to itself when it began with at least this share of --max-seconds left
+DEFAULT_INTERVAL = 60        # seconds between passes (the command line's default)
 PROFILE_TTL = 24 * 3600      # seconds a read of one player's profile is reused (a platform id does not change)
 MAX_LISTED = 5000            # players read from the list at most
 SEARCH_CAP = 50              # rows the console's player search answers at most (it ignores paging)
@@ -126,7 +131,12 @@ MAX_LINK_FILE = 8 << 20
 SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
 STALE_TMP = 3600             # seconds before a leftover temporary file of a killed process is removed
 MAX_QUEUE = 200              # requests kept waiting
+PASS_SECONDS = 300           # wall-clock seconds one pass may take before it stops (a read already under way is not held to it; see Reader.get)
+SLOW_DOWN_SECONDS = 180      # seconds one pass may spend waiting after the console's "slow down" answers, all reads together
+MAX_LIMIT_SECONDS = 86400    # the two limits above are refused past a day at the command line (an absurd value would only fail inside a pass)
 SPOOL_REREADS = 3            # times the spool's work file is read again when it grew while it was being taken in (a late append)
+SPOOL_SCAN = 64              # entries of the spool folder looked at when the collector looks for the file the last pass kept
+SPOOL_KEEP_PASSES = 3        # passes in a row the work file is kept because the queue cannot be saved; then it is let go so new asks can be taken in
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
@@ -165,9 +175,15 @@ class Budget(Exception):
     """The run's console reads are used up."""
 
 
+class TimeUp(Budget):
+    """The pass has used its time: the wall-clock budget (`TimeUp`), or the most it may wait after "slow down" answers (`SlowDown`). The word
+    is the message and is logged as it is. A Budget in every way that matters to the callers (the pass ends, the request waits), but
+    never "too large": a slow console is not the player's data, so nobody is set aside for it and no blip is counted."""
+
+
 # The one word of a skipped refresh (issue 89): the log line `refresh-skipped why=<word>` names exactly one of these and nothing else.
 SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten", "Degraded", "ConsoleFailed",
-                "SetAside")
+                "SetAside", "TimeUp", "SlowDown")
 
 
 class Unbuildable(Exception):
@@ -277,9 +293,13 @@ class Reader(console_api.Console):
     reads, a count, and a hard limit. Failures are remembered so the caller can tell the console failing from a player's data
     being unusable."""
 
-    def __init__(self, url, key, pin=None, allow_http=False, sleep=time.sleep, pause=0.5, hard=400):
+    def __init__(self, url, key, pin=None, allow_http=False, sleep=time.sleep, pause=0.5, hard=400, monotonic=time.monotonic, seconds=None,
+                 slow=None):
         super().__init__(url, key, pin, allow_http, sleep)
         self.pause, self.hard, self.used, self.failed, self.refused = pause, hard, 0, False, False
+        # The pass's time limits (issue 242), None for none (--check-key and the tests that do not set them): the wall-clock instant after
+        # which no read starts (checked before each read), and the seconds the "slow down" waits of the whole pass may add up to.
+        self.monotonic, self.deadline, self.slow_left = monotonic, None if seconds is None else monotonic() + seconds, slow
         # How many reads failed so far, by the kind of route. A build compares `failures` (the reads of one character: profile, specs,
         # inventory, vehicles, bases, status, boxes) with the count it started at, so an earlier failure is not its own. `server_wide`
         # counts the same failures on routes that are the same for every player (status, market, Landsraad, guilds, Sietch names).
@@ -292,6 +312,21 @@ class Reader(console_api.Console):
         else:
             self.failures += 1
 
+    def out_of_time(self):
+        return self.deadline is not None and self.monotonic() >= self.deadline
+
+    def wait(self, seconds):
+        """The console asked us to slow down: wait as it asks, unless the pass has no time left for it or has waited long enough already.
+        Raises TimeUp before sleeping, so a wait that cannot be afforded is not made. (A read already under way is not cut short: the limit is
+        checked before each read, not inside it, and the socket's own timeout of 60 seconds applies to each step of a read, not to the read.)"""
+        if self.slow_left is not None and seconds > self.slow_left:
+            raise TimeUp("SlowDown")
+        if self.deadline is not None and self.monotonic() + seconds >= self.deadline:
+            raise TimeUp("TimeUp")
+        if self.slow_left is not None:
+            self.slow_left -= seconds
+        super().wait(seconds)
+
     def get(self, path, params=None):
         if scope_of(path) is None:
             raise console_api.ConsoleError("not a path this collector reads")
@@ -302,8 +337,12 @@ class Reader(console_api.Console):
                 raise console_api.ConsoleError("not a path this collector reads")
         if self.used >= self.hard:
             raise Budget()
+        if self.out_of_time():
+            raise TimeUp("TimeUp")
         if self.used:
             self.sleep(self.pause)
+            if self.out_of_time():  # the pause itself may have been the last of the time
+                raise TimeUp("TimeUp")
         self.used += 1
         try:
             answer = super().get(path, params)
@@ -377,10 +416,21 @@ def sweep_leftovers(*folders, now=None):
 
 # ---------------------------------------------------------------------------------------------- the collector
 
+class ListWalk:
+    """One read of the console's player list, which may take more than one pass: where it began, the rows read so far, the console's own
+    total, how many queries were answered, and the queries still to ask (None until the empty query was answered). Held in memory only; its
+    rows are not a list of the server's players until the walk is done (see Collector.refresh_listing)."""
+    __slots__ = ("at", "seen", "total", "asked", "todo", "passes")
+
+    def __init__(self, at):
+        self.at, self.seen, self.total, self.asked, self.todo, self.passes = at, {}, None, 0, None, 0  # passes: calls of walk_list that worked on it
+
+
 class Collector:
     def __init__(self, url, key, datasets, links, state, spool, workdir, pin=None, allow_http=False, label=None, clock=time.time,
                  sleep=time.sleep, log=None, pause=0.5, max_reads=400, max_builds=3, max_players=500, refresh=0,
-                 console_factory=None, look=None):
+                 console_factory=None, max_seconds=PASS_SECONDS, slow_seconds=SLOW_DOWN_SECONDS, monotonic=time.monotonic,
+                 interval=DEFAULT_INTERVAL, look=None):
         self.look = look                         # tools/look_reader.Reader or None: the character's look settings from the game database
         self.url, self.key, self.pin, self.allow_http, self.label = url, key, pin, allow_http, label
         self.datasets, self.links, self.state_path, self.spool, self.workdir = (os.path.abspath(datasets), os.path.abspath(links),
@@ -389,8 +439,16 @@ class Collector:
         self.clock, self.sleep, self.log = clock, sleep, log if log is not None else Log(clock=clock)
         self.pause, self.max_reads, self.max_builds, self.max_players, self.refresh = pause, max_reads, max_builds, max_players, refresh
         self.console_factory = console_factory
+        self.max_seconds, self.slow_seconds, self.monotonic = max_seconds, slow_seconds, monotonic  # a pass's wall-clock budget; its "slow down" waits
         self.pepper = secrets.token_bytes(32)  # keys the hash of each platform id held in memory; new every start
+        # The player list. `listing` is only ever a COMPLETE read (every query of one walk answered), stamped with the time it completed. A walk
+        # that a pass leaves before it is done waits in `list_walk` (in memory only, like the list) and is gone on from in the next pass; nothing
+        # but refresh_listing reads its rows, so a half-read list is never taken for the whole one (issue 317).
         self.listing, self.listing_at = {}, 0.0  # actor id -> character name
+        self.list_walk = None
+        self.walk_restarted = False              # a walk was dropped for its age and began again, and none has completed since: its queries are not counted as progress
+        self.list_answered = 0                   # list queries answered in this pass (the run line says it when the list is still unfinished at the end of the pass)
+        self.interval = interval                 # seconds between passes (the list is reused for longer than a pass plus this)
         self.profiles = {}                       # actor id -> (keyed hash of its Steam id, None, or UNKNOWN, when read)
         self.negative = {}                       # keyed hash of a Steam id -> when it may be tried again
         self.queue, self.built = [], {}          # [{"s", "t"}], {token: {"actor", "at"}}; saved in workdir
@@ -407,8 +465,28 @@ class Collector:
         self.unread = set()                      # actors whose profile the console could not answer in the last read_profiles
         self.profile_failed = {}                 # actor id -> the pass in which its profile read failed: not read again in that pass
         self.degraded_taken = False              # the last build_dataset left out an optional part that keeps failing (see accept_degraded)
+        self.cut_key = None                      # the work in hand when the last pass ran out of time (see cut_short)
+        self.sit_out = None                      # a request that was cut twice in a row: it misses the next pass, so the others and the refreshes run
+        self.cuts = {}                           # hash of a Steam id -> passes in which its build, with the pass to itself, ran out of time
+        self.cut_in_build = False                # the TimeUp in flight came from building a first-time player's dataset
+        self.cut_in_shared = False               # the TimeUp in flight came from the work every request shares (the player list, the profiles): see run_once
+        self.work_taken = 0                      # the bytes of a kept spool work file that are already in the queue in memory (see ingest)
+        self.work_id = None                      # (device, inode) of that kept work file: the offset is trusted only for the same file
+        self.held_kept = 0                       # passes in a row the held files stayed because the queue could not be saved
+        self.work_kept = 0                       # passes in a row the work file was kept because the queue could not be saved
         self.lock_fd = None
         self.load_state()
+
+    @property
+    def list_ttl(self):
+        """Seconds a complete read of the player list is reused: LIST_TTL, or more when a pass (--max-seconds) plus the wait before the next
+        one plus LIST_SLACK is longer, so that a pass that uses its whole budget still finds the list of the one before it fresh."""
+        return max(LIST_TTL, self.max_seconds + self.interval + LIST_SLACK)
+
+    @property
+    def partial_ttl(self):
+        """Seconds a partly read list is gone on from before the walk starts again from the first query."""
+        return max(LIST_PARTIAL_TTL, 3 * self.list_ttl)
 
     # -- own state ---------------------------------------------------------------------------------------------
     def blip(self, key, optional=False):
@@ -430,6 +508,33 @@ class Collector:
         the new file is no poorer than the old one: no_poorer.)"""
         entry = self.blips.get(key)
         return entry is not None and entry[0] >= MAX_BLIPS - 1 and entry[2]
+
+    def cut_short(self, key):
+        """A pass ran out of time while the work `key` ("s" and a request's Steam id, "t" and a dataset's file name) was in hand. True when the
+        previous cut was in the same work too: it is then the one that always uses the pass up, and the caller moves it behind the others,
+        so that one slow player cannot keep the head of the queue for ever (issue 242). In memory only."""
+        again = self.cut_key == key
+        self.cut_key = None if again else key
+        return again
+
+    def cut_alone(self, request):
+        """The pass ran out of time inside this first-time player's build while the build had the pass to itself: it was the first work of
+        the pass and began with at least ALONE_SHARE of the pass's time left, so the list and the profiles had not used it (issue 317; a
+        build that began after them is not counted, it may fit in a pass of its own; a character after the first of the same player is
+        counted, the player's own earlier characters being the player's own work). After MAX_BLIPS such passes the build does not fit in --max-seconds at all: it is set aside like any build that fails
+        every time, instead of being tried again from the start for ever and keeping the console busy (issue 242). True when it was set
+        aside. In memory only."""
+        key = self.hash_of(request["s"])
+        self.cuts[key] = self.cuts.get(key, 0) + 1
+        if self.cuts[key] < MAX_BLIPS:
+            return False
+        self.log.emit("unbuildable", err="TimeUp")
+        self.drop(request["s"], "retry")
+        self.blips.pop(("s", key), None)
+        self.cuts.pop(key, None)
+        self.sit_out = None
+        self.queue = [q for q in self.queue if q is not request]
+        return True
 
     def hash_of(self, steam_id):
         return hmac.new(self.pepper, steam_id.encode("ascii"), hashlib.sha256).hexdigest()
@@ -514,12 +619,18 @@ class Collector:
         """Move the portal's spool file aside and read it. Returns (kept, refused). Lines that are not exactly what the portal
         writes are counted and dropped; the queue is bounded; a Steam id already waiting or recently failed is not added again.
 
-        The asks are in the saved queue before the work file is removed (issue 241): a stop, a kill or a crash after the read loses
+        The asks are in the saved queue before the work file is moved on (issue 241): a stop, a kill or a crash after the read loses
         nothing, because the next start reads the queue (or, if the queue could not be saved, the work file that is still there). A work
         file that grew while it was being taken in (an append that was already under way when it was renamed) is read again, up to
-        SPOOL_REREADS times, before it is removed."""
+        SPOOL_REREADS times.
+
+        The file is then not deleted but kept for one more pass, under a held name that carries N, the bytes that are in the saved
+        queue (issue 309). The next pass reads what was written after byte N and only then deletes it (held_over). An append that
+        landed after the last size check of this pass, or into a file that could not be read for a moment (the portal creates it and then sets
+        its mode), is therefore still taken in, unless the portal stalls for longer than a whole pass between its open and its write."""
         source, work = os.path.join(self.spool, hosted_spool.FILE), os.path.join(self.spool, hosted_spool.WORK)
         now = int(self.clock())
+        late, late_refused = self.held_over(now)
         try:
             if not os.path.lexists(work):
                 os.rename(source, work)
@@ -528,39 +639,119 @@ class Collector:
         except OSError:
             self.log.emit("spool", err="RenameFailed")
         kept = no_room = lines_refused = 0
-        keep = False  # the work file stays when the queue could not be saved: the next pass reads it again (an ask is never added twice)
+        keep = False  # the work file stays when the queue could not be saved: the next pass reads what came after it, not all of it again
+        released = False  # ... but not for ever: see SPOOL_KEEP_PASSES
+        taken = self.work_taken if self.work_taken and self.spool_id(work) == self.work_id else 0  # only the very file this process kept: its first bytes are queued
+        saved = 0     # the bytes of the work file that are in the SAVED queue (taken is the bytes in the queue in memory, saved or not)
         reads = 0
         while True:
-            asks, lines_refused, size = [], 0, None  # the lines refused are those of the last read
+            asks, bad, size, readable = [], 0, None, True
             if os.path.lexists(work):
                 size = self.spool_size(work)
+                if size is not None and taken > size:
+                    taken = 0  # not the file that was kept: read all of it
                 try:
-                    asks, lines_refused = hosted_spool.read_asks(work, now)
+                    asks, bad = hosted_spool.read_asks(work, now, taken)
                 except OSError:
                     self.log.emit("spool", err="Unreadable")
-                    asks, lines_refused = [], 1
+                    asks, bad, readable = [], 1, False
             more, extra = self.take_in(asks, now)
-            kept, no_room = kept + more, extra  # the room refusals of the last read: it holds every line the earlier reads did
+            kept, no_room, lines_refused = kept + more, no_room + extra, lines_refused + bad
             if size is None:
                 break
+            taken = size if readable else taken  # its asks are in the queue now, saved or not
             try:
                 self.save_state()
             except OSError:
                 self.log.emit("spool", err="StateNotSaved")
                 keep = True
                 break
+            saved = taken
             reads += 1
             if reads >= SPOOL_REREADS or self.spool_size(work) in (None, size):
                 break
+        if keep:
+            self.work_taken, self.work_kept, self.work_id = taken, self.work_kept + 1, self.spool_id(work)
+            if self.work_kept >= SPOOL_KEEP_PASSES:  # the queue could not be saved for several passes: new asks must not wait for ever behind this file
+                self.log.emit("spool", err="StateNotSaved", why="Released")
+                keep, released = False, True
+        if not keep:
+            self.work_taken = self.work_kept = 0
+            self.work_id = None
         if os.path.lexists(work) and not keep:
-            try:
-                os.remove(work)
-            except OSError:
+            if size is None or released:  # a link, a pipe or a folder in the file's place, or a file whose asks are not in the saved queue: it goes at once
+                self.discard(work)
+            else:
+                held = os.path.join(self.spool, hosted_spool.held_name(saved))
                 try:
-                    os.rmdir(work)  # a folder put in the file's place (by anything that can write the spool folder)
+                    if os.path.lexists(held):  # a file of that name is never replaced unread (it is then in the queue, which is saved first)
+                        more, extra = self.take_tail(held, now)
+                        kept, lines_refused = kept + more, lines_refused + extra
+                        self.save_state()
+                    os.rename(work, held)
                 except OSError:
-                    self.log.emit("spool", err="RemoveFailed")
-        return kept, lines_refused + no_room
+                    self.discard(work)
+        return kept + late, lines_refused + no_room + late_refused
+
+    def held_over(self, now):
+        """The files the last pass kept (the held names of hosted_spool, see ingest; one, unless something else put more in the folder): read
+        what was written after byte N of each into the queue, save the queue once, and only then delete the files. Returns (asks added,
+        lines refused). When the queue cannot be saved the files stay and the next pass reads the same parts again (an ask already waiting is
+        never added twice); after SPOOL_KEEP_PASSES such passes in a row they are let go, so that nothing piles up behind a state file that
+        cannot be written. A file that cannot be read is deleted, a pass later than it used to be."""
+        try:
+            with os.scandir(self.spool) as entries:
+                names = sorted(e.name for e in itertools.islice(entries, SPOOL_SCAN) if hosted_spool.held_offset(e.name) is not None)
+        except OSError:
+            return 0, 0
+        if not names:
+            return 0, 0
+        kept = refused = 0
+        for name in names:
+            more, extra = self.take_tail(os.path.join(self.spool, name), now)
+            kept, refused = kept + more, refused + extra
+        try:
+            self.save_state()
+        except OSError:
+            self.log.emit("spool", err="StateNotSaved")
+            self.held_kept += 1
+            if self.held_kept < SPOOL_KEEP_PASSES:
+                return kept, refused
+            self.log.emit("spool", err="StateNotSaved", why="Released")  # their asks are in memory only, as for the work file
+        self.held_kept = 0
+        for name in names:
+            self.discard(os.path.join(self.spool, name))
+        return kept, refused
+
+    def take_tail(self, path, now):
+        """Read a held file from the byte its name says and put the asks into the queue (not saved here). Returns (added, refused)."""
+        asks, refused = [], 0
+        try:
+            asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)))
+        except OSError:
+            self.log.emit("spool", err="Unreadable")
+            refused = 1
+        more, extra = self.take_in(asks, now)
+        return more, refused + extra
+
+    def discard(self, path):
+        """Delete a spool file of ours, or the folder put in its place (by anything that can write the spool folder)."""
+        try:
+            os.remove(path)
+        except OSError:
+            try:
+                os.rmdir(path)
+            except OSError:
+                self.log.emit("spool", err="RemoveFailed")
+
+    @staticmethod
+    def spool_id(path):
+        """(device, inode) of the spool's work file, or None when it cannot be told (it is gone, or is not a plain file)."""
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return None
+        return (info.st_dev, info.st_ino) if stat.S_ISREG(info.st_mode) else None
 
     @staticmethod
     def spool_size(path):
@@ -583,6 +774,19 @@ class Collector:
             self.queue = [q for q in self.queue if q not in gone]
             for q in gone:  # an end of the request like any other: its blip count goes with it
                 self.blips.pop(("s", self.hash_of(q["s"])), None)
+        # An ask that needs no console read to be refused (the player deleted their data since it was queued, or it is older than the spool
+        # allows) does not wait in the saved queue for a long walk of the player list to end: its Steam id would sit in the state file all that time.
+        try:
+            state = self.portal_state()
+        except Unsafe:
+            state = None  # the pass stops on it later
+        stale = [q for q in self.queue if now - q["t"] > hosted_spool.MAX_AGE or (state is not None and self.tombstoned(q["s"], state))]
+        if stale:
+            self.queue = [q for q in self.queue if q not in stale]
+            for q in stale:
+                key = self.hash_of(q["s"])
+                self.blips.pop(("s", key), None)
+                self.cuts.pop(key, None)
         latest = {}
         for sid, at in asks:  # one entry per Steam id, with the newest time it was asked
             latest[sid] = max(at, latest.get(sid, at))
@@ -613,15 +817,43 @@ class Collector:
         """The console's player list (actor id -> character name), read through GET /api/players/search. The console answers
         at most SEARCH_CAP rows whatever the paging says, so an empty query is read first, then, while the console's own total
         says players are still missing, one query per character (and, for any query that fills the cap, that query plus one more
-        character), the union kept. Reused for LIST_TTL seconds. A list that stays short of the console's total is logged."""
+        character), the union kept.
+
+        A read that takes more than one pass (the pass ran out of time, of "slow down" allowance or of reads in the middle of it) is not lost:
+        the queries answered so far wait in `list_walk` and the next pass goes on with the next query (issue 317). Only a walk that has
+        answered every query it means to ask becomes `listing`, stamped with the time it completed and reused for `list_ttl` seconds (more
+        than a pass plus the interval). Until then `listing` is the last complete read, or empty, and this method does not return: callers
+        never see a half-read list, so none can conclude from it that a player is absent. A walk older than `partial_ttl` starts again. A
+        list that stays short of the console's total is logged."""
         now = self.clock()
-        if self.listing and now - self.listing_at < LIST_TTL:
+        if self.listing and now - self.listing_at < self.list_ttl:
             return
-        seen = {}
-        total = None
+        walk = self.list_walk
+        if walk is not None and now - walk.at > self.partial_ttl:
+            self.log.emit("listing-restart", listed=len(walk.seen), queries=walk.asked)
+            self.walk_restarted = True  # until a walk completes, the run line does not call its queries progress (see run_once)
+            walk = None  # too old to go on from: its names may have changed hands
+        if walk is None:
+            walk = self.list_walk = ListWalk(now)
+        try:
+            self.walk_list(reader, walk)
+        except Budget as e:  # TimeUp is one: the pass ends, the rows read so far wait in the walk for the next one
+            self.log.emit("listing-partial", listed=len(walk.seen), queries=walk.asked)
+            if isinstance(e, TimeUp):
+                self.cut_in_shared = True
+            raise
+        self.list_walk, self.walk_restarted = None, False
+        self.listing, self.listing_at = walk.seen, self.clock()  # stamped when it completes, not when it began
+        self.log.emit("listing", listed=len(walk.seen), total=walk.total if walk.total is not None else "unknown", queries=walk.asked)
+        if walk.total is not None and len(walk.seen) < walk.total:
+            self.log.emit("listing-incomplete", listed=len(walk.seen), total=walk.total)
+
+    def walk_list(self, reader, walk):
+        """Ask the queries `walk` has not asked yet. A query leaves the walk's queue only after its answer was taken in, so a read that
+        fails or is cut (any exception) leaves the walk as it was, to be gone on from."""
+        worked = []
 
         def ask(q):
-            nonlocal total
             status, data = reader.get("/api/players/search", {"q": q, "page": 0, "pageSize": SEARCH_CAP})
             rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
             if status in (403, 404) or not isinstance(rows, list):
@@ -629,34 +861,57 @@ class Collector:
             if q == "":
                 counts = [data.get(k) for k in ("totalPlayers", "totalCount")]
                 counts = [c for c in counts if isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= MAX_LISTED]
-                total = max(counts) if counts else None
+                if counts or walk.total is None:
+                    walk.total = max(counts) if counts else None
             for row in rows:
                 if not isinstance(row, dict) or not console_api.is_id(row.get("actor_id")) or len(str(row["actor_id"])) > 20:
                     continue
                 actor = str(int(str(row["actor_id"])))
                 name = row.get("character_name")
-                if actor not in seen and isinstance(name, str) and 0 < len(name.strip()) <= 100 and len(seen) < MAX_LISTED:
-                    seen[actor] = name.strip()
+                if actor not in walk.seen and isinstance(name, str) and 0 < len(name.strip()) <= 100 and len(walk.seen) < MAX_LISTED:
+                    walk.seen[actor] = name.strip()
+            self.list_answered += 1
+            if not worked:  # this call of walk_list has made progress: it is one more pass of the walk (a call cut before its first answer is not)
+                worked.append(True)
+                walk.passes += 1
             return len(rows)
 
         def complete():
-            return total is not None and len(seen) >= total
+            return walk.total is not None and len(walk.seen) >= walk.total
 
-        first = ask("")
-        asked = 1
-        if first >= SEARCH_CAP or (total is not None and len(seen) < total):
-            todo = collections.deque(LIST_ALPHABET)
-            while todo and asked < MAX_LIST_QUERIES and not complete():
-                q = todo.popleft()
-                asked += 1
-                if ask(q) >= SEARCH_CAP and len(q) < MAX_LIST_DEPTH:
-                    todo.extend(q + c for c in LIST_ALPHABET + LIST_EXTRA)
-        self.listing, self.listing_at = seen, now
-        self.log.emit("listing", listed=len(seen), total=total if total is not None else "unknown", queries=asked)
-        if total is not None and len(seen) < total:
-            self.log.emit("listing-incomplete", listed=len(seen), total=total)
+        if walk.todo is None:  # the empty query has not been answered yet
+            first = ask("")
+            walk.asked = 1
+            more = first >= SEARCH_CAP or (walk.total is not None and len(walk.seen) < walk.total)
+            walk.todo = collections.deque(LIST_ALPHABET if more else ())
+        rechecked = False
+        while True:
+            while walk.todo and walk.asked < MAX_LIST_QUERIES and not complete():
+                q = walk.todo[0]
+                filled = ask(q) >= SEARCH_CAP
+                walk.todo.popleft()
+                walk.asked += 1
+                if filled and len(q) < MAX_LIST_DEPTH:
+                    walk.todo.extend(q + c for c in LIST_ALPHABET + LIST_EXTRA)
+            # A walk that took more than one pass read its first answer, and with it the console's total, some time ago; characters made since
+            # may be missing from what it read. It stopped because it reached that old total (or its last query): the console is asked its total
+            # again, once, and the walk goes on when the total has grown (so a list is never called whole for want of a character it never asked for).
+            # Also when it ended on its very last query. A re-ask that is cut by the clock is made again by the next call.
+            if rechecked or walk.passes < 2 or walk.asked >= MAX_LIST_QUERIES:
+                break
+            rechecked = True
+            ask("")
+            walk.asked += 1
 
     def read_profiles(self, reader):
+        """_read_profiles, and a pass that runs out of time in it is marked as cut in shared work (see cut_in_shared)."""
+        try:
+            return self._read_profiles(reader)
+        except TimeUp:
+            self.cut_in_shared = True
+            raise
+
+    def _read_profiles(self, reader):
         """Read the profile of every listed player not read yet (or read long ago), keeping only a keyed hash of its Steam id.
         Returns True when every listed player has been read, False when the run's reads ran out first."""
         now = self.clock()
@@ -766,6 +1021,8 @@ class Collector:
             feed = build_portal.with_console_parts(feed, tabs)
             data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status,
                                                storage=storage)
+        except TimeUp:
+            raise  # the pass is out of time: not "too large" and not the console's failure; the pass ends and the ask waits
         except Budget:
             if reader.failures > mark:
                 raise Transient("ConsoleFailed")  # reads that failed were spent again: the console, not the dataset, used them up
@@ -843,6 +1100,7 @@ class Collector:
         result = self.answer(request, reader, room)
         if result != "wait" and isinstance(request.get("s"), str):
             self.blips.pop(("s", self.hash_of(request["s"])), None)
+            self.cuts.pop(self.hash_of(request["s"]), None)
         return result
 
     def answer(self, request, reader, room=None):
@@ -869,11 +1127,18 @@ class Collector:
         if not actors:
             return self.drop(sid, "missing")
         items, reasons, degraded = [], [], 0
+        # Did the build have (nearly) the whole pass to itself? Measured in time, once, before the first character: the list or a profile read again
+        # before it (one cheap re-read of a profile that gave no Steam id, every PROFILE_FAIL_TTL) must not clear the blame, and a second character
+        # that is cut is cut after the first one's reads, which are this player's own work (issue 317).
+        alone = reader.deadline is None or reader.deadline - reader.monotonic() >= ALONE_SHARE * self.max_seconds
         for actor in actors:
             reader.hard = reader.used + MAX_BUILD_READS
             try:
                 text = self.build_dataset(reader, actor, accept_degraded=self.tolerates_optional(("s", self.hash_of(sid))))
                 degraded += self.degraded_taken
+            except TimeUp:
+                self.cut_in_build = alone  # a cut after the list or the profiles had used the pass says nothing about whether the build fits: see run_once
+                raise
             except Unbuildable as e:
                 self.log.emit("unbuildable", err=str(e))
                 reasons.append(str(e))
@@ -1030,6 +1295,9 @@ class Collector:
         """_refresh_one, and the dataset's blip count is cleared on every end but a console failure that ends the pass (Transient)."""
         try:
             result = self._refresh_one(token, reader)
+        except TimeUp as e:
+            self.skipped(str(e))  # one line for a refresh that gave up, whichever read the clock ran out in; no failure count moves
+            raise
         except Transient:
             raise
         except BaseException:
@@ -1053,6 +1321,8 @@ class Collector:
         reader.hard = self.max_reads
         try:
             self.refresh_listing(reader)
+        except TimeUp:
+            raise  # logged once, by refresh_one
         except Budget:
             self.skipped("ReadsRanOut")  # the pass still ends (the callers let Budget through); the line says why nothing was rebuilt
             raise
@@ -1170,14 +1440,16 @@ class Collector:
     def make_reader(self):
         if self.console_factory is not None:
             return self.console_factory()
-        return Reader(self.url, self.key, self.pin, self.allow_http, self.sleep, self.pause, self.max_reads)
+        return Reader(self.url, self.key, self.pin, self.allow_http, self.sleep, self.pause, self.max_reads, self.monotonic, self.max_seconds,
+                      self.slow_seconds)
 
     def run_once(self):
         """One pass: take in the spool, handle waiting requests up to the build cap, then refresh old datasets up to what is left.
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
-        counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0}
+        counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0, "listed": 0}
         self.pass_no += 1
+        self.list_answered = 0
         now = self.clock()
         self.negative = {h: t for h, t in self.negative.items() if t > now}  # a remembered failure is forgotten when it expires
         kept, refused = self.ingest()
@@ -1195,12 +1467,30 @@ class Collector:
             if queue:  # first-time players before refresh asks of players who already have data: a new player is never starved
                 _, link_rows = self.link_table()
                 queue.sort(key=lambda r: self.has_row(link_rows, r["s"]))
+            sits_out, self.sit_out = self.sit_out, None  # cut twice in a row last time: it misses this pass, so the rest and the refreshes run
+            tried = 0
             for request in queue:  # a request leaves the queue the moment it is answered or dropped
                 if builds >= self.max_builds or reader.used >= self.max_reads:
                     break
+                if reader.out_of_time():
+                    raise TimeUp("TimeUp")  # the rest waits in the queue (saved below) for the next pass
+                if request["s"] == sits_out:
+                    continue
                 self.open_tried = self.open_done = 0
+                self.cut_in_build = self.cut_in_shared = False
+                alone, tried = tried == 0, tried + 1  # the first work of the pass has the whole pass to itself
                 try:
                     result = self.handle(request, reader, self.max_builds - builds)
+                except TimeUp:
+                    if self.cut_in_build and alone and self.cut_alone(request):  # a build that had the whole pass and did not fit in it
+                        counts["dropped"] += 1  # after MAX_BLIPS of them: set aside
+                        self.log.emit("dropped", why="retry")
+                    if self.cut_in_shared:
+                        self.cut_key = None  # the list or the profiles ran out the clock, not this request: they go on in the next pass, nobody sits out
+                    elif self.cut_short(("s", request["s"])) and request in self.queue:
+                        self.sit_out = request["s"]  # the second pass in a row it was cut in: behind the others, and it misses the next pass
+                        self.queue = [q for q in self.queue if q is not request] + [request]  # one assignment: a stop signal cannot lose it
+                    raise
                 except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
                     raise  # the pass ends (below); the request waits
                 except Exception:  # anything unforeseen in one request: that request is dropped and not tried again for a while
@@ -1226,9 +1516,18 @@ class Collector:
                 for _, token in due:
                     if builds >= self.max_builds or reader.used >= self.max_reads:
                         break
+                    if reader.out_of_time():
+                        raise TimeUp("TimeUp")  # the rest is due again at the next pass
                     builds += 1
+                    self.cut_in_shared = False
                     try:
                         ok = self.refresh_one(token, reader)
+                    except TimeUp:
+                        if self.cut_in_shared:
+                            self.cut_key = None  # the list or the profiles ran out the clock, not this dataset: it keeps its turn
+                        elif self.cut_short(("t", token)) and token in self.built:
+                            self.built[token]["at"] = int(self.clock())  # cut in twice in a row: it waits another interval, the others go first
+                        raise
                     except Unbuildable as e:
                         self.skipped(str(e))
                         self.built[token]["at"] = int(self.clock())  # the old file stays; try again after another interval
@@ -1241,6 +1540,12 @@ class Collector:
                     else:
                         self.forget(token)  # the portal's files no longer support it; never tried again
             self.fail_streak = 0
+            self.cut_key = None  # a pass that ended whole: the next cut is a first cut again
+        except TimeUp as e:
+            # the pass used its time (or its share of "slow down" waits): what is waiting stays queued and saved, nobody is set aside for
+            # the clock alone, and the next pass comes at the normal interval (fail_streak is not touched: a slow console is no reason to
+            # wait longer to look again). Its own event, not run-stopped: a backlog is no failure and the FLAG watcher counts run-stopped.
+            self.log.emit("run-cut", err=str(e))
         except Budget:
             pass
         except Unsafe as e:
@@ -1273,6 +1578,7 @@ class Collector:
             except OSError:  # the queue is then only in memory; the pass still ends cleanly
                 self.log.emit("run-stopped", err="StateNotSaved")
         counts["waiting"] = len(self.queue)
+        counts["listed"] = self.list_answered if self.list_walk is not None and not self.walk_restarted else 0  # list queries answered by a pass that left the list unfinished (the watcher counts them as progress)
         self.log.emit("run", **counts)
         return counts
 
@@ -1340,7 +1646,9 @@ def build_collector(a, log=None, find=find_age, **kw):
             raise StartError(str(e))
     collector = Collector(config["url"], key, a.datasets, a.links, a.state, a.spool, a.workdir, config.get("pin") or None,
                           config.get("allowHttp", False), config.get("serverLabel"), log=log, pause=a.pause, max_reads=a.max_reads,
-                          max_builds=a.max_builds, max_players=a.max_players, refresh=int(a.refresh_hours * 3600), look=look, **kw)
+                          max_builds=a.max_builds, max_players=a.max_players, refresh=int(a.refresh_hours * 3600),
+                          max_seconds=a.max_seconds, slow_seconds=a.max_slow_seconds,
+                          interval=getattr(a, "interval", DEFAULT_INTERVAL), look=look, **kw)
     if not collector.lock():
         raise StartError("another collector is using the work folder")
     sweep_leftovers(collector.datasets, os.path.dirname(collector.links), collector.workdir, now=collector.clock())
@@ -1411,10 +1719,15 @@ def main(argv=None):
     ap.add_argument("--spool", default=None, help="the folder the portal appends requests to")
     ap.add_argument("--workdir", default=None, help="this collector's own folder (queue, lock)")
     ap.add_argument("--once", action="store_true", help="one pass, then stop")
-    ap.add_argument("--interval", type=int, default=60, help="seconds between passes (default 60)")
+    ap.add_argument("--interval", type=int, default=DEFAULT_INTERVAL, help="seconds between passes (default %d)" % DEFAULT_INTERVAL)
     ap.add_argument("--pause", type=float, default=0.5, help="seconds between console reads (default 0.5)")
     ap.add_argument("--max-reads", type=int, default=400, help="console reads per pass before new work stops (default 400)")
     ap.add_argument("--max-builds", type=int, default=3, help="datasets built per pass (default 3)")
+    ap.add_argument("--max-seconds", type=int, default=PASS_SECONDS,
+                    help="wall-clock seconds one pass may take before no new console read starts (default %d); a pass that runs out "
+                         "of time stops, keeps its queue and the next one goes on" % PASS_SECONDS)
+    ap.add_argument("--max-slow-seconds", type=int, default=SLOW_DOWN_SECONDS,
+                    help="seconds one pass may spend waiting after the console's \"slow down\" answers, in all (default %d)" % SLOW_DOWN_SECONDS)
     ap.add_argument("--max-players", type=int, default=500, help="Steam ids the link table may hold (default 500)")
     ap.add_argument("--refresh-hours", type=float, default=0, help="build a dataset again when it is this old (default 0: never)")
     ap.add_argument("--look-db", default=None, help="JSON naming the read-only database login that reads a character's look settings "
@@ -1426,9 +1739,12 @@ def main(argv=None):
     for name in ("datasets", "links", "state", "spool", "workdir"):
         if getattr(a, name) is None:
             ap.error("--%s is required" % name)
-    for name in ("interval", "max_reads", "max_builds", "max_players"):
+    for name in ("interval", "max_reads", "max_builds", "max_players", "max_seconds", "max_slow_seconds"):
         if getattr(a, name) < 1:
             sys.exit("--%s must be at least 1" % name.replace("_", "-"))
+    for name in ("max_seconds", "max_slow_seconds"):
+        if getattr(a, name) > MAX_LIMIT_SECONDS:
+            sys.exit("--%s must be at most %d" % (name.replace("_", "-"), MAX_LIMIT_SECONDS))
     if a.pause < 0 or a.refresh_hours < 0:
         sys.exit("--pause and --refresh-hours cannot be negative")
     try:

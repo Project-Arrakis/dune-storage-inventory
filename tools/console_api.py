@@ -204,6 +204,11 @@ class Console:
                 self.close()
             return res, body
 
+    def wait(self, seconds):
+        """The pause after a "slow down" answer. A caller with a limit of its own (the hosted collector's pass) overrides this to refuse a
+        wait that would go past it; here it is a plain sleep."""
+        self.sleep(seconds)
+
     def get(self, path, params=None):
         """Return (status, parsed JSON or None). Waits when the console asks us to slow down."""
         target = self.u.path.rstrip("/") + path + ("?" + urlencode(params) if params else "")
@@ -211,7 +216,7 @@ class Console:
             res, body = self._send(target)
             if res.status == 429:
                 wait = res.getheader("retry-after", "")
-                self.sleep(min(int(wait) if re.fullmatch(r"[0-9]{1,6}", wait) else 60, MAX_WAIT))
+                self.wait(min(int(wait) if re.fullmatch(r"[0-9]{1,6}", wait) else 60, MAX_WAIT))
                 continue
             if res.status == 401:
                 raise ConsoleError("the console refused the key (401): wrong, disabled or expired")

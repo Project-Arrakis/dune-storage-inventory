@@ -10,10 +10,14 @@ Before=imperium.service
 # are required. 90 minutes: the collector logs a pass at least once an hour, even while failing. 36 hours: the backup runs nightly.
 # On a host without a collector, delete --collector-silence-minutes 90 (a missing collector would be said as silent).
 ConditionPathExists=/etc/imperium/discord-webhook
+# The webhook is this watcher's OWN: made for it and used by nothing else on the host or elsewhere (the three failure hooks share it, they are
+# the same sender), so deleting it in Discord stops this sender and no other. Never reuse a webhook another script or service already holds.
 
 [Service]
 User=imperium-flags
 Group=imperium-flags
+# The journal group lets the watcher read the log of EVERY service on the host, not only the three it asks for (docs/HOSTED-PORTAL-DEPLOYMENT.md,
+# section 7, "FLAG watcher": a filtered log source needs a change in tools/flag_watcher.py and is not done by this file).
 SupplementaryGroups=systemd-journal
 ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook --collector-silence-minutes 90 --backup-silence-hours 36
 Restart=on-failure
@@ -40,6 +44,18 @@ SystemCallFilter=@system-service
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The network: the one host the webhook address names, and the machine's name resolver, nothing else. READ /etc/resolv.conf FIRST and allow
+# each nameserver address listed there. 127.0.0.53 (the stub resolver of systemd-resolved) is what it lists on Ubuntu, and on Debian only when
+# systemd-resolved is installed: any other address listed must be named too, or no lookup succeeds. REPLACE the documentation value 192.0.2.40
+# with the address range(s) the webhook host name resolves into (the host sits behind a content network, so name its published ranges, not the
+# one address one lookup gave: a list that goes stale stops the alerts, and the watcher then says "could not post" in its log and tries again
+# every half minute). The four units (imperium-flags and the three failure hooks) each hold their own copy of these two lines: they must be
+# identical (systemctl show -p IPAddressAllow imperium-flags imperium-alert-collector imperium-alert-backup imperium-alert-portal). NEEDS A START TEST before it
+# goes live: restart this unit and read "watching" in its log, then run the self-test under the same list: the systemd-run
+# command in docs/HOSTED-PORTAL-DEPLOYMENT.md, section 7a, "Tightened units" (it posts one test message; tell the channel).
+IPAddressDeny=any
+IPAddressAllow=127.0.0.53
+IPAddressAllow=192.0.2.40
 MemoryMax=100M
 
 [Install]

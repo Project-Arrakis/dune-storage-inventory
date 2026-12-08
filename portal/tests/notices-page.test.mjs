@@ -182,10 +182,11 @@ test("the data lines say what the notice of the hosted server says (read, who se
   assert.ok(!/Cloudflare/i.test(pilot.slice(pilot.indexOf("NOTICE = "), pilot.indexOf("SIGN_IN = "))), "nor does the hosted server's notice");
 });
 
-test("what the page says it shows is what the decisions and the threat model say: own data only, a guild's member count and the viewer's own role, a region name and no coordinates", { skip }, () => {
+test("what the page says it shows is what the decisions and the threat model say: own data only, a guild's member count and no role, a region name and no coordinates", { skip }, () => {
   const said = text();
   assert.match(decisions, /A count and the viewer's own role only/);
-  assert.match(said, /Of the other members of your guild only the number of members is shown, with your own role/);
+  assert.match(said, /Of the other members of your guild only the number of members is shown\. A base/);
+  assert.ok(!/own role|your role/i.test(said), "no role is collected or shown, so the page does not say one is");
   const threat = read("../docs/HOSTED-PORTAL-THREAT-MODEL.md");
   assert.match(threat, /Region names, not places/);
   assert.match(said, /by the name of a region \(for example Hagga Rift or Deep Desert\), never by coordinates/);
