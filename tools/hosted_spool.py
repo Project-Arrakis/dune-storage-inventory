@@ -5,7 +5,9 @@ The portal APPENDS one small line when a signed-in player has no data. The colle
 lines and builds that player's dataset. The portal never reads the spool and the collector never trusts a line.
 
   <spool folder>/requests.jsonl      what the portal appends to (a line is {"v":1,"t":<unix seconds>,"s":"<17 digits>"})
-  <spool folder>/requests.work       what the collector renames it to before reading (so a new line goes to a new file; the collector keeps the asks in its saved queue before it deletes this one, and an ask read twice is one ask)
+  <spool folder>/requests.work       what the collector renames it to before reading (so a new line goes to a new file; the collector keeps the asks in its saved queue before it moves this one on, and an ask read twice is one ask)
+  <spool folder>/requests.held-<N>   the same file once its first N bytes are in the collector's saved queue. The collector keeps it for one more pass and reads
+                                     what was written after byte N before it deletes it, so an append that was under way when the file was renamed is not lost
 
 A line holds only a Steam id of the 17-digit shape, a time and a version number: nothing in it is ever used as a path, a
 command or a name. The file is bounded (MAX_BYTES): when it is full the portal drops the request and the player asks again by
@@ -15,6 +17,8 @@ import json, os, re, stat
 
 FILE = "requests.jsonl"
 WORK = "requests.work"
+HELD = "requests.held-"      # + the number of bytes of the file that are already in the collector's saved queue
+HELD_NAME = re.compile(re.escape(HELD) + r"([0-9]{1,9})")
 STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id: the same shape every other tool checks
 MAX_BYTES = 64 * 1024        # the spool file never grows past this (about 1300 requests)
 MAX_LINE = 200               # a line longer than this is not ours
@@ -57,6 +61,17 @@ def append(folder, steam_id, now):
         return "error"
     finally:
         os.close(fd)
+
+
+def held_name(taken):
+    """The name the work file gets once its first `taken` bytes are in the collector's saved queue."""
+    return HELD + str(int(taken))
+
+
+def held_offset(name):
+    """How many bytes of a file of that name are already in the collector's queue, or None when the name is not a held file's."""
+    found = HELD_NAME.fullmatch(name)
+    return int(found.group(1)) if found else None
 
 
 def parse_line(raw, now):
