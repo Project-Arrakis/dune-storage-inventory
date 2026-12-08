@@ -777,13 +777,15 @@ class SeveralDatasets(unittest.TestCase):
         for browser in (self.a, second):  # every session of A ends
             self.assertEqual(browser.get("/portal/data/d1.json")[0], 404)
             self.assertEqual(browser.get("/portal/data/d2.json")[0], 404)
-        # a later push of either file is deleted on the next request and never served
+        # a later push of either file is never served, and the timer's next tick deletes it (a request does not: issue 237)
         data = build_hosted.hosted_dataset(feed("Aab", 3), {}, 3, "S3")
         with open(paths["Aab"], "w", encoding="utf-8") as f:
             json.dump(data, f)
         again = Browser(self.env)
         self.env.sign_in(again, STEAM_A)
         self.assertEqual(again.get("/portal/data/d1.json")[0], 404)
+        self.assertTrue(os.path.exists(paths["Aab"]))  # on the disk until the tick, never served
+        self.env.app.maintain()
         self.assertFalse(os.path.exists(paths["Aab"]))
         self.assertEqual(self.b.get("/portal/data/d1.json")[0], 200)  # B is untouched
         status, _, body = again.post("/unlink", {"confirm": "delete"})  # A has nothing left: said so, nothing is "deleted" again
@@ -1620,7 +1622,7 @@ class Hardening(unittest.TestCase):
         self.assertEqual(statuses, [404, 404] + [200] * hosted_pilot.MAX_PLAYER_SESSIONS)  # the two oldest went
         self.assertEqual(other.get("/portal/data/d1.json")[0], 200)  # another player's session is not touched
 
-    def test_a_revoked_file_that_comes_back_is_deleted_on_the_next_request_and_never_served(self):
+    def test_a_revoked_file_that_comes_back_is_deleted_on_the_next_tick_and_never_served(self):
         env = Env(self)
         a = Browser(env)
         env.sign_in(a, STEAM_A)
@@ -1631,10 +1633,12 @@ class Hardening(unittest.TestCase):
             json.dump(build_hosted.hosted_dataset(feed("Aaa", 1), {}, 1, "S1"), f)
         self.assertTrue(os.path.exists(path))
         again = Browser(env)
-        self.assertEqual(again.get("/")[0], 200)  # any request: the pilot looks at its revoked list
-        self.assertFalse(os.path.exists(path))
+        self.assertEqual(again.get("/")[0], 200)  # a request does not sweep (issue 237) ...
+        self.assertTrue(os.path.exists(path))
         env.sign_in(again, STEAM_A)
-        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)
+        self.assertEqual(again.get("/portal/data/d1.json")[0], 404)  # ... and the file is not served while it waits
+        env.app.maintain()  # the timer's tick
+        self.assertFalse(os.path.exists(path))
         self.assertTrue(os.path.exists(os.path.join(env.datasets, env.tokens["Bbb"])))  # only the revoked one
 
     def test_the_server_will_not_start_without_its_revoked_list_unless_told_to_make_one(self):
