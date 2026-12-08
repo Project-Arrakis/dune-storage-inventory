@@ -68,8 +68,8 @@ class Messages(unittest.TestCase):
 
     def test_the_texts_match_what_the_portal_really_writes(self):
         import hosted_pilot
-        row = {"steam_id": "7656" + "1198000000001", "dataset": "a" * 32 + ".json", "status": "disputed"}
-        links = hosted_pilot.Links([row, dict(row, steam_id="7656" + "1198000000002"), {"junk": 1}], b"k")
+        row = {"steam_id": "7656" + "1190000000001", "dataset": "a" * 32 + ".json", "status": "disputed"}
+        links = hosted_pilot.Links([row, dict(row, steam_id="7656" + "1190000000002"), {"junk": 1}], b"k")
         self.assertTrue(links.flags)
         for flag in links.flags:
             self.assertIsNotNone(flag_watcher.message_for("FLAG: " + flag), flag)
