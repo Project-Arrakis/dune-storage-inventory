@@ -764,9 +764,14 @@ def _label(value, limit=80):
 
 
 def _amount(value):
-    """_num, but a number in the range of platform ids is no amount (the hosted build refuses the dataset that holds one)."""
+    """_num, but a number that is, or holds, a platform id is no amount (the hosted build refuses the dataset that holds one): one in the
+    range whatever its sign, and one longer or negative whose digits begin with the id shape (build_hosted.steam_number says the same)."""
     n = _num(value)
-    return None if n is not None and STEAM_LOW <= n <= STEAM_HIGH else n
+    if n is None:
+        return None
+    if STEAM_LOW <= abs(n) <= STEAM_HIGH or (isinstance(n, int) and STEAM_TEXT.search(str(abs(n)))):
+        return None
+    return n
 
 
 def _iso(text):
@@ -1495,7 +1500,9 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                 gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
     unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
     numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
-    override = {str(k): str(v) for k, v in (sietch_override or {}).items()}
+    # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
+    # name is used for that partition (issue 302)
+    override = {str(k): str(v) for k, v in (sietch_override or {}).items() if _unshaped(str(v)) is not None}
     wanted = {b["partitionMap"] for b in live if str(b["partition_id"]) not in override}
     names = sietch_names(console, wanted, warnings)
 
@@ -1504,8 +1511,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         base_id, partition = str(b["base_id"]), str(b["partition_id"])
         # the Sietch name (the operator's own or the console's) is cleaned like every other name: one shaped like a platform id would stop
         # the whole hosted dataset, so it is left out and the numbered name stands (issue 302). Not cut: its length is as it was.
-        sietch = (_unshaped(override.get(partition) or None) or _unshaped(names.get((b["partitionMap"], partition)))
-                  or "Partition %s" % partition)
+        sietch = override.get(partition) or _unshaped(names.get((b["partitionMap"], partition))) or "Partition %s" % partition
         name = numbered.get(base_id) or b.get("name")
         # a name shaped like a platform id would stop the whole hosted dataset: the field is left out here, at the source (issue 238)
         bases.append({"id": base_id, "name": _unshaped(name), "map": _unshaped(b.get("map")), "ownership": "Owned",

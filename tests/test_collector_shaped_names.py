@@ -242,6 +242,14 @@ class Cleaner(unittest.TestCase):
         self.assertEqual(console_api._text("x" * 70 + "7656119" + "012345678", 80), "x" * 70 + "7656119012")  # nine digits: no id; cut as before
         self.assertEqual(console_api._text("x" * 79 + "yz", 80), "x" * 79 + "y")
 
+    def test_a_lookalike_of_the_shape_is_not_dropped_today(self):
+        """Documents what the check does not do (filed separately, not changed here): the shape is ASCII digits, in a row. The same digits in
+        another script, or with a space between them, are kept."""
+        fullwidth = "".join(chr(0xFF10 + int(c)) for c in SHAPED)
+        spaced = SHAPED[:7] + " " + SHAPED[7:]
+        self.assertEqual(console_api._text("Camp " + fullwidth), "Camp " + fullwidth)
+        self.assertEqual(console_api._text(spaced), spaced)
+
     def test_the_id_shape_is_the_same_in_every_tool_that_checks_for_it(self):
         """Issue 302: the shape lives in several files and nothing tied them together. A change to one without the others would let a text
         pass one check and stop the dataset at the next, or the other way round."""
@@ -251,6 +259,18 @@ class Cleaner(unittest.TestCase):
                             ("make_links.STEAM_ID", make_links.STEAM_ID), ("hosted_pilot.STEAM_ID", hosted_pilot.STEAM_ID)):
             self.assertEqual((other.pattern, other.flags), (shape.pattern, shape.flags), name)
         self.assertEqual((console_api.STEAM_LOW, console_api.STEAM_HIGH), (build_hosted.STEAM_LOW, build_hosted.STEAM_HIGH))
+        # a sixth copy is seen: every tool that writes the shape's start is one of these, named here, so a new one is read by a person
+        known = {"build_hosted.py", "console_api.py", "hosted_pilot.py", "hosted_spool.py", "make_links.py"}
+        tools = os.path.join(HERE, "..", "tools")
+        holders = set()
+        for name in sorted(os.listdir(tools)):
+            if name.endswith(".py"):
+                with open(os.path.join(tools, name), encoding="utf-8") as f:
+                    if "7656119" in f.read():
+                        holders.add(name)
+        self.assertEqual(holders, known)
+        # hosted_pilot also writes it inside the sign-in address it accepts: that one must take the same ids
+        self.assertEqual(hosted_pilot.CLAIMED.pattern.count(shape.pattern), 1)
         # and they agree on what they see: the made-up id, with text around it, is found by both; a near miss by neither
         for text, found in (("Camp " + SHAPED, True), (SHAPED + "9", True), ("7656118" + "0123456789", False), ("7656119" + "012345678", False)):
             self.assertEqual(bool(shape.search(text)), found, text)
@@ -280,12 +300,12 @@ class SietchOverride(unittest.TestCase):
         self.addCleanup(console.close)
         return [b["sietch"] for b in console_api.fetch(console, "Tester", sietch_override=override)["player"]["bases"]]
 
-    def test_a_shaped_name_of_the_operator_is_set_aside_for_the_consoles_name_or_else_the_numbered_name(self):
+    def test_a_shaped_name_of_the_operator_is_set_aside_for_the_consoles_clean_name(self):
         self.assertEqual(self.sietches({"1": "Mine"}), ["Mine", "Sietch Sample"])
-        # the console is not asked for a partition the operator named, so with every partition named the numbered name stands
-        self.assertEqual(self.sietches({"1": "Mine " + SHAPED, "2": SHAPED}), ["Partition 1", "Partition 2"])
-        # the console was asked for the other partition and named both: its clean name stands
+        # a shaped name of the operator's is set aside before the console is asked, so the console's own clean name stands
+        self.assertEqual(self.sietches({"1": "Mine " + SHAPED, "2": SHAPED}), ["Sietch Example", "Sietch Sample"])
         self.assertEqual(self.sietches({"1": "Mine " + SHAPED}), ["Sietch Example", "Sietch Sample"])
+        self.assertEqual(self.sietches({"1": "Mine " + SHAPED, "2": "Camp"}), ["Sietch Example", "Camp"])
 
     def test_with_no_name_from_the_console_a_shaped_name_gives_the_numbered_name(self):
         self.fake.override["/api/sietches/dimensions"] = (403, {"error": "missing scope"})

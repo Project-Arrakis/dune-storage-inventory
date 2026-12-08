@@ -129,13 +129,16 @@ HOSTED_ALLOW = hosted_allow()
 
 
 def steam_number(value):
-    """True for a number (an int, or an integral float) in the range of 17-digit Steam ids. A bool is not a number here."""
+    """True for a number (an int, or an integral float) in the range of 17-digit Steam ids, whatever its sign, or whose digits hold the shape
+    of one (a longer number, a negative one). A bool is not a number here. console_api._amount says the same for what the collector copies."""
     if isinstance(value, bool):
         return False
-    if isinstance(value, int):
-        return STEAM_LOW <= value <= STEAM_HIGH
     if isinstance(value, float):
-        return value == value and abs(value) != float("inf") and value.is_integer() and STEAM_LOW <= value <= STEAM_HIGH
+        if not (value == value and abs(value) != float("inf") and value.is_integer()):
+            return False
+        value = int(value)
+    if isinstance(value, int):
+        return STEAM_LOW <= abs(value) <= STEAM_HIGH or bool(STEAM_ID.search(str(abs(value))))
     return False
 
 

@@ -48,6 +48,47 @@ class Amounts(unittest.TestCase):
         with mock.patch.dict(fake_console.PLAYER_ROUTES, routes):
             return console_api.player_status(self.console(), "Tester")
 
+    def test_a_negative_or_longer_number_that_holds_the_id_shape_is_no_amount_either(self):
+        """The id's 17 digits are in the dataset whatever the sign and whatever follows them, so both are dropped, and the last check
+        (build_hosted.steam_number) says the same for each, as a number and as the console's text."""
+        longer = ID_TEXT + "0"  # 18 digits, above the range, the id as its first 17
+        for what, value in (("negative text", "-" + ID_TEXT), ("negative number", -ID_NUMBER), ("18 digits, text", longer),
+                            ("18 digits, number", int(longer)), ("20 digits, number", int(ID_TEXT + "000")),
+                            ("a float", float(ID_NUMBER)), ("a negative float", -float(ID_NUMBER)), ("a longer float", float(int(longer))),
+                            ("a plain number in the range", ID_NUMBER)):
+            with self.subTest(what):
+                self.assertIsNone(console_api._amount(value))
+                number = value if not isinstance(value, str) else int(value)
+                self.assertTrue(build_hosted.steam_number(number))
+        for value in (0, -5, 12345, "100097031961", -100097031961, 76561189999999999, 1e20, 12.5):  # nothing like an id is kept as before
+            with self.subTest(value):
+                self.assertEqual(console_api._amount(value), console_api._num(value))
+                self.assertIsNotNone(console_api._amount(value))
+                self.assertFalse(build_hosted.steam_number(value))
+        # a lookalike (the number split by a space) is no number at all to the amount helper; other lookalikes are not covered here
+        self.assertIsNone(console_api._amount(ID_TEXT[:7] + " " + ID_TEXT[7:]))
+
+    def test_a_negative_or_longer_wallet_balance_and_exchange_price_is_left_out_and_the_rest_stays(self):
+        def row(value):
+            def edit(answer):
+                answer["rows"][0]["balance"] = value
+            return edit
+
+        for value in ("-" + ID_TEXT, -ID_NUMBER, ID_TEXT + "0", int(ID_TEXT + "0000")):
+            with self.subTest("balance", value=value):
+                status = self.wallet(currency=row(value))
+                self.assertEqual(build_hosted.forbidden_keys(status), [])
+                self.assertNotIn("solarisWallet", status)
+                self.assertEqual(status["houseCredit"], 100063230)
+                self.assertEqual([r["label"] for r in status["currencies"]], ["House Credit", "Scrip"])
+            with self.subTest("price", value=value):
+                rows = ROWS(3)
+                rows[1]["lowest_price"] = value
+                _, items, _ = self.exchange(rows=rows)
+                self.assertEqual(build_hosted.forbidden_keys(items), [])
+                self.assertNotIn("lowestPrice", items["items"][1])
+                self.assertEqual([i["lowestPrice"] for i in (items["items"][0], items["items"][2])], [10, 12])
+
     def test_the_wallet_as_the_console_sends_it_is_all_there(self):
         status = self.wallet()
         self.assertEqual((status["solarisBackpack"], status["iceBackpack"], status["solarisWallet"], status["houseCredit"]),
