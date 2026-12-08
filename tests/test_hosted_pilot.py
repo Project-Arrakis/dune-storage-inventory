@@ -16,7 +16,7 @@ import build_hosted, hosted_pilot  # noqa: E402
 from test_build_hosted import feed, markers  # noqa: E402
 from portal_guards import load_budgets  # noqa: E402
 
-STEAM_A, STEAM_B, STEAM_C = ("7656" + "1198000000001", "7656" + "1198000000002", "7656" + "1198000000003")
+STEAM_A, STEAM_B, STEAM_C = ("7656" + "1190000000001", "7656" + "1190000000002", "7656" + "1190000000003")
 SIGNED = "signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle"
 
 # The signed-in server's content policy and security header values, pinned by value (issue 250). They are written out here, not read from hosted_pilot, so that a
@@ -394,7 +394,7 @@ class SignIn(unittest.TestCase):
             "extra path": {"openid.claimed_id": "https://steamcommunity.com/openid/id/%s/x" % STEAM_A},
             "short id": {"openid.claimed_id": "https://steamcommunity.com/openid/id/" + STEAM_A[:-1]},
             "long id": {"openid.claimed_id": "https://steamcommunity.com/openid/id/" + STEAM_A + "0"},
-            "not a steam id": {"openid.claimed_id": "https://steamcommunity.com/openid/id/12345678901234567"},
+            "not a steam id": {"openid.claimed_id": "https://steamcommunity.com/openid/id/" + "1234567" + "8901234567"},
             "identity differs": {"openid.identity": "https://steamcommunity.com/openid/id/" + STEAM_B},
             "wrong endpoint": {"openid.op_endpoint": "https://evil.example/openid/login"},
             "wrong mode": {"openid.mode": "cancel"},
@@ -2566,7 +2566,7 @@ class MalformedRows(unittest.TestCase):
 
     def test_a_bad_steam_id_next_to_a_usable_dataset_freezes_that_dataset(self):
         ta, = self.tokens(1)
-        for sid in ("123", "7656119" + "9" * 9, "7656119" + "9" * 11, None, 12345678901234567, STEAM_A + " ", "x" + STEAM_A):
+        for sid in ("123", "7656119" + "9" * 9, "7656119" + "9" * 11, None, int("1234567" + "8901234567"), STEAM_A + " ", "x" + STEAM_A):
             links = hosted_pilot.Links([{"steam_id": STEAM_A, "dataset": ta}, {"steam_id": sid, "dataset": ta}], self.key)
             self.assertEqual(links.active, {}, sid)
             self.assertTrue(links.is_frozen(self.player(STEAM_A)), sid)
