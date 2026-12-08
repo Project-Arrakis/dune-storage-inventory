@@ -90,15 +90,18 @@ def read_requests(path, now):
     return [sid for sid, _ in asks], refused
 
 
-def read_asks(path, now):
-    """([(Steam id, time written)] in file order, how many lines were refused) from a spool file the collector owns. A link or anything that is
-    not a plain file is refused whole. Reads at most MAX_READ bytes; the rest counts as refused."""
+def read_asks(path, now, start=0):
+    """([(Steam id, time written)] in file order, how many lines were refused) from a spool file the collector owns, from byte `start` on (a
+    held file's first bytes are already queued). A link or anything that is not a plain file is refused whole. Reads at most MAX_READ bytes;
+    the rest counts as refused."""
     flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
              | getattr(os, "O_NONBLOCK", 0))  # a pipe put in the file's place opens at once and is then refused, never waited on
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return [], 1
+        if start > 0:
+            os.lseek(fd, start, os.SEEK_SET)
         chunks, size = [], 0
         while size <= MAX_READ:
             part = os.read(fd, 65536)
