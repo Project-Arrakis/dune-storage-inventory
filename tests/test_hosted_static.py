@@ -687,6 +687,7 @@ class Answers(unittest.TestCase):
             f.write("on\n")  # already on when the server starts
         env = Env(self, app_kw=dict(vendor_dir=vendor, switch_file=switch_file))  # make_server must not raise
         self.assertIsNone(env.app.vendored)
+        self.assertIn("app.js", env.app.vendored_failure)  # for the start-up FLAG line: a public file name, never in the log
         a = Browser(env)
         env.sign_in(a, STEAM_A)
         self.assertEqual(Browser(env).get("/")[0], 200)  # the sign-in page
@@ -707,6 +708,22 @@ class Answers(unittest.TestCase):
         switch(env, "off")
         switch(env, "on\n")
         self.assertEqual(a.get("/app.js")[0], 200)
+        self.assertIsNone(env.app.vendored_failure)
+
+    def test_a_wrong_tree_with_the_switch_off_starts_and_is_not_looked_at(self):
+        vendor, switch_dir = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, vendor, True)
+        self.addCleanup(shutil.rmtree, switch_dir, True)
+        write_tree(vendor, SYNTHETIC)
+        with open(os.path.join(vendor, "tau", "app.js"), "wb") as f:
+            f.write(b"tampered")
+        switch_file = os.path.join(switch_dir, "sw")
+        with open(switch_file, "w", encoding="utf-8") as f:
+            f.write("off")
+        env = Env(self, app_kw=dict(vendor_dir=vendor, switch_file=switch_file))
+        self.assertIsNone(env.app.vendored)
+        self.assertIsNone(env.app.vendored_failure)
+        self.assertNotIn("event=vendored", env.logbuf.getvalue())
 
     def test_the_switch_file_is_beside_the_state_file_by_default_and_the_default_is_off(self):
         env = Env(self)
