@@ -507,6 +507,19 @@ class Actions(unittest.TestCase):
         status, _, _ = Browser(self.env).post("/logout", csrf="x" * 43)
         self.assertEqual(status, 403)
 
+    def test_a_form_with_more_than_ten_fields_is_a_400_not_a_500_and_ten_still_work(self):
+        eleven = {"f%d" % n: "x" for n in range(10)}  # ten of ours and the token: eleven fields
+        status, _, _ = self.a.post("/logout", eleven)
+        self.assertEqual(status, 400)
+        self.assertTrue(self.still_signed_in())
+        status, _, _ = self.a.post("/unlink", dict(eleven, confirm="delete"))
+        self.assertEqual(status, 400)
+        self.assertTrue(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Aaa"])))
+        self.assertNotIn("err=ValueError", self.env.logbuf.getvalue())
+        self.assertNotIn(" 500 ", self.env.logbuf.getvalue())
+        ten = {"f%d" % n: "x" for n in range(9)}  # nine of ours and the token: ten fields, the most there is room for
+        self.assertEqual(self.a.post("/logout", ten)[0], 303)
+
     def test_sign_out_ends_only_this_session_and_sign_out_everywhere_ends_all_of_the_players(self):
         second = Browser(self.env)
         self.env.sign_in(second, STEAM_A)

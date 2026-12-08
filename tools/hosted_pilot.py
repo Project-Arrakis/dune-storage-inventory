@@ -2056,7 +2056,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.connection.settimeout(self.timeout)
             return self.plain(408, "Request timeout")
         self.connection.settimeout(self.timeout)
-        form = dict(parse_qsl(raw_body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=10))
+        try:
+            form = dict(parse_qsl(raw_body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=10))
+        except ValueError:  # more fields than the parser allows: the sender's mistake, a plain 400 (not a failure here)
+            return self.plain(400, "Bad request")
         origin_ok = self.headers.get("Origin") == app.origin
         fetch_ok = self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
         token_ok = session is not None and hmac.compare_digest(str(form.get("csrf", "")).encode(), session["csrf"].encode())
