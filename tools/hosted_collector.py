@@ -396,17 +396,28 @@ def plain_file(path, limit):
         raise OSError("not a plain file of a sane size")
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # 0 where the platform has none (Windows): read_plain then compares the name with what it opened
+
+
 def read_plain(path, limit):
     """The bytes of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there). The file is opened ONCE, without
     following a link (O_NOFOLLOW) and without blocking on a pipe (O_NONBLOCK), and the descriptor itself is then checked (fstat: a regular
-    file of at most `limit` bytes) and read, at most `limit` bytes. Nothing is checked by name and opened by name afterwards, so whoever can
-    write the folder cannot swap a link or a pipe in between: the check and the read are about the same open file."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    file with one name, of at most `limit` bytes) and read, at most `limit` bytes. Nothing is checked by name and opened by name afterwards,
+    so whoever can write the folder cannot swap a link or a pipe in between: the check and the read are about the same open file. Where the
+    platform has no O_NOFOLLOW, the name is looked at first (a link is refused) and must be the very file that was opened (same inode and
+    device, where the platform gives them). A file with more than one name (a hard link) is refused: the files the collector itself writes
+    have exactly one."""
+    flags = os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    named = None if NOFOLLOW else os.lstat(path)
+    if named is not None and not stat.S_ISREG(named.st_mode):
+        raise OSError("not a plain file of a sane size")
     fd = os.open(path, flags)
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or info.st_nlink != 1:
             raise OSError("not a plain file of a sane size")
+        if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
+            raise OSError("the name changed while it was opened")
         chunks, room = [], limit + 1  # one byte more than allowed: a file that grew after the fstat is refused, not cut
         while room > 0:
             chunk = os.read(fd, min(room, 1 << 20))

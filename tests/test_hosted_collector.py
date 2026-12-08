@@ -3,7 +3,7 @@
 Everything runs against the fake console on a loopback port and a stand-in for the `age` program (tests/fake_age.py). Nothing
 reaches a real console. Every Steam id and every secret-shaped text is built from parts so no public-safety scan reads it as real.
 """
-import argparse, contextlib, io, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time, unittest
+import argparse, contextlib, io, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2383,6 +2383,83 @@ class ConsoleTrouble(unittest.TestCase):
 
     # -- one checked descriptor (#298): the file is opened once, never by a name that was checked a moment before --------------------
 
+    @staticmethod
+    def within(seconds, call, *pipes):
+        """call() in a thread, which must end within `seconds` (a lost O_NONBLOCK would block the open of a pipe for good: the test then
+        FAILS in `seconds` instead of stalling the run). The pipes are opened for writing at the end so that a blocked thread ends."""
+        box = {}
+
+        def run():
+            try:
+                box["value"] = call()
+            except BaseException as e:  # carried to the caller
+                box["error"] = e
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(seconds)
+        stuck = thread.is_alive()
+        for pipe in pipes:
+            try:
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+        if stuck:
+            raise AssertionError("blocked for more than %s seconds on a pipe" % seconds)
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def test_read_plain_refuses_a_file_that_grew_past_the_cap_after_the_size_was_read_and_reads_a_file_of_exactly_the_cap(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "grown.json")
+        with open(path, "wb") as f:
+            f.write(b"x" * 11)
+        real = os.fstat
+
+        def small(fd):  # the size as it was before the file grew
+            info = real(fd)
+            return os.stat_result((info.st_mode, info.st_ino, info.st_dev, info.st_nlink, info.st_uid, info.st_gid, 0, int(info.st_atime), int(info.st_mtime), int(info.st_ctime)))
+
+        with mock.patch.object(os, "fstat", small):
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(path, 10)  # 11 bytes behind a size of 0: refused, not cut to 10
+            with open(path, "wb") as f:
+                f.write(b"y" * 10)
+            self.assertEqual(hosted_collector.read_plain(path, 10), b"y" * 10)  # exactly the cap reads back whole
+
+    def test_read_plain_refuses_a_file_with_more_than_one_name(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path, other = os.path.join(folder, "one.json"), os.path.join(folder, "two.json")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        self.assertEqual(hosted_collector.read_plain(path, 10), b"{}")
+        os.link(path, other)
+        for name in (path, other):
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(name, 10)
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "needs links")
+    def test_read_plain_without_o_nofollow_still_refuses_a_link_and_a_name_swapped_after_it_was_looked_at(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        plain, decoy, link = (os.path.join(folder, n) for n in ("plain.json", "decoy.json", "link.json"))
+        for name in (plain, decoy):
+            with open(name, "wb") as f:
+                f.write(b"{}")
+        os.symlink(plain, link)
+        with mock.patch.object(hosted_collector, "NOFOLLOW", 0):  # the platform has no O_NOFOLLOW
+            self.assertEqual(hosted_collector.read_plain(plain, 10), b"{}")
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(link, 10)  # lstat shows a link
+            with self.pretend_checked(link, decoy), self.assertRaises(OSError):
+                hosted_collector.read_plain(link, 10)  # lstat showed a plain file; the open went to another one
+        with mock.patch.object(hosted_collector, "NOFOLLOW", 0), mock.patch.object(os, "open", side_effect=AssertionError("opened")):
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(link, 10)  # a link is refused before anything is opened
+
     def test_read_plain_opens_one_descriptor_and_refuses_a_link_a_pipe_a_folder_and_a_file_over_the_cap(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)
@@ -2407,10 +2484,8 @@ class ConsoleTrouble(unittest.TestCase):
         if hasattr(os, "mkfifo"):
             pipe = os.path.join(folder, "pipe.json")
             os.mkfifo(pipe)
-            started = time.time()
             with self.assertRaises(OSError):
-                hosted_collector.read_plain(pipe, 100)  # opened without blocking, then refused by fstat
-            self.assertLess(time.time() - started, 20)
+                self.within(20, lambda: hosted_collector.read_plain(pipe, 100), pipe)  # opened without blocking, then refused by fstat
 
     @staticmethod
     def pretend_checked(target, decoy):
@@ -2442,6 +2517,9 @@ class ConsoleTrouble(unittest.TestCase):
         same = json.dumps({"player": {"overview": {"characterName": "A"}}})
         with self.pretend_checked(old, decoy):
             self.assertFalse(collector.no_poorer(same, old))
+        copy = os.path.join(rig.work, "copy.json")  # the positive control: a plain copy of the same file is read and compared
+        shutil.copyfile(outside, copy)
+        self.assertTrue(collector.no_poorer(same, copy))
         # the scrub: a dataset name that is a link to a file with a position in it is neither read nor rewritten
         name = "0" * 32 + ".json"
         path = os.path.join(rig.datasets, name)
@@ -2463,13 +2541,21 @@ class ConsoleTrouble(unittest.TestCase):
         os.mkfifo(rig.links)
         old = os.path.join(rig.work, "old.json")
         os.mkfifo(old)
-        os.mkfifo(os.path.join(rig.datasets, "1" * 32 + ".json"))
-        started = time.time()
-        with self.assertRaises(hosted_collector.Unsafe):
-            collector.link_table()
-        self.assertFalse(collector.no_poorer("{}", old))
-        self.assertEqual(collector.scrub_old_datasets(), 0)
-        self.assertLess(time.time() - started, 20)
+        piped = os.path.join(rig.datasets, "1" * 32 + ".json")
+        os.mkfifo(piped)
+        plain = os.path.join(rig.work, "plain.json")  # the positive control: the same text in a plain file is read and compared
+        with open(plain, "w", encoding="utf-8") as f:
+            f.write('{"player": {"overview": {"characterName": "A"}}}')
+        same = '{"player": {"overview": {"characterName": "A"}}}'
+
+        def calls():
+            with self.assertRaises(hosted_collector.Unsafe):
+                collector.link_table()
+            self.assertFalse(collector.no_poorer(same, old))
+            self.assertEqual(collector.scrub_old_datasets(), 0)
+            return collector.no_poorer(same, plain)
+
+        self.assertTrue(self.within(20, calls, rig.links, old, piped))
 
     def test_a_link_row_with_odd_types_does_not_crash_the_collector(self):
         rig = Rig(self)
