@@ -19,6 +19,16 @@ After=network-online.target imperium-portfilter.service
 Wants=network-online.target
 # the port filter is part of the trusted-proxy setting (the filter is what keeps other machines off this port): no filter, no portal
 Requires=imperium-portfilter.service
+# A start limit and a failure hook (issue 318). Without them a portal that cannot start was restarted every 5 seconds for ever (five starts in
+# ten seconds, systemd's default limit, is never reached at a 5 second wait) and nobody was told. Now: eight starts within ten minutes pass and
+# the ninth is refused (every start counts, automatic or by hand, so the limit is reached about two minutes into a loop at the 15 second wait
+# below). The unit is then in the failed state: it STAYS DOWN until the operator has put the cause right and run "systemctl reset-failed
+# imperium" and "systemctl start imperium", and the hook below tells the operator on Discord at that moment (the alert watcher also reads
+# systemd's own "start-limit-hit" line as a second way to say it). The interval must stay longer than the burst times RestartSec, or the limit
+# can never be reached. A restart of imperium-portfilter restarts this unit too (Requires=) and counts as a start.
+StartLimitIntervalSec=600
+StartLimitBurst=8
+OnFailure=imperium-alert-portal.service
 
 [Service]
 Type=simple
@@ -37,9 +47,10 @@ ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/hosted_pilot.py \
   --trusted-proxy 192.0.2.30 \
   --forwarded-header CF-Connecting-IP \
   --keep-sessions
-# a failure restarts it after a short wait; systemd stops it with SIGTERM, which the server handles (it saves the sessions)
+# a failure restarts it after a short wait (up to the start limit above; a loop of slow crashes is said by the alert watcher); systemd stops it with SIGTERM, which the server handles (it saves
+# the sessions)
 Restart=on-failure
-RestartSec=5
+RestartSec=15
 TimeoutStopSec=30
 
 # who it is and what it can touch

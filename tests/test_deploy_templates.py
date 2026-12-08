@@ -16,9 +16,15 @@ FILTER_RULES = os.path.join(DEPLOY, "imperium", "imperium-portfilter.nft")
 RETENTION = os.path.join(DEPLOY, "imperium", "imperium-journald-retention.conf")
 VERIFY = os.path.join(DEPLOY, "imperium", "imperium-verify-commit.sh")
 COLLECTOR_UNIT = os.path.join(DEPLOY, "hosted-collector", "imperium-collector.service")
+BACKUP_UNIT = os.path.join(DEPLOY, "imperium", "imperium-backup.service")
+BACKUP_SCRIPT = os.path.join(DEPLOY, "imperium", "imperium-backup.sh")
+FLAGS_UNIT = os.path.join(DEPLOY, "imperium", "imperium-flags.service")
+ALERT_UNITS = (os.path.join(DEPLOY, "imperium", "imperium-alert-collector.service"), os.path.join(DEPLOY, "imperium", "imperium-alert-backup.service"),
+               os.path.join(DEPLOY, "imperium", "imperium-alert-portal.service"))
+STUB_RESOLVER = "127.0.0.53"
 TEMPLATES = ("imperium.service", "imperium-portfilter.service", "imperium-portfilter.nft", "imperium-journald-retention.conf",
              "imperium-verify-commit.sh", "imperium-collector.service", "imperium-backup.service", "imperium-flags.service",
-             "imperium-alert-collector.service", "imperium-alert-backup.service")
+             "imperium-alert-collector.service", "imperium-alert-backup.service", "imperium-alert-portal.service")
 
 
 def read(path):
@@ -26,14 +32,32 @@ def read(path):
         return f.read()
 
 
-def settings(path):
-    """name -> list of values, with continuation lines joined and comments dropped."""
-    out = {}
+def settings(path, section=None):
+    """name -> list of values, with continuation lines joined and comments dropped. With SECTION ("Unit", "Service", "Install") only the
+    lines of that section count: an option in the wrong section does nothing in systemd, so it must not satisfy a test."""
+    out, current = {}, None
     for raw in read(path).replace("\\\n", " ").splitlines():
-        if "=" in raw and not raw.lstrip().startswith(("#", ";")):
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+        elif "=" in raw and not raw.lstrip().startswith(("#", ";")) and (section is None or current == section):
             name, _, value = raw.partition("=")
             out.setdefault(name.strip(), []).append(value.strip())
     return out
+
+
+def comment_above(path, needle):
+    """The comment block above the first line that starts with NEEDLE, past at most three directive lines of the same group."""
+    lines = read(path).split("\n")
+    at = [k for k, l in enumerate(lines) if l.startswith(needle)][0]
+    k, skipped = at - 1, 0
+    while k >= 0 and not lines[k].startswith("#") and skipped < 3:
+        k, skipped = k - 1, skipped + 1
+    block = []
+    while k >= 0 and lines[k].startswith("#"):
+        block.append(lines[k])
+        k -= 1
+    return "\n".join(reversed(block))
 
 
 def deploy_files():
@@ -98,6 +122,34 @@ class PortalUnit(unittest.TestCase):
         self.assertIn("imperium-portfilter.service", " ".join(s["Requires"]))
         self.assertIn("imperium-portfilter.service", " ".join(s["After"]))
         self.assertIn("imperium.service", " ".join(settings(FILTER_UNIT)["Before"]))
+
+    def test_a_portal_that_keeps_failing_reaches_the_failed_state_and_the_operator_is_told(self):
+        """Issue 318: Restart=on-failure with no start limit restarted a portal that cannot start every 5 seconds for ever, and nothing
+        told the operator. The limit must be reachable (its burst of starts fits inside its interval at the restart wait) and the hook set."""
+        s = settings(PORTAL_UNIT, "Unit")  # in [Unit]: an option in the wrong section does nothing in systemd
+        service = settings(PORTAL_UNIT, "Service")
+        self.assertEqual(s.get("OnFailure"), ["imperium-alert-portal.service"])
+        interval, burst = int(s["StartLimitIntervalSec"][0]), int(s["StartLimitBurst"][0])
+        self.assertGreater(interval, 0)  # 0 would switch the limit off
+        self.assertGreaterEqual(burst, 2)
+        wait = int(service["RestartSec"][0])
+        # the burst-th start comes (burst - 1) waits after the first: it must still be inside the interval, or the limit is never reached
+        self.assertLess(burst * wait, interval)  # `burst` starts pass and the next one is refused: it comes `burst` waits after the first
+        # ... and a short failure that one more restart would cure is not made permanent within seconds: it takes at least two minutes
+        self.assertGreaterEqual(burst * wait, 120)
+        self.assertEqual(service.get("Restart"), ["on-failure"])
+        self.assertNotIn("OnFailure", service)  # not in [Service]
+
+    def test_the_failure_hook_exists_and_posts_the_text_the_tool_has_for_the_portal(self):
+        import flag_watcher
+        hook = os.path.join(DEPLOY, "imperium", settings(PORTAL_UNIT, "Unit")["OnFailure"][0])
+        self.assertTrue(os.path.isfile(hook), hook)
+        self.assertIn(hook, ALERT_UNITS)  # held to the same limits as the other two hooks (TightenedUnits)
+        exec_start = " ".join(settings(hook, "Service")["ExecStart"])
+        self.assertTrue(exec_start.endswith("--notify portal"), exec_start)
+        self.assertIn("portal", flag_watcher.NOTIFY)
+        self.assertEqual(settings(hook, "Service")["Type"], ["oneshot"])
+        self.assertNotIn("[Install]", read(hook))  # started by the portal's unit only
 
     def test_it_holds_no_secret(self):
         text = read(PORTAL_UNIT)
@@ -171,6 +223,8 @@ class PathsAndNames(unittest.TestCase):
         for path in deploy_files():
             for text in re.findall(r"(?<![0-9.])(\d{1,3}(?:\.\d{1,3}){3})(?![0-9.])", read(path)):
                 found += 1
+                if text == STUB_RESOLVER:  # systemd-resolved's stub, a loopback address on every host (issue 233): not a host fact
+                    continue
                 self.assertIn(ipaddress.ip_address(text), net, "%s: %s" % (os.path.relpath(path, ROOT), text))
         self.assertGreaterEqual(found, 5)
 
@@ -193,11 +247,186 @@ class PathsAndNames(unittest.TestCase):
         self.assertIn("checkout --detach", section)
         self.assertIn("imperium-verify-commit.sh <id>", section)
 
+    def test_the_state_folder_has_the_group_bit_like_the_other_shared_folders(self):
+        # issue 319: the portal rewrites the state file by writing a new one and renaming it; without the group bit the new file takes
+        # the portal's own group and the collector cannot read it after the first deletion
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        section = page[page.index("### 8.4 Folders"):page.index("### 8.4a")]
+        row = [r for r in section.splitlines() if r.startswith("| `/var/lib/imperium/state/")]
+        self.assertEqual(len(row), 1)
+        self.assertIn("`2750`", row[0])
+        self.assertNotIn("`0750`", row[0])
+        shared = [r for r in section.splitlines() if r.startswith(("| `/var/lib/imperium/datasets", "| `/var/lib/imperium/links", "| `/var/lib/imperium/spool"))]
+        self.assertEqual(len(shared), 3)  # the three shared folders and the state folder all carry the group bit
+        for r in shared:
+            self.assertIn("`2770`", r)
+        steps = page[page.index("### 8.5 The checklist"):page.index("### 8.6")]
+        install = re.findall(r"install -d [^`]*?/var/lib/imperium/state", steps)
+        self.assertEqual(len(install), 1)
+        self.assertIn("-m 2750 ", install[0])
+        self.assertNotIn("-m 0750", install[0])
+        self.assertNotIn("0750 /var/lib/imperium/state", page)
+        self.assertIn("`hosted-revoked.json` into `state` (`chmod 0640`, group `imperium-data`", steps)  # a moved file keeps its old group
+
+    def test_both_deletion_drills_read_the_state_file_as_the_collectors_user(self):
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        read_as_collector = "sudo -u imperium-collector cat /var/lib/imperium/state/hosted-revoked.json >/dev/null"
+        drill = page[page.index("**The deletion drill**"):page.index("**The deletion drill**") + 2500]
+        self.assertIn(read_as_collector, drill)
+        self.assertIn("on a host with the collector (section 8): the collector's user can still read the state file", drill)  # 3a also covers a host without one
+        step13 = re.search(r"^13\. \*\*Before this goes beyond you:.*$", page, re.M).group(0)
+        self.assertIn(read_as_collector, step13)
+
     def test_no_template_is_a_secret_or_a_live_value(self):
         for path in deploy_files():
             text = read(path)
             for banned in ("dak_", "AGE-SECRET-KEY", "darkdante", "discord.com/api/webhooks"):
                 self.assertNotIn(banned, text, path)
+
+
+class TightenedUnits(unittest.TestCase):
+    """Issue 233: the backup job, the alert watcher and the collector, each held to the limits its job needs (templates only)."""
+
+    def test_the_backup_job_keeps_one_capability_and_has_a_time_limit_and_a_call_filter(self):
+        s = settings(BACKUP_UNIT, "Service")
+        self.assertEqual(s.get("CapabilityBoundingSet"), ["CAP_DAC_READ_SEARCH"])  # read the service users' files; nothing else
+        self.assertEqual(s.get("AmbientCapabilities"), [""])
+        self.assertEqual(s.get("SystemCallFilter"), ["@system-service"])
+        self.assertEqual(s.get("SystemCallErrorNumber"), ["EPERM"])  # a missing call is an error in the log, not a kill
+        self.assertEqual(s.get("SystemCallArchitectures"), ["native"])
+        self.assertEqual(s.get("RestrictSUIDSGID"), ["yes"])
+        self.assertEqual(s.get("LimitFSIZE"), ["64M"])  # a pipe or a device swapped in cannot fill the disk
+        limit = s.get("TimeoutStartSec")  # a oneshot unit has none by default: a pipe put in a table's place would hold it for ever
+        self.assertTrue(limit and limit[0].isdigit() and 0 < int(limit[0]) <= 900, limit)
+        self.assertEqual(s.get("Type"), ["oneshot"])
+        for name, value in (("NoNewPrivileges", "yes"), ("ProtectSystem", "strict"), ("PrivateNetwork", "yes"), ("PrivateTmp", "yes")):
+            self.assertEqual(s.get(name), [value], name)  # what it had before stays
+        self.assertEqual(s["ReadWritePaths"], ["/var/backups/imperium"])
+        self.assertNotIn("User", s)  # it still reads folders only the service users may enter, so it stays root (with the one capability)
+
+    def test_the_backup_script_copies_plain_files_with_the_times_only(self):
+        code = "\n".join(l for l in read(BACKUP_SCRIPT).splitlines() if not l.lstrip().startswith("#"))
+        for needs_a_capability in ("chown", "chgrp", "mknod", "mount", "setcap", "chattr"):
+            self.assertNotRegex(code, r"\b%s\b" % needs_a_capability)
+        copies = re.findall(r"\bcp\b[^\n]*", code)
+        self.assertEqual(len(copies), 1, copies)  # one copy command, and it is exactly this one: no owner (CAP_CHOWN), no mode
+        self.assertTrue(copies[0].startswith('cp -P --preserve=timestamps -- "$1" '), copies[0])
+        self.assertIn("CAP_DAC_READ_SEARCH", read(BACKUP_SCRIPT))  # the script's own header says why root keeps it
+
+    def test_the_alert_watcher_and_its_hooks_reach_the_resolver_and_the_webhook_host_only(self):
+        values = []
+        for path in (FLAGS_UNIT,) + ALERT_UNITS:
+            s = settings(path, "Service")
+            name = os.path.basename(path)
+            self.assertEqual(s.get("IPAddressDeny"), ["any"], name)
+            allowed = s.get("IPAddressAllow", [])
+            self.assertEqual(len(allowed), 2, name)  # the resolver and the webhook host's range: the second is the operator's to fill in
+            self.assertIn(STUB_RESOLVER, allowed, name)  # the order of the lines is not pinned
+            for value in allowed:
+                self.assertNotIn(value, ("any", "localhost", "link-local", "multicast"), name)
+                self.assertNotRegex(value, r"/[0-7]$", name)  # never a wide range
+            self.assertEqual(s.get("RestrictAddressFamilies"), ["AF_INET AF_INET6 AF_UNIX"], name)
+            self.assertEqual(s.get("CapabilityBoundingSet"), [""], name)  # what it had before stays
+            values.append(sorted(allowed))
+        self.assertEqual(len(values), 4)  # the watcher and the three hooks
+        for other in values[1:]:
+            self.assertEqual(values[0], other)  # the four units hold the same list (the page has the check on the host)
+
+    def test_the_page_has_a_paragraph_on_the_portal_alerts_and_the_start_tests_of_the_new_hook(self):
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        self.assertIn("**Portal alerts (issue 318).**", page)
+        paragraph = page[page.index("**Portal alerts (issue 318).**"):]
+        paragraph = paragraph[:paragraph.index("\n")]
+        unit = settings(PORTAL_UNIT)
+        for needle in ("RestartSec=%s" % unit["RestartSec"][0], "StartLimitIntervalSec=%s" % unit["StartLimitIntervalSec"][0],
+                       "StartLimitBurst=%s" % unit["StartLimitBurst"][0]):
+            self.assertIn(needle, paragraph, needle)  # the page's numbers are the template's
+        for needle in ("OnFailure=imperium-alert-portal.service", "stays down", "reset-failed imperium", "ninth", "imperium-portfilter", "inactive, not failed",
+                       "err=PageChanged", "five of them come within five minutes", "start-limit-hit", "Scheduled restart job", "need a start test on a scratch host",
+                       "systemctl start imperium-alert-portal.service"):
+            self.assertIn(needle, paragraph, needle)
+        seven_a = page[page.index("## 7a."):page.index("## 8. Self-service")]
+        self.assertIn("systemctl start imperium-alert-portal.service", seven_a)  # the start test of the new hook
+        step4 = page[page.index("4. **The portal's unit matches the template"):]
+        self.assertIn("StartLimitBurst=%s" % settings(PORTAL_UNIT)["StartLimitBurst"][0], step4)
+        self.assertIn("StartLimitIntervalSec=%s" % settings(PORTAL_UNIT)["StartLimitIntervalSec"][0], step4)
+
+    def test_the_three_failure_hooks_are_the_same_unit_apart_from_their_name_and_text(self):
+        """Issue 318: the portal's hook was copied from the collector's. A later change to one must not leave the others behind."""
+        def shape(path):
+            name = os.path.basename(path)[len("imperium-alert-"):-len(".service")]
+            s = settings(path)
+            command = re.sub(r"--notify \S+$", "--notify NAME", " ".join(s.pop("ExecStart")))
+            s.pop("Description")
+            block = comment_above(path, "IPAddressDeny")
+            block = block.replace("imperium-flags imperium-alert-collector imperium-alert-backup imperium-alert-portal", "LIST")
+            block = re.sub(r"imperium-alert-%s\b" % name, "imperium-alert-NAME", block)
+            block = re.sub(r"the %s unit" % name, "the NAME unit", block)
+            return command, s, block
+        shapes = [shape(p) for p in ALERT_UNITS]
+        self.assertEqual(len(shapes), 3)
+        for other in shapes[1:]:
+            self.assertEqual(shapes[0][0], other[0])
+            self.assertEqual(shapes[0][1], other[1])
+            self.assertEqual(shapes[0][2], other[2])
+
+    def test_each_watcher_unit_names_its_own_start_test_and_the_hooks_no_longer_say_never_started_by_hand(self):
+        self.assertIn("self-test", comment_above(FLAGS_UNIT, "IPAddressDeny"))
+        for path in ALERT_UNITS:
+            unit = os.path.basename(path)[:-len(".service")]
+            self.assertIn('"systemctl start %s"' % unit, comment_above(path, "IPAddressDeny"), unit)
+            text = read(path)
+            self.assertNotIn("never started by hand", text)
+            self.assertIn("started by hand only as the start test of the address list", text)
+            self.assertIn("the watcher's own", text)
+        self.assertRegex(read(FLAGS_UNIT), r"(?s)webhook is this watcher's OWN")
+        self.assertEqual(settings(FLAGS_UNIT, "Service")["SupplementaryGroups"], ["systemd-journal"])  # a unit file alone does not filter the log
+
+    def test_the_resolver_comments_say_where_127_0_0_53_is_the_default_and_to_read_resolv_conf_first(self):
+        for path in (FLAGS_UNIT, COLLECTOR_UNIT) + ALERT_UNITS:
+            text = read(path)
+            self.assertIn("/etc/resolv.conf", text, path)
+            self.assertIn("on Debian only when", text, path)
+            self.assertNotIn("default on Debian and Ubuntu", text, path)
+
+    def test_the_collector_reaches_the_console_and_one_resolver_address_not_the_whole_machine(self):
+        s = settings(COLLECTOR_UNIT, "Service")
+        self.assertEqual(s.get("IPAddressDeny"), ["any"])
+        self.assertEqual(sorted(s.get("IPAddressAllow", [])), sorted([STUB_RESOLVER, "192.0.2.10"]))  # the order is not pinned
+        self.assertNotIn("localhost", " ".join(s["IPAddressAllow"]))  # that was 127.0.0.0/8 and ::1: the portal's own port and every local service
+
+    def test_the_collector_has_a_private_user_namespace_and_a_tighter_call_filter(self):
+        s = settings(COLLECTOR_UNIT, "Service")
+        self.assertEqual(s.get("PrivateUsers"), ["yes"])
+        self.assertEqual(s.get("SystemCallFilter"), ["@system-service", "~@privileged @resources"])  # the order matters: the second removes from the first
+        self.assertEqual(s.get("SystemCallErrorNumber"), ["EPERM"])
+        for name, value in (("NoNewPrivileges", "yes"), ("CapabilityBoundingSet", ""), ("ProtectSystem", "strict"), ("RestrictNamespaces", "yes"),
+                            ("SystemCallArchitectures", "native")):
+            self.assertEqual(s.get(name), [value], name)  # what it had before stays
+        self.assertEqual(s.get("SupplementaryGroups"), ["imperium-data"])  # the access of 8.4 still comes from this group
+
+    def test_every_option_that_could_stop_a_service_starting_is_marked_as_needing_a_start_test(self):
+        for path, needle in ((BACKUP_UNIT, "CapabilityBoundingSet=CAP_DAC_READ_SEARCH"), (BACKUP_UNIT, "SystemCallFilter=@system-service"),
+                             (COLLECTOR_UNIT, "PrivateUsers=yes"), (COLLECTOR_UNIT, "SystemCallFilter=@system-service"),
+                             (COLLECTOR_UNIT, "IPAddressDeny=any"), (FLAGS_UNIT, "IPAddressDeny=any")) + tuple((p, "IPAddressDeny=any") for p in ALERT_UNITS):
+            self.assertIn("NEEDS A START TEST", comment_above(path, needle), "%s: %s" % (os.path.basename(path), needle))  # the comment block just above it
+
+    def test_the_page_says_the_checkout_the_code_runs_from_is_root_owned_and_not_writable_by_a_service_user(self):
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        section = page[page.index("## 7a."):page.index("## 8. Self-service")]
+        self.assertRegex(section, r"(?s)checkout.{0,400}owned by root.{0,200}not writable by any service user")
+        self.assertIn("the backup job runs `tools/check_state_backup.py` from it **as root**", section)  # and says why
+
+    def test_the_page_has_the_restore_owner_step_the_resolver_pre_check_and_the_identical_list_check(self):
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        seven = page[page.index("## 7. As built"):page.index("## 7a.")]
+        self.assertIn("The copies are owned by root", seven)  # the backup keeps no owner: a restore gives the modes of 8.4 back
+        self.assertIn("`chmod 0640`", seven)
+        self.assertIn("`chmod 0660`", seven)
+        self.assertIn("/etc/resolv.conf", page[page.index("## 7a."):page.index("## 8. Self-service")])
+        self.assertIn("/etc/resolv.conf", page[page.index("## 9."):])
+        self.assertIn("systemctl show -p IPAddressAllow imperium-flags imperium-alert-collector imperium-alert-backup imperium-alert-portal", page)
+        self.assertIn("--self-test", page[page.index("## 7a."):page.index("## 8. Self-service")])
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("sh"), "needs git and sh")

@@ -100,7 +100,7 @@ class Rig:
             json.dump({"url": self.fake.url}, f)
         self.args = argparse.Namespace(config=self.config_path, key_file=self.key_path, identity=self.identity_path,
                                        datasets=self.datasets, links=self.links, state=self.state, spool=self.spool, workdir=self.workdir,
-                                       pause=0.0, max_reads=400, max_builds=3, max_players=500, refresh_hours=0)
+                                       pause=0.0, max_reads=400, max_builds=3, max_players=500, refresh_hours=0, max_seconds=300, max_slow_seconds=180)
         for name, value in override.items():
             setattr(self.args, name, value)
         self.logbuf, self.sleeps, self.now = io.StringIO(), [], time.time()
@@ -1361,7 +1361,7 @@ class Dropped(unittest.TestCase):
         self.assertEqual(kept, 1)
         self.assertEqual(refused, len(junk))  # every junk line counted, none kept; the 40 copies of the real one are one request
         self.assertEqual([q["s"] for q in collector.queue], [SID_A])
-        self.assertEqual(os.listdir(rig.spool), [])  # the work file is gone
+        self.assertEqual(os.listdir(rig.spool), [hosted_spool.held_name(len(b"".join(junk)) + len(good) * 40)])  # the work file is held for one more pass (issue 309)
 
     def test_a_flood_is_bounded_in_the_queue_in_the_console_reads_and_in_the_builds(self):
         rig = self.rig
@@ -1415,7 +1415,8 @@ class Dropped(unittest.TestCase):
         collector = rig.start()
         collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_spool.MAX_AGE - 10)}]
         counts = rig.run()
-        self.assertEqual((counts["built"], counts["dropped"]), (0, 1))
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 0))  # taken out of the queue at the start of the pass (issue 317): no console read, no line
+        self.assertEqual((collector.queue, rig.fake.requests), ([], []))
 
     def test_a_symlink_in_place_of_the_spool_file_is_never_followed(self):
         rig = self.rig
@@ -1496,7 +1497,10 @@ class Dropped(unittest.TestCase):
         new = made - before
         allowed = (rig.datasets, os.path.dirname(rig.links), rig.workdir)
         for path in new:
-            self.assertIn(os.path.dirname(path), allowed, path)
+            if os.path.dirname(path) == rig.spool:  # the one file the collector leaves in the spool folder: the held file, named by a number it computed (issue 309)
+                self.assertIsNotNone(hosted_spool.held_offset(os.path.basename(path)), path)
+            else:
+                self.assertIn(os.path.dirname(path), allowed, path)
         self.assertFalse(any("passwd" in p for p in made))
 
 
@@ -1836,7 +1840,7 @@ class AdoptHandMadeDatasets(unittest.TestCase):
         first = len(calls)
         self.assertGreaterEqual(first, 1)
         for _ in range(3):
-            rig.now += 400  # past the listing's own cache time, inside the skip time
+            rig.now += rig.collector.list_ttl + 1  # past the listing's own cache time, inside the skip time
             rig.run()
         self.assertEqual(len(calls), first)
 
@@ -2001,7 +2005,7 @@ class RefreshWhenOpened(unittest.TestCase):
     def test_a_character_the_console_no_longer_lists_is_logged_as_not_listed(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
-        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.now += rig.collector.list_ttl + 1  # the list is read again (it is reused for a little longer than a pass and the wait after it) and the refresh is due
         rig.fake.players = []
         rig.ask(SID_A)
         self.assertEqual(rig.run()["refreshed"], 0)
@@ -2034,7 +2038,7 @@ class RefreshWhenOpened(unittest.TestCase):
             "Degraded": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("Degraded"))],
             "ConsoleFailed": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("ConsoleFailed"))],
         }
-        self.assertEqual(set(cases) | {"Forgotten", "SetAside"}, set(hosted_collector.SKIP_REASONS))  # these two have tests of their own
+        self.assertEqual(set(cases) | {"Forgotten", "SetAside", "TimeUp", "SlowDown"}, set(hosted_collector.SKIP_REASONS))  # these have tests of their own
         for why, patches in cases.items():
             with self.subTest(why):
                 rig, path, lines = self.gave_up(*patches)
@@ -2944,7 +2948,7 @@ class Deployment(unittest.TestCase):
             self.assertIn(name, s, name)
         self.assertNotEqual(s["User"], ["root"])
         self.assertNotIn("--once", " ".join(s["ExecStart"]))  # the process loops itself; systemd only restarts it on failure
-        self.assertEqual(s["IPAddressAllow"], ["localhost", "192.0.2.10"])  # this machine and the console, nothing else
+        self.assertEqual(sorted(s["IPAddressAllow"]), ["127.0.0.53", "192.0.2.10"])  # the console and the one resolver address (issue 233), nothing else
 
     def test_the_unit_may_write_only_the_folders_the_collector_needs_and_never_the_portals_state_file(self):
         text, s = self.unit()
@@ -2963,7 +2967,8 @@ class Deployment(unittest.TestCase):
         text, _ = self.unit()
         for banned in ("dak_", "AGE-SECRET-KEY", "Environment=", "EnvironmentFile"):
             self.assertNotIn(banned, text)
-        self.assertEqual(re.findall(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", text), ["192.0.2.10", "192.0.2.10"])  # the documentation address, twice
+        found = [a for a in re.findall(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", text) if a != "127.0.0.53"]  # the resolver stub is a loopback address, not a host fact
+        self.assertEqual(found, ["192.0.2.10", "192.0.2.10"])  # the documentation address, twice
 
 
 if __name__ == "__main__":

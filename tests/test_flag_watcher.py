@@ -40,7 +40,9 @@ class Messages(unittest.TestCase):
                             (event("spool", 503, "Full"), "spool is full"),
                             (event("spool", 503, "Failed"), "spool"),
                             (event("spool", 500, "Failed"), "spool"),
-                            (event("unlink", 500, "LinkRowsKept"), "--purge-deleted-rows")):
+                            (event("unlink", 500, "LinkRowsKept"), "--purge-deleted-rows"),
+                            (event("portal", 500, "PageChanged"), "default page"),
+                            (event("static", 500, "PageChanged"), "default page")):
             text = flag_watcher.message_for(line)
             self.assertIsNotNone(text, line)
             self.assertIn(words, text)
@@ -285,6 +287,138 @@ class Watching(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn("stopped early", self.sent[0])
 
+    def cut_pass(self, w, err="TimeUp", **counts):
+        """One collector pass as the log shows it: the cut line, then the pass's one `run` line."""
+        w.handle(collector_line("run-cut", err=err))
+        fields = dict(kept=0, refused=0, built=0, dropped=0, waiting=5, refreshed=0, adopted=0, listed=0)
+        fields.update(counts)
+        w.handle(collector_line("run", **fields))
+
+    def test_passes_that_are_cut_with_nothing_built_or_refreshed_and_players_waiting_are_said_after_a_few_in_a_row(self):
+        self.assertTrue(2 <= flag_watcher.CUT_PASSES_IN_A_ROW <= 6)  # "a few": more would leave a stalled collector unsaid for hours
+        w = self.watcher(collector_silence=90 * 60)
+        for n in range(flag_watcher.CUT_PASSES_IN_A_ROW - 1):
+            self.clock.now += 60
+            self.cut_pass(w, err="SlowDown" if n % 2 else "TimeUp")
+        self.assertEqual(self.sent, [])
+        self.clock.now += 60
+        self.cut_pass(w)
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("cut short", self.sent[0])
+        self.assertEqual(self.sent[0], flag_watcher.COLLECTOR_TEXTS["cut-passes"])
+        self.assertNotRegex(self.sent[0], r"[/\\@]|https?|[0-9]{5}")
+        # and every such pass is a sign of life for the silence timer, so the silent text is not what says it
+        self.clock.now += 80 * 60
+        w.check_silence()
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_cut_pass_that_got_work_done_or_left_nobody_waiting_or_a_whole_pass_starts_the_count_again(self):
+        for good in (lambda w: self.cut_pass(w, built=1), lambda w: self.cut_pass(w, refreshed=2), lambda w: self.cut_pass(w, waiting=0),
+                     lambda w: self.cut_pass(w, listed=2),  # the pass got further in the player list: a long list being read, not a stall
+                     lambda w: w.handle(collector_line("run", kept=0, built=0, waiting=5, refreshed=0))):  # the last one was not cut at all
+            w = self.watcher()
+            for _ in range(flag_watcher.CUT_PASSES_IN_A_ROW - 1):
+                self.cut_pass(w)
+            good(w)
+            for _ in range(flag_watcher.CUT_PASSES_IN_A_ROW - 1):
+                self.cut_pass(w)
+            self.assertEqual(self.sent, [])
+
+    def test_a_cut_line_alone_is_not_a_pass_and_the_wait_is_not_a_cut_pass(self):
+        w = self.watcher()
+        for _ in range(10):
+            w.handle(collector_line("run-cut", err="TimeUp"))  # no `run` line follows: the pass is not over
+        self.assertEqual(self.sent, [])
+        for _ in range(10):  # a plain pass with players waiting (a console that is slow to answer is not a cut)
+            w.handle(collector_line("run", built=0, waiting=5, refreshed=0))
+        self.assertEqual(self.sent, [])
+
+    def test_the_cut_text_is_said_once_an_hour_at_most(self):
+        w = self.watcher()
+        for _ in range(flag_watcher.CUT_PASSES_IN_A_ROW + 6):
+            self.clock.now += 60
+            self.cut_pass(w)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_500_that_has_no_text_of_its_own_is_said_when_five_come_within_five_minutes(self):
+        w = self.watcher()
+        for _ in range(4):
+            w.handle(event("data", 500, "ValueError"))
+            self.clock.now += 20
+        self.assertEqual(self.sent, [])
+        w.handle(event("request", 500, "KeyError"))  # another route, another class: still one count
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("keeps answering 500", self.sent[0])
+
+    def test_500s_spread_over_an_hour_are_never_said(self):
+        w = self.watcher()
+        for _ in range(30):
+            self.clock.now += 100
+            w.handle(event("request", 500, "OSError"))
+        self.assertEqual(self.sent, [])
+
+    def test_a_500_with_a_fixed_text_is_said_at_once_and_does_not_count_towards_the_repeated_rule(self):
+        w = self.watcher()
+        w.handle(event("portal", 500, "PageChanged"))
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("default page", self.sent[0])
+        for _ in range(4):
+            w.handle(event("static", 500, "PageChanged"))  # the same text: not again within the hour, and no repeated-500 text either
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_500s_the_portal_writes_in_its_normal_work_are_not_counted(self):
+        w = self.watcher()
+        for _ in range(10):
+            for line in (event("sessions", 500, "KeyChanged"), event("unlink", 500, "LinkChanged"), event("unlink", 500, "DeleteFailed")):
+                w.handle(line)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(w.any_500), 0)
+
+    def test_the_count_of_500s_keeps_only_the_last_few(self):
+        w = self.watcher()
+        for _ in range(100):
+            w.handle(event("data", 500, "ValueError"))
+        self.assertEqual(len(w.any_500), flag_watcher.ANY_500[1])
+
+    def test_systemds_start_limit_lines_for_the_portal_are_said_with_the_hooks_text_and_no_other_unit_is(self):
+        for line in ("imperium.service: Start request repeated too quickly.", "imperium.service: Failed with result 'start-limit-hit'.",
+                     "  imperium.service: Failed with result 'start-limit-hit'.  "):
+            self.assertEqual(flag_watcher.message_for(line), flag_watcher.NOTIFY["portal"], line)
+        for line in ("imperium-collector.service: Failed with result 'start-limit-hit'.", "other-imperium.service: Start request repeated too quickly.",
+                     "imperium.service: Start request repeated too quickly", "imperium.service: Failed with result 'exit-code'.",
+                     "imperium.service: Start request repeated too quickly. now see this url: https://example.test"):
+            self.assertIsNone(flag_watcher.message_for(line), line)
+        w = self.watcher()
+        w.handle("imperium.service: Start request repeated too quickly.")
+        w.handle("imperium.service: Failed with result 'start-limit-hit'.")  # the same text: said once
+        self.assertEqual(self.sent, [flag_watcher.NOTIFY["portal"]])
+
+    def test_three_automatic_restarts_within_an_hour_are_said_and_slower_ones_are_not(self):
+        w = self.watcher()
+        for n in (1, 2):
+            w.handle("imperium.service: Scheduled restart job, restart counter is at %d." % n)
+            self.clock.now += 600
+        self.assertEqual(self.sent, [])
+        w.handle("imperium.service: Scheduled restart job, restart counter is at 3.")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("restarted by itself", self.sent[0])
+        self.assertNotRegex(self.sent[0], r"[/\\@]|https?|[0-9]{5}")
+        w = self.watcher()
+        for n in range(1, 30):
+            self.clock.now += 3000  # a restart every 50 minutes: two at most in any hour
+            w.handle("imperium.service: Scheduled restart job, restart counter is at %d." % n)
+        self.assertEqual(self.sent, [])
+        w.handle("imperium-collector.service: Scheduled restart job, restart counter is at 9.")  # another unit's line is not ours
+        self.assertEqual(self.sent, [])
+
+    def test_other_statuses_do_not_count_as_500s(self):
+        w = self.watcher()
+        for _ in range(20):
+            w.handle(event("request", 503, "Busy"))
+            w.handle(event("request", 404))
+            w.handle(event("data", 200))
+        self.assertEqual(self.sent, [])
+
     def test_two_run_stopped_lines_in_one_pass_count_as_one_pass(self):
         w = self.watcher()
         for _ in range(2):
@@ -344,10 +478,10 @@ class Watching(unittest.TestCase):
 
 
 class Hook(unittest.TestCase):
-    """--notify NAME: the failure hook of the collector's and the backup's units."""
+    """--notify NAME: the failure hook of the portal's, the collector's and the backup's units."""
 
     def test_each_hook_posts_its_own_fixed_text_once_and_exits_zero(self):
-        for name in ("collector", "backup"):
+        for name in ("portal", "collector", "backup"):
             sent = []
             self.assertEqual(flag_watcher.notify(name, lambda t: sent.append(t) or None, sleep=lambda s: None), 0)
             self.assertEqual(sent, [flag_watcher.NOTIFY[name]])
@@ -361,8 +495,9 @@ class Hook(unittest.TestCase):
         results = ["OSError", None]
         self.assertEqual(flag_watcher.notify("collector", lambda t: results.pop(0), sleep=lambda s: None), 0)
 
-    def test_only_the_two_known_names_are_accepted_and_the_texts_hold_nothing_but_words(self):
-        self.assertEqual(sorted(flag_watcher.NOTIFY), ["backup", "collector"])
+    def test_only_the_three_known_names_are_accepted_and_the_texts_hold_nothing_but_words(self):
+        self.assertEqual(sorted(flag_watcher.NOTIFY), ["backup", "collector", "portal"])
+        self.assertEqual(len(set(flag_watcher.NOTIFY.values())), 3)  # three different texts
         for text in flag_watcher.NOTIFY.values():
             self.assertNotRegex(text, r"[/\\@]|https?|[0-9]{5}")
 
@@ -374,12 +509,16 @@ class Hook(unittest.TestCase):
         if os.name == "posix":
             os.chmod(path, 0o600)
         with self.assertRaises(SystemExit) as caught, mock.patch("sys.stderr", io.StringIO()):
-            flag_watcher.main(["--webhook-file", path, "--notify", "portal"])
+            flag_watcher.main(["--webhook-file", path, "--notify", "nginx"])
         self.assertEqual(caught.exception.code, 2)
         sent = []
         with mock.patch.object(flag_watcher, "post", lambda url, text: sent.append(text) or None):
             self.assertEqual(flag_watcher.main(["--webhook-file", path, "--notify", "collector"]), 0)
         self.assertEqual(sent, [flag_watcher.NOTIFY["collector"]])
+        sent.clear()
+        with mock.patch.object(flag_watcher, "post", lambda url, text: sent.append(text) or None):
+            self.assertEqual(flag_watcher.main(["--webhook-file", path, "--notify", "portal"]), 0)
+        self.assertEqual(sent, [flag_watcher.NOTIFY["portal"]])
 
 
 class Secret(unittest.TestCase):

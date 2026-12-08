@@ -60,8 +60,8 @@ class SpoolAsksSurvive(unittest.TestCase):
         self.assertTrue(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))  # not removed: it is all that holds the ask
         self.assertIn("event=spool err=StateNotSaved", rig.logbuf.getvalue())
         os.rmdir(os.path.join(rig.workdir, hosted_collector.STATE_FILE))
-        rig.collector.queue = []  # a restart: nothing in memory
-        kept, _ = rig.collector.ingest()  # the next pass reads the work file again
+        again = self.restart(rig)  # a restart: nothing in memory, so the work file is read in full
+        kept, _ = again.ingest()
         self.assertEqual(kept, 1)
         self.assertEqual(queued(self.restart(rig)), [SID_A])
         self.assertFalse(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))
@@ -82,8 +82,8 @@ class SpoolAsksSurvive(unittest.TestCase):
         work = os.path.join(rig.spool, hosted_spool.WORK)
         real, late = hosted_spool.read_asks, []
 
-        def read_then_append(path, now):
-            found = real(path, now)  # the real read ...
+        def read_then_append(path, now, start=0):
+            found = real(path, now, start)  # the real read ...
             if not late:  # ... and then an append that was already under way when the file was renamed lands in it
                 late.append(1)
                 with open(work, "ab") as f:
@@ -110,8 +110,8 @@ class SpoolAsksSurvive(unittest.TestCase):
         work = os.path.join(rig.spool, hosted_spool.WORK)
         real, reads = hosted_spool.read_asks, []
 
-        def read_then_grow(path, now):
-            found = real(path, now)
+        def read_then_grow(path, now, start=0):
+            found = real(path, now, start)
             reads.append(1)
             with open(work, "ab") as f:  # a writer that never stops
                 f.write(line(SID_B, rig.now))
