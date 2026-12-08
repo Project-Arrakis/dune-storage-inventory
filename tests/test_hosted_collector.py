@@ -2944,7 +2944,7 @@ class Deployment(unittest.TestCase):
             self.assertIn(name, s, name)
         self.assertNotEqual(s["User"], ["root"])
         self.assertNotIn("--once", " ".join(s["ExecStart"]))  # the process loops itself; systemd only restarts it on failure
-        self.assertEqual(s["IPAddressAllow"], ["localhost", "192.0.2.10"])  # this machine and the console, nothing else
+        self.assertEqual(sorted(s["IPAddressAllow"]), ["127.0.0.53", "192.0.2.10"])  # the console and the one resolver address (issue 233), nothing else
 
     def test_the_unit_may_write_only_the_folders_the_collector_needs_and_never_the_portals_state_file(self):
         text, s = self.unit()
@@ -2963,7 +2963,8 @@ class Deployment(unittest.TestCase):
         text, _ = self.unit()
         for banned in ("dak_", "AGE-SECRET-KEY", "Environment=", "EnvironmentFile"):
             self.assertNotIn(banned, text)
-        self.assertEqual(re.findall(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", text), ["192.0.2.10", "192.0.2.10"])  # the documentation address, twice
+        found = [a for a in re.findall(r"\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}", text) if a != "127.0.0.53"]  # the resolver stub is a loopback address, not a host fact
+        self.assertEqual(found, ["192.0.2.10", "192.0.2.10"])  # the documentation address, twice
 
 
 if __name__ == "__main__":
