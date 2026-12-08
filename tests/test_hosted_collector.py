@@ -12,6 +12,7 @@ sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
 
 import build_hosted, console_api, encrypt_console_key, fake_age, fake_console, hosted_collector, hosted_pilot, hosted_spool  # noqa: E402
 from fake_console import KEY, FakeConsole  # noqa: E402
+from tool_prerequisites import needs  # noqa: E402
 
 SID_A = "7656119" + "0000000411"
 SID_B = "7656119" + "0000000422"
@@ -2571,9 +2572,9 @@ class KeyHelper(unittest.TestCase):
         self.assertNotIn(KEY, str(caught.exception.code))
 
 
-@unittest.skipUnless(shutil.which("age") and shutil.which("age-keygen"), "the real age program is not installed")
+@needs(bool(shutil.which("age") and shutil.which("age-keygen")), "the real age program is not installed")
 class RealAge(unittest.TestCase):
-    """The same round trip with the real age program, when this machine has it (the CI machine may not)."""
+    """The same round trip with the real age program (CI installs it; REQUIRE_TOOL_TESTS makes a missing one a failure)."""
 
     def test_a_key_encrypted_by_the_helper_is_read_by_the_collector_through_real_age(self):
         work = tempfile.mkdtemp()
