@@ -356,6 +356,202 @@ class Pinned(unittest.TestCase):
         self.assertIsNone(console_api.portal_player(reader, "Aaa", notes.append, actor_id="101"))
         self.assertTrue(any("different character" in n for n in notes), notes)
 
+    # ---- issue 267: the guild is the pinned character's own, never the one a name search happens to hold ----
+
+    GUILD_NAME = "Example Guild"
+
+    def guilds(self, guilds, members):
+        """The console's guild list (search answers) and each guild's member rows, for one test."""
+        patch = mock.patch.object(fake_console, "GUILDS", guilds)
+        patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.dict(fake_console.GUILD_MEMBERS_BY_GUILD, members, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def guild_of(self, rig, actor="101", name="Aaa"):
+        reader = console_api.Console(rig.fake.url, KEY, allow_http=True, sleep=lambda s: None)
+        notes = []
+        tabs = console_api.portal_player(reader, name, notes.append, actor_id=actor)
+        return tabs["player"].get("guild"), notes
+
+    def test_two_guilds_of_one_name_only_the_one_that_holds_the_pinned_actor_is_used(self):
+        rig = Rig(self)
+        self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 7},
+                     {"guild_id": "91", "guild_name": self.GUILD_NAME, "member_count": 2}],
+                    {"90": [{"character_name": "Stranger One", "player_id": "900", "role_id": 1}],
+                     "91": [{"character_name": "Aaa", "player_id": "101", "role_id": 1},
+                            {"character_name": "Friend Two", "player_id": "555", "role_id": 3}]})
+        guild, notes = self.guild_of(rig)
+        self.assertEqual(guild, {"name": self.GUILD_NAME, "membershipCount": 2,
+                                 "members": [{"name": "Aaa"}, {"name": "Friend Two"}]}, notes)
+        self.assertNotIn("Stranger One", json.dumps(guild))
+
+    def test_a_search_that_holds_only_another_guild_of_the_same_name_gives_no_count_and_no_member(self):
+        rig = Rig(self)
+        self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 7}],
+                    {"90": [{"character_name": "Stranger One", "player_id": "900", "role_id": 1}]})
+        guild, notes = self.guild_of(rig)
+        self.assertEqual(guild, {"name": self.GUILD_NAME}, notes)  # the name is the pinned profile's own; nothing else of that guild
+        self.assertTrue(any("was shown to hold your character" in n for n in notes), notes)
+
+    def test_a_member_list_that_does_not_name_the_actor_or_names_no_ids_gives_the_name_alone(self):
+        rig = Rig(self)
+        for rows in ([{"character_name": "Aaa", "role_id": 1}],  # a key that may not see ids: a name is never a link
+                     [{"character_name": "Aaa", "player_id": "NOT-COPIED", "role_id": 1}],
+                     [{"character_name": "Aaa", "player_id": "1010", "role_id": 1}, {"character_name": "Aaa", "player_id": "10", "role_id": 3}]):
+            self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 7}], {"90": rows})
+            self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME}, rows)
+
+    def test_the_guild_is_also_found_by_the_controller_or_account_id_of_the_pinned_profile(self):
+        rig = Rig(self)
+        rig.fake.actor_tabs["101"][""]["player"].update({"player_controller_id": "7001", "account_id": "8001"})
+        for ident in ("7001", "8001"):
+            self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 4}],
+                        {"90": [{"character_name": "Aaa", "player_id": ident, "role_id": 1}]})
+            self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME, "membershipCount": 4, "members": [{"name": "Aaa"}]}, ident)
+        # a zero id, which the console writes for "none", is never an id of the character
+        rig.fake.actor_tabs["101"][""]["player"]["player_controller_id"] = "0"
+        self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 4}],
+                    {"90": [{"character_name": "Aaa", "player_id": "0", "role_id": 1}]})
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME})
+
+    def test_two_guilds_that_both_hold_the_actor_are_not_guessed_between(self):
+        rig = Rig(self)
+        self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 7},
+                     {"guild_id": "91", "guild_name": self.GUILD_NAME, "member_count": 2}],
+                    {"90": [{"character_name": "Aaa", "player_id": "101", "role_id": 1}],
+                     "91": [{"character_name": "Aaa", "player_id": "101", "role_id": 1}]})
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME})
+
+    def test_a_failing_member_read_or_search_gives_the_name_alone(self):
+        rig = Rig(self)
+        self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 7}], {})  # no member route for it: 404
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME})
+        rig.fake.override["/api/guilds?q=Example+Guild"] = (503, {})
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME})
+
+    def same_name_guilds(self, count, holder, extra=None):
+        """`count` guilds of one name, the viewer (101) in the one numbered `holder` (1-based), each with its own member list."""
+        guilds = [{"guild_id": str(90 + n), "guild_name": self.GUILD_NAME, "member_count": 10 + n} for n in range(1, count + 1)]
+        members = {str(90 + n): [{"character_name": "Stranger %d" % n, "player_id": "%d" % (900 + n), "role_id": 1}] for n in range(1, count + 1)}
+        members[str(90 + holder)] = [{"character_name": "Aaa", "player_id": "101", "role_id": 1}]
+        self.guilds(guilds + (extra or []), members)
+
+    def member_reads(self, rig):
+        return [p for _, p in rig.fake.requests if p.startswith("/api/guilds/") and p.endswith("/members")]
+
+    def test_more_than_five_guilds_of_the_name_give_the_name_alone_and_read_no_member_list(self):
+        for holder in (1, 6):
+            rig = Rig(self)
+            self.same_name_guilds(6, holder)
+            self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME}, holder)
+            self.assertEqual(self.member_reads(rig), [], holder)  # decided before any list is read
+        rig = Rig(self)
+        self.same_name_guilds(5, 5)  # five are looked at, and the viewer's is the fifth
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME, "membershipCount": 15, "members": [{"name": "Aaa"}]})
+        self.assertEqual(len(self.member_reads(rig)), 5)
+
+    def test_a_guild_of_the_name_that_cannot_be_asked_about_gives_the_name_alone(self):
+        """A candidate with no usable id is not skipped: the one that could be checked must not stand for the viewer's guild."""
+        for bad in ({"guild_id": "x1", "guild_name": self.GUILD_NAME, "member_count": 9},
+                    {"guild_id": None, "guild_name": self.GUILD_NAME, "member_count": 9}):
+            rig = Rig(self)
+            self.same_name_guilds(1, 1, extra=[bad])
+            self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME}, bad)
+
+    def test_a_candidate_whose_member_list_fails_beside_one_that_holds_the_actor_gives_the_name_alone(self):
+        rig = Rig(self)
+        self.same_name_guilds(2, 1)
+        del fake_console.GUILD_MEMBERS_BY_GUILD["92"]  # the second guild's member route answers 404
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME})
+
+    def test_a_search_that_came_back_full_may_be_missing_the_viewers_guild_and_gives_the_name_alone(self):
+        rig = Rig(self)
+        others = [{"guild_id": str(500 + n), "guild_name": "%s %d" % (self.GUILD_NAME, n), "member_count": 1}
+                  for n in range(console_api.GUILD_SEARCH_CAP - 1)]  # other names that contain this one: the search answers them too
+        self.same_name_guilds(1, 1, extra=others)
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME})
+        self.assertEqual(self.member_reads(rig), [])
+
+    def test_a_guild_the_search_lists_twice_is_one_candidate(self):
+        rig = Rig(self)
+        self.guilds([{"guild_id": "91", "guild_name": self.GUILD_NAME, "member_count": 2},
+                     {"guild_id": "0091", "guild_name": self.GUILD_NAME, "member_count": 2}],
+                    {"91": [{"character_name": "Aaa", "player_id": "101", "role_id": 1}]})
+        self.assertEqual(self.guild_of(rig)[0], {"name": self.GUILD_NAME, "membershipCount": 2, "members": [{"name": "Aaa"}]})
+
+    def test_a_guild_read_that_raises_leaves_the_tabs_and_gives_the_name_alone(self):
+        """A transport error, an oversized answer or an endless 429 is a ConsoleError: it must cost the guild's count, not every tab."""
+        real = console_api.Console.get
+        for failing in ("/members", "/api/guilds"):
+            rig = Rig(self)
+            self.same_name_guilds(1, 1)
+
+            def get(console, path, params=None, failing=failing):
+                if path == failing or (failing == "/members" and path.endswith("/members")):
+                    raise console_api.ConsoleError("could not reach the console (test)")
+                return real(console, path, params)
+
+            with mock.patch.object(console_api.Console, "get", get):
+                reader = console_api.Console(rig.fake.url, KEY, allow_http=True, sleep=lambda s: None)
+                notes = []
+                tabs = console_api.portal_player(reader, "Aaa", notes.append, actor_id="101")
+            self.assertIsNotNone(tabs, failing)
+            self.assertEqual([v["name"] for v in tabs["player"]["vehicles"]], ["VehAaa"], failing)
+            self.assertEqual(tabs["player"]["guild"], {"name": self.GUILD_NAME}, failing)
+
+    def test_the_hosted_dataset_takes_its_guild_count_from_the_guild_that_holds_the_viewer(self):
+        """End to end through the collector: a search that is dominated by another guild of the same name changes nothing of the viewer's."""
+        rig = Rig(self)
+        self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 777},
+                     {"guild_id": "91", "guild_name": self.GUILD_NAME, "member_count": 2}],
+                    {"90": [{"character_name": "Stranger One", "player_id": "900", "role_id": 1}],
+                     "91": [{"character_name": "Aaa", "player_id": "101", "role_id": 1}]})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        data = json.loads(self.read(rig, row))
+        self.assertEqual(data["player"]["guild"], {"name": self.GUILD_NAME, "membershipCount": 2})
+        self.assertNotIn("Stranger One", self.read(rig, row))
+
+    def test_the_hosted_dataset_drops_the_count_of_a_guild_that_was_not_shown_to_be_the_viewers(self):
+        rig = Rig(self)
+        self.guilds([{"guild_id": "90", "guild_name": self.GUILD_NAME, "member_count": 777}],
+                    {"90": [{"character_name": "Stranger One", "player_id": "900", "role_id": 1}]})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        text = self.read(rig, row)
+        self.assertEqual(json.loads(text)["player"]["guild"], {"name": self.GUILD_NAME})
+        self.assertNotIn("777", text)
+        self.assertNotIn("Stranger One", text)
+
+    def test_a_name_search_that_fails_does_not_drop_the_tabs_of_a_pinned_read(self):
+        rig = Rig(self)
+        reader = console_api.Console(rig.fake.url, KEY, allow_http=True, sleep=lambda s: None)
+        for answer in ((503, {}), (404, {}), (403, {}), (200, {"rows": "odd"})):
+            rig.fake.override["/api/players/search?q=Aaa"] = answer
+            notes = []
+            tabs = console_api.portal_player(reader, "Aaa", notes.append, actor_id="101")
+            self.assertIsNotNone(tabs, (answer, notes))
+            self.assertEqual([v["name"] for v in tabs["player"]["vehicles"]], ["VehAaa"], answer)
+            self.assertNotIn("playtimeSeconds", tabs)  # the row held nothing
+            status = console_api.player_status(reader, "Aaa", notes.append, actor_id="101")
+            self.assertEqual(status["level"], 189, answer)
+            self.assertIsNone(console_api.portal_player(reader, "Aaa", notes.append))  # an unpinned read still needs the search
+
+    def test_a_profile_that_names_no_actor_is_not_used_by_a_pinned_read(self):
+        rig = Rig(self)
+        del rig.fake.actor_tabs["101"][""]["player"]["actor_id"]
+        rig.fake.platforms = {}  # the fake would write the right id into the profile
+        reader = console_api.Console(rig.fake.url, KEY, allow_http=True, sleep=lambda s: None)
+        notes = []
+        self.assertIsNone(console_api.portal_player(reader, "Aaa", notes.append, actor_id="101"))
+        self.assertTrue(any("names none" in n for n in notes), notes)
+        rig.fake.actor_tabs["101"][""]["player"]["actor_id"] = "0101"  # the same number written another way is the same actor
+        self.assertIsNotNone(console_api.portal_player(reader, "Aaa", actor_id="101"))
+
     def test_a_viewer_whose_steam_id_matches_no_profile_gets_no_dataset_though_their_name_exists(self):
         rig = Rig(self)
         self.add_namesake(rig, steam=self.SID_OTHER)  # a character named Aaa exists, with another Steam id
