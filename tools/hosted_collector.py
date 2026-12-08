@@ -120,7 +120,7 @@ MAX_LIST_DEPTH = 3           # characters in the longest query tried
 LIST_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 LIST_EXTRA = " _-."
 PROFILE_FAIL_TTL = 900       # seconds a profile that gave no Steam id (or could not be read) is trusted (a hiccup must not hide a player for a day)
-UNKNOWN = "unknown"          # in `profiles`: the console failed on this profile every try; nothing is known (never equal to a keyed hash)
+UNKNOWN = object()           # in `profiles`: the console failed on this profile every try; nothing is known (never equal to a keyed hash)
 MAX_STATE_FILE = 1 << 20     # the portal's state file is never read past this
 MAX_LINK_FILE = 8 << 20
 SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
@@ -389,7 +389,7 @@ class Collector:
         self.console_factory = console_factory
         self.pepper = secrets.token_bytes(32)  # keys the hash of each platform id held in memory; new every start
         self.listing, self.listing_at = {}, 0.0  # actor id -> character name
-        self.profiles = {}                       # actor id -> (keyed hash of its Steam id, or None, when read)
+        self.profiles = {}                       # actor id -> (keyed hash of its Steam id, None, or UNKNOWN, when read)
         self.negative = {}                       # keyed hash of a Steam id -> when it may be tried again
         self.queue, self.built = [], {}          # [{"s", "t"}], {token: {"actor", "at"}}; saved in workdir
         self.open_tried = 0                      # how many datasets the last refresh-on-open request tried to rebuild
@@ -424,7 +424,8 @@ class Collector:
 
     def tolerates_optional(self, key):
         """True when the next try of this key may leave out an optional part that keeps failing: it has failed MAX_BLIPS - 1 passes in a
-        row, every time only on an optional part. (A first build has no earlier file to protect; a refresh never does this.)"""
+        row, every time only on an optional part. (A first build has no earlier file to protect; a refresh takes the same try only when
+        the new file is no poorer than the old one: no_poorer.)"""
         entry = self.blips.get(key)
         return entry is not None and entry[0] >= MAX_BLIPS - 1 and entry[2]
 
@@ -1012,7 +1013,7 @@ class Collector:
         if not self.read_profiles(reader):
             self.skipped("ReadsRanOut")
             return None
-        if actor in self.unread or self.profiles.get(actor, (None,))[0] == UNKNOWN:
+        if actor in self.unread or self.profiles.get(actor, (None,))[0] is UNKNOWN:
             # this dataset's own character could not be confirmed now (a profile the console failed on, now or on every try since a
             # restart): not known is not "someone else's". The file stays; it is asked again after another interval.
             self.skipped("ConsoleFailed")
@@ -1051,11 +1052,17 @@ class Collector:
     @staticmethod
     def shown_keys(data):
         """What a dataset shows of the optional parts, as a set: the keys of its player section, of the overview and of the status
-        numbers. None when the dataset has no player section."""
+        numbers, and for every list section (vehicles, bases, ...) how many rows carry each key, as (section, key, n) for n below that
+        count, so a subset test also fails when fewer rows show a key (a vehicle's cargo or a base's water that failed inside a section
+        that is still there). None when the dataset has no player section."""
         player = data.get("player") if isinstance(data, dict) else None
         if not isinstance(player, dict):
             return None
         keys = {("player", k) for k in player}
+        for section, rows in player.items():
+            if isinstance(rows, list):
+                held = collections.Counter(k for row in rows if isinstance(row, dict) for k in row)
+                keys |= {(section, k, n) for k, count in held.items() for n in range(count)}
         for part in ("overview", "console"):
             if isinstance(player.get(part), dict):
                 keys |= {(part, k) for k in player[part]}
