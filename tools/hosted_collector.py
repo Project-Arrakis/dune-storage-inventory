@@ -131,11 +131,8 @@ PASS_SECONDS = 300           # wall-clock seconds one pass may take before it st
 SLOW_DOWN_SECONDS = 180      # seconds one pass may spend waiting after the console's "slow down" answers, all reads together
 MAX_LIMIT_SECONDS = 86400    # the two limits above are refused past a day at the command line (an absurd value would only fail inside a pass)
 SPOOL_REREADS = 3            # times the spool's work file is read again when it grew while it was being taken in (a late append)
-<<<<<<< HEAD
 SPOOL_SCAN = 64              # entries of the spool folder looked at when the collector looks for the file the last pass kept
-=======
 SPOOL_KEEP_PASSES = 3        # passes in a row the work file is kept because the queue cannot be saved; then it is let go so new asks can be taken in
->>>>>>> origin/fix/310-state-unsaved-does-not-stall-intake
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
