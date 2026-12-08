@@ -65,6 +65,15 @@ class ShellTable(unittest.TestCase):
             self.assertNotIn(url, ("/", "/login", "/auth/callback", "/logout", "/logout-all", "/unlink"))
             self.assertFalse(url.startswith(("/portal", "/classic", "/api", "/assets")), url)
 
+    def test_the_page_loads_neither_file_of_the_skin_studio_and_nothing_of_the_table_names_one_for_the_theme_menu(self):
+        """Issue 321: the studio's dialog speaks in the editor's name and keeps named profiles in the browser, which the notices do not list. The theme menu only
+        offers it where its script ran first, so the page names neither its script nor its style (the vendored files themselves stay as they are)."""
+        page = read("index.html").decode("utf-8")
+        self.assertNotIn("skin-studio", page)
+        self.assertNotIn("studio", page.lower())
+        self.assertIn('<script src="/theme-menu.js"></script>', page)  # the menu itself is still there
+        self.assertIn('<script src="/skin-boot.js"></script>', page)  # and the saved look is still applied
+
     def test_the_scripts_are_the_ones_the_page_names_in_the_order_it_names_them(self):
         page = read("index.html").decode("utf-8")
         named = re.findall(r'src="(/shell/[^"]+)"', page)
