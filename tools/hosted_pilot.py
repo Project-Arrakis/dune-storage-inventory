@@ -740,9 +740,10 @@ class Pilot:
         self.shell_dir = shell_dir
         self.switch_path = switch_file or os.path.join(os.path.dirname(os.path.abspath(state)), SWITCH_FILE)
         self.vendored, self._switch_signature, self._switch_lock = None, "unread", threading.Lock()
+        self.vendored_failure = None  # why the table could not be built at the last check (a public file name and a reason), for the start-up FLAG line only: never logged, never sent
         self.static_active, self.static_cap, self._static_lock = 0, STATIC_MAX_ACTIVE, threading.Lock()
         self._classic, self._classic_lock = None, threading.Lock()  # the classic page's files (build_classic): read once, on first use, never replaced
-        self.check_switch(strict=True)
+        self.check_switch()  # a switch that is on with files that do not match leaves the new routes off and says so; it never stops the start
         self.refresh()
         self.load_sessions()
 
@@ -756,19 +757,23 @@ class Pilot:
             return None
 
     def refresh(self):
-        """Read the link table and the revoked list again when either file changed. A table that cannot be read or is not
-        what it should be gives nobody anything (it fails closed)."""
+        """Read the link table and the revoked list again when either file changed, and then delete the files the revoked list names. A table
+        that cannot be read or is not what it should be gives nobody anything (it fails closed). Returns whether it read the files again.
+        The deleting is not done on a request that finds nothing changed: it costs one system call for each name ever revoked, under the
+        lock, and the list only grows. The timer (maintain) sweeps every minute, and this does at a change of either file."""
         with self.lock:
             signature = (self._stat(self.links_path), self._stat(self.state_path))
-            if signature != self._signature:
-                self._reload(signature)
+            if signature == self._signature:
+                return False
+            self._reload(signature)
             self.sweep()
+            return True
 
-    def check_switch(self, strict=False):
+    def check_switch(self):
         """Read the switch file again when it changed (one stat per request). "on" builds the table of vendored files, which checks every
         file against the manifest; anything else, a missing file or a table that cannot be built leaves the vendored routes off (fail
-        closed). At start (strict) a switch that is on with a table that cannot be built stops the start with a plain message; later it
-        is one fixed log line and the routes stay off until the file changes again."""
+        closed), at start and later alike: it is one fixed log line and the routes stay off until the file changes again. A bad checkout
+        must not take down the sign-in and the classic page with it (a restart loop), so it never stops the start."""
         if self._stat(self.switch_path) == self._switch_signature:
             return
         with self._switch_lock:
@@ -776,6 +781,7 @@ class Pilot:
             if signature == self._switch_signature:
                 return
             table, failure = None, None
+            self.vendored_failure = None
             if signature is not None and self._switch_is_on():
                 try:
                     table = hosted_static.Table.load(self.vendor_dir, shell_dir=self.shell_dir)
@@ -783,8 +789,7 @@ class Pilot:
                     failure = e
             self._switch_signature, self.vendored = signature, table
             if failure is not None:
-                if strict:
-                    raise ValueError("the new-portal switch is on but the vendored files cannot be served: %s" % failure)
+                self.vendored_failure = str(failure)
                 self.log.emit("vendored", 500, "00000000", err="TableRefused")
 
     def _switch_is_on(self):
@@ -840,11 +845,13 @@ class Pilot:
         return sum(1 for n in names if TOKEN_FILE.fullmatch(n) and n not in self._links.named and n not in self._revoked)
 
     def maintain(self):
-        """The timer's tick (and a test's): read the files again if they changed, delete revoked files, and say once, in one
-        fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the operator decides."""
+        """The timer's tick (and a test's): read the files again if they changed, delete revoked files (the only regular sweep: a request
+        does not), and say once, in one fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the
+        operator decides."""
         try:
             with self.lock:
-                self.refresh()
+                if not self.refresh():  # a refresh that read the files again has just swept
+                    self.sweep()
                 self.finish_deleted_rows()
                 orphans = self.orphans()
                 self.expire_sessions(self.clock())
@@ -1188,7 +1195,8 @@ class Pilot:
         caps as note_request, and at most REFRESH_WINDOW_MAX of the spool's room; at most once per REFRESH_ASK_INTERVAL per player
         (an ask that could not be made counts too, so a full spool is not retried on every reload). The Steam id is read from the
         link table for this one purpose, goes into the one spool line and nowhere else. Never raises and never changes what the
-        request does."""
+        request does. The lock is held for the checks and the counting only: the link file is read and the spool is appended to
+        outside it (the room is counted first and given back when no line is written), so a slow disk does not hold up every request. An unlink that finishes between the check and the append can leave one line for a player who just deleted their data; the collector drops it (it checks the tombstone before it builds and again before it writes), as it did for an ask written just before an unlink."""
         if self.spool is None:
             return
         try:
@@ -1209,15 +1217,22 @@ class Pilot:
                 if len(self.spool_times) >= SPOOL_WINDOW_MAX or len(self.refresh_times) >= REFRESH_WINDOW_MAX:
                     self.log.emit("spool", 429, "00000000", err="Busy")
                     return
-                steam_id = self._steam_id_of(player)
-                if steam_id is None:
-                    return
-                result = hosted_spool.append(self.spool, steam_id, now)
-                if result != "ok":
-                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
-                    return
-                self.spool_times.append(now)
+                self.spool_times.append(now)  # the room is taken before the lock is let go, so two asks cannot both count the same room
                 self.refresh_times.append(now)
+            steam_id, result = self._steam_id_of(player), None
+            if steam_id is not None:
+                result = hosted_spool.append(self.spool, steam_id, now)
+            if result != "ok":
+                with self.lock:
+                    for times in (self.spool_times, self.refresh_times):  # no line was written: the room is given back
+                        try:
+                            times.remove(now)
+                        except ValueError:
+                            pass
+                if steam_id is not None:
+                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
+                return
+            with self.lock:
                 snapshot = self.snapshot_time(player)
                 if snapshot is not None and now - snapshot >= SYNC_OLD_ENOUGH:  # a younger snapshot is not rebuilt, so nothing is coming
                     for old in [p for p, t in self.sync_asked.items() if now - t > SYNC_KEEP]:
@@ -1489,7 +1504,7 @@ class Pilot:
                     os.remove(os.path.join(self.datasets, token))
                 except FileNotFoundError:
                     pass
-                except OSError:  # the token is revoked already, so it is never served; the sweep on every request tries again
+                except OSError:  # the token is revoked already, so it is never served; the next sweep of the timer tries again
                     self.log.emit("unlink", 500, "00000000", err="DeleteFailed")
             self._signature = None
             self.refresh()
@@ -1796,7 +1811,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         key = classic_key(path) if method == "GET" else None
         if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
             return self.classic(key, path)
-        app.refresh()  # the link table and the revoked list, and any revoked file that has come back
+        app.refresh()  # the link table and the revoked list, when either file changed (a revoked file that has come back is the timer's, issue 237)
         sid, session = self.sid, self.sess  # looked up before anything is charged: a valid session decides what a request draws on
         self.ref = session["ref"] if session else None
         who = self.client_key  # a session's client is its /64; a visitor's may be a wider prefix (dispatch)
@@ -2325,6 +2340,8 @@ def main(argv=None):
         print("FLAG:", flag, file=sys.stderr)
     for note in server.app.notes():
         print("NOTE:", note, file=sys.stderr)
+    if server.app.vendored_failure:  # the log line names only the class; the operator who starts the server sees which file
+        print("FLAG: the switch is on but the new page's files are off:", server.app.vendored_failure, file=sys.stderr)
     print("Imperium pilot: %s/ (Ctrl+C stops it); vendored page files: %s" % (server.app.origin, "on" if server.app.vendored else "off"), flush=True)
     if hasattr(signal, "SIGTERM"):  # systemd stops the service with SIGTERM: leave through the same path as Ctrl+C, so the sessions are saved
         signal.signal(signal.SIGTERM, stop_on_term)
