@@ -6,7 +6,7 @@ or from the Player Portal feed.
 
 The same data also feeds a private **Player Portal** for all your characters, on this computer only: see [docs/PORTAL.md](docs/PORTAL.md).
 
-A hosted version for the players of one operator's own server (sign in with Steam, see only your own character) is built as `tools/hosted_pilot.py`; for that server a separate **collector**, `tools/hosted_collector.py`, prepares each player's data after they first sign in, using the operator's console key kept age-encrypted and read-only. Nothing in this repository deploys it: see [docs/HOSTED-PORTAL-DEPLOYMENT.md](docs/HOSTED-PORTAL-DEPLOYMENT.md) (section 8) and [docs/HOSTED-PORTAL-THREAT-MODEL.md](docs/HOSTED-PORTAL-THREAT-MODEL.md).
+A hosted version for the players of one operator's own server (sign in with Steam, see only your own character) is built as `tools/hosted_pilot.py`; for that server a separate **collector**, `tools/hosted_collector.py`, prepares each player's data after they first sign in, using the operator's console key kept age-encrypted and read-only. The hosted server has two pages: the classic page (the private portal's own page, kept at `/classic/`) and a new page at `/new/` that runs the editor's own page code, vendored under `portal/vendor/`, read-only, over the same datasets (its shell, adapter and tests are in `portal/shell/`; it is served only while an on/off switch file says on). This repository holds the code and the template files for running it (`deploy/`: service units, a port filter, log retention, a backup script and timer, alert units and a commit check); it does not install or start anything by itself. The steps are in [docs/HOSTED-PORTAL-DEPLOYMENT.md](docs/HOSTED-PORTAL-DEPLOYMENT.md) (sections 7a, 8 and 9), the design in [docs/HOSTED-PORTAL-THREAT-MODEL.md](docs/HOSTED-PORTAL-THREAT-MODEL.md) and the pages in [docs/PORTAL.md](docs/PORTAL.md) ("Hosted version").
 
 ## The Smuggler's Ledger (several servers, one page)
 
@@ -42,8 +42,9 @@ python3 tools/build_page.py             # build the page from the feeds already 
 python3 tools/serve_page.py             # show it at http://localhost:8080/ (this computer only)
 ```
 
-`serve_page.py` serves that one page file and nothing else, and reads it again on every visit, so
-reload after a fetch. It needs no sign-in because only this computer can reach it: it refuses other
+`serve_page.py` serves that one page file at `/`, and the private Player Portal at `/portal/` (the
+portal's own files and the data `build_portal.py` wrote, by an exact list of names, and only to this
+computer), and nothing else. It reads the page file again on every visit, so reload after a fetch. It needs no sign-in because only this computer can reach it: it refuses other
 host names, and a host that is not this computer needs `--allow-network`, which lets everyone on
 your network read the page. Use `--port` for another port and `--page` for another file. Never
 forward its port to the internet.
@@ -235,12 +236,14 @@ Scheduler. The profile folder holds session cookies: keep it out of git and clou
 
 Everything in `data/` except the two example files and the empty `.gitkeep` is git-ignored.
 Elsewhere in the repo, git ignores these by name: `server.json`, `container_bases.json`, `*.key`,
-saved feeds (`feed*.json`, `player-portal*.json`, `player_portal*.json`), `*.previous.json`,
-`fetch_status.json`, `storage_holdings.json`, `storage_inventory.csv`, every `*.html` file except
-`tools/page_template.html`, `*.tmp` and `out/`. A file you save outside `data/` under another name is
-not ignored.
+saved feeds (`feed*.json`, `player-portal*.json`, `player_portal*.json`, `portal-feed*.json`),
+`*.previous.json`, `fetch_status.json`, `storage_holdings.json`, `storage_inventory.csv`, `*.patch`,
+`*.tmp`, `out/`, `__pycache__/`, `*.pyc`, `portal/node_modules/` and every `*.html` file except the
+ones that are part of the code: `tools/page_template.html`, `portal/index.html`,
+`portal/shell/index.html`, `portal/shell/notices.html` and the editor's pages under `portal/vendor/`.
+A file you save outside `data/` under another name is not ignored.
 
-CI runs `tools/check-public-safe.sh` on tracked files. It looks for player handles (name and number),
+CI runs `tools/check-public-safe.sh` on tracked files (and `tools/test-check-public-safe.sh`, which proves the check rejects each kind of private value). It looks for player handles (name and number),
 Player Portal server ids (any UUID), console API keys, private IPv4 addresses (including the
 100.64/10 range), IPv6 unique-local addresses, `*.ts.net` names and email addresses. It cannot
 recognise everything, a character or base name for instance.
@@ -249,9 +252,13 @@ recognise everything, a character or base name for instance.
 
 ```sh
 python3 -I -m unittest discover -s tests
+(cd portal && npm ci --ignore-scripts)     # once: the portal tests' one development dependency (a DOM parser), never shipped
+node --test portal/tests/*.test.mjs        # the portal page's own tests; needs Node 20.19 or later
+./tools/test-check-public-safe.sh          # the public-safety check's own test
 ```
 
-The tests of the page's script need Playwright and its Chromium (see "Getting the feed" for the
+CI runs all three, and `tools/check-public-safe.sh` itself. Without the `npm ci` step only the node
+tests that need the DOM parser are skipped locally (in CI a missing install fails). The tests of the page's script need Playwright and its Chromium (see "Getting the feed" for the
 install command) and are skipped without them; with the environment variable `REQUIRE_PAGE_TESTS=1`
 they fail instead. The tests of the picture tools need Pillow (in `requirements.txt`) and one test of
 the collector's key round trip needs the real `age` program; both are skipped without them, and with
