@@ -32,6 +32,10 @@ ExecStart=/usr/bin/python3 -I /opt/imperium/app/tools/hosted_collector.py \
   --spool /var/lib/imperium/spool \
   --workdir /var/lib/imperium/collector \
   --refresh-hours 4
+# Optional, for the Appearance tab's look settings (docs/HOSTED-PORTAL-DEPLOYMENT.md, 8.11): add the next line to ExecStart (a trailing
+# backslash on the line above) AFTER the operator has applied deploy/look-db/look-role.sql, set the role's password, written the password file
+# (mode 0600, this unit's user) and the config, and allowed the database host below. Without --look-db nothing here changes.
+#   --look-db /etc/imperium-collector/look/look-db.json
 # a failure (a console that refuses the key, a crash) waits five minutes: swapping the key is replacing the file and restarting
 Restart=on-failure
 RestartSec=300
@@ -83,6 +87,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=127.0.0.53
 IPAddressAllow=192.0.2.10
+# Only with --look-db: the database host's address (a documentation address here, like the console's), nothing wider. Without this line the
+# first read fails and the collector logs one resting line. The look files live under /etc/imperium-collector/look/ (read-only for this unit).
+#IPAddressAllow=192.0.2.20
 
 # size
 MemoryMax=512M

@@ -1641,7 +1641,7 @@ def build_collector(a, log=None, find=find_age, **kw):
     look = kw.pop("look", None)
     if look is None and getattr(a, "look_db", None):
         try:
-            look = look_reader.Reader(look_reader.load_config(a.look_db))
+            look = look_reader.Reader(look_reader.load_config(a.look_db), log=log.warn)
         except look_reader.LookError as e:
             raise StartError(str(e))
     collector = Collector(config["url"], key, a.datasets, a.links, a.state, a.spool, a.workdir, config.get("pin") or None,

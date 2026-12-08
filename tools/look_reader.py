@@ -9,14 +9,17 @@ Why it exists. The Console's inventory route strips the item stats and the chara
     hotbar (15) items.
 The drawn weapon is NOT stored anywhere (a drawn sword changed no row), so it is not read.
 
-How it reads. One fixed statement (QUERY below) through the `psql` program as a child process, as a database role that can only call one function,
-portal_look.look_of (deploy/look-db/look-role.sql; its body is deploy/look-db/look_of.sql). The account number is the only input and is
-checked to be digits first. The query returns one JSON value; this module re-checks every field of it (names, lengths, kinds) and keeps only
-what the allow-list names. The database password is never on a command line or in an argument: the config names a password FILE (psql's
-PGPASSFILE), and the child gets a small environment of its own. A read that fails, times out, answers anything odd, or is too large is None:
-the tab then says "Not reported" as before. Nothing is written, and no name, id, position or backpack row is read or kept.
+How it reads. One fixed statement (QUERY below) through the `psql` program as a child process, as a database role whose only way to the data is
+one function, portal_look.look_of (deploy/look-db/look-role.sql; its body is deploy/look-db/look_of.sql). The inputs are the account number and
+the actor number of ONE character, each checked to be digits first. The query returns one JSON value; this module re-checks every field of it
+(names, lengths, kinds) and keeps only what the allow-list names. The database password is never on a command line or in an argument: the
+config names a password FILE (psql's PGPASSFILE), and the child gets a small environment of its own. The server's certificate is always
+verified against a CA file the config names (a connection that verifies nothing would let anyone on the path forge a look). A read that fails,
+times out, answers anything odd, or is too large is None: the tab then says "Not reported" as before. After a few failures in a row the reader
+stops asking for a while and says so once, so a database that is down costs nothing per player. Nothing is written, and no name, id, position
+or backpack row is read or kept.
 """
-import json, os, re, shutil, subprocess
+import json, os, re, shutil, subprocess, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUERY_FILE = os.path.join(os.path.dirname(HERE), "deploy", "look-db", "look_of.sql")
@@ -24,15 +27,20 @@ QUERY_FILE = os.path.join(os.path.dirname(HERE), "deploy", "look-db", "look_of.s
 # The one statement the reader runs. The allow-list itself lives in the database function it calls (deploy/look-db/look-role.sql, which the
 # operator applies once): the reader's role can run nothing else, not even a SELECT of a table. deploy/look-db/look_of.sql holds the function's
 # query as a plain SELECT for testing; tests/test_look_reader.py holds the two files equal.
-QUERY = "select portal_look.look_of(:acct)::text;\n"
+QUERY = "select portal_look.look_of(:acct, :actor)::text;\n"
 
 MAX_ITEMS = 40            # a character wears about ten things and holds seven; more is not a character
-MAX_ANSWER = 32 << 10     # bytes of answer read from the child
+MAX_ANSWER = 32 << 10     # bytes of answer read from the child (no more than this is ever held)
 TIMEOUT = 10              # seconds the child may run
+BREAK_AFTER = 3           # failed reads in a row after which the reader stops asking ...
+BREAK_FOR = 300           # ... for this many seconds
+PAUSED = "the look database is not answering: the look settings are skipped for a while (the tab says Not reported)"
+RESUMED = "the look database answers again"
+STEAM = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform id: a value that holds one is never kept (the hosted build refuses it)
 KEY = re.compile(r"[A-Za-z0-9_]{1,120}")
 SWATCH = re.compile(r"[A-Za-z0-9_ .\-]{1,80}")
 KINDS = ("worn", "hotbar")
-CONFIG_KEYS = {"host", "port", "dbname", "user", "passfile", "psql", "sslmode"}
+CONFIG_KEYS = {"host", "port", "dbname", "user", "passfile", "psql", "sslmode", "sslrootcert"}
 HOST = re.compile(r"[A-Za-z0-9._\-]{1,253}|\[[0-9A-Fa-f:]{2,45}\]")
 NAME = re.compile(r"[A-Za-z0-9_]{1,63}")
 
@@ -63,28 +71,39 @@ def shape(answer):
         return None
     items = []
     for r in rows:
-        if not isinstance(r, dict) or not isinstance(r.get("item"), str) or not KEY.fullmatch(r["item"]):
+        if not isinstance(r, dict) or not isinstance(r.get("item"), str) or not KEY.fullmatch(r["item"]) or STEAM.search(r["item"]):
             continue
         slot = r.get("slot")
         if r.get("kind") not in KINDS or not isinstance(slot, int) or isinstance(slot, bool) or not 0 <= slot < 100:
             continue
         row = {"item": r["item"], "kind": r["kind"], "slot": slot}
         variant, swatch = r.get("variant"), r.get("swatch")
-        if isinstance(variant, str) and KEY.fullmatch(variant):
+        if isinstance(variant, str) and KEY.fullmatch(variant) and not STEAM.search(variant):
             row["variant"] = variant
-        if isinstance(swatch, str) and SWATCH.fullmatch(swatch):
+        if isinstance(swatch, str) and SWATCH.fullmatch(swatch) and not STEAM.search(swatch):
             row["swatch"] = swatch
         items.append(row)
     return {"helmetShown": _flag(data.get("helmetShown")), "eyesOfIbad": _flag(data.get("eyesOfIbad")), "items": items}
 
 
+def _not_others(path, what):
+    """On a system with file modes: the file is owned by this user or by root and cannot be changed by its group or by others."""
+    if os.name == "nt":
+        return
+    info = os.stat(path)
+    if info.st_mode & 0o022 or info.st_uid not in (0, os.geteuid()):
+        raise LookError("%s must be owned by the collector's user (or root) and not writable by anyone else" % what)
+
+
 def load_config(path):
-    """The reader's config ({"host","port","dbname","user","passfile","psql"?,"sslmode"?}) checked, or raise LookError."""
+    """The reader's config ({"host","port","dbname","user","passfile","sslrootcert","psql"?,"sslmode"?}) checked, or raise LookError.
+    The server's certificate is always verified: sslmode is verify-full (default) or verify-ca, never require, and the CA file is named."""
     try:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
     except (OSError, ValueError):
         raise LookError("the look database config cannot be read as JSON")
+    _not_others(path, "the look database config")
     if not isinstance(raw, dict) or set(raw) - CONFIG_KEYS:
         raise LookError("the look database config has a key that is not allowed")
     host, port, db, user = raw.get("host"), raw.get("port", 5432), raw.get("dbname"), raw.get("user")
@@ -102,47 +121,133 @@ def load_config(path):
     if os.name != "nt" and os.stat(passfile).st_mode & 0o077:
         raise LookError("the look database password file may be read by others: set its mode to 0600")
     sslmode = raw.get("sslmode", "verify-full")
-    if sslmode not in ("require", "verify-ca", "verify-full"):
-        raise LookError("sslmode must be require, verify-ca or verify-full")
+    if sslmode not in ("verify-ca", "verify-full"):
+        raise LookError("sslmode must be verify-full or verify-ca: a connection that does not verify the server lets anyone on the path forge a look")
+    root = raw.get("sslrootcert")
+    if not isinstance(root, str) or not os.path.isfile(root):
+        raise LookError("sslrootcert must name the CA file that signed the database server's certificate (the collector cannot read a home folder)")
     psql = raw.get("psql") or shutil.which("psql")
-    if not psql or not os.path.isfile(psql):
-        raise LookError("the psql program was not found")
-    return {"host": host, "port": port, "dbname": db, "user": user, "passfile": os.path.abspath(passfile), "sslmode": sslmode, "psql": psql}
+    if not psql or not os.path.isfile(psql) or not os.access(psql, os.X_OK):
+        raise LookError("the psql program was not found or cannot be run")
+    if os.name != "nt" and os.stat(psql).st_mode & 0o022:
+        raise LookError("the psql program can be changed by others")
+    return {"host": host, "port": port, "dbname": db, "user": user, "passfile": os.path.abspath(passfile), "sslmode": sslmode,
+            "sslrootcert": os.path.abspath(root), "psql": os.path.abspath(psql)}
+
+
+class Answer:
+    """What the child said: its exit status and at most `limit` + 1 bytes of its output."""
+
+    def __init__(self, code, out):
+        self.returncode, self.stdout = code, out
+
+
+def run_bounded(cmd, input=b"", env=None, timeout=TIMEOUT, limit=MAX_ANSWER):
+    """Run cmd with `input` on its standard input and give back an Answer. Never more than limit + 1 bytes of output are read (the child is
+    killed after that), its error output is thrown away, and a child still running after `timeout` seconds is killed and
+    subprocess.TimeoutExpired is raised. A program that cannot be started raises OSError."""
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+    box = []
+
+    def pump():
+        try:
+            proc.stdin.write(input)
+            proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            box.append(proc.stdout.read(limit + 1))
+        except (OSError, ValueError):
+            box.append(b"")
+
+    worker = threading.Thread(target=pump, daemon=True)
+    worker.start()
+    try:
+        worker.join(timeout)
+        if worker.is_alive():
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        out = box[0] if box else b""
+        if len(out) > limit:
+            return Answer(1, out)
+        return Answer(proc.wait(timeout=2), out)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        for pipe in (proc.stdin, proc.stdout):
+            try:
+                pipe.close()
+            except (OSError, ValueError):
+                pass
+
+
+def _number(value):
+    """value as an int when it is an account or actor number (digits only, at most 18, no leading zero), else None."""
+    text = str(value)
+    if isinstance(value, bool) or not text.isascii() or not text.isdigit() or len(text) > 18 or text != str(int(text)):
+        return None
+    return int(text)
 
 
 class Reader:
-    """Callable: reader(account_id) -> look dict or None. One child process per call, read only, a few seconds at most."""
+    """Callable: reader(account, actor) -> look dict or None. One child process per call, read only, a few seconds at most.
+    BREAK_AFTER failed reads in a row make it stop asking for BREAK_FOR seconds (one fixed line to `log` when that starts and one when
+    it ends), so a database that is down costs a few seconds in total, not a few seconds per player."""
 
-    def __init__(self, config, runner=None):
+    def __init__(self, config, runner=None, log=None, clock=time.monotonic):
         self.config = config
-        self.runner = runner or subprocess.run
-        self.failures = 0
+        self.runner = runner or run_bounded
+        self.log = log if log is not None else (lambda text: None)  # takes one of this module's own fixed sentences, never data
+        self.clock = clock
+        self.failures = 0     # reads that failed, in all
+        self.skipped = 0      # reads not made because the reader was resting
+        self.streak = 0       # failed reads in a row
+        self.rest_until = None
+        self.said_rest = False  # the PAUSED line was said and the RESUMED line has not been
 
-    def command(self, account):
+    def command(self, account, actor):
         c = self.config
-        return [c["psql"], "-X", "-q", "-A", "-t", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-v", "acct=%d" % account,
-                "-h", c["host"], "-p", str(c["port"]), "-U", c["user"], "-d", c["dbname"]]
+        return [c["psql"], "-X", "-q", "-A", "-t", "-w", "--no-psqlrc", "-v", "ON_ERROR_STOP=1", "-v", "acct=%d" % account,
+                "-v", "actor=%d" % actor, "-h", c["host"], "-p", str(c["port"]), "-U", c["user"], "-d", c["dbname"]]
 
     def environment(self):
         keep = {k: v for k, v in os.environ.items() if k in ("PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "LANG", "LC_ALL")}
-        keep.update(PGPASSFILE=self.config["passfile"], PGSSLMODE=self.config["sslmode"], PGCONNECT_TIMEOUT="5",
+        keep.update(PGPASSFILE=self.config["passfile"], PGSSLMODE=self.config["sslmode"], PGSSLROOTCERT=self.config["sslrootcert"],
+                    PGCONNECT_TIMEOUT="5",
                     PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=5000")
         return keep
 
-    def __call__(self, account):
-        text = str(account)
-        if not text.isdigit() or len(text) > 18 or text != str(int(text)):
-            return None  # never a value that is not an account number
+    def _failed(self):
+        self.failures += 1
+        self.streak += 1
+        if self.streak == BREAK_AFTER:
+            self.rest_until = self.clock() + BREAK_FOR
+            self.said_rest = True
+            self.log(PAUSED)
+        return None
+
+    def __call__(self, account, actor):
+        acct, act = _number(account), _number(actor)
+        if acct is None or act is None:
+            return None  # never a value that is not an account or actor number
+        if self.rest_until is not None:
+            if self.clock() < self.rest_until:
+                self.skipped += 1
+                return None
+            self.rest_until = None  # rested: one read is tried, and one more failure rests it again at once
+            self.streak = BREAK_AFTER - 1
         try:
-            done = self.runner(self.command(int(text)), input=QUERY.encode("utf-8"), capture_output=True, timeout=TIMEOUT,
-                               env=self.environment())
+            done = self.runner(self.command(acct, act), input=QUERY.encode("utf-8"), timeout=TIMEOUT, env=self.environment(),
+                               limit=MAX_ANSWER)
         except (OSError, subprocess.SubprocessError):
-            self.failures += 1
-            return None
+            return self._failed()
         if done.returncode != 0 or not isinstance(done.stdout, bytes) or len(done.stdout) > MAX_ANSWER:
-            self.failures += 1
-            return None
+            return self._failed()
         look = shape(done.stdout.decode("utf-8", "replace").strip())
         if look is None:
-            self.failures += 1
+            return self._failed()
+        if self.said_rest:
+            self.said_rest = False
+            self.log(RESUMED)
+        self.streak = 0
         return look
