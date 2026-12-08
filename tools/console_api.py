@@ -573,7 +573,7 @@ def server_title(console, progress):
         title = data["data"]["summary"]["title"]
     except (KeyError, TypeError):
         return None
-    return title.strip()[:200] or None if isinstance(title, str) else None
+    return _text(title, 200) or None  # a title shaped like a platform id is left out (issue 238)
 
 
 # ---------- the character's own numbers, for the private portal ----------
@@ -720,12 +720,24 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
 
 # ---------- the character's own tabs, for the private portal ----------
 
-def _text(value, limit=80):
-    return value.strip()[:limit] if isinstance(value, str) else None
-
-
 STEAM_TEXT = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform id, wherever it hides in a text
 STEAM_LOW, STEAM_HIGH = 76561190000000000, 76561199999999999  # the same shape as a number
+
+
+def _text(value, limit=80):
+    """The console's text, trimmed and cut to `limit`, else None. A text shaped like a platform id is no text (issue 238): the hosted
+    build refuses a whole dataset for one, so a name that holds one (a guild, a base, a vehicle, a character, a server) is dropped here,
+    at the source, and only that one field is lost. What is kept is what was checked: the check runs after the cut."""
+    text = value.strip()[:limit] if isinstance(value, str) else None
+    return None if text and STEAM_TEXT.search(text) else text
+
+
+def _unshaped(value):
+    """`value` unchanged, or None when it is shaped like a platform id (any type, checked as its text): for the names that are carried
+    whole and uncut, which _text would trim. A dropped name leaves its field out; the caller never invents one."""
+    return None if value is not None and STEAM_TEXT.search(str(value)) else value
+
+
 TAG = re.compile(r"[A-Za-z0-9_.:-]{1,100}")  # a game's own name for a thing (a skill tag, an augment, a part, a state): one word, no spaces
 
 
@@ -737,9 +749,9 @@ def _tag(value, limit=100):
 
 
 def _label(value, limit=80):
-    """A name for people to read (a currency, a part, a kind of building) as text, else None; never one shaped like a platform id."""
-    text = _text(value, limit)
-    return text if text and not STEAM_TEXT.search(text) else None
+    """A name for people to read (a currency, a part, a kind of building) as text, else None; never one shaped like a platform id (_text
+    already drops it; an empty text is None here, where _text keeps it)."""
+    return _text(value, limit) or None
 
 
 def _amount(value):
@@ -1006,7 +1018,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
             return None
         pid, row = found
         base = "/api/players/%s" % pid
-        overview = {"characterName": character.strip()}
+        overview = {"characterName": _unshaped(character.strip())}  # None (dropped below) for a name shaped like a platform id
         player = {"overview": overview}
         status, data = console.get(base)
         profile = data.get("player") if status == 200 and isinstance(data, dict) else None
@@ -1458,7 +1470,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
     # a leftover that the console itself lists under a deleted character is said so (id AND name must agree: a mismatch
     # can only ever leave the plain "no Sietch" reason)
     orphans = deleted_base_keys(console) if left else set()
-    skipped = [{"id": str(b["base_id"]), "name": b.get("name"),
+    skipped = [{"id": str(b["base_id"]), "name": _unshaped(b.get("name")),
                 "reason": "belongs to a deleted character" if (str(b["base_id"]), str(b.get("name") or "")) in orphans else "no Sietch"}
                for b in left]
     if not live and not (bases_optional and player_id is not None):
@@ -1483,7 +1495,8 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         sietch = (override.get(partition) or names.get((b["partitionMap"], partition))
                   or "Partition %s" % partition)
         name = numbered.get(base_id) or b.get("name")
-        bases.append({"id": base_id, "name": name, "map": b.get("map"), "ownership": "Owned",
+        # a name shaped like a platform id would stop the whole hosted dataset: the field is left out here, at the source (issue 238)
+        bases.append({"id": base_id, "name": _unshaped(name), "map": _unshaped(b.get("map")), "ownership": "Owned",
                       "partitionId": b["partition_id"], "sietch": sietch})
         boxes = console.read("/api/bases/%s/inventory" % base_id, "containers", need_supported=True)
         filled = sum(1 for c in boxes if c.get("items"))
@@ -1504,8 +1517,9 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                     continue
             else:
                 stacks = {(str(i["templateId"]), 0): [int(i["quantity"]), None] for i in items}
-            label = box.get("name") or box.get("typeName") or "Storage"
-            container = {"id": box_id, "name": label, "map": b.get("map"), "baseId": base_id,
+            # a name shaped like a platform id is no name (issue 238): the box is called by its kind, or "Storage", like an unnamed one
+            label = _unshaped(box.get("name")) or _unshaped(box.get("typeName")) or "Storage"
+            container = {"id": box_id, "name": label, "map": _unshaped(b.get("map")), "baseId": base_id,
                          "itemTypes": len(stacks), "totalQuantity": sum(q for q, _ in stacks.values())}
             # the kind of building, its group (storage, refining, crafting, other) and its room, where the console says them
             for key, value in (("type", _label(box.get("typeName"), 80)), ("group", _tag(box.get("group"), 40)),
@@ -1514,7 +1528,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                     container[key] = value
             containers.append(container)
             for (template, grade), (quantity, count) in sorted(stacks.items()):
-                row = {"containerId": box_id, "containerName": label, "map": b.get("map"),
+                row = {"containerId": box_id, "containerName": label, "map": _unshaped(b.get("map")),
                        "templateId": template, "qualityLevel": grade, "quantity": quantity,
                        "stackCount": count}
                 lowest, augments = wear.get((template, grade), (None, 0))
@@ -1529,5 +1543,5 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
     return {"observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
             "source": "console-api", "grades": grades, "warnings": warnings,
             **({"server": {"name": title}} if title else {}),
-            "player": {"overview": {"characterName": character}, "bases": bases, "skippedBases": skipped,
+            "player": {"overview": {} if _unshaped(character) is None else {"characterName": character}, "bases": bases, "skippedBases": skipped,
                        "storage": {"truncated": False, "containers": containers, "items": rows}}}
