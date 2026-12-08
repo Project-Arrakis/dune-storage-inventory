@@ -64,17 +64,45 @@ test("no external address anywhere in the page, scripts or styles", () => {
   }
 });
 
+// The classic page's own policy (a meta tag: it cannot carry frame-ancestors, the hosted server's header does), pinned directive by directive (issue 250). A loosened
+// directive (img-src with https:, connect-src with a host, a font-src that was not there) is a change to this map, read by a person. The shell page's is pinned the same way.
+const CLASSIC_CSP = {
+  "default-src": "'none'", "script-src": "'self'", "style-src": "'self'", "img-src": "'self' data:", "connect-src": "'self'", "base-uri": "'none'", "form-action": "'none'",
+};
+const directiveMap = (csp) => {
+  const map = {};
+  for (const part of csp.split(";").map((d) => d.trim()).filter(Boolean)) {
+    const [name, ...values] = part.split(/\s+/);
+    assert.ok(!(name in map), `the policy names ${name} twice`);
+    map[name] = values.join(" ");
+  }
+  return map;
+};
+
 test("index.html: strict content security policy, no inline script, style or event handler", () => {
   const html = read("index.html");
-  const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)?.[1] || "";
-  for (const part of ["default-src 'none'", "script-src 'self'", "style-src 'self'", "connect-src 'self'", "base-uri 'none'", "form-action 'none'"]) {
-    assert.ok(csp.includes(part), `CSP lacks ${part}`);
-  }
-  assert.ok(!/unsafe-inline|unsafe-eval|\*/.test(csp), "CSP is too loose");
+  const metas = [...html.matchAll(/<meta[^>]*http-equiv="Content-Security-Policy"[^>]*>/gi)];
+  assert.equal(metas.length, 1, "one policy meta tag");
+  const csp = metas[0][0].match(/content="([^"]+)"/)?.[1] || "";
+  assert.deepEqual(directiveMap(csp), CLASSIC_CSP);
+  assert.ok(!/unsafe-inline|unsafe-eval|\*|https?:/.test(csp), "CSP is too loose");
   assert.ok(!/\sstyle\s*=/i.test(html), "inline style attribute");
   assert.ok(!/\son[a-z]+\s*=/i.test(html), "inline event handler");
   assert.ok(!/<script(?![^>]*\ssrc=)/i.test(html), "inline script");
   assert.ok(!/<form|<input|<iframe|<object|<embed/i.test(html), "a form, input or embedded content");
+});
+
+test("the policy check fires on a planted loosening of each directive", () => {
+  const base = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'";
+  assert.deepEqual(directiveMap(base), CLASSIC_CSP);
+  const planted = [
+    base.replace("img-src 'self' data:", "img-src 'self' data: https:"), base.replace("img-src 'self' data:", "img-src * data:"), base.replace("connect-src 'self'", "connect-src 'self' https://example.invalid"),
+    base.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'"), base.replace("default-src 'none'", "default-src 'self'"), base + "; font-src https:", base + "; frame-ancestors 'self'",
+    base.replace("form-action 'none'", "form-action 'self'"), base.replace("; base-uri 'none'", ""), base + "; img-src *",
+  ];
+  for (const csp of planted) {
+    assert.throws(() => assert.deepEqual(directiveMap(csp), CLASSIC_CSP), undefined, csp);
+  }
 });
 
 test("dom.js accepts no event handler, style or script-carrying attribute", () => {

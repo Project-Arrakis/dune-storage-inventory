@@ -5,10 +5,12 @@ ROOT = os.path.dirname(HERE)
 sys.path[:0] = [os.path.join(ROOT, "tools"), ROOT]
 
 import item_pictures  # noqa: E402
+sys.path[:0] = [HERE]
+from tool_prerequisites import needs  # noqa: E402
 
 try:
     from PIL import Image
-except ImportError:  # building is a maintainer's job; the check of the committed set below needs no Pillow
+except ImportError:  # building needs Pillow; the checks of the committed set and the raw-bytes checks below need none, and CI installs it (REQUIRE_TOOL_TESTS turns a missing one into a failure)
     Image = None
 
 COMPARISONS = ("identical to the game picture", "differs from the game picture", "no game picture to compare with", "within 1 per channel of the game picture")
@@ -44,11 +46,41 @@ class CommittedSet(unittest.TestCase):
         self.assertEqual(item_pictures.load(tempfile.gettempdir()), {})  # a folder with no manifest: no pictures, no error
 
 
+class VerifyWithRawBytes(unittest.TestCase):
+    """The committed-set check with stand-in bytes, so a verify() that stopped comparing hashes fails where Pillow is not installed."""
+
+    def test_verify_finds_a_tampered_a_missing_a_stray_and_an_incomplete_entry(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bodies = {"item_one": b"one bytes", "item_two": b"two bytes"}
+            items = {}
+            for key, body in bodies.items():
+                with open(os.path.join(folder, key + ".webp"), "wb") as f:
+                    f.write(body)
+                items[key] = {"file": key + ".webp", "source": item_pictures.COPIED[0], "from": "console/web/public/images/items/%s.png" % key,
+                              "sourceSha256": "1" * 64, "sourcePixelSha256": "2" * 64, "sha256": item_pictures.sha256(body)}
+
+            def write_manifest():
+                with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as f:
+                    json.dump({"items": items}, f)
+            write_manifest()
+            self.assertEqual(item_pictures.verify(folder), [])
+            with open(os.path.join(folder, "item_one.webp"), "wb") as f:  # the same size, other bytes
+                f.write(b"one BYTES")
+            self.assertEqual(item_pictures.verify(folder), ["item_one: file does not match its hash"])
+            os.remove(os.path.join(folder, "item_two.webp"))
+            with open(os.path.join(folder, "stray.webp"), "wb") as f:
+                f.write(b"x")
+            self.assertEqual(item_pictures.verify(folder), ["item_one: file does not match its hash", "item_two: file missing", "stray.webp: not in the manifest"])
+            items["item_one"]["sha256"] = "short"
+            write_manifest()
+            self.assertIn("item_one: manifest entry incomplete", item_pictures.verify(folder))
+
+
 def pixel_hash(image):
     return hashlib.sha256(image.width.to_bytes(4, "big") + image.height.to_bytes(4, "big") + image.convert("RGBA").tobytes()).hexdigest()
 
 
-@unittest.skipIf(Image is None, "Pillow is not installed")
+@needs(Image is not None, "Pillow is not installed")
 class Build(unittest.TestCase):
     def setUp(self):
         self.work = tempfile.TemporaryDirectory()
