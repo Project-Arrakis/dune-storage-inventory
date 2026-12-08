@@ -798,7 +798,7 @@ class Check(unittest.TestCase):
         self.assertEqual(len(build_hosted.forbidden_keys({"person": "Someone"})), 1)
 
     def test_a_steam_id_shaped_text_is_refused_wherever_it_is(self):
-        shaped = "7656" + "1198000000001"
+        shaped = "7656" + "1190000000001"
         self.assertEqual(len(build_hosted.forbidden_keys({"vehicles": [{"name": shaped}]})), 1)
         self.assertEqual(len(build_hosted.forbidden_keys({"a": {"b": ["x " + shaped + " y"]}})), 1)
         self.assertEqual(build_hosted.forbidden_keys({"name": "76561198 is not long enough"}), [])
@@ -806,6 +806,7 @@ class Check(unittest.TestCase):
     def test_a_number_shaped_like_a_steam_id_is_refused_wherever_it_is(self):
         shaped = 7656119 * 10 ** 10 + 123
         low, high = build_hosted.STEAM_LOW, build_hosted.STEAM_HIGH
+        self.assertEqual((low, high), (7656119 * 10 ** 10, 7656119 * 10 ** 10 + 9999999999))  # the bounds keep the value they had when they were written as literals
         for value in (shaped, low, high, float(shaped)):
             found = build_hosted.forbidden_keys({"a": {"count": value}})
             self.assertEqual(found, ["a.count (a number shaped like a Steam id)"], value)

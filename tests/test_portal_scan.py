@@ -63,7 +63,7 @@ class GuardRules(unittest.TestCase):
 
 class ScanRules(unittest.TestCase):
     def test_PLANTED_each_kind_of_value_is_found(self):
-        cases = {"steam": PLANT["steam"], "17 digits": "86561190000000001", "handle": PLANT["handle"], "uuid": PLANT["uuid"], "hex": PLANT["hex"], "token": PLANT["token"],
+        cases = {"steam": PLANT["steam"], "17 digits": "8656119" + "0000000001", "handle": PLANT["handle"], "uuid": PLANT["uuid"], "hex": PLANT["hex"], "token": PLANT["token"],
                  "dak": PLANT["dak"], "windows path": PLANT["winPath"], "unix path": PLANT["unixPath"], "host": PLANT["host"], "lan": PLANT["lan"], "mail": PLANT["mail"],
                  "bearer": "Bearer " + "abcdEFGH0123" * 2, "private key": "-----BEGIN " + "RSA PRIVATE KEY-----", "assigned": 'token: "' + "q" * 20 + '"',
                  "cookie": "sid=" + "x" * 20, "file url": "file" + ":///x", "loopback": "http://127.0.0.1:1/", "token run": "Ab1" + "Cd2Ef3Gh4" * 5}

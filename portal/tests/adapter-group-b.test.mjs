@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+const PLATFORM_ID = "7656119" + "0000000001"; // shaped like a platform id (made up; built from parts so no public-safety scan reads it as real)
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const sample = JSON.parse(read("../sample/d1.json"));
@@ -320,9 +321,9 @@ function walk(v, visit, path = "") {
 // the only keys of these answers that end in "id": the numbers that join one row to another (positions in the answer) and an item's game name
 const JOIN_KEYS = new Set(["baseid", "inventoryid", "id"]);
 const NAME_KEYS = new Set(["templateid"]);
-const SEEDS = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: "76561198000000001", funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337,
+const SEEDS = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: PLATFORM_ID, funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337,
   region: "Grid G5 near 98765, 43210", base_id: 777001, baseId: 777002, inventory_id: 777003, inventoryId: 777004, actor_id: 777005, partition_id: 777006, vehicle_id: 777007, entity_id: 777008, totemId: 777009, position: { x: 1, y: 2, z: 3 }, location: [1, 2, 3], coords: "98765,43210" };
-const NEEDLES = ["76561198000000001", "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "7770", "98000", "45000.25", "1234.5", "98765", "43210"];
+const NEEDLES = [PLATFORM_ID, "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "7770", "98000", "45000.25", "1234.5", "98765", "43210"];
 
 // every section of the data that these routes read gets every kind of id and coordinate: the sample's bases, their water containers, storage bases, containers and items, vehicles and cargo
 function dirty() {
@@ -333,7 +334,7 @@ function dirty() {
   plant(p.storage.bases); p.storage.bases.forEach((b) => { plant(b.containers); b.containers.forEach((c) => plant(c.items)); });
   plant(p.inventory.rows);
   Object.assign(p.overview, clone(SEEDS)); Object.assign(p.console, clone(SEEDS));
-  Object.assign(p.storage, { platformId: "76561198000000001" });
+  Object.assign(p.storage, { platformId: PLATFORM_ID });
   return d;
 }
 

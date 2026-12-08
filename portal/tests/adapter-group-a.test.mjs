@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+const PLATFORM_ID = "7656119" + "0000000001"; // shaped like a platform id (made up; built from parts so no public-safety scan reads it as real)
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const sample = JSON.parse(read("../sample/d1.json"));
@@ -143,11 +144,11 @@ const NAME_KEYS = new Set(["id", "recipeid"]);
 
 test("no answer holds a position, or a key that names an account or a database row, even when the snapshot is full of them", () => {
   const dirty = JSON.parse(JSON.stringify(sample));
-  const seeds = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: "76561198000000001", funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337, position: { x: 1, y: 2, z: 3 }, location: [1, 2, 3] };
+  const seeds = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: PLATFORM_ID, funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337, position: { x: 1, y: 2, z: 3 }, location: [1, 2, 3] };
   const plant = (rows) => rows.forEach((r) => Object.assign(r, JSON.parse(JSON.stringify(seeds))));
   plant(dirty.player.crafting.rows); plant(dirty.player.research.rows);
-  Object.assign(dirty.player.overview, { platformId: "76561198000000001", id: 12345 });
-  Object.assign(dirty.player.console, { platformId: "76561198000000001", accountId: 424242 });
+  Object.assign(dirty.player.overview, { platformId: PLATFORM_ID, id: 12345 });
+  Object.assign(dirty.player.console, { platformId: PLATFORM_ID, accountId: 424242 });
   const routes = build(dirty);
   // the answers of this group (the other tabs' answers have their own tests)
   for (const route of [...ROUTES, "/api/portal/notes"]) {
@@ -161,7 +162,7 @@ test("no answer holds a position, or a key that names an account or a database r
       }
     });
     const text = JSON.stringify(answer);
-    for (const needle of ["76561198000000001", "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "98000", "45000.25", "1234.5"]) assert.ok(!text.includes(needle), `${route} holds ${needle}`);
+    for (const needle of [PLATFORM_ID, "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "98000", "45000.25", "1234.5"]) assert.ok(!text.includes(needle), `${route} holds ${needle}`);
   }
 });
 

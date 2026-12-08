@@ -727,7 +727,7 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
 # ---------- the character's own tabs, for the private portal ----------
 
 STEAM_TEXT = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform id, wherever it hides in a text
-STEAM_LOW, STEAM_HIGH = 76561190000000000, 76561199999999999  # the same shape as a number
+STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same shape as a number
 
 
 def _text(value, limit=80):

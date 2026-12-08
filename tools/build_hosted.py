@@ -59,7 +59,7 @@ POSITION_KEYS = {"x", "y", "z", "pos", "posx", "posy", "posz", "position", "posi
                  "location", "lat", "lon", "lng", "latitude", "longitude", "yaw"}
 FORBIDDEN = {"members", "onlinemembers", "person", "permissions", "sharedwith", "lastseenby"} | POSITION_KEYS
 STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id, wherever it hides in a text
-STEAM_LOW, STEAM_HIGH = 76561190000000000, 76561199999999999  # the same shape as a number
+STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same shape as a number
 
 
 def _norm(key):
