@@ -153,6 +153,24 @@ class Hosted(unittest.TestCase):
             self.assertNotIn(number, shown, number)
         self.assertEqual(page.evaluate("[Object.keys(localStorage), Object.keys(sessionStorage)]"), [[], []])
 
+    def test_the_theme_menu_has_no_skin_studio_and_the_page_loads_neither_of_its_files(self):
+        """Issue 321: the studio's dialog names the editor and keeps named profiles in the browser; the hosted page does not offer it."""
+        page = self.open(self.reader(STEAM_A))
+        asked = [u[len(self.origin):] for u in self.requests if u.startswith(self.origin)]
+        self.assertEqual([p for p in asked if "skin-studio" in p], [])  # neither the script nor the style is asked for
+        self.assertIn("/theme-menu.js", asked)  # the menu itself is loaded
+        self.assertEqual(page.evaluate("typeof window.TauSkinStudio"), "undefined")
+        page.click("#theme-btn")
+        page.wait_for_selector("#theme-menu:not([hidden])")
+        self.assertEqual(page.locator("#theme-menu [role=menuitemradio]").count() > 10, True)  # the menu is open and has its choices, so the next lines are not blind
+        self.assertEqual(page.locator("#theme-studio").count(), 0)
+        self.assertEqual(page.locator("#theme-menu [role=menuitem]").count(), 0)  # the studio was the only item that was not a choice
+        menu = page.inner_text("#theme-menu").lower()
+        for word in ("studio", "skin"):
+            self.assertNotIn(word, menu, word)
+        self.assertEqual(page.evaluate("document.body.innerText.toLowerCase().includes('studio')"), False)
+        self.assertEqual(self.problems, [])
+
     def test_every_request_goes_to_this_server_and_the_data_read_is_the_profile_and_the_first_dataset_only(self):
         page = self.open(self.reader(STEAM_A))
         self.draws_inventory_and_reputation_of(page, "Aaa", 1)
