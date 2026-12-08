@@ -59,6 +59,8 @@ def open_source(path):
         with open(path, "rb") as f:
             data = f.read()
         probe = Image.open(io.BytesIO(data))
+        if probe.size[0] * probe.size[1] > MAX_SOURCE_PIXELS:  # Pillow itself only refuses beyond twice this
+            raise SystemExit("the picture has more than %d million pixels" % (MAX_SOURCE_PIXELS // 1_000_000))
         if probe.format not in FORMATS:
             raise SystemExit("only PNG, JPEG and WebP pictures are accepted (this one is %s)" % probe.format)
         if getattr(probe, "n_frames", 1) != 1:
@@ -166,7 +168,8 @@ def write_file(path, data):
 
 
 def save_manifest(folder, raw):
-    if appearance.validate_manifest(raw) is None:
+    checked = appearance.validate_manifest(raw)
+    if checked is None or len(checked["images"]) != len(raw.get("images", ())):  # validate_manifest drops a bad entry quietly: that must not pass here
         raise SystemExit("the manifest would not be valid (two approved pictures for one slot, or a bad entry): not written")
     write_file(os.path.join(folder, "manifest.json"), json.dumps(raw, indent=1, sort_keys=True).encode("utf-8"))
 

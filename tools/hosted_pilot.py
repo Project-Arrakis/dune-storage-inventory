@@ -682,7 +682,7 @@ class Pilot:
                  vendor_dir=hosted_static.VENDOR_DIR, switch_file=None, shell_dir=hosted_static.SHELL_DIR, captures=None):
         self.datasets = os.path.realpath(datasets)
         if captures is not None and not os.path.isdir(captures):
-            raise ValueError("--captures must be an existing folder (the operator's appearance captures; the portal only reads it)")
+            raise ValueError("--captures must be an existing folder (the operator's appearance captures; the portal reads it and deletes a deleted player's folder in it)")
         self.captures = os.path.realpath(captures) if captures is not None else None
         if spool is not None and not os.path.isdir(spool):
             raise ValueError("--spool must be an existing folder (the portal appends requests there; the collector reads them)")
@@ -2344,7 +2344,7 @@ def main(argv=None):
     ap.add_argument("--switch-file", metavar="FILE", help="the file whose word 'on' turns the vendored page's files on (default: %s next to "
                     "the state file); missing, or any other content, is off" % SWITCH_FILE)
     ap.add_argument("--captures", metavar="DIR", help="the folder of the operator's appearance captures, one folder per dataset (tools/appearance_ingest.py "
-                    "writes it); the portal only reads it, to show a player their own approved pictures on the Appearance tab. Without it the tab shows the gear and says there are no captures")
+                    "writes it); the portal reads it, to show a player their own approved pictures on the Appearance tab, and deletes a player's folder when that player deletes their data (so the folder must be writable by the portal). Without it the tab shows the gear and says there are no captures")
     ap.add_argument("--purge-deleted-rows", action="store_true", help="do not start the server: remove from the link table every row of a Steam id "
                     "that has a tombstone (what unlink does for one player; the operator's tool after a restore or a failed unlink), say how many, and stop. "
                     "A row whose dataset another Steam id also names is left alone and counted apart")

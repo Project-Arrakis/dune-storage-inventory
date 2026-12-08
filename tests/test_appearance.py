@@ -123,6 +123,34 @@ class Gear(unittest.TestCase):
         self.assertEqual([t["item"] for t in g["tools"]], ["NoCat", "Tool_One"])  # by hotbar position, then by key
 
 
+class CutList(unittest.TestCase):
+    """A gear list the Console cut (or that is longer than the tool reads) cannot prove that something is no longer worn."""
+    def worn_rows(self):
+        return [{"item": k, "kind": "Gear", "category": "Armor", "slot": i} for i, k in enumerate(WORN[:-1])]   # one depicted item (StillsuitBody) is missing from the list
+
+    def test_a_complete_list_with_an_item_missing_says_it_is_no_longer_worn(self):
+        m = manifest(entry(1))
+        out = appearance.build(dataset(self.worn_rows()), m, NOW)
+        self.assertEqual(out["images"][0]["state"], "out-of-date")
+        self.assertEqual([r["item"] for r in out["images"][0]["removed"]], ["StillsuitBody"])
+
+    def test_a_cut_list_never_says_an_item_is_no_longer_worn(self):
+        data = dataset(self.worn_rows())
+        data["player"]["inventory"]["truncated"] = True
+        out = appearance.build(data, manifest(entry(1)), NOW)
+        self.assertEqual((out["images"][0]["state"], out["images"][0]["removed"]), ("unknown", []))
+        self.assertTrue(out["gear"]["truncated"])
+        data["player"]["inventory"]["rows"].append({"item": "New_Cloak", "kind": "Gear", "category": "Armor", "slot": 9})   # an item that is there is really worn
+        out = appearance.build(data, manifest(entry(1)), NOW)
+        self.assertEqual((out["images"][0]["state"], [a["item"] for a in out["images"][0]["added"]], out["images"][0]["removed"]), ("out-of-date", ["New_Cloak"], []))
+
+    def test_more_rows_than_the_tool_reads_count_as_a_cut_list(self):
+        rows = self.worn_rows() + [{"item": "Pad_%d" % i, "kind": "Backpack"} for i in range(appearance.MAX_ROWS + 5)]
+        out = appearance.build(dataset(rows), manifest(entry(1)), NOW)
+        self.assertTrue(out["gear"]["truncated"])
+        self.assertEqual(out["images"][0]["removed"], [])
+
+
 class Pick(unittest.TestCase):
     """The same cases portal/tests/appearance.test.mjs runs against the page's copy of pick()."""
     def test_every_case_in_the_shared_fixture(self):
@@ -329,6 +357,15 @@ class Files(unittest.TestCase):
         os.symlink(outside, os.path.join(self.folder, "i1.webp"))
         self.assertIsNone(appearance.read_image(self.root, self.stem, 1))
 
+    @unittest.skipIf(os.name == "nt", "symbolic links need rights on Windows")
+    def test_a_players_folder_that_is_a_link_to_another_folder_is_not_followed(self):
+        self.put(entry(1))
+        other = os.path.join(self.root, "20" * 16)
+        os.rename(self.folder, other)                                   # the real folder lives elsewhere ...
+        os.symlink(other, self.folder)                                  # ... and the player's name is a link to it
+        self.assertIsNone(appearance.load_manifest(self.root, self.stem))
+        self.assertIsNone(appearance.read_image(self.root, self.stem, 1))
+
     def test_removing_a_players_captures_leaves_nothing_and_a_second_removal_is_fine(self):
         self.put(entry(1))
         self.assertTrue(appearance.remove_captures(self.root, self.stem))
@@ -454,6 +491,13 @@ class Ingest(unittest.TestCase):
             self.assertEqual(json.load(f)["player"]["overview"]["characterName"], "Preview Person")
         with self.assertRaises(SystemExit):
             appearance_preview.build_site(self.caps, "not-a-token.json", out)
+
+    def test_a_manifest_that_would_silently_lose_an_entry_is_not_written(self):
+        self.assertEqual(self.run_tool("add", "--source", self.src(), "--view", "card", "--variant", "hooded"), 0)
+        raw = appearance_ingest.read_raw(appearance_ingest.folder_for(self.caps, "cd" * 16 + ".json"))
+        raw["images"].append({"n": 2, "view": "side"})                                   # a bad entry: validate_manifest would drop it quietly
+        with self.assertRaises(SystemExit):
+            appearance_ingest.save_manifest(appearance_ingest.folder_for(self.caps, "cd" * 16 + ".json"), raw)
 
     def test_a_big_picture_is_scaled_to_the_limit(self):
         self.assertEqual(self.run_tool("add", "--source", self.src(size=(2400, 3600)), "--view", "card", "--variant", "unhooded", "--eyes", "ibad"), 0)

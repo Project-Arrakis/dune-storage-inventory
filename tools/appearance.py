@@ -31,7 +31,7 @@ MAX_MANIFEST = 64 << 10
 MAX_IMAGE = 2 << 20
 MAX_IMAGES = 24
 MAX_GEAR = 40            # equipped item keys one capture may say it shows (a character wears about ten things)
-MAX_ROWS = 400           # inventory rows read from a dataset; the rest is ignored
+MAX_ROWS = 1000          # inventory rows read from a dataset (the collector keeps 600); beyond this the read counts as cut
 STEM = re.compile(r"[0-9a-f]{32}")
 KEY = re.compile(r"[A-Za-z0-9_]{1,120}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -151,7 +151,10 @@ def folder_of(captures, stem):
     """The player's capture folder (a path), or None when the stem is not a dataset token's 32 hex digits."""
     if not captures or not isinstance(stem, str) or not STEM.fullmatch(stem):
         return None
-    return os.path.join(os.path.realpath(captures), stem)
+    folder = os.path.join(os.path.realpath(captures), stem)
+    if os.path.islink(folder) or os.path.realpath(folder) != folder:  # a player's folder is a real folder inside the captures folder, never a link out of it
+        return None
+    return folder
 
 
 def stem_of(token):
@@ -264,7 +267,7 @@ def gear_of(data):
     for group in (weapons, tools):
         group.sort(key=lambda g: (g["position"] if g["position"] is not None else 999, g["item"]))
     observed = inv.get("observedAt") if isinstance(inv.get("observedAt"), str) and parse_time(inv.get("observedAt")) is not None else None
-    return {"observedAt": observed, "truncated": inv.get("truncated") is True, "equipped": equipped, "weapons": weapons, "tools": tools}
+    return {"observedAt": observed, "truncated": inv.get("truncated") is True or len(rows) > MAX_ROWS, "equipped": equipped, "weapons": weapons, "tools": tools}
 
 
 # ------------------------------------------------------------------------------------------------ choosing a picture
@@ -311,6 +314,10 @@ def _state_of(image, gear):
     then = set(depicts["gear"])
     added = [{"item": k, **({"name": now_keys[k]["name"]} if "name" in now_keys[k] else {})} for k in sorted(set(now_keys) - then)]
     removed = [{"item": k} for k in sorted(then - set(now_keys))]
+    if gear.get("truncated"):
+        # the Console's list was cut: an item that is missing may only be missing from the cut list, so "no longer worn" is not verified. An item
+        # that is there is really worn, so a new one still shows; with nothing new the picture cannot be called current either.
+        return {"state": "out-of-date" if added else "unknown", "added": added, "removed": []}
     return {"state": "out-of-date" if added or removed else "current", "added": added, "removed": removed}
 
 
