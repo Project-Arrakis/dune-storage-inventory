@@ -446,6 +446,7 @@ class Collector:
         self.cuts = {}                           # hash of a Steam id -> passes in which its build, with the pass to itself, ran out of time
         self.cut_in_build = False                # the TimeUp in flight came from building a first-time player's dataset
         self.work_taken = 0                      # the bytes of a kept spool work file that are already in the queue in memory (see ingest)
+        self.work_id = None                      # (device, inode) of that kept work file: the offset is trusted only for the same file
         self.work_kept = 0                       # passes in a row the work file was kept because the queue could not be saved
         self.lock_fd = None
         self.load_state()
@@ -594,7 +595,7 @@ class Collector:
             self.log.emit("spool", err="RenameFailed")
         kept = no_room = lines_refused = 0
         keep = False  # the work file stays when the queue could not be saved: the next pass reads what came after it, not all of it again
-        taken = self.work_taken if os.path.lexists(work) else 0  # a file kept by an earlier pass of this process: its first bytes are queued
+        taken = self.work_taken if self.work_taken and self.spool_id(work) == self.work_id else 0  # only the very file this process kept: its first bytes are queued
         reads = 0
         while True:
             asks, bad, size, readable = [], 0, None, True
@@ -622,12 +623,13 @@ class Collector:
             if reads >= SPOOL_REREADS or self.spool_size(work) in (None, size):
                 break
         if keep:
-            self.work_taken, self.work_kept = taken, self.work_kept + 1
+            self.work_taken, self.work_kept, self.work_id = taken, self.work_kept + 1, self.spool_id(work)
             if self.work_kept >= SPOOL_KEEP_PASSES:  # the queue could not be saved for several passes: new asks must not wait for ever behind this file
                 self.log.emit("spool", err="StateNotSaved", why="Released")
                 keep = False
         if not keep:
             self.work_taken = self.work_kept = 0
+            self.work_id = None
         if os.path.lexists(work) and not keep:
             try:
                 os.remove(work)
@@ -637,6 +639,15 @@ class Collector:
                 except OSError:
                     self.log.emit("spool", err="RemoveFailed")
         return kept, lines_refused + no_room
+
+    @staticmethod
+    def spool_id(path):
+        """(device, inode) of the spool's work file, or None when it cannot be told (it is gone, or is not a plain file)."""
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return None
+        return (info.st_dev, info.st_ino) if stat.S_ISREG(info.st_mode) else None
 
     @staticmethod
     def spool_size(path):

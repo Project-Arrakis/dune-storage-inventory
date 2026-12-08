@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
 
 import hosted_collector, hosted_spool  # noqa: E402
-from test_hosted_collector import SID_A, SID_B, Rig  # noqa: E402
+from test_hosted_collector import SID_A, SID_B, SID_C, Rig  # noqa: E402
 
 
 class StateCannotBeSaved(unittest.TestCase):
@@ -75,6 +75,19 @@ class StateCannotBeSaved(unittest.TestCase):
         later = rig.start()  # a new process knows nothing of what the old one had in memory
         self.assertEqual(later.ingest(), (2, 0))
         self.assertEqual(sorted(q["s"] for q in later.queue), sorted([SID_A, SID_B]))
+
+    def test_a_different_file_in_the_kept_files_place_is_read_in_full(self):
+        rig = Rig(self)
+        self.broken(rig)
+        rig.ask(SID_A)
+        collector = rig.start()
+        self.assertEqual(collector.ingest(), (1, 0))
+        work = os.path.join(rig.spool, hosted_spool.WORK)
+        os.remove(work)  # the kept file goes and another, longer one is put in its place: the offset of the first means nothing to it
+        rig.ask(SID_B, SID_C)
+        os.rename(os.path.join(rig.spool, hosted_spool.FILE), work)
+        self.assertEqual(collector.ingest(), (2, 0))
+        self.assertEqual(sorted(q["s"] for q in collector.queue), sorted([SID_A, SID_B, SID_C]))
 
 
 if __name__ == "__main__":
