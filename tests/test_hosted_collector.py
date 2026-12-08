@@ -392,7 +392,7 @@ class Pinned(unittest.TestCase):
                     {"90": [{"character_name": "Stranger One", "player_id": "900", "role_id": 1}]})
         guild, notes = self.guild_of(rig)
         self.assertEqual(guild, {"name": self.GUILD_NAME}, notes)  # the name is the pinned profile's own; nothing else of that guild
-        self.assertTrue(any("no guild named like yours" in n for n in notes), notes)
+        self.assertTrue(any("was shown to hold your character" in n for n in notes), notes)
 
     def test_a_member_list_that_does_not_name_the_actor_or_names_no_ids_gives_the_name_alone(self):
         rig = Rig(self)
