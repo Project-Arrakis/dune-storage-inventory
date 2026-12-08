@@ -174,3 +174,19 @@ test("every item name reaches the page as text, never as markup", { skip }, asyn
   assert.equal(t.panel.querySelectorAll("img").length, 0);
   assert.match(t.text(), /<img src=x onerror=alert\(1\)>/);
 });
+
+test("parse keeps the saved variant, swatch, applied values and the time they were read, and drops what is not text", () => {
+  const rows = [{ item: "Light_Top", slot: "Top", variant: "MTX Atre Top", swatch: "StillSCharDyepackWydras" }, { item: "Light_Boots", slot: "Boots", variant: 5, swatch: "x".repeat(101) }];
+  const m = parse(JSON.stringify(answer({
+    gear: gear({ equipped: rows }), look: { observedAt: T1, ageSeconds: 5 },
+    applied: { armorVariant: { status: "verified", value: "1 of 2 worn pieces carry an applied look" }, transmog: { status: "unknown" }, swatch: { status: "verified", value: 7 },
+      helmetVisibility: { status: "verified", value: "Hidden" }, eyesOfIbad: { status: "verified", value: "On" } } })));
+  assert.deepEqual(m.gear.equipped.map((e) => [e.variant, e.swatch]), [["MTX Atre Top", "StillSCharDyepackWydras"], [null, null]]);
+  assert.equal(m.lookAt, T1);
+  assert.equal(m.appliedValue.helmetVisibility, "Hidden");
+  assert.equal(m.appliedValue.eyesOfIbad, "On");
+  assert.equal(m.appliedValue.swatch, null);   // a verified key whose value is not text shows as plain "Verified", never as a made-up value
+  assert.equal(m.appliedValue.transmog, null);
+  assert.equal(m.applied.transmog, "unknown");
+  assert.equal(parse(JSON.stringify(answer())).lookAt, null);
+});

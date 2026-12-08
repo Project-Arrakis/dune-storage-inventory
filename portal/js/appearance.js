@@ -16,7 +16,7 @@ const text = (v, max = 120) => (typeof v === "string" && v.length > 0 && v.lengt
 const key = (v) => (typeof v === "string" && KEY.test(v) ? v : null);
 
 function items(list, max) {
-  return (Array.isArray(list) ? list : []).slice(0, max).flatMap((g) => (g && typeof g === "object" && key(g.item) ? [{ item: g.item, name: text(g.name), slot: text(g.slot, 40) }] : []));
+  return (Array.isArray(list) ? list : []).slice(0, max).flatMap((g) => (g && typeof g === "object" && key(g.item) ? [{ item: g.item, name: text(g.name), slot: text(g.slot, 40), variant: text(g.variant, 100), swatch: text(g.swatch, 100) }] : []));
 }
 
 // The answer as the page uses it, or null when it is not an answer of this version. A field that is wrong is dropped, never guessed.
@@ -42,8 +42,10 @@ export function parse(raw) {
   const variants = Object.fromEntries(VIEWS.map((v) => [v, VARIANTS.filter((x) => images.some((i) => i.view === v && i.variant === x))])); // from the pictures themselves
   const d = data.defaults && typeof data.defaults === "object" ? data.defaults : {};
   const applied = Object.fromEntries(APPLIED.map((k) => [k, data.applied && data.applied[k] && data.applied[k].status === "verified" ? "verified" : "unknown"]));
+  const appliedValue = Object.fromEntries(APPLIED.map((k) => [k, applied[k] === "verified" ? text(data.applied[k].value, 200) : null]));
+  const lookAt = data.look && typeof data.look === "object" && isTime(data.look.observedAt) ? data.look.observedAt : null;
   return {
-    images, variants, gear, displayWeapon: dw, applied,
+    images, variants, gear, displayWeapon: dw, applied, appliedValue, lookAt,
     defaults: { variant: VARIANTS.includes(d.variant) && images.some((i) => i.variant === d.variant) ? d.variant : (variants.card[0] || variants.avatar[0] || null), eyes: d.eyes === "ibad" ? "ibad" : "default" },
     eyesPicture: images.some((i) => i.eyes === "ibad"),
     weaponNote: text(data.weaponNote, 200),

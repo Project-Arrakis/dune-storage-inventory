@@ -37,6 +37,10 @@ ALLOW = {
     "inventory": {"maxSlots": True, "maxVolume": True, "truncated": True, "observedAt": True,
                   "rows": [{"item": True, "name": True, "category": True, "stacks": True, "quality": True, "slot": True,
                             "kind": True, "durability": True, "maxDurability": True, "augments": [True]}]},
+    # The look settings the game stores and the Console strips (tools/look_reader.py): hood shown, Eyes of Ibad, and each worn or hotbar item's
+    # applied armor variant and swatch (named variant and swatch here: the hosted build refuses a key that ends in "id").
+    "look": {"observedAt": True, "helmetShown": True, "eyesOfIbad": True,
+             "items": [{"item": True, "kind": True, "slot": True, "variant": True, "swatch": True}]},
     "reputation": [{"faction": True, "reputation": True, "rank": True, "rankLimit": True}],
     # The recipes and building sets the character has (the catalogs are only counted: total, and unlocked or owned).
     "crafting": {"total": True, "unlocked": True, "truncated": True,

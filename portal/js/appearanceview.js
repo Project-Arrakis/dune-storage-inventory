@@ -1,7 +1,7 @@
 // The Appearance tab: a square head-and-shoulders picture and a full-body card of the character, from the player's own approved captures, and
 // the gear panel beside them. Read-only. The pictures are screenshots the player took in the game; the page shows only what the server
-// lists as approved, and says plainly what it cannot know (the Console does not report an applied armor variant, a transmog, a swatch,
-// whether the helmet is shown, Eyes of Ibad, or which weapon is drawn). Choices made here (hood, Eyes of Ibad, display weapon) are kept in
+// lists as approved, and says plainly what it cannot know. The applied armor variant, swatch, hood and Eyes of Ibad come from the game's own
+// saved settings when the operator has set up the collector's look read; without it they are "Not reported". Which weapon is drawn is never saved. Choices made here (hood, Eyes of Ibad, display weapon) are kept in
 // this view only; nothing is sent anywhere.
 import { h } from "./dom.js";
 import { ago, stamp, isOld, NOT_REPORTED } from "./format.js";
@@ -11,6 +11,8 @@ import { maskText } from "./names.js";
 import { loadAppearance } from "./load.js";
 
 const nameOf = (g) => g.name || itemName(g.item);
+// the applied armor variant and swatch the game stores for one item, as a quiet line under its name (nothing when the game stores none)
+const looks = (g) => (g.variant || g.swatch ? h("span", { class: "dim ap-look" }, [g.variant && `Look: ${g.variant}`, g.swatch && `Swatch: ${g.swatch}`].filter(Boolean).join(" · ")) : null);
 const when = (iso) => `${stamp(iso)}, ${ago(iso)}`;
 const VARIANT_WORDS = { hooded: "Hooded", unhooded: "Unhooded" };
 const VIEW_WORDS = { avatar: "head and shoulders", card: "full body" };
@@ -150,22 +152,31 @@ function draw(model, characterName, where) {
       if (g.readAtLatestUpdate === false) kids.push(h("p", { class: "note warn ap-read" }, "The latest update could not read your gear. This is the last gear that was read."));
       kids.push(h("h4", { class: "eyebrow ap-sub" }, "Worn"));
       kids.push(g.equipped.length
-        ? h("ul", { class: "ap-list" }, ...g.equipped.map((e) => h("li", null, h("span", { class: "ap-slot" }, e.slot || "Worn item"), h("span", null, nameOf(e)))))
+        ? h("ul", { class: "ap-list" }, ...g.equipped.map((e) => h("li", null, h("span", { class: "ap-slot" }, e.slot || "Worn item"), h("span", null, nameOf(e), looks(e)))))
         : h("p", { class: "dim" }, "Nothing worn was reported."));
       kids.push(h("h4", { class: "eyebrow ap-sub" }, "Hotbar weapons (loadout options)"));
       kids.push(g.weapons.length
-        ? h("ul", { class: "ap-list" }, ...g.weapons.map((w) => h("li", null, h("span", null, nameOf(w)),
+        ? h("ul", { class: "ap-list" }, ...g.weapons.map((w) => h("li", null, h("span", null, nameOf(w), looks(w)),
           w.item === state.weapon ? h("span", { class: "chip ok cut" }, "Display weapon") : null)))
         : h("p", { class: "dim" }, "No weapon in the hotbar was reported."));
       if (g.tools.length) {
         kids.push(h("h4", { class: "eyebrow ap-sub" }, "Other hotbar items"));
-        kids.push(h("ul", { class: "ap-list" }, ...g.tools.map((w) => h("li", null, h("span", null, nameOf(w))))));
+        kids.push(h("ul", { class: "ap-list" }, ...g.tools.map((w) => h("li", null, h("span", null, nameOf(w), looks(w))))));
       }
       kids.push(h("p", { class: "note" }, model.weaponNote || "The Console lists the weapons in your hotbar. It does not say which one is drawn."));
       if (g.truncated) kids.push(h("p", { class: "note" }, "The Console's list was cut, so some items may be missing."));
     }
-    kids.push(h("h4", { class: "eyebrow ap-sub" }, "Not reported by the Console"));
-    kids.push(h("ul", { class: "ap-list ap-unknown" }, ...Object.entries(APPLIED_LABELS).map(([k, label]) => h("li", null, h("span", null, label), h("span", { class: "dim" }, model.applied[k] === "verified" ? "Verified" : NOT_REPORTED)))));
+    const known = Object.entries(APPLIED_LABELS).filter(([k]) => model.applied[k] === "verified");
+    const unknown = Object.entries(APPLIED_LABELS).filter(([k]) => model.applied[k] !== "verified");
+    if (known.length) {
+      kids.push(h("h4", { class: "eyebrow ap-sub" }, "Saved in the game"));
+      kids.push(h("ul", { class: "ap-list" }, ...known.map(([k, label]) => h("li", null, h("span", null, label), h("span", null, model.appliedValue[k] || "Verified")))));
+      if (model.lookAt) kids.push(h("p", { class: `note ap-read${isOld(model.lookAt) ? " warn" : ""}` }, `These settings were last read ${when(model.lookAt)}.`));
+    }
+    if (unknown.length) {
+      kids.push(h("h4", { class: "eyebrow ap-sub" }, "Not reported"));
+      kids.push(h("ul", { class: "ap-list ap-unknown" }, ...unknown.map(([k, label]) => h("li", null, h("span", null, label), h("span", { class: "dim" }, NOT_REPORTED)))));
+    }
     gearBox.replaceChildren(...kids);
   }
 

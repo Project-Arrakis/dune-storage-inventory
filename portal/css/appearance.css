@@ -24,6 +24,7 @@
 .ap-sub { margin: var(--s-4) 0 var(--s-2); }
 .ap-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-1); }
 .ap-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); padding: var(--s-1) var(--s-3); background: var(--c-raised); border: 1px solid var(--c-hair); overflow-wrap: anywhere; }
+.ap-look { display: block; font-size: var(--t-xs); overflow-wrap: anywhere; }
 .ap-slot { min-width: 6.5em; font: 700 var(--t-xs)/1.4 var(--t-display); letter-spacing: .12em; text-transform: uppercase; color: var(--c-dim); }
 .ap-unknown li { justify-content: space-between; }
 .ap-read.warn { color: var(--c-warn); }

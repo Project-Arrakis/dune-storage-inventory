@@ -13,8 +13,10 @@ What the Console does and does not say (inspected: the `GET /api/players/{player
     weapons and tools), 30 unique-gear schematics. Emote and cosmetic containers (14, 27) are left out by the Console itself.
     The collector keeps this as `player.inventory.rows[].kind`: Backpack, Gear, Loadout, Schematics.
   * It strips the item's own stats blob. So an applied armor variant, a transmog (appearance override), a swatch, whether the
-    helmet is shown or hidden, and Eyes of Ibad are NOT in any route this project reads. They are reported as "unknown", never
-    guessed from the items or from the cosmetics the player has unlocked (`customizations` says what is owned, not what is applied).
+    helmet is shown or hidden, and Eyes of Ibad are NOT in any route this project reads. They come from the game database instead, by the
+    collector's allow-listed read (tools/look_reader.py, kept as `player.look` in the dataset) when the operator has set that up. Where
+    that read is missing or failed they are reported as "unknown", never guessed from the items or from the cosmetics the player has
+    unlocked (`customizations` says what is owned, not what is applied).
   * Nothing says which weapon is drawn. A weapon in a hotbar slot is a "loadout option"; the display weapon is the player's own
     choice for the picture, never described as drawn.
 
@@ -22,6 +24,8 @@ Output rules (docs/PORTAL.md, Appearance): backpack rows and schematics never le
 carried (only the item's template key, which the Inventory tab already shows); times are ISO text, ages are whole seconds.
 """
 import datetime, hashlib, json, os, re, shutil
+
+import look_reader
 
 SCHEMA = 1
 VIEWS = ("avatar", "card")
@@ -321,14 +325,70 @@ def _state_of(image, gear):
     return {"state": "out-of-date" if added or removed else "current", "added": added, "removed": removed}
 
 
+def look_of(data):
+    """The dataset's look settings re-checked on the way out ({"observedAt", "helmetShown", "eyesOfIbad", "items"}), or None when the dataset
+    has none or they are not of the allow-listed shape (the same check the collector made, made again here)."""
+    player = data.get("player") if isinstance(data, dict) else None
+    raw = player.get("look") if isinstance(player, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    seen = look_reader.shape({k: raw.get(k) for k in ("helmetShown", "eyesOfIbad", "items") if k in raw})
+    if seen is None:
+        return None
+    seen["observedAt"] = raw["observedAt"] if isinstance(raw.get("observedAt"), str) and parse_time(raw["observedAt"]) is not None else None
+    return seen
+
+
+def _words(text):
+    """A variant or swatch key as words for a person: underscores to spaces, nothing else changed."""
+    return re.sub(r"\s+", " ", text.replace("_", " ")).strip()
+
+
+def _attach_look(rows, kind, look):
+    """The gear rows with the applied variant and swatch the game stores for the same item in the same slot (only when both match)."""
+    by = {(i["item"], i["slot"]): i for i in look["items"] if i["kind"] == kind}
+    out = []
+    for r in rows:
+        got = by.get((r["item"], r.get("position")))
+        if got:
+            r = dict(r, **{k: _words(got[k]) for k in ("variant", "swatch") if k in got})
+        out.append(r)
+    return out
+
+
+def _verified(look, gear):
+    """The APPLIED keys the game's own settings settle, as {key: text}, from a look and the gear rows (see build)."""
+    out = {}
+    if look is None:
+        return out
+    if look["helmetShown"] is not None:
+        out["helmetVisibility"] = "Shown" if look["helmetShown"] else "Hidden"
+    if look["eyesOfIbad"] is not None:
+        out["eyesOfIbad"] = "On" if look["eyesOfIbad"] else "Off"
+    worn = [i for i in look["items"] if i["kind"] == "worn" and i["item"] in {g["item"] for g in (gear["equipped"] if gear else [])}]
+    if worn or look["items"]:
+        with_variant = [i for i in worn if "variant" in i]
+        with_swatch = [i for i in worn if "swatch" in i]
+        out["armorVariant"] = "%d of %d worn pieces carry an applied look" % (len(with_variant), len(worn)) if worn else "No worn pieces"
+        out["transmog"] = "The game keeps an applied look as the item's variant: see each piece under Worn"
+        out["swatch"] = ", ".join(sorted({_words(i["swatch"]) for i in with_swatch})[:4]) or "None applied"
+    return out
+
+
 def build(data, manifest, now, verified=None):
     """The Appearance tab's answer for one dataset, as plain data. Nothing in it is an account, an inventory row or a backpack item.
 
     data: the player's dataset (a dict). manifest: validate_manifest's result or None. now: epoch seconds. verified: reserved for a
-    verified source of the applied appearance (none exists yet); a dict of the APPLIED keys to True/False/text."""
+    verified source of the applied appearance; a dict of the APPLIED keys to text. Default: what the dataset's `player.look` settles."""
     images = [i for i in (manifest["images"] if manifest else []) if i["approved"]]
     prefs = manifest["preferences"] if manifest else {}
     gear = gear_of(data)
+    look = look_of(data)
+    if gear is not None and look is not None:
+        gear = dict(gear, equipped=_attach_look(gear["equipped"], "worn", look), weapons=_attach_look(gear["weapons"], "hotbar", look),
+                    tools=_attach_look(gear["tools"], "hotbar", look))
+    if verified is None:
+        verified = _verified(look, gear)
     data_time = parse_time(data.get("observedAt")) if isinstance(data, dict) else None
     out = {"schema": SCHEMA, "source": images[0]["source"] if images else None}
     gear_time = parse_time(gear["observedAt"]) if gear else None
@@ -365,16 +425,23 @@ def build(data, manifest, now, verified=None):
     out["images"] = listed
     out["variants"] = {v: [x for x in VARIANTS if any(i["view"] == v and i["variant"] == x for i in images)] for v in VIEWS}
     default_variant = prefs.get("variant") if prefs.get("variant") in out["variants"]["card"] + out["variants"]["avatar"] else None
+    stored = None if look is None or look["helmetShown"] is None else ("hooded" if look["helmetShown"] else "unhooded")
+    if default_variant is None and stored in out["variants"]["card"] + out["variants"]["avatar"]:
+        default_variant = stored  # no choice of the player's own yet: the picture that matches the character's saved hood setting
     if default_variant is None:
         both = [x for x in VARIANTS if any(i["variant"] == x for i in images)]
         default_variant = "hooded" if "hooded" in both else (both[0] if both else None)
-    out["defaults"] = {"variant": default_variant, "eyes": prefs.get("eyes", "default"),
+    eyes_default = prefs.get("eyes") or ("ibad" if look is not None and look["eyesOfIbad"] is True and any(i["eyes"] == "ibad" for i in images) else "default")
+    out["defaults"] = {"variant": default_variant, "eyes": eyes_default,
                        "weapon": out["displayWeapon"]["item"] if out["displayWeapon"] else None}
-    out["eyesOfIbad"] = {"pictureAvailable": any(i["eyes"] == "ibad" for i in images), "source": "preference", "note": UNKNOWN_EYES}
+    known = look is not None and look["eyesOfIbad"] is not None
+    out["eyesOfIbad"] = {"pictureAvailable": any(i["eyes"] == "ibad" for i in images), "source": "game" if known else "preference",
+                         "note": "Eyes of Ibad is %s in your character's saved settings. The picture follows the choice made here." % ("on" if look["eyesOfIbad"] else "off") if known else UNKNOWN_EYES}
+    out["look"] = None if look is None else {"observedAt": look["observedAt"], "ageSeconds": None if parse_time(look["observedAt"]) is None else max(0, int(now - parse_time(look["observedAt"])))}
     applied = {}
     for key in APPLIED:
         value = (verified or {}).get(key)
         applied[key] = {"status": "unknown", "reason": UNKNOWN_EYES if key == "eyesOfIbad" else UNKNOWN_REASON} if value is None \
-            else {"status": "verified", "value": value}
+            else {"status": "verified", "value": value if isinstance(value, str) else ("On" if value else "Off")}
     out["applied"] = applied
     return out
