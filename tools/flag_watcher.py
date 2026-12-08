@@ -2,9 +2,9 @@
 when something needs a look.
 
     python3 -I -B tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook --collector-silence-minutes 90 --backup-silence-hours 36
-    python3 -I -B tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook --notify collector|backup
+    python3 -I -B tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook --notify portal|collector|backup
 
-The second form is the failure hook of the collector's and the backup's units (OnFailure=): it posts one fixed text and exits.
+The second form is the failure hook of the portal's, the collector's and the backup's units (OnFailure=): it posts one fixed text and exits.
 
 A SEPARATE process from the portal, on purpose: the portal's only outbound connection must stay Steam's sign-in check, and the
 Discord webhook URL is a post-only secret that only this process holds (a file only its own user can read). It posts to ONE
@@ -28,6 +28,9 @@ FLAG_TEXTS = [re.compile(p) for p in (
     r"FLAG: %s Steam ids? linked to more than %s datasets: the rest are ignored" % (N, N),
 )]
 EVENT = re.compile(r"[0-9T:Z-]{20} event=([a-z-]+) status=([0-9]{3}) rid=[0-9a-f]{8} ref=(?:[0-9a-f]{8}|-) err=([A-Za-z-]{0,40}) ms=[0-9]+")
+# The classic page's files do not match what the server expects (a half-finished checkout, converted line endings): every file of the page,
+# the default entry page included, answers 500 to every signed-in player until it is put right.
+PAGE_CHANGED = "the portal's default page cannot be served (its files are not what the server expects): every signed-in player gets an error; put the checkout right"
 FIXED = {
     ("links-flag", "200", "Flagged"): "the link table has rows the portal froze or ignored: read the log at the last start",
     ("orphans-flag", "200", "Flagged"): "dataset files on the host that no link row names (not served): look at the datasets folder",
@@ -44,6 +47,8 @@ FIXED = {
     ("spool", "503", "Full"): "the request spool is full: players' data requests are being dropped",
     ("spool", "503", "Failed"): "the request spool cannot be written: players' data requests are being dropped",
     ("spool", "500", "Failed"): "the request spool failed: players' data requests may be dropped",
+    ("portal", "500", "PageChanged"): PAGE_CHANGED,
+    ("static", "500", "PageChanged"): PAGE_CHANGED,
 }
 # Events that are normal now and then and need a look only when they repeat: (event, status) -> (text, lines needed, within seconds).
 # The portal writes at most one "busy" line every ten seconds, so three of them mean at least twenty seconds of turning people away.
@@ -51,6 +56,18 @@ REPEATED = {
     ("busy", "503"): ("the portal is turning connections away (all places taken): look for a flood or a stuck client", 3, 300),
     ("deadline", "408"): ("many connections are being cut off for taking too long: look for a flood or a stuck client", 10, 300),
 }
+# Any other 500 (an unexpected failure inside a request: the log holds the error's class only, never a line worth copying): said when it
+# repeats. Lines that already have a fixed text above are not counted here (they are said at once), and neither are the three that the portal
+# writes as a normal part of its work: a session store whose key was replaced, a link row that changed while a player was deleting their
+# data, and a dataset file that could not be removed yet (it is tried again).
+ANY_500 = ("the portal keeps answering 500 (an unexpected failure inside requests): read its log", 5, 300)
+QUIET_500 = {("sessions", "KeyChanged"), ("unlink", "LinkChanged"), ("unlink", "DeleteFailed")}
+# systemd's own lines about the portal's unit (journalctl -u imperium shows them with the portal's own): the start limit was hit and the
+# unit gave up, and an automatic restart was scheduled. The first is a backstop for the failure hook (OnFailure= starts a one-shot unit that
+# can itself fail to post); the second says a portal that crashes slowly, too slowly to reach the start limit, is restarting again and again.
+START_LIMIT_LINE = re.compile(r"imperium\.service: (?:Start request repeated too quickly\.|Failed with result 'start-limit-hit'\.)")
+RESTART_LINE = re.compile(r"imperium\.service: Scheduled restart job, restart counter is at [0-9]{1,6}\.")
+RESTARTING = ("the portal has restarted by itself several times within the hour: it is crashing slowly (a memory limit, a failing start); read its log", 3, 3600)
 # The collector's log lines ("<time> collector event=<name> key=value ...") and its plain start-up refusal ("collector: <text>").
 COLLECTOR_EVENT = re.compile(r"[0-9T:Z-]{20} collector event=([a-z-]+)((?: [a-z]+=[A-Za-z0-9_-]{1,40})*)")
 COLLECTOR_START_REFUSED = re.compile(r"collector: [ -~]{1,300}")
@@ -60,14 +77,17 @@ COLLECTOR_TEXTS = {
     "start-refused": "the collector could not start: read its log (it tries again every five minutes)",
     "passes-failing": "the collector's last passes all stopped early: players' data is going stale; read its log",
     "silent": "the collector has logged no pass for a long time: players' data is going stale",
+    "cut-passes": "the collector's last passes were all cut short with nothing built or refreshed while players wait: players' data is going stale; read its log (the console may be slow or keep saying slow down)",
 }
 BACKUP_SILENT = "no nightly backup copy has been kept for a day and a half: look at the backup timer and its log"
 # What the units' failure hooks post (--notify NAME); the name is checked against this table.
 NOTIFY = {
+    "portal": "the portal unit has failed and systemd gave up on it (it kept stopping, or it will not start): nobody can use the portal; read its log, put the cause right, then reset and start it",
     "collector": "the collector unit has failed and systemd gave up on it: read its log, then reset and start it",
     "backup": "the nightly backup failed: no new copy was kept (older copies are still pruned on schedule); read its log",
 }
 PASSES_IN_A_ROW = 3           # collector passes that stopped early, one after another, before it is said
+CUT_PASSES_IN_A_ROW = 4       # collector passes that were cut with no progress and players waiting, one after another, before it is said
 SAME_MESSAGE_EVERY = 3600     # seconds
 RETRY_EVERY = 30              # seconds between tries for a message that could not be sent
 MAX_PENDING = 20
@@ -78,6 +98,8 @@ def message_for(line):
     """The text to post for one log line, or None. Fixed text for the structured events; a start-up FLAG text only when it is
     exactly one of the four the portal writes."""
     line = line.strip()
+    if START_LIMIT_LINE.fullmatch(line):
+        return NOTIFY["portal"]
     if any(p.fullmatch(line) for p in FLAG_TEXTS):
         return "portal start-up note: " + line[len("FLAG: "):]
     c = COLLECTOR_EVENT.fullmatch(line)
@@ -148,6 +170,10 @@ class Watcher:
         self.repeats = {key: collections.deque() for key in REPEATED}   # when each repeated event was seen lately
         self.stopped_early = False  # the collector's pass in progress has logged "run-stopped"
         self.passes_failing = 0     # collector passes in a row that stopped early
+        self.cut = False            # the collector's pass in progress has logged "run-cut"
+        self.cut_passes = 0         # collector passes in a row that were cut and made no progress while players waited
+        self.any_500 = collections.deque(maxlen=ANY_500[1])   # when a 500 without a fixed text was seen lately (the last few are enough)
+        self.restarts = collections.deque(maxlen=RESTARTING[1])   # when systemd scheduled an automatic restart of the portal lately
         now = clock()
         self.silence = {}   # name -> [seconds allowed, time of the last sign of life, text]
         if collector_silence:
@@ -175,13 +201,24 @@ class Watcher:
             name = c.group(1)
             if name == "run-stopped":
                 self.stopped_early = True
+            elif name == "run-cut":
+                self.cut = True
             elif name == "run":  # one per pass, always last
                 self.passes_failing = self.passes_failing + 1 if self.stopped_early else 0
                 self.stopped_early = False
+                # a pass that ran out of time (or of its slow-down allowance) ends normally: it is failing only when it also built and
+                # refreshed nothing and players are still waiting (a pass that was cut but got work done is a backlog being worked off)
+                fields = dict(f.split("=", 1) for f in c.group(2).split())
+                got_nothing = all(fields.get(k, "0") == "0" for k in ("built", "refreshed"))
+                waiting = fields.get("waiting", "0") != "0"
+                self.cut_passes = self.cut_passes + 1 if self.cut and got_nothing and waiting else 0
+                self.cut = False
                 if "collector" in self.silence:
                     self.silence["collector"][1] = now
                 if self.passes_failing >= PASSES_IN_A_ROW:
                     texts.append(COLLECTOR_TEXTS["passes-failing"])
+                if self.cut_passes >= CUT_PASSES_IN_A_ROW:
+                    texts.append(COLLECTOR_TEXTS["cut-passes"])
         elif BACKUP_KEPT.fullmatch(line) and "backup" in self.silence:
             self.silence["backup"][1] = now
         m = EVENT.fullmatch(line)
@@ -192,6 +229,20 @@ class Watcher:
             while seen and now - seen[0] > within:
                 seen.popleft()
             if len(seen) >= needed:
+                texts.append(text)
+        elif m and m.group(2) == "500" and (m.group(1), m.group(3)) not in QUIET_500 and message_for(line) is None:
+            text, needed, within = ANY_500
+            self.any_500.append(now)
+            while self.any_500 and now - self.any_500[0] > within:
+                self.any_500.popleft()
+            if len(self.any_500) >= needed:
+                texts.append(text)
+        elif RESTART_LINE.fullmatch(line):
+            text, needed, within = RESTARTING
+            self.restarts.append(now)
+            while self.restarts and now - self.restarts[0] > within:
+                self.restarts.popleft()
+            if len(self.restarts) >= needed:
                 texts.append(text)
         return texts
 

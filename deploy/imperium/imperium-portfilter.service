@@ -3,6 +3,8 @@
 # firewall of the host, which is the operator's decision; nothing in this repository loads it.
 # Loading again replaces only the filter's own table (the file begins with add table and delete table), so a reload never leaves a gap
 # and never touches another service's rules. Stopping the unit removes the filter and, because imperium.service requires it, the portal.
+# Restarting this unit restarts the portal too (it counts as a start towards the portal's start limit). A filter that FAILS to load leaves the portal
+# inactive, not failed, so the portal's failure hook (OnFailure=) does not fire for it: look here when the portal is down and no message came.
 [Unit]
 Description=Imperium portal: port filter (only the front and this machine reach the portal's port)
 Documentation=https://github.com/Project-Arrakis/dune-storage-inventory/blob/main/docs/HOSTED-PORTAL-DEPLOYMENT.md

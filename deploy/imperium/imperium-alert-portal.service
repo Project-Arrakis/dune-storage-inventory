@@ -1,0 +1,51 @@
+[Unit]
+Description=Imperium portal: tell the operator on Discord that the portal unit failed (its failure hook)
+After=network-online.target
+Wants=network-online.target
+# does nothing while the webhook file is missing; the watcher's own unit explains how it is made
+# The webhook is the watcher's own (imperium-flags.service): the same sender, used by nothing else.
+ConditionPathExists=/etc/imperium/discord-webhook
+
+# Started by OnFailure= of imperium.service; never enabled, and started by hand only as the start test of the address list below. "--notify portal" picks one fixed text inside the
+# tool, which refuses any other name. The text holds no log line. (One file per unit, not a template: a template's instance name
+# looks like an e-mail address to tools/check-public-safe.sh.)
+[Service]
+Type=oneshot
+User=imperium-flags
+Group=imperium-flags
+ExecStart=/usr/bin/python3 -I -B /opt/imperium/app/tools/flag_watcher.py --webhook-file /etc/imperium/discord-webhook --notify portal
+UMask=0077
+TimeoutStartSec=90
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The network: the one host the webhook address names, and the machine's name resolver, nothing else. READ /etc/resolv.conf FIRST and allow
+# each nameserver address listed there. 127.0.0.53 (the stub resolver of systemd-resolved) is what it lists on Ubuntu, and on Debian only when
+# systemd-resolved is installed: any other address listed must be named too, or no lookup succeeds. REPLACE the documentation value 192.0.2.40
+# with the address range(s) the webhook host name resolves into (the host sits behind a content network, so name its published ranges, not the
+# one address one lookup gave: a list that goes stale stops the alerts, and the watcher then says "could not post" in its log and tries again
+# every half minute). The four units (imperium-flags and the three failure hooks) each hold their own copy of these two lines: they must be
+# identical (systemctl show -p IPAddressAllow imperium-flags imperium-alert-collector imperium-alert-backup imperium-alert-portal). NEEDS A START TEST before it
+# goes live: run "systemctl start imperium-alert-portal" once (it posts the portal unit's fixed failure text; tell the
+# channel it is a test).
+IPAddressDeny=any
+IPAddressAllow=127.0.0.53
+IPAddressAllow=192.0.2.40
+MemoryMax=100M

@@ -1800,7 +1800,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self.player_key = self.sess["player"] if self.sess is not None and method != "POST" else None
                     self.route(method)
         except Exception as e:  # nothing about the failure reaches the browser or the log but its class
-            self.err = type(e).__name__[:40]
+            self.err = re.sub(r"[^A-Za-z]", "", type(e).__name__)[:40] or "Unknown"
             try:
                 self.plain(500, "Something went wrong")
             except Exception:
