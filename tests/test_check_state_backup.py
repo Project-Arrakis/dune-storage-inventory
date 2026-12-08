@@ -9,7 +9,7 @@ sys.path[:0] = [HERE, os.path.join(ROOT, "tools"), ROOT]
 import check_state_backup  # noqa: E402
 
 GOOD_STATE = {"revoked": ["0" * 32 + ".json"]}
-GOOD_LINKS = {"links": [{"steam_id": "7656" + "1198000000001", "dataset": "1" * 32 + ".json", "note": "Player A"}]}
+GOOD_LINKS = {"links": [{"steam_id": "7656" + "1190000000001", "dataset": "1" * 32 + ".json", "note": "Player A"}]}
 
 
 def write(folder, state=GOOD_STATE, links=GOOD_LINKS):

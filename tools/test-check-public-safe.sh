@@ -24,6 +24,10 @@ ip() { join . "$@"; }
 v6() { join : "$@"; }
 uuid() { join - "$@"; }
 key() { join _ dak "$@"; }
+sid() { join '' 7656119 "$@"; }  # a Steam-shaped id: 7656119 and ten more digits
+handle() { join '#' "$@"; }      # Name#12345
+mail() { join @ "$@"; }
+test_prefix='76561190'           # the one made-up id prefix the check lets through (the same as in the check)
 
 fail=0
 kind='' # the report a "caught" sample must raise
@@ -106,6 +110,66 @@ expect caught 'server id'                 "--server-id $(uuid 1a2b3c4d 1111 2222
 expect caught 'server id in capitals'     "$(uuid 1A2B3C4D 1111 2222 3333 ABCDEFABCDEF)"
 expect clean  'server id placeholder'     "--server-id <uuid>"
 expect clean  'commit id'                 "uses: x/y@3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+kind='player identifier (Name#NNNN)'
+expect caught 'handle in a sentence'      "player $(handle Someone 12345) joined"
+expect caught 'handle alone on a line'    "$(handle Ab_c9 0001)"
+expect caught 'handle with a long number' "$(handle Someone 123456789)"
+expect clean  'too few digits'            "player $(handle Someone 123)"
+expect clean  'name too short'            "player $(handle ab 12345)"
+expect clean  'no name before the sign'   "colour #123456 and issue #4711"
+expect clean  'placeholder'               "player <fls-id>"
+
+kind='email address'
+expect caught 'plain address'             "write to $(mail someone example.com)"
+expect caught 'address with plus and dots' "$(mail first.last+tag mail.example.org)"
+expect caught 'address ending a sentence' "mail $(mail someone example.com)."
+expect clean  'no dot after the host'     "ssh $(mail user localhost)"
+expect clean  'scoped package name'       "npm i $(mail '' scope/pkg)"
+expect clean  'pinned commit'             "uses: x/y$(mail '' 3d3c42e5aac5ba805825da76410c181273ba90b1)"
+expect clean  'placeholder'               "mail <address>"
+
+# Steam ids: seven fixed digits and ten more, not inside a longer run of digits. Only the made-up test prefix passes.
+kind='Steam id (17 digits, 7656119...)'
+expect caught 'id in a sentence'          "player $(sid 8000000001) joined"
+expect caught 'id alone on a line'        "$(sid 8000000001)"
+expect caught 'id, other digits'          "$(sid 1234567890)"
+expect caught 'id at the top of the range' "$(sid 9999999999)"
+expect caught 'id in a URL'               "https://example.test/openid/id/$(sid 8000000001)/x"
+expect caught 'id in quotes'              "{\"s\":\"$(sid 8000000001)\"}"
+expect caught 'id ending a sentence'      "see $(sid 8000000001)."
+expect caught 'id after a letter'         "id$(sid 8000000001)"
+expect caught 'real id next to a made-up one' "$(sid 0000000001) and $(sid 8000000001)"
+expect clean  'the made-up test prefix'   "player $(sid 0000000001)"
+expect clean  'made-up id in a sentence'  "see $(sid 0123456789)."
+expect clean  'made-up id in a URL'       "https://example.test/openid/id/$(sid 0000000999)"
+expect clean  'sixteen digits'            "$(sid 800000000)"
+expect clean  'eighteen digits'           "$(sid 80000000012)"
+expect clean  'digit before the id'       "1$(sid 8000000001)"
+expect clean  'other first seven digits'  "7656118$(join '' 8000000001)"
+expect clean  'the prefix alone'          "ids start with 7656119"
+
+# The made-up prefix in the check and the one used above are the same text.
+if grep -q "^steam_test_prefix='$test_prefix'\$" "$tmp/tools/check-public-safe.sh"; then
+  printf 'ok    prefix the allow-list holds the one made-up test prefix\n'
+else
+  printf 'FAIL  the allow-list in the check is not the made-up test prefix\n'
+  fail=1
+fi
+
+# A search that cannot run is an error, never "clean": outside a repository git grep fails, and the check must say so.
+norepo="$(mktemp -d)"
+mkdir "$norepo/tools"
+cp "$here/check-public-safe.sh" "$norepo/tools/"
+status=0
+out="$(GIT_CEILING_DIRECTORIES="$norepo/.." bash "$norepo/tools/check-public-safe.sh" 2>&1)" || status=$?
+rm -rf "$norepo"
+if [ "$status" -ne 0 ] && [[ "$out" == *"the search failed"* ]] && [[ "$out" != *"check-public-safe: clean"* ]]; then
+  printf 'ok    error  a failed search is an error, not "clean"\n'
+else
+  printf 'FAIL  a failed search was not reported as an error (exit %s)\n' "$status"
+  fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
   echo "test-check-public-safe: FAILED"

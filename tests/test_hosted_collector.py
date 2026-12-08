@@ -1956,7 +1956,7 @@ class RefreshWhenOpened(unittest.TestCase):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
         rig.fake.players = [("101", "Aaa"), ("103", "Aaa"), ("102", "Bbb")]
-        rig.fake.platforms["103"] = {"platform_id": "76561190000000999", "platform_name": "Steam"}
+        rig.fake.platforms["103"] = {"platform_id": "7656119" + "0000000999", "platform_name": "Steam"}
         rig.fake.rosters = {5: [("999", 1)], 8: [("102", 1)]}
         rig.collector.profiles.clear()
         rig.now += hosted_collector.OPEN_REFRESH_MIN + 1

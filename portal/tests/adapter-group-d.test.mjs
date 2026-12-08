@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+const PLATFORM_ID = "7656119" + "0000000001"; // shaped like a platform id (made up; built from parts so no public-safety scan reads it as real)
 import { lineOfHouse, decreeInfo } from "../js/reference.js";
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -268,10 +269,10 @@ function walk(v, visit, path = "") {
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { visit(k, x, `${path}.${k}`); walk(x, visit, `${path}.${k}`); }
   else visit(null, v, path);
 }
-const SEEDS = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: "76561198000000001", funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337,
+const SEEDS = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: PLATFORM_ID, funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337,
   task_id: 777001, taskId: 777002, term_id: 777003, termId: 777004, player_id: 777005, playerId: 777006, actor_id: 777007, partition_id: 777008, faction_id: 777009, decree_id: 777010, position: { x: 1, y: 2, z: 3 }, coords: "98765,43210",
   player_contributions: [{ player_id: 777011, amount: 777012, mine: false, guild: "Rival guild 777013" }], contributors: [{ name: "Somebody Else 777014", amount: 777015 }] };
-const NEEDLES = ["76561198000000001", "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "7770", "98000", "45000.25", "1234.5", "98765", "43210", "Rival guild", "Somebody Else"];
+const NEEDLES = [PLATFORM_ID, "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "7770", "98000", "45000.25", "1234.5", "98765", "43210", "Rival guild", "Somebody Else"];
 
 // every section of the data that this route reads gets every kind of id and coordinate: the board, each house, each tier, the term, the overview, the specialization tracks
 function dirty() {
