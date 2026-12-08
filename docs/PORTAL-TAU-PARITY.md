@@ -3,6 +3,8 @@
 The portal's Landsraad, Skills and Specializations tabs follow the same pages in Tau (the editor), as far as read-only hosted data allows.
 This page is the element matrix and the gap list for issue 63 (parity pass 2). The portal stays read-only and shows the signed-in player only: nothing here writes to the game, Tau's write controls are left out, and nothing here names another player.
 
+**Which page.** The hosted server has two pages for the same data. The matrices for Landsraad, Skills, Specializations and Storage below are about the **classic** page (`portal/js`, kept at `/classic/` on the hosted server). The **new** page (`/new/`) runs Tau's own page code over an adapter, so it has these elements by construction where the data allows; where a row's status differs there, the row says so ("New page:"). Rows that were Gaps because the data lacked a field say what is true now. [`PORTAL-TAU-GAPS.md`](PORTAL-TAU-GAPS.md) has the page-by-page view of all of Tau.
+
 Status words: **Done** (same element, same wording), **Adapted** (same job, different form because the data or the read-only rule differs), **Gap** (Tau shows it, the hosted data cannot; the supplier is named), **Omitted** (a write control, or another player's data, left out on purpose).
 
 ## Read-only and player only
@@ -28,8 +30,8 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Term and decrees: ends in, reigning faction, active decree | Tiles; one folded line with a Show button on a phone, after the board, as in Tau | Done |
 | Next term's decree (elected, "still divided", "swayed") | The elected decree, or "swayed"; "Not reported" when the feed names neither. "Still divided" is not said: the feed gives no word for it | Adapted |
 | Set-decree form | none | Omitted (write) |
-| Decree pool | Row says "Not in this copy" | Gap |
-| Earlier terms | Row says "Not in this copy" | Gap |
+| Decree pool | Row says "Not in this copy", although the data now carries the pool, its flags and the rotation. New page: the decree list is the server's pool, with the active and elected decree marked | Gap (classic; the data is there). Done (new page) |
+| Earlier terms | Row says "Not in this copy", although the data now carries the terms (who reigned and won, decrees, houses taken). New page: counts the terms the data holds; a term is listed only with a row of yours, and the data has none | Gap (classic). Adapted (new page: what you gave in earlier terms is not in the data) |
 | Board title, "Term N", counts line | Same; the counts line only when your contribution is known | Done |
 | Show: All, What is left, Not started, In progress, Top tier | Same keys; all but All are disabled when the copy has no contribution figure | Done |
 | Filter menu: House (All, Undecided, Pledged) | Same three, in the Filter menu | Done |
@@ -42,12 +44,12 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | House card: number, lane mark, picture, name, pledge, five tier boxes, earned count | Same; a tier box is earned, next, not earned or not known (a ? when your figure is missing) | Done |
 | List columns Square, House, Pledged to, Specialization (icon and name), Your progress, Tiers "n of 5", Next tier | Same seven columns, same words; Next tier says the threshold and how many more, or "Top tier earned" | Done |
 | Sortable list headers | Same six sorts (Square, House, Pledged to, Your progress, Tiers, Next tier), button in the header, `aria-sort`, ties by name | Done |
-| List columns Location and Not collected | none | Gap |
+| List columns Location and Not collected | none. New page: the place of each house's representative, joined by the house's name from a fixed table; Not collected needs the delivery record | Gap (classic; Not collected on both) |
 | List columns Choose and Actions, card write buttons | none | Omitted (write) |
 | Tier box states collected / waiting | Not shown | Gap |
 | "Wavering" pledge | Not shown; "Undecided" instead | Gap |
 | House intelligence (tiers, progress, next tier) | Same, plus a link to the line on the Specializations tab | Done |
-| House location on the map, peek map | none | Gap |
+| House location on the map, peek map | none. New page: the place as text, and the picture of Arrakeen or Harko Village in the hover peek; the Hagga Basin and Deep Desert places are text only (no position of any kind is kept) | Gap (classic). Adapted (new page) |
 
 ## Skills
 
@@ -61,7 +63,7 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Skill card: toggle heading, "N of M learned · P pts spent", progress bar | Same | Done |
 | Skill row: name, type chip (Ability, Technique, Passive, Spice effect), rank pips, "r/max" | Same; chip colour from a closed table; a rank not reported says "Rank not reported" | Done |
 | Skill trees inside a school, "pts to max" per tree | Not split | Gap |
-| Points column, skill pictures, game skill names | Names made from the skill id, no pictures | Gap |
+| Points column, skill pictures, game skill names | Names as the console gives them (made from the skill id), school pictures but no skill pictures. New page: a skill gets its picture from the editor's vendored table where exactly one entry fits its name and type, else a plate with its initials | Gap (classic). Adapted (new page) |
 
 ## Specializations
 
@@ -73,7 +75,7 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Dossier: level, mastery text, XP, bar, "XP to cap" | Same; the 44,182 cap is a fixed reference value, Tau reads it from the server | Done |
 | Skill points line in the hero | Not repeated here; the figures are on the Skills tab, as in Tau | Done |
 | XP to next level | none | Gap |
-| Keystone bar and names | Bar and counts, no names | Gap |
+| Keystone bar and names | Bar and counts, no names, although the data now carries each keystone's name and whether it is earned (where the console sends the list). New page: the list of names with earned marks, where the data has it | Gap (classic). Done where the data has it (new page) |
 | Level scale | Same | Done |
 | Associated houses · line | Buttons, in alphabetical order as Tau lists them, that open that house on the Landsraad tab | Done |
 | Specialization operations (grant, set level) | none | Omitted (write) |
@@ -85,12 +87,12 @@ Status words: **Done** (same element, same wording), **Adapted** (same job, diff
 | Faction crest pictures | A `faction` picture set; the Console's picture maps do not carry one yet. Add it to `portal/js/art.js` if the Console ships one |
 | Collected / waiting tiers | The save's `landsraad_house_rewards` rows, or the Console per-player Landsraad route (fork PR 1492) |
 | Wavering | Per-faction progress per house, from the same route |
-| Decree pool, earlier terms | The Console Landsraad decree list, or the save's `landsraad_decrees` rows; the feed has the active and elected decree only |
-| House location, group by region | A house location data source (a map position per house) |
-| School of a skill | `GET /api/admin/skill-modules` category, joined by module id in `tools/console_api.py portal_player`, then `school` added to ALLOW. The page already uses a `school` field when the data has one |
-| Skill trees, "pts to max", Points column, game skill names, skill pictures | The game's skill catalog and the cost per rank |
+| Decree pool, earlier terms (classic page) | Nothing on the data side: the collector carries the pool, the rotation and the terms (`decreePool`, `rotation`, `terms` in `ALLOW`), and the new page draws the pool. The classic page has to draw them. What you gave in an earlier term is not in the data |
+| House location, group by region | A house location data source. The new page joins a place to each house from a fixed table; the classic page does not. No position is kept, so a map position per house is not coming |
+| School of a skill | `GET /api/admin/skill-modules` category, joined by module id in `tools/console_api.py portal_player`, then `school` added to ALLOW. Both pages already use a `school` field when the data has one; no tool sends it yet |
+| Skill trees, "pts to max", Points column | The game's skill catalog and the cost per rank. Game skill names and skill pictures: the new page takes a picture from the editor's table where one entry fits; the classic page has none |
 | XP to next level | The game's level table |
-| Keystone names | A keystone catalog; the Console gives counts only |
+| Keystone names (classic page) | Nothing on the data side: the collector carries them (`keystoneList`) and the new page draws them. The classic page has to draw them |
 | Header emblem | Game art, if wanted |
 
 What this pass added to the data path: the collector reads `skill_points_spent` per module from the Console `/specs` call and sends `pointsSpent` per skill and `spentSkillPoints` in total (no key ends in `id`, so the hosted build's allow-list accepts them); both are added to ALLOW in `tools/build_portal.py`.
@@ -123,7 +125,7 @@ The new page (`/new/`) carries the classic page's chrome, drawn by `portal/shell
 
 ## Storage
 
-The Storage tab follows Tau's Bases > Inventory (a base's containers and what is in them) and the cargo hold of a vehicle (Vehicles, open row). Tau has no page of its own called Storage, so the tab gathers the two. It reads `player.storage` and `player.vehicles[].cargo` (docs/PORTAL.md item 24). Read-only.
+The Storage tab follows Tau's Bases > Inventory (a base's containers and what is in them) and the cargo hold of a vehicle (Vehicles, open row). Tau has no page of its own called Storage, so the tab gathers the two. It reads `player.storage` and `player.vehicles[].cargo` (docs/PORTAL.md item 24). Read-only. The table is about the classic page's Storage tab. The new page has no such tab: a base's containers are under Bases > Inventory and a vehicle's cargo hold under Vehicles, drawn by Tau's own page from the adapter's answers; the rows say "New page:" where it differs.
 
 | Tau element | Portal element | Status |
 | --- | --- | --- |
@@ -132,24 +134,24 @@ The Storage tab follows Tau's Bases > Inventory (a base's containers and what is
 | Base card with Power, Water, Inventory, Land claim, Structures | The base's Inventory card, reached from this tab or from "Open storage" on a base card of the Bases tab | Adapted |
 | Inventory groups Storage, Refining, Crafting, Other, each with a count | Same four, same counts, all shown even at 0 (a group chosen while empty stays chosen and says "No containers in this group."); the group comes from the container's type through a closed table (reference constants in `portal/js/storage.js`, from Tau's lists) | Done |
 | A container of a type the table does not hold | Listed under Other (Tau does not list it) | Adapted |
-| Containers whose type the data omits (the real data does) | Listed together, no groups, no Type column, with a line saying why | Gap (needs `type` per container, or a `group`) |
+| Containers whose type the data omits | Listed together, no groups, no Type column, with a line saying why. The collector now carries `type`, `group` and `maxSlots` where the console reports them (issue 155), so only a dataset made before that, or a console that omits them, lands here. New page: a container with no group or known type is listed under Storage and the note says so | Gap only where the data omits it |
 | Containers table: Container, Type, Items, Slots used, Open | Container, Type, Rows, Stacks, Total quantity, Open. Tau's Items column counts slots, one stack each; here a row is one item at one grade and holds several stacks, so the page says Rows, Stacks and Total quantity and never calls a row an item | Adapted |
-| Slots used ("1 of 20") | Not shown; the note says the capacity is not in this copy | Gap |
+| Slots used ("1 of 20") | Not shown, even where the data has `maxSlots`; the note says the capacity is not in this copy. New page: shown as "N of M" where the data has the capacity, else the slots used alone | Gap (classic). Done (new page) |
 | "Only containers that belong to this base are listed." | Same | Done |
 | Container card "Inventory: name": Slot, Item, Stack, Liquid | Item, Quantity, Stacks, Grade; Lowest durability and Augments when a row has them | Adapted |
-| Slot number of each item | Not shown | Gap |
-| Liquid fill (kind, amount, capacity, state) | Not shown | Gap |
-| Item names from the game's catalog | The template id as words ("SpiceMelange" is "Spice Melange"); the id is the hover title | Gap (names) |
+| Slot number of each item | Not shown (on both pages; the storage rows carry no slot) | Gap |
+| Liquid fill (kind, amount, capacity, state) | Not shown (on both pages; not in the data) | Gap |
+| Item names from the game's catalog | The game's own display name from the generated table (docs/PORTAL.md item 25); an id the table lacks is shown as words, and the id is the hover title. New page: the words of the id (the editor's catalog is not served) | Done (classic). Adapted (new page) |
 | "This container is empty." | Same; a container with no item list says "Not reported" | Done |
 | A base with very many containers or items (Tau shows them all) | Folded under a summary line past 12 containers, search across container and item names, three sorts, 25 boxes and 50 item rows at a time with Show more | Adapted |
 | Stack boxes, Delete, Add item, Clear this container | none | Omitted (write) |
 | Vehicle list row: type, durability, fuel, location, stored tag (Tau's Vehicles page) | Vehicles (N) table: Vehicle, Type, Map, Cargo hold; Durability and fuel stay on the Vehicles tab, which links here | Adapted |
 | Cargo hold line "N of M slots used", bold from 80 percent, "(full)" at the limit | Same, with "(nearly full)" for a reader | Done |
-| Cargo hold volume ("at least N of M volume") | Not shown | Gap |
+| Cargo hold volume ("at least N of M volume") | Not shown, although the data carries it (`maxVolume`, `currentVolume`, `volumeComplete`). New page: shown where both numbers are present, "at least" when a sum is incomplete | Gap (classic). Done (new page) |
 | Cargo hold card: Slot, Item, Quantity, Grade | Item, Quantity, Stacks, Grade (and durability, augments) | Adapted |
 | "This vehicle has no cargo hold." | Same wording for a hold with 0 slots | Done |
 | "The cargo hold is empty." | Same | Done |
-| Stored vehicles and "Waiting for recovery" | Not shown | Gap |
+| Stored vehicles and "Waiting for recovery" | Not shown, although the data carries the game's state and when it was stored (`lifecycle_state`, `stored_at`). New page: the backup and recovery vehicles are in the Waiting-for-recovery list | Gap (classic). Done (new page) |
 | Add item, Delete, Clear in a hold | none | Omitted (write) |
 | Hide names | Base, Sietch and container names are hidden like on every tab (a container named like its type is the type) | Done |
 
@@ -157,13 +159,13 @@ Storage gaps and what would fill them:
 
 | Gap | What would supply it |
 | --- | --- |
-| Container capacity, "slots used" | `maxSlots` (and `usedSlots`) per container in `player.storage.bases[].containers[]`, from the save's `inventories.max_item_count` |
-| Slot of each item | `slot` per item row (`items.position_index`) |
-| Liquid fill | a `fill` object per item or container (kind, amount, capacity), as Tau's `fill` |
-| Item names | an item catalog (template id to in-game name), for example the Console's item catalog or `art/items`' manifest names; the page would look the id up in a closed table as it does for pictures |
+| Container capacity, "slots used" (classic page) | Nothing on the data side: `maxSlots` per container is in `player.storage.bases[].containers[]` where the console reports it (the collector carries it); the classic page has to read it. The new page does |
+| Slot of each item | `slot` per item row (`items.position_index`); the data has none |
+| Liquid fill | a `fill` object per item or container (kind, amount, capacity), as Tau's `fill`; the data has none |
+| Item names (new page) | an item catalog served to the page (the editor's own catalog is part of its program, not of the files the server sends); the classic page already has the generated name table |
 | Item pictures | none are shown in Tau's Storage either; `art/items` pictures could join through the same closed-table method |
-| Cargo volume | `volume`, `volumeUsed` and `volumeUnknown` in `player.vehicles[].cargo` |
-| Stored vehicles | a `stored` flag per vehicle (and a recovery list) |
-| Container group | a `group` per container, instead of the page's own type table |
+| Cargo volume (classic page) | Nothing on the data side: `maxVolume`, `currentVolume` and `volumeComplete` are in `player.vehicles[].cargo`; the classic page has to read them. The new page does |
+| Stored vehicles (classic page) | Nothing on the data side: `lifecycle_state` and `stored_at` are in `player.vehicles[]`; the classic page has to draw a Waiting-for-recovery list. The new page does |
+| Container group | The collector carries `group` and `type` where the console reports them; a dataset made before that has neither |
 
-The tab says "At least N" when the list was cut. The hosted build refuses any key ending in `id`: the local build's cargo rows still use `templateId`, `qualityLevel` and `stackCount`, which the page reads too, and which have to be renamed to `item`, `quality` and `stacks` for the hosted dataset. The storage rows carry no id of any kind (the hosted rule forbids keys ending in `id`), so nothing here can join a container to a placeable or an item to a row of the save.
+The tab says "At least N" when the list was cut. The hosted build refuses any key ending in `id`: the local build's cargo rows still use `templateId`, `qualityLevel` and `stackCount`, which the classic page reads too; the hosted build renames the cargo rows' `templateId` to `item` (`rename_cargo_items`; the other cargo keys keep the console's names, which the page reads either way) and writes the storage rows with `item`, `quality` and `stacks` (`storage_view`). The storage rows carry no id of any kind (the hosted rule forbids keys ending in `id`), so nothing here can join a container to a placeable or an item to a row of the save.
