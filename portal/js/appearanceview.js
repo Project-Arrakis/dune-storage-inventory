@@ -107,6 +107,8 @@ function draw(model, characterName, where) {
 
   function drawControls() {
     const kids = [];
+    const active = document.activeElement;  // the buttons are drawn again on a choice: the one in use keeps the keyboard focus
+    const keep = active && controls.contains(active) ? active.textContent : null;
     const both = [...new Set([...model.variants.avatar, ...model.variants.card])];
     if (both.length > 1) {
       kids.push(h("div", { class: "ap-ctl", role: "group", "aria-label": "Hood" },
@@ -130,6 +132,8 @@ function draw(model, characterName, where) {
     }
     controls.replaceChildren(...kids);
     controls.hidden = !kids.length;
+    const again = keep ? [...controls.querySelectorAll("button")].find((b) => b.textContent === keep) : null;
+    if (again) again.focus();
   }
 
   function drawGear() {

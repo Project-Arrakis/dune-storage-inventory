@@ -132,8 +132,8 @@ class AppearancePage(unittest.TestCase):
             self.assertIn("worn", page.inner_text("#panel-appearance").lower())
             self.assertIn("not reported", page.inner_text("#panel-appearance").lower())
             self.assertEqual(self.problems, [])
-            mine = [u for u in self.requests if "appearance" in u]
-            self.assertTrue(all(u.startswith(self.origin + "/portal/data/d1/appearance") for u in mine), mine)  # the page asks only its own server, for its own character
+            mine = [u for u in self.requests if "/portal/data/" in u]
+            self.assertTrue(all(u.startswith(self.origin + "/portal/data/d1") for u in mine), mine)  # the page asks only its own server, for its own character
             page.context.close()
 
     def test_the_hood_buttons_are_reached_with_the_keyboard_and_show_a_focus_ring(self):
@@ -145,6 +145,7 @@ class AppearancePage(unittest.TestCase):
         self.assertEqual(page.evaluate("document.activeElement.textContent"), page.inner_text("#panel-appearance [aria-label=Hood] button:nth-of-type(2)"))
         page.keyboard.press("Enter")
         self.until(page, "document.querySelector('#panel-appearance img').getAttribute('src') === 'data/d1/appearance/i2.webp'")
+        self.assertEqual(page.evaluate("document.activeElement.textContent"), "Unhooded")  # the pressed button keeps the focus after the pictures change
         ring = page.evaluate("(() => { const s = getComputedStyle(document.activeElement); return [s.outlineStyle, parseFloat(s.outlineWidth)]; })()")
         self.assertNotEqual(ring[0], "none")
         self.assertGreater(ring[1], 0)
