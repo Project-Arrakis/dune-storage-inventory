@@ -1194,7 +1194,7 @@ class Pilot:
         (an ask that could not be made counts too, so a full spool is not retried on every reload). The Steam id is read from the
         link table for this one purpose, goes into the one spool line and nowhere else. Never raises and never changes what the
         request does. The lock is held for the checks and the counting only: the link file is read and the spool is appended to
-        outside it (the room is counted first and given back when no line is written), so a slow disk does not hold up every request."""
+        outside it (the room is counted first and given back when no line is written), so a slow disk does not hold up every request. An unlink that finishes between the check and the append can leave one line for a player who just deleted their data; the collector drops it (it checks the tombstone before it builds and again before it writes), as it did for an ask written just before an unlink."""
         if self.spool is None:
             return
         try:
@@ -1799,7 +1799,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         key = classic_key(path) if method == "GET" else None
         if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
             return self.classic(key, path)
-        app.refresh()  # the link table and the revoked list, and any revoked file that has come back
+        app.refresh()  # the link table and the revoked list, when either file changed (a revoked file that has come back is the timer's, issue 237)
         sid, session = self.sid, self.sess  # looked up before anything is charged: a valid session decides what a request draws on
         self.ref = session["ref"] if session else None
         who = self.client_key  # a session's client is its /64; a visitor's may be a wider prefix (dispatch)
