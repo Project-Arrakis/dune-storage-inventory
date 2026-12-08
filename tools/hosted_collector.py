@@ -29,7 +29,7 @@ Limits per run: console reads (and a pause between them), datasets built, reques
 makes the console client wait as the console asks; a console that keeps failing makes the whole run stop and the next one wait
 longer. The log holds event names and counts only: never an id, a name, a path or a key.
 """
-import argparse, collections, hashlib, hmac, json, os, re, secrets, shutil, stat, subprocess, sys, time
+import argparse, collections, hashlib, hmac, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -126,6 +126,7 @@ MAX_LINK_FILE = 8 << 20
 SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
 STALE_TMP = 3600             # seconds before a leftover temporary file of a killed process is removed
 MAX_QUEUE = 200              # requests kept waiting
+SPOOL_REREADS = 3            # times the spool's work file is read again when it grew while it was being taken in (a late append)
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
@@ -510,7 +511,12 @@ class Collector:
     # -- the spool ---------------------------------------------------------------------------------------------
     def ingest(self):
         """Move the portal's spool file aside and read it. Returns (kept, refused). Lines that are not exactly what the portal
-        writes are counted and dropped; the queue is bounded; a Steam id already waiting or recently failed is not added again."""
+        writes are counted and dropped; the queue is bounded; a Steam id already waiting or recently failed is not added again.
+
+        The asks are in the saved queue before the work file is removed (issue 241): a stop, a kill or a crash after the read loses
+        nothing, because the next start reads the queue (or, if the queue could not be saved, the work file that is still there). A work
+        file that grew while it was being taken in (an append that was already under way when it was renamed) is read again, up to
+        SPOOL_REREADS times, before it is removed."""
         source, work = os.path.join(self.spool, hosted_spool.FILE), os.path.join(self.spool, hosted_spool.WORK)
         now = int(self.clock())
         try:
@@ -520,13 +526,32 @@ class Collector:
             pass
         except OSError:
             self.log.emit("spool", err="RenameFailed")
-        asks, refused = [], 0
-        if os.path.lexists(work):
+        kept = no_room = lines_refused = 0
+        keep = False  # the work file stays when the queue could not be saved: the next pass reads it again (an ask is never added twice)
+        reads = 0
+        while True:
+            asks, lines_refused, size = [], 0, None  # the lines refused are those of the last read
+            if os.path.lexists(work):
+                size = self.spool_size(work)
+                try:
+                    asks, lines_refused = hosted_spool.read_asks(work, now)
+                except OSError:
+                    self.log.emit("spool", err="Unreadable")
+                    asks, lines_refused = [], 1
+            more, extra = self.take_in(asks, now)
+            kept, no_room = kept + more, extra  # the room refusals of the last read: it holds every line the earlier reads did
+            if size is None:
+                break
             try:
-                asks, refused = hosted_spool.read_asks(work, now)
+                self.save_state()
             except OSError:
-                self.log.emit("spool", err="Unreadable")
-                asks, refused = [], 1
+                self.log.emit("spool", err="StateNotSaved")
+                keep = True
+                break
+            reads += 1
+            if reads >= SPOOL_REREADS or self.spool_size(work) in (None, size):
+                break
+        if os.path.lexists(work) and not keep:
             try:
                 os.remove(work)
             except OSError:
@@ -534,6 +559,20 @@ class Collector:
                     os.rmdir(work)  # a folder put in the file's place (by anything that can write the spool folder)
                 except OSError:
                     self.log.emit("spool", err="RemoveFailed")
+        return kept, lines_refused + no_room
+
+    @staticmethod
+    def spool_size(path):
+        """The size of the spool's work file, or None when it cannot be told (it is gone, or is not a plain file)."""
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return None
+        return info.st_size if stat.S_ISREG(info.st_mode) else None
+
+    def take_in(self, asks, now):
+        """Put the asks into the queue. Returns (how many were added, how many were refused for want of room)."""
+        refused = 0
         try:
             rows = self.link_table()[1]
         except Unsafe:
@@ -761,8 +800,8 @@ class Collector:
         written = []
         try:
             for token, text, _ in items:
+                written.append(token)  # noted first: a stop landing just after the replace must still find the file to remove
                 hosted_pilot.atomic_write(os.path.join(self.datasets, token), text, FILE_MODE)
-                written.append(token)
             if self.tombstoned(steam_id, self.portal_state()):
                 raise Refused("refused")
             value, rows = self.link_table()
@@ -775,7 +814,16 @@ class Collector:
             value = dict(value, links=rows)
             hosted_pilot.atomic_write(self.links, json.dumps(value, indent=1).encode("utf-8"), FILE_MODE)
         except BaseException:
+            # A file the link table now names stays, whatever stopped this (issue 241): a stop signal arrives as KeyboardInterrupt and may
+            # land just after the table's replace (in its folder sync, or on the way back here), when the row is already served. The
+            # table is read again for the truth; if it cannot be read, no row can be served, and every file written here goes.
+            try:
+                kept = {r.get("dataset") for r in self.link_table()[1] if isinstance(r, dict)}
+            except Exception:
+                kept = set()
             for token in written:
+                if token in kept:
+                    continue
                 try:
                     os.remove(os.path.join(self.datasets, token))
                 except OSError:
@@ -1315,6 +1363,33 @@ def run_check_key(a, find=None, **kw):
     return 1 if refused else 0
 
 
+def stop_on_term(*_):
+    raise KeyboardInterrupt()
+
+
+def serve(collector, interval, once=False, sleep=time.sleep):
+    """Run passes until told to stop. Returns the exit status: 0 for a stop on request, 3 when the console refused the key.
+
+    The stop signal is handled as the portal handles it (issue 241): systemd stops the service with SIGTERM, which leaves through the same
+    path as Ctrl+C. A pass that is cut short ends in run_once's `finally`, which saves the queue, so nothing waiting is lost; a pass that
+    is killed outright (SIGKILL, a memory kill) loses only what it did after the last save, and the asks read from the spool are saved
+    before the spool's work file goes (ingest)."""
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, stop_on_term)
+    try:
+        while True:
+            collector.run_once()
+            if once:
+                break
+            sleep(collector.delay(interval))
+    except Fatal:
+        collector.log.emit("stopped", err="KeyRefused")
+        return 3
+    except KeyboardInterrupt:
+        collector.log.emit("stopped", why="Signal")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The collector of the hosted Player Portal: prepares data for players who sign in.")
     ap.add_argument("--config", required=True, help='JSON: {"url": "https://<console>", "pin": "...", "allowHttp": false, "serverLabel": "..."}')
@@ -1351,17 +1426,9 @@ def main(argv=None):
     except StartError as e:
         print("collector: %s" % e, file=sys.stderr)
         sys.exit(2)
-    try:
-        while True:
-            collector.run_once()
-            if a.once:
-                break
-            time.sleep(collector.delay(a.interval))
-    except Fatal:
-        collector.log.emit("stopped", err="KeyRefused")
-        sys.exit(3)
-    except KeyboardInterrupt:
-        pass
+    status = serve(collector, a.interval, a.once)
+    if status:
+        sys.exit(status)
 
 
 if __name__ == "__main__":
