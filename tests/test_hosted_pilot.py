@@ -815,7 +815,9 @@ class SeveralDatasets(unittest.TestCase):
         again = Browser(self.env)
         self.env.sign_in(again, STEAM_A)
         self.assertEqual(again.get("/portal/data/d1.json")[0], 404)  # still revoked while the file waits
-        self.assertFalse(os.path.exists(stuck))  # the next request's sweep removed it
+        self.assertTrue(os.path.exists(stuck))  # requests do not sweep (issue 237) ...
+        self.env.app.maintain()
+        self.assertFalse(os.path.exists(stuck))  # ... the timer's next tick removes it
         self.assertNotIn(STEAM_A, self.env.logbuf.getvalue())
 
     def test_a_steam_id_with_more_datasets_than_the_limit_keeps_the_first_ones_and_is_flagged(self):
@@ -3481,6 +3483,49 @@ class Sweeper(unittest.TestCase):
             time.sleep(0.05)
         self.assertFalse(os.path.exists(path))
 
+    def test_a_request_does_not_sweep_but_the_timer_tick_and_a_change_of_the_state_file_do(self):
+        env = Env(self, app_kw=dict(sweep_interval=0))  # no timer of its own: the ticks are the test's
+        a, b = Browser(env), Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.sign_in(b, STEAM_B)
+        self.assertEqual(a.post("/unlink", {"confirm": "delete"})[0], 303)
+        revoked = set(env.app._revoked)
+        self.assertEqual(revoked, {env.tokens["Aaa"]})
+        tried, real = [], os.remove
+
+        def counting(path, *args, **kw):
+            if os.path.realpath(os.path.dirname(path)) == os.path.realpath(env.datasets):
+                tried.append(os.path.basename(path))
+            return real(path, *args, **kw)
+        with mock_patch.object(hosted_pilot.os, "remove", counting):
+            for _ in range(5):  # every kind of request that reads the tables
+                self.assertEqual(b.get("/portal/data/profile.json")[0], 200)
+                self.assertEqual(b.get("/portal/data/d1.json")[0], 200)
+                self.assertEqual(b.get("/")[0], 200)
+            self.assertEqual(tried, [], "a request tried to remove revoked files")
+            env.app.maintain()  # the timer's tick sweeps
+            self.assertEqual(tried, sorted(revoked))
+            del tried[:]
+            env.app.maintain()
+            self.assertEqual(tried, sorted(revoked))  # every tick, changed or not
+            del tried[:]
+            with open(env.state_path, encoding="utf-8") as f:
+                state = json.load(f)
+            extra = secrets.token_hex(16) + ".json"
+            state["revoked"] = sorted(set(state["revoked"]) | {extra})
+            env.write_state(state)
+            self.assertEqual(b.get("/portal/data/d1.json")[0], 200)  # a change of the state file is read at the next request, and swept then
+            self.assertEqual(sorted(tried), sorted(revoked | {extra}))
+            del tried[:]
+            self.assertEqual(b.get("/portal/data/d1.json")[0], 200)
+            self.assertEqual(tried, [])  # and only then
+        with open(os.path.join(env.datasets, env.tokens["Aaa"]), "w", encoding="utf-8") as f:
+            f.write("{}")  # the operator's next push writes a revoked file back: never served, and removed by the tick
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 404)
+        self.assertTrue(os.path.exists(os.path.join(env.datasets, env.tokens["Aaa"])))
+        env.app.maintain()
+        self.assertFalse(os.path.exists(os.path.join(env.datasets, env.tokens["Aaa"])))
+
     def test_the_timer_is_a_daemon_that_stops_when_the_server_is_closed(self):
         env = Env(self, app_kw=dict(sweep_interval=0.05))
         thread = env.server.sweeper
@@ -4278,6 +4323,56 @@ class RefreshOnOpen(unittest.TestCase):
         self.assertEqual(self.asked(), [])  # a linked player's sign-in asks for nothing
         self.assertEqual(self.open_page(a), 200)
         self.assertEqual(self.asked(), [STEAM_A])
+
+    def test_the_link_file_is_read_and_the_spool_appended_outside_the_tables_lock(self):
+        import hosted_spool
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+
+        def lock_is_free():  # another thread tries the lock; this thread's own hold would not show (it is re-entrant)
+            got = []
+
+            def try_lock():
+                got.append(env.app.lock.acquire(timeout=1))
+                if got[0]:
+                    env.app.lock.release()
+            t = threading.Thread(target=try_lock)
+            t.start()
+            t.join()
+            return got[0]
+        seen, real_read, real_append = {}, env.app._steam_id_of, hosted_spool.append
+
+        def read(player):
+            seen["read"] = lock_is_free()
+            return real_read(player)
+
+        def append(*args):
+            seen["append"] = lock_is_free()
+            return real_append(*args)
+        with mock_patch.object(env.app, "_steam_id_of", read), mock_patch.object(hosted_spool, "append", append):
+            self.assertEqual(self.open_page(a), 200)
+        self.assertEqual(seen, {"read": True, "append": True})
+        self.assertEqual(self.asked(), [STEAM_A])
+        self.assertEqual((len(env.app.spool_times), len(env.app.refresh_times)), (1, 1))
+
+    def test_an_ask_that_writes_no_line_gives_its_room_back(self):
+        import hosted_spool
+        env = self.make()
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        with mock_patch.object(hosted_spool, "append", return_value="failed"):
+            self.assertEqual(self.open_page(a), 200)
+        self.assertIn("event=spool status=503", env.logbuf.getvalue())
+        self.assertEqual(self.asked(), [])
+        self.assertEqual((len(env.app.spool_times), len(env.app.refresh_times)), (0, 0))  # no line, no room used
+        env2 = self.make()
+        b = Browser(env2)
+        env2.sign_in(b, STEAM_A)
+        with mock_patch.object(env2.app, "_steam_id_of", return_value=None):  # the table changed under the ask: nothing to write
+            self.assertEqual(self.open_page(b), 200)
+        self.assertEqual(self.asked(), [])
+        self.assertEqual((len(env2.app.spool_times), len(env2.app.refresh_times)), (0, 0))
 
     def test_a_player_asks_at_most_once_per_interval(self):
         env = self.make()

@@ -755,13 +755,17 @@ class Pilot:
             return None
 
     def refresh(self):
-        """Read the link table and the revoked list again when either file changed. A table that cannot be read or is not
-        what it should be gives nobody anything (it fails closed)."""
+        """Read the link table and the revoked list again when either file changed, and then delete the files the revoked list names. A table
+        that cannot be read or is not what it should be gives nobody anything (it fails closed). Returns whether it read the files again.
+        The deleting is not done on a request that finds nothing changed: it costs one system call for each name ever revoked, under the
+        lock, and the list only grows. The timer (maintain) sweeps every minute, and this does at a change of either file."""
         with self.lock:
             signature = (self._stat(self.links_path), self._stat(self.state_path))
-            if signature != self._signature:
-                self._reload(signature)
+            if signature == self._signature:
+                return False
+            self._reload(signature)
             self.sweep()
+            return True
 
     def check_switch(self, strict=False):
         """Read the switch file again when it changed (one stat per request). "on" builds the table of vendored files, which checks every
@@ -839,11 +843,13 @@ class Pilot:
         return sum(1 for n in names if TOKEN_FILE.fullmatch(n) and n not in self._links.named and n not in self._revoked)
 
     def maintain(self):
-        """The timer's tick (and a test's): read the files again if they changed, delete revoked files, and say once, in one
-        fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the operator decides."""
+        """The timer's tick (and a test's): read the files again if they changed, delete revoked files (the only regular sweep: a request
+        does not), and say once, in one fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the
+        operator decides."""
         try:
             with self.lock:
-                self.refresh()
+                if not self.refresh():  # a refresh that read the files again has just swept
+                    self.sweep()
                 self.finish_deleted_rows()
                 orphans = self.orphans()
                 self.expire_sessions(self.clock())
@@ -1187,7 +1193,8 @@ class Pilot:
         caps as note_request, and at most REFRESH_WINDOW_MAX of the spool's room; at most once per REFRESH_ASK_INTERVAL per player
         (an ask that could not be made counts too, so a full spool is not retried on every reload). The Steam id is read from the
         link table for this one purpose, goes into the one spool line and nowhere else. Never raises and never changes what the
-        request does."""
+        request does. The lock is held for the checks and the counting only: the link file is read and the spool is appended to
+        outside it (the room is counted first and given back when no line is written), so a slow disk does not hold up every request."""
         if self.spool is None:
             return
         try:
@@ -1208,15 +1215,22 @@ class Pilot:
                 if len(self.spool_times) >= SPOOL_WINDOW_MAX or len(self.refresh_times) >= REFRESH_WINDOW_MAX:
                     self.log.emit("spool", 429, "00000000", err="Busy")
                     return
-                steam_id = self._steam_id_of(player)
-                if steam_id is None:
-                    return
-                result = hosted_spool.append(self.spool, steam_id, now)
-                if result != "ok":
-                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
-                    return
-                self.spool_times.append(now)
+                self.spool_times.append(now)  # the room is taken before the lock is let go, so two asks cannot both count the same room
                 self.refresh_times.append(now)
+            steam_id, result = self._steam_id_of(player), None
+            if steam_id is not None:
+                result = hosted_spool.append(self.spool, steam_id, now)
+            if result != "ok":
+                with self.lock:
+                    for times in (self.spool_times, self.refresh_times):  # no line was written: the room is given back
+                        try:
+                            times.remove(now)
+                        except ValueError:
+                            pass
+                if steam_id is not None:
+                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
+                return
+            with self.lock:
                 snapshot = self.snapshot_time(player)
                 if snapshot is not None and now - snapshot >= SYNC_OLD_ENOUGH:  # a younger snapshot is not rebuilt, so nothing is coming
                     for old in [p for p, t in self.sync_asked.items() if now - t > SYNC_KEEP]:
@@ -1488,7 +1502,7 @@ class Pilot:
                     os.remove(os.path.join(self.datasets, token))
                 except FileNotFoundError:
                     pass
-                except OSError:  # the token is revoked already, so it is never served; the sweep on every request tries again
+                except OSError:  # the token is revoked already, so it is never served; the next sweep of the timer tries again
                     self.log.emit("unlink", 500, "00000000", err="DeleteFailed")
             self._signature = None
             self.refresh()
