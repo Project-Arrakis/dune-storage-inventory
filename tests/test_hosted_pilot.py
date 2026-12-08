@@ -19,6 +19,18 @@ from portal_guards import load_budgets  # noqa: E402
 STEAM_A, STEAM_B, STEAM_C = ("7656" + "1198000000001", "7656" + "1198000000002", "7656" + "1198000000003")
 SIGNED = "signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle"
 
+# The signed-in server's content policy and security header values, pinned by value (issue 250). They are written out here, not read from hosted_pilot, so that a
+# change to any of them (a wider img-src, a shorter HSTS, an open Permissions-Policy) is a change to this file too, and a person reads it. The static files' and the
+# shell page's policy are pinned in the same way in test_hosted_static.py and test_hosted_shell.py.
+POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+          "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+FORM_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+               "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+PINNED_HEADERS = {"x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cross-origin-resource-policy": "same-origin",
+                  "cross-origin-opener-policy": "same-origin", "x-frame-options": "DENY",
+                  "permissions-policy": "geolocation=(), microphone=(), camera=(), payment=()"}
+HSTS = "max-age=31536000"
+
 
 class Clock:
     def __init__(self):
@@ -956,22 +968,15 @@ class SlotsOwnershipCache(unittest.TestCase):
 
 
 class Surface(unittest.TestCase):
-    def check_headers(self, headers, secure, form=False):
-        for name in ("cache-control", "x-content-type-options", "referrer-policy", "cross-origin-resource-policy",
-                     "cross-origin-opener-policy", "x-frame-options", "permissions-policy", "content-security-policy"):
+    def check_headers(self, headers, secure, form=False, cache="no-store"):
+        for name in ("cache-control", "content-security-policy", "strict-transport-security") if secure else ("cache-control", "content-security-policy"):
             self.assertIn(name, headers)
-        self.assertEqual(headers["cache-control"], "no-store")
-        self.assertEqual(headers["x-content-type-options"], "nosniff")
-        self.assertEqual(headers["referrer-policy"], "no-referrer")
-        self.assertEqual(headers["cross-origin-resource-policy"], "same-origin")
-        self.assertEqual(headers["x-frame-options"], "DENY")
-        csp = headers["content-security-policy"]
-        for part in ("default-src 'none'", "script-src 'self'", "base-uri 'none'", "frame-ancestors 'none'",
-                     "form-action 'self'" if form else "form-action 'none'"):
-            self.assertIn(part, csp)
-        self.assertNotIn("unsafe", csp)
+        self.assertEqual(headers["cache-control"], cache)
+        for name, value in PINNED_HEADERS.items():
+            self.assertEqual(headers.get(name), value, name)
+        self.assertEqual(headers["content-security-policy"], FORM_POLICY if form else POLICY)
         self.assertFalse([h for h in headers if h.startswith("access-control-")])
-        self.assertEqual("strict-transport-security" in headers, secure)
+        self.assertEqual(headers.get("strict-transport-security"), HSTS if secure else None)
 
     def test_the_pages_are_styled_named_imperium_and_stay_strict(self):
         env = Env(self)
@@ -1131,6 +1136,14 @@ class Surface(unittest.TestCase):
             for who in (a, Browser(env)):
                 status, headers, _ = who.get(path)
                 self.check_headers(headers, https, form=(path == "/" and who is a))
+        # the classic page and its files: the same policy and header values, and their own cache class (private, no-cache with an ETag; the visitor with no session is sent home)
+        for path in ("/portal/", "/classic/", "/portal/index.html", "/portal/js/main.js", "/portal/css/portal.css"):
+            status, headers, _ = a.get(path)
+            self.assertEqual(status, 200, path)
+            self.check_headers(headers, https, cache="private, no-cache")
+            status, headers, _ = Browser(env).get(path)
+            self.assertIn(status, (303, 404), path)
+            self.check_headers(headers, https)
         for method in ("PUT", "DELETE", "PATCH", "OPTIONS"):
             status, headers, _, _ = a.request(method, "/portal/data/d1.json")
             self.assertEqual(status, 405)
@@ -1150,6 +1163,34 @@ class Surface(unittest.TestCase):
             self.assertEqual("Secure" in line, https)
             self.assertEqual(line.startswith("__Host-"), https)
         return env, a
+
+    def test_the_header_check_fires_on_a_planted_loosening_of_the_policy_or_a_header(self):
+        """Issue 250: each of these changes stayed green before the values were pinned exactly. The check is run on the answers of a server whose constants are changed."""
+        loosened = {"img-src *": POLICY.replace("img-src 'self' data:", "img-src * data:"), "connect-src *": POLICY.replace("connect-src 'self'", "connect-src *"),
+                    "style-src https:": POLICY.replace("style-src 'self'", "style-src 'self' https:"), "img-src https:": POLICY.replace("data:", "data: https:")}
+        for why, policy in loosened.items():
+            self.assertNotEqual(policy, POLICY, why)
+            env = Env(self)
+            with mock.patch.object(hosted_pilot, "POLICY", policy), mock.patch.object(hosted_pilot, "FORM_POLICY", policy):
+                headers = Browser(env).get("/login")[1]
+            with self.assertRaises(AssertionError, msg=why):
+                self.check_headers(headers, False)
+        changes = {"cross-origin-opener-policy": "unsafe-none", "permissions-policy": "geolocation=*, microphone=(), camera=(), payment=()", "x-frame-options": "SAMEORIGIN"}
+        for name, value in changes.items():
+            env = Env(self)
+            table = tuple((n, value if n.lower() == name else v) for n, v in hosted_pilot.SECURITY_HEADERS)
+            with mock.patch.object(hosted_pilot, "SECURITY_HEADERS", table):
+                headers = Browser(env).get("/login")[1]
+            with self.assertRaises(AssertionError, msg=name):
+                self.check_headers(headers, False)
+        headers = Browser(Env(self, https=True)).get("/login")[1]
+        self.check_headers(headers, True)
+        self.assertEqual(headers["strict-transport-security"], HSTS)
+        for weaker in ("max-age=0", "max-age=300", "max-age=31536000; includeSubDomains"):
+            with self.assertRaises(AssertionError, msg=weaker):
+                self.check_headers(dict(headers, **{"strict-transport-security": weaker}), True)
+        with self.assertRaises(AssertionError, msg="no HSTS on http"):
+            self.check_headers(headers, False)
 
     def test_headers_and_cookies_over_plain_loopback(self):
         self.run_surface(False)
