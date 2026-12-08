@@ -1528,6 +1528,28 @@ class Hardening(unittest.TestCase):
         self.assertNotIn("err=ValueError", env.logbuf.getvalue())
         self.assertNotIn("status=500", env.logbuf.getvalue())
 
+    def test_a_refused_target_is_charged_to_the_limiter_like_any_request_that_finds_nothing(self):
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, anon=(3, 0.0001), read=(3, 0.0001))
+        env = Env(self, limits=limits)
+        target = b"GET /a\\b HTTP/1.0"  # a backslash is a target the server never serves: refused before any route
+        self.assertEqual([self.status_of(env, target) for _ in range(6)], [404, 404, 404, 429, 429, 429])  # a visitor: the anon bucket
+        browser = Browser(env)
+        (status, _, _), _, _ = env.sign_in(browser, STEAM_A)
+        self.assertEqual(status, 303)
+        cookie = ("Cookie: %s=%s\r\n" % (env.app.cookie_session, browser.jar[env.app.cookie_session])).encode()
+        self.assertEqual([self.status_of(env, target, cookie) for _ in range(6)], [404, 404, 404, 429, 429, 429])  # a signed-in player: the read bucket
+        self.assertNotIn("status=500", env.logbuf.getvalue())
+
+    def test_a_refused_body_length_is_charged_to_the_limiter_too(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, post=(2, 0.0001)))
+        browser = Browser(env)
+        (status, _, _), _, _ = env.sign_in(browser, STEAM_A)
+        self.assertEqual(status, 303)
+        cookie = ("Cookie: %s=%s\r\n" % (env.app.cookie_session, browser.jar[env.app.cookie_session])).encode()
+        form = b"Content-Type: application/x-www-form-urlencoded\r\n" + cookie + b"Content-Length: \xb2\r\n"
+        self.assertEqual([self.status_of(env, b"POST /logout HTTP/1.0", form, b"csrf=") for _ in range(4)], [400, 400, 429, 429])
+        self.assertNotIn("status=500", env.logbuf.getvalue())
+
     def test_a_target_the_parser_refuses_is_a_404_not_a_failure(self):
         # Honest note: the standard library already turns a leading // into one slash before the route sees it, and urlsplit refuses nothing that
         # starts with a single slash, so over a real connection neither the two-slash refusal nor this branch can be reached on current Python.
@@ -3030,7 +3052,7 @@ class SessionBudgets(unittest.TestCase):
     def test_one_player_may_not_hold_more_places_than_a_client_from_any_number_of_addresses(self):
         env, a = self.fresh()
         player = next(iter(env.app.sessions.values()))["player"]
-        for _ in range(env.server.per_client):
+        for _ in range(env.server.per_player):
             self.assertTrue(env.server.enter_player(player))
         self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.40", a), 503)
         self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.41", a), 503)
@@ -3044,7 +3066,7 @@ class SessionBudgets(unittest.TestCase):
         env, a = self.fresh()
         token = a.csrf()
         player = next(iter(env.app.sessions.values()))["player"]
-        for _ in range(env.server.per_client):
+        for _ in range(env.server.per_player):
             self.assertTrue(env.server.enter_player(player))
         self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.50", a), 503)  # a read is refused while the places are held
         self.assertEqual(a.post("/logout-all", csrf=token)[0], 303)  # but the player can still end every session of the account
@@ -3385,9 +3407,37 @@ class Capacity(unittest.TestCase):
         self.assertEqual(env.server.peak_client, boot)
         self.assertEqual(self.get_as(env, "198.51.100.1")[0], 200)  # the boot's last request and a second tab's first still fit
 
+    def test_two_players_behind_one_address_can_each_hold_a_whole_page_boot_in_flight_at_once(self):
+        boot = load_budgets()["runtime"]["requests"]
+        self.assertGreaterEqual(hosted_pilot.MAX_PER_CLIENT, 2 * (boot + 1), "one address shared by two players must leave room for both boots")
+        env = self.forwarded()
+        a, b = Browser(env), Browser(env)
+        env.sign_in(a, STEAM_A)
+        env.sign_in(b, STEAM_B)
+        players = [s["player"] for s in env.app.sessions.values()]
+        self.assertEqual(len(players), 2)
+        for _ in range(2 * boot):  # one household, or a carrier's shared address: two players' boots together
+            stall(self, env, "198.51.100.1")
+        self.assertTrue(self.wait(lambda: in_flight(env) == 2 * boot), env.server.in_flight)  # every one admitted, none refused
+        self.assertEqual(env.server.peak_client, 2 * boot)
+        for player in players:  # each player's own cap (48) holds a whole boot and a second tab, and it is not the address's
+            for _ in range(boot):
+                self.assertTrue(env.server.enter_player(player))
+        for browser in (a, b):  # a request of either, from that address, is served: not 503 from the address, nor from the player
+            self.assertEqual(browser.request("GET", "/portal/data/d1.json", headers=[("X-Real", "198.51.100.1")])[0], 200)
+        for player in players:
+            while env.server.in_flight_players.get(player, 0) < env.server.per_player:
+                self.assertTrue(env.server.enter_player(player))
+            self.assertFalse(env.server.enter_player(player))  # the player's cap is still its own, whatever the address allows
+        self.assertEqual(self.get_as(env, "198.51.100.1")[0], 200)  # a visitor at the same address: the address has room left
+        self.assertEqual(self.get_as(env, "198.51.100.2")[0], 200)
+
     def test_the_cap_per_client_is_far_below_the_cap_of_the_server_and_the_static_share_is_unchanged(self):
-        self.assertEqual((hosted_pilot.MAX_PER_CLIENT, hosted_pilot.HEADER_DEADLINE), (48, 10))
-        self.assertLess(hosted_pilot.MAX_PER_CLIENT * 5, hosted_pilot.MAX_CONNECTIONS)  # one client can never hold a fifth of the places
+        self.assertEqual((hosted_pilot.MAX_PER_CLIENT, hosted_pilot.MAX_PER_PLAYER, hosted_pilot.HEADER_DEADLINE), (96, 48, 10))
+        self.assertLess(hosted_pilot.MAX_PER_CLIENT * 2, hosted_pilot.MAX_CONNECTIONS)  # one client can never hold half of the places
+        self.assertLessEqual(hosted_pilot.MAX_PER_PLAYER, hosted_pilot.MAX_PER_CLIENT)
+        self.assertGreaterEqual(hosted_pilot.MAX_PER_PLAYER, load_budgets()["runtime"]["requests"] + 1)  # a player's own cap is a whole boot and more
+        self.assertLessEqual(hosted_pilot.MAX_PER_CLIENT * 2, hosted_pilot.STATIC_MAX_ACTIVE)  # two clients can hold every static place: a later raise is noticed
         self.assertLess(hosted_pilot.HEADER_DEADLINE, hosted_pilot.REQUEST_DEADLINE)
         self.assertEqual(hosted_pilot.Handler.timeout, 20)
         self.assertEqual((hosted_pilot.STATIC_MAX_ACTIVE, hosted_pilot.MAX_CONNECTIONS), (192, 256))

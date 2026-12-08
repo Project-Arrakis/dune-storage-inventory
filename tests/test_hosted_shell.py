@@ -5,7 +5,7 @@ files and behind the same switch. These tests cover the table, the headers, the 
 and what happens when a pinned file is not what the manifest says. The browser run against this same server is tests/test_portal_shell_hosted.py.
 Steam's answer is a stub; nothing here reaches the internet.
 """
-import hashlib, json, os, re, shutil, sys, tempfile, unittest
+import hashlib, io, json, os, re, shutil, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -428,7 +428,7 @@ class ShellAnswers(unittest.TestCase):
             self.assertRegex(line, hosted_pilot.Log.LINE)
             self.assertNotIn("adapter", line)
 
-    def test_a_server_that_starts_with_the_switch_on_and_a_wrong_shell_does_not_start(self):
+    def test_a_server_that_starts_with_the_switch_on_and_a_wrong_shell_starts_with_the_new_routes_off(self):
         shell = copy_shell(self)
         with open(os.path.join(shell, "source.js"), "ab") as f:
             f.write(b"\n// planted")
@@ -438,14 +438,20 @@ class ShellAnswers(unittest.TestCase):
                     f.write(content)
             os.mkdir(os.path.join(work, "datasets"))
             args = (os.path.join(work, "datasets"), os.path.join(work, "links.json"), os.path.join(work, "revoked.json"))
-            with self.assertRaises(ValueError) as caught:
-                hosted_pilot.make_server(*args, port=0, shell_dir=shell, switch_file=os.path.join(work, "sw"))
-            self.assertIn("source.js", str(caught.exception))
-            with open(os.path.join(work, "sw"), "w", encoding="utf-8") as f:
-                f.write("off")  # the same folder with the switch off starts: it is not looked at
-            server = hosted_pilot.make_server(*args, port=0, shell_dir=shell, switch_file=os.path.join(work, "sw"))
+            log = io.StringIO()
+            server = hosted_pilot.make_server(*args, port=0, shell_dir=shell, switch_file=os.path.join(work, "sw"), log=hosted_pilot.Log(log))  # no refusal to start
             self.addCleanup(server.server_close)
             self.assertIsNone(server.app.vendored)
+            self.assertIn("source.js", server.app.vendored_failure)  # for the start-up FLAG line only
+            self.assertEqual(log.getvalue().count("event=vendored status=500"), 1)
+            self.assertIn("err=TableRefused", log.getvalue())
+            self.assertNotIn("source.js", log.getvalue())
+            with open(os.path.join(work, "sw"), "w", encoding="utf-8") as f:
+                f.write("off")  # the same folder with the switch off starts too: it is not looked at
+            server2 = hosted_pilot.make_server(*args, port=0, shell_dir=shell, switch_file=os.path.join(work, "sw"))
+            self.addCleanup(server2.server_close)
+            self.assertIsNone(server2.app.vendored)
+            self.assertIsNone(server2.app.vendored_failure)
 
     def test_the_synthetic_vendor_tree_does_not_change_what_the_shell_is(self):
         site = Site(self)  # a vendor tree made for the test; the shell is still the real one
