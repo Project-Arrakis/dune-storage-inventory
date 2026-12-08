@@ -7,7 +7,7 @@
 # the collector's users and that root, with no other capability, could not read. Needs python3 and the read-only checkout of this repository
 # (root-owned and not writable by any service user: docs/HOSTED-PORTAL-DEPLOYMENT.md, section 7a). GNU cp (coreutils) is assumed.
 # The two state folders are writable by service users (group imperium-data), so every name in them is untrusted input: only a plain file is
-# copied, never a link and never a pipe or a device, and the copy keeps no owner (a root-only folder holds root-owned files).
+# copied, never a link and never a pipe or a device, and the copy keeps no owner and no mode (a root-only folder holds root-owned files).
 set -eu
 umask 077
 SRC="${IMPERIUM_STATE_DIR:-/var/lib/imperium}"
@@ -38,10 +38,10 @@ LINKS_FILE="${IMPERIUM_LINKS_FILE:-}"
 # copy_plain SOURCE NAME: SOURCE must be a plain file ([ -f ] follows a link, so a link is refused by name first; a pipe or a device is not
 # a plain file). cp -P never follows a link, so a name swapped for a link after the test is copied AS a link and refused by the second test;
 # a name swapped for a pipe after the test would make cp wait: the unit's TimeoutStartSec= ends that. No ownership is copied (cp -p would
-# need CAP_CHOWN), only the mode and the times.
+# need CAP_CHOWN), only the times; the mode is the one umask 077 gives (a root-only copy).
 copy_plain() {
   if [ ! -f "$1" ] || [ -L "$1" ]; then echo "imperium-backup: $2 is not a plain file, or cannot be reached: nothing kept" >&2; exit 1; fi
-  cp -P --preserve=mode,timestamps -- "$1" "$tmp/$2"
+  cp -P --preserve=timestamps -- "$1" "$tmp/$2"
   if [ ! -f "$tmp/$2" ] || [ -L "$tmp/$2" ]; then echo "imperium-backup: the copy of $2 is not a plain file: nothing kept" >&2; exit 1; fi
 }
 copy_plain "$STATE_FILE" hosted-revoked.json

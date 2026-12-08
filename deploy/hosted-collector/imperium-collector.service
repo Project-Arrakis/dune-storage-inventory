@@ -75,9 +75,10 @@ ReadWritePaths=/var/lib/imperium/datasets /var/lib/imperium/links /var/lib/imper
 ReadOnlyPaths=/var/lib/imperium/state /etc/imperium-collector /opt/imperium/app
 
 # the network: only the console, and the one local address of the name resolver (it was all of "localhost", which also reached the portal's
-# own port and every other service of this machine). 127.0.0.53 is the stub resolver of systemd-resolved (the default on Debian and Ubuntu):
-# if your resolver is another address, name that one instead; if the console is given by address in the configuration, no lookup is made and
-# this line can go. NEEDS A START TEST before it goes live: a wrong resolver address shows as a name that cannot be found in the first pass.
+# own port and every other service of this machine). READ /etc/resolv.conf FIRST and allow each nameserver address listed there: 127.0.0.53
+# (the stub resolver of systemd-resolved) is what it lists on Ubuntu, and on Debian only when systemd-resolved is installed. If the console
+# is given by address in the configuration, no lookup is made and the resolver line can go. NEEDS A START TEST before it goes live: a wrong
+# resolver address shows as a name that cannot be found in the first pass.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=127.0.0.53

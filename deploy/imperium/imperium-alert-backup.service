@@ -6,7 +6,7 @@ Wants=network-online.target
 # The webhook is the watcher's own (imperium-flags.service): the same sender, used by nothing else.
 ConditionPathExists=/etc/imperium/discord-webhook
 
-# Started by OnFailure= of imperium-backup.service; never enabled, never started by hand. "--notify backup" picks one fixed text inside the
+# Started by OnFailure= of imperium-backup.service; never enabled, and started by hand only as the start test of the address list below. "--notify backup" picks one fixed text inside the
 # tool, which refuses any other name. The text holds no log line. (One file per unit, not a template: a template's instance name
 # looks like an e-mail address to tools/check-public-safe.sh.)
 [Service]
@@ -36,12 +36,15 @@ SystemCallFilter=@system-service
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-# The network: the one host the webhook address names, and the machine's name resolver, nothing else. 127.0.0.53 is the stub resolver of
-# systemd-resolved (the default on Debian and Ubuntu): if your host's resolver is elsewhere, name that address instead, or no lookup
-# succeeds. REPLACE the documentation value 192.0.2.40 with the address range(s) the webhook host name resolves into (the host sits behind
-# a content network, so name its published ranges, not the one address one lookup gave: a list that goes stale stops the alerts, and the
-# watcher then says "could not post" in its log and tries again every half minute). NEEDS A START TEST before it goes live: run
-# "systemctl start imperium-alert-backup" once (it posts the backup unit's fixed failure text; tell the channel it is a test).
+# The network: the one host the webhook address names, and the machine's name resolver, nothing else. READ /etc/resolv.conf FIRST and allow
+# each nameserver address listed there. 127.0.0.53 (the stub resolver of systemd-resolved) is what it lists on Ubuntu, and on Debian only when
+# systemd-resolved is installed: any other address listed must be named too, or no lookup succeeds. REPLACE the documentation value 192.0.2.40
+# with the address range(s) the webhook host name resolves into (the host sits behind a content network, so name its published ranges, not the
+# one address one lookup gave: a list that goes stale stops the alerts, and the watcher then says "could not post" in its log and tries again
+# every half minute). The three units (imperium-flags and the two failure hooks) each hold their own copy of these two lines: they must be
+# identical (systemctl show -p IPAddressAllow imperium-flags imperium-alert-collector imperium-alert-backup). NEEDS A START TEST before it
+# goes live: run "systemctl start imperium-alert-backup" once (it posts the backup unit's fixed failure text; tell the
+# channel it is a test).
 IPAddressDeny=any
 IPAddressAllow=127.0.0.53
 IPAddressAllow=192.0.2.40

@@ -1,6 +1,6 @@
 """tools/check_state_backup.py and deploy/imperium/imperium-backup.sh: a copy of the state files is kept only when the
 server's own reader accepts it, and old copies expire."""
-import json, os, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -215,10 +215,10 @@ class BackupScript(unittest.TestCase):
     def test_the_kept_files_are_plain_files_and_no_owner_is_copied(self):
         with open(self.SCRIPT, encoding="utf-8") as f:
             script = f.read()
-        code = "
-".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
-        self.assertNotRegex(code, r"cp -[a-zA-Z]*p")  # cp -p copies the owner, which needs a capability the unit does not keep
-        self.assertIn("cp -P ", code)  # never follows a link
+        code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+        copies = re.findall(r"\bcp\b[^\n]*", code)  # exactly one copy command: the times only, no owner (a capability) and no mode
+        self.assertEqual(len(copies), 1, copies)
+        self.assertTrue(copies[0].startswith('cp -P --preserve=timestamps -- "$1" '), copies[0])  # -P: never follows a link
         self.assertIn('[ -L "$1" ]', code)
         self.assertIn('[ ! -f "$1" ]', code)
         r = self.run_script()

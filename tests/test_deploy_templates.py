@@ -31,14 +31,32 @@ def read(path):
         return f.read()
 
 
-def settings(path):
-    """name -> list of values, with continuation lines joined and comments dropped."""
-    out = {}
+def settings(path, section=None):
+    """name -> list of values, with continuation lines joined and comments dropped. With SECTION ("Unit", "Service", "Install") only the
+    lines of that section count: an option in the wrong section does nothing in systemd, so it must not satisfy a test."""
+    out, current = {}, None
     for raw in read(path).replace("\\\n", " ").splitlines():
-        if "=" in raw and not raw.lstrip().startswith(("#", ";")):
+        line = raw.strip()
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+        elif "=" in raw and not raw.lstrip().startswith(("#", ";")) and (section is None or current == section):
             name, _, value = raw.partition("=")
             out.setdefault(name.strip(), []).append(value.strip())
     return out
+
+
+def comment_above(path, needle):
+    """The comment block above the first line that starts with NEEDLE, past at most three directive lines of the same group."""
+    lines = read(path).split("\n")
+    at = [k for k, l in enumerate(lines) if l.startswith(needle)][0]
+    k, skipped = at - 1, 0
+    while k >= 0 and not lines[k].startswith("#") and skipped < 3:
+        k, skipped = k - 1, skipped + 1
+    block = []
+    while k >= 0 and lines[k].startswith("#"):
+        block.append(lines[k])
+        k -= 1
+    return "\n".join(reversed(block))
 
 
 def deploy_files():
@@ -207,19 +225,18 @@ class PathsAndNames(unittest.TestCase):
                 self.assertNotIn(banned, text, path)
 
 
-def allowed_addresses(path):
-    return [v for v in settings(path).get("IPAddressAllow", [])]
-
-
 class TightenedUnits(unittest.TestCase):
     """Issue 233: the backup job, the alert watcher and the collector, each held to the limits its job needs (templates only)."""
 
     def test_the_backup_job_keeps_one_capability_and_has_a_time_limit_and_a_call_filter(self):
-        s = settings(BACKUP_UNIT)
+        s = settings(BACKUP_UNIT, "Service")
         self.assertEqual(s.get("CapabilityBoundingSet"), ["CAP_DAC_READ_SEARCH"])  # read the service users' files; nothing else
         self.assertEqual(s.get("AmbientCapabilities"), [""])
-        self.assertIn("@system-service", " ".join(s.get("SystemCallFilter", [])))
+        self.assertEqual(s.get("SystemCallFilter"), ["@system-service"])
+        self.assertEqual(s.get("SystemCallErrorNumber"), ["EPERM"])  # a missing call is an error in the log, not a kill
         self.assertEqual(s.get("SystemCallArchitectures"), ["native"])
+        self.assertEqual(s.get("RestrictSUIDSGID"), ["yes"])
+        self.assertEqual(s.get("LimitFSIZE"), ["64M"])  # a pipe or a device swapped in cannot fill the disk
         limit = s.get("TimeoutStartSec")  # a oneshot unit has none by default: a pipe put in a table's place would hold it for ever
         self.assertTrue(limit and limit[0].isdigit() and 0 < int(limit[0]) <= 900, limit)
         self.assertEqual(s.get("Type"), ["oneshot"])
@@ -228,47 +245,62 @@ class TightenedUnits(unittest.TestCase):
         self.assertEqual(s["ReadWritePaths"], ["/var/backups/imperium"])
         self.assertNotIn("User", s)  # it still reads folders only the service users may enter, so it stays root (with the one capability)
 
-    def test_the_backup_script_needs_no_other_capability_than_the_unit_keeps(self):
+    def test_the_backup_script_copies_plain_files_with_the_times_only(self):
         code = "\n".join(l for l in read(BACKUP_SCRIPT).splitlines() if not l.lstrip().startswith("#"))
         for needs_a_capability in ("chown", "chgrp", "mknod", "mount", "setcap", "chattr"):
             self.assertNotRegex(code, r"\b%s\b" % needs_a_capability)
-        self.assertNotRegex(code, r"\bcp -[a-zA-Z]*p")  # cp -p copies the owner: CAP_CHOWN
+        copies = re.findall(r"\bcp\b[^\n]*", code)
+        self.assertEqual(len(copies), 1, copies)  # one copy command, and it is exactly this one: no owner (CAP_CHOWN), no mode
+        self.assertTrue(copies[0].startswith('cp -P --preserve=timestamps -- "$1" '), copies[0])
         self.assertIn("CAP_DAC_READ_SEARCH", read(BACKUP_SCRIPT))  # the script's own header says why root keeps it
 
     def test_the_alert_watcher_and_its_hooks_reach_the_resolver_and_the_webhook_host_only(self):
+        values = []
         for path in (FLAGS_UNIT,) + ALERT_UNITS:
-            s = settings(path)
+            s = settings(path, "Service")
             name = os.path.basename(path)
             self.assertEqual(s.get("IPAddressDeny"), ["any"], name)
-            allowed = allowed_addresses(path)
+            allowed = s.get("IPAddressAllow", [])
             self.assertEqual(len(allowed), 2, name)  # the resolver and the webhook host's range: the second is the operator's to fill in
-            self.assertEqual(allowed[0], STUB_RESOLVER, name)
+            self.assertIn(STUB_RESOLVER, allowed, name)  # the order of the lines is not pinned
             for value in allowed:
                 self.assertNotIn(value, ("any", "localhost", "link-local", "multicast"), name)
                 self.assertNotRegex(value, r"/[0-7]$", name)  # never a wide range
             self.assertEqual(s.get("RestrictAddressFamilies"), ["AF_INET AF_INET6 AF_UNIX"], name)
             self.assertEqual(s.get("CapabilityBoundingSet"), [""], name)  # what it had before stays
+            values.append(sorted(allowed))
+        self.assertEqual(values[0], values[1])  # the three units hold the same list (the page has the check on the host)
+        self.assertEqual(values[0], values[2])
 
-    def test_the_alert_units_say_the_webhook_is_the_watchers_own_and_the_journal_group_is_not_narrowed_here(self):
-        self.assertRegex(read(FLAGS_UNIT), r"(?s)webhook is this watcher's OWN")
+    def test_each_watcher_unit_names_its_own_start_test_and_the_hooks_no_longer_say_never_started_by_hand(self):
+        self.assertIn("self-test", comment_above(FLAGS_UNIT, "IPAddressDeny"))
         for path in ALERT_UNITS:
-            self.assertIn("the watcher's own", read(path))
-        self.assertEqual(settings(FLAGS_UNIT)["SupplementaryGroups"], ["systemd-journal"])  # the log source is not filtered by a unit file alone
+            unit = os.path.basename(path)[:-len(".service")]
+            self.assertIn('"systemctl start %s"' % unit, comment_above(path, "IPAddressDeny"), unit)
+            text = read(path)
+            self.assertNotIn("never started by hand", text)
+            self.assertIn("started by hand only as the start test of the address list", text)
+            self.assertIn("the watcher's own", text)
+        self.assertRegex(read(FLAGS_UNIT), r"(?s)webhook is this watcher's OWN")
+        self.assertEqual(settings(FLAGS_UNIT, "Service")["SupplementaryGroups"], ["systemd-journal"])  # a unit file alone does not filter the log
+
+    def test_the_resolver_comments_say_where_127_0_0_53_is_the_default_and_to_read_resolv_conf_first(self):
+        for path in (FLAGS_UNIT, COLLECTOR_UNIT) + ALERT_UNITS:
+            text = read(path)
+            self.assertIn("/etc/resolv.conf", text, path)
+            self.assertIn("on Debian only when", text, path)
+            self.assertNotIn("default on Debian and Ubuntu", text, path)
 
     def test_the_collector_reaches_the_console_and_one_resolver_address_not_the_whole_machine(self):
-        s = settings(COLLECTOR_UNIT)
+        s = settings(COLLECTOR_UNIT, "Service")
         self.assertEqual(s.get("IPAddressDeny"), ["any"])
-        allowed = allowed_addresses(COLLECTOR_UNIT)
-        self.assertEqual(allowed, [STUB_RESOLVER, "192.0.2.10"])
-        self.assertNotIn("localhost", " ".join(allowed))  # that was 127.0.0.0/8 and ::1: the portal's own port and every local service
+        self.assertEqual(sorted(s.get("IPAddressAllow", [])), sorted([STUB_RESOLVER, "192.0.2.10"]))  # the order is not pinned
+        self.assertNotIn("localhost", " ".join(s["IPAddressAllow"]))  # that was 127.0.0.0/8 and ::1: the portal's own port and every local service
 
     def test_the_collector_has_a_private_user_namespace_and_a_tighter_call_filter(self):
-        s = settings(COLLECTOR_UNIT)
+        s = settings(COLLECTOR_UNIT, "Service")
         self.assertEqual(s.get("PrivateUsers"), ["yes"])
-        filters = s.get("SystemCallFilter", [])
-        self.assertEqual(filters[0], "@system-service")
-        self.assertIn("~@privileged", " ".join(filters[1:]))
-        self.assertIn("@resources", " ".join(filters[1:]))
+        self.assertEqual(s.get("SystemCallFilter"), ["@system-service", "~@privileged @resources"])  # the order matters: the second removes from the first
         self.assertEqual(s.get("SystemCallErrorNumber"), ["EPERM"])
         for name, value in (("NoNewPrivileges", "yes"), ("CapabilityBoundingSet", ""), ("ProtectSystem", "strict"), ("RestrictNamespaces", "yes"),
                             ("SystemCallArchitectures", "native")):
@@ -277,17 +309,26 @@ class TightenedUnits(unittest.TestCase):
 
     def test_every_option_that_could_stop_a_service_starting_is_marked_as_needing_a_start_test(self):
         for path, needle in ((BACKUP_UNIT, "CapabilityBoundingSet=CAP_DAC_READ_SEARCH"), (BACKUP_UNIT, "SystemCallFilter=@system-service"),
-                             (COLLECTOR_UNIT, "PrivateUsers=yes"), (COLLECTOR_UNIT, "SystemCallFilter=~@privileged"),
-                             (COLLECTOR_UNIT, "IPAddressAllow=127.0.0.53"), (FLAGS_UNIT, "IPAddressDeny=any")):
-            text = read(path)
-            at = text.index(needle)
-            self.assertIn("NEEDS A START TEST", text[max(0, at - 1500):at], "%s: %s" % (os.path.basename(path), needle))
+                             (COLLECTOR_UNIT, "PrivateUsers=yes"), (COLLECTOR_UNIT, "SystemCallFilter=@system-service"),
+                             (COLLECTOR_UNIT, "IPAddressDeny=any"), (FLAGS_UNIT, "IPAddressDeny=any")) + tuple((p, "IPAddressDeny=any") for p in ALERT_UNITS):
+            self.assertIn("NEEDS A START TEST", comment_above(path, needle), "%s: %s" % (os.path.basename(path), needle))  # the comment block just above it
 
     def test_the_page_says_the_checkout_the_code_runs_from_is_root_owned_and_not_writable_by_a_service_user(self):
         page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
         section = page[page.index("## 7a."):page.index("## 8. Self-service")]
         self.assertRegex(section, r"(?s)checkout.{0,400}owned by root.{0,200}not writable by any service user")
         self.assertIn("the backup job runs `tools/check_state_backup.py` from it **as root**", section)  # and says why
+
+    def test_the_page_has_the_restore_owner_step_the_resolver_pre_check_and_the_identical_list_check(self):
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        seven = page[page.index("## 7. As built"):page.index("## 7a.")]
+        self.assertIn("The copies are owned by root", seven)  # the backup keeps no owner: a restore gives the modes of 8.4 back
+        self.assertIn("`chmod 0640`", seven)
+        self.assertIn("`chmod 0660`", seven)
+        self.assertIn("/etc/resolv.conf", page[page.index("## 7a."):page.index("## 8. Self-service")])
+        self.assertIn("/etc/resolv.conf", page[page.index("## 9."):])
+        self.assertIn("systemctl show -p IPAddressAllow imperium-flags imperium-alert-collector imperium-alert-backup", page)
+        self.assertIn("--self-test", page[page.index("## 7a."):page.index("## 8. Self-service")])
 
 
 @unittest.skipUnless(shutil.which("git") and shutil.which("sh"), "needs git and sh")

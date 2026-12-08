@@ -23,6 +23,10 @@ AmbientCapabilities=
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallErrorNumber=EPERM
+# no file the run writes can be set-user-id, and none can be larger than 64 MiB: the copies are two small files, so a file that grows
+# without end (a pipe or a device swapped in) ends with an error instead of filling the disk
+RestrictSUIDSGID=yes
+LimitFSIZE=64M
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
