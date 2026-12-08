@@ -3,16 +3,44 @@ import json, os, re, shutil, subprocess, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import portal_pictures  # noqa: E402
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
+from tool_prerequisites import needs  # noqa: E402
 
 try:
     import PIL  # noqa: F401
-except ImportError:  # building and measuring need Pillow, a maintainer's tool: CI does not install it, and everything else here runs without it
+except ImportError:  # building and measuring need Pillow; CI installs it (REQUIRE_TOOL_TESTS turns a missing one into a failure), and the raw-bytes checks below run without it
     PIL = None
 
 
 class PortalPictures(unittest.TestCase):
     def test_the_shipped_pictures_match_their_manifest(self):
         self.assertEqual(portal_pictures.verify(), [])
+
+    def test_verify_finds_a_tampered_a_missing_and_a_stray_picture_with_no_picture_library(self):
+        """Raw bytes stand in for the pictures, so this runs where Pillow is not installed: a verify() that stopped comparing hashes would fail here."""
+        with tempfile.TemporaryDirectory() as out:
+            os.makedirs(os.path.join(out, "specialization"))
+            bodies = {"specialization/alpha.png": b"alpha bytes", "specialization/beta.png": b"beta bytes"}
+            for name, body in bodies.items():
+                with open(os.path.join(out, *name.split("/")), "wb") as f:
+                    f.write(body)
+            entry = {"key": "K", "from": "console/web/public/images/x.png", "sourceSha256": "1" * 64, "sourcePixelSha256": "2" * 64}
+            pictures = {name: dict(entry, sha256=portal_pictures.sha256(body)) for name, body in bodies.items()}
+            with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"pictures": pictures}, f)
+            self.assertEqual(portal_pictures.verify(out), [])
+            with open(os.path.join(out, "specialization", "alpha.png"), "wb") as f:  # the same size, other bytes
+                f.write(b"alpha BYTES")
+            self.assertEqual(portal_pictures.verify(out), ["specialization/alpha.png: file does not match its hash"])
+            os.remove(os.path.join(out, "specialization", "beta.png"))
+            with open(os.path.join(out, "specialization", "stray.png"), "wb") as f:
+                f.write(b"x")
+            self.assertEqual(portal_pictures.verify(out), ["specialization/alpha.png: file does not match its hash", "specialization/beta.png: file missing",
+                                                           "specialization/stray.png: not in the manifest"])
+            pictures["specialization/alpha.png"]["sha256"] = ""
+            with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump({"pictures": pictures}, f)
+            self.assertIn("specialization/alpha.png: manifest entry incomplete", portal_pictures.verify(out))
 
     def test_every_manifest_entry_records_where_it_came_from_and_what_was_measured(self):
         pictures = json.load(open(os.path.join(portal_pictures.IMG, "manifest.json"), encoding="utf-8"))["pictures"]
@@ -32,7 +60,7 @@ class PortalPictures(unittest.TestCase):
         on_disk = {n for d in os.listdir(portal_pictures.IMG) if os.path.isdir(os.path.join(portal_pictures.IMG, d)) for n in os.listdir(os.path.join(portal_pictures.IMG, d))}
         self.assertEqual(listed, on_disk)
 
-    @unittest.skipIf(PIL is None, "Pillow is not installed")
+    @needs(PIL is not None, "Pillow is not installed")
     def test_build_copies_by_key_hashes_and_measures_against_the_extracted_texture(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:
@@ -56,7 +84,7 @@ class PortalPictures(unittest.TestCase):
                 f.write(b"x")
             self.assertTrue(any("does not match its hash" in p for p in portal_pictures.verify(out)))
 
-    @unittest.skipIf(PIL is None, "Pillow is not installed")
+    @needs(PIL is not None, "Pillow is not installed")
     def test_a_larger_extracted_texture_is_measured_after_scaling_down_and_never_called_identical(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:
@@ -75,7 +103,7 @@ class PortalPictures(unittest.TestCase):
         with self.assertRaises(SystemExit):  # two keys that differ only in the stripped prefix collide
             portal_pictures.check_keys({"DA_HouseAlexin": {"file": "a.png"}, "Alexin": {"file": "b.png"}}, "DA_House")
 
-    @unittest.skipIf(PIL is None, "Pillow is not installed")
+    @needs(PIL is not None, "Pillow is not installed")
     def test_several_compare_folders_are_tried_in_order_and_a_texture_of_another_shape_gets_no_scaled_figure(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as tmp:

@@ -251,8 +251,12 @@ python3 -I -m unittest discover -s tests
 
 The tests of the page's script need Playwright and its Chromium (see "Getting the feed" for the
 install command) and are skipped without them; with the environment variable `REQUIRE_PAGE_TESTS=1`
-they fail instead. `-I` does not see packages installed for your user only, so install into a virtual
-environment and run the tests with its Python.
+they fail instead. The tests of the picture tools need Pillow (in `requirements.txt`) and one test of
+the collector's key round trip needs the real `age` program; both are skipped without them, and with
+`REQUIRE_TOOL_TESTS=1` they fail instead. CI sets all three, and then runs `tools/check_test_skips.py`
+over the log, which fails on any skip but the two tests that can run on another platform only. `-I`
+does not see packages installed for your user only, so install into a virtual environment and run the
+tests with its Python.
 
 Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
