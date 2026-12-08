@@ -608,6 +608,11 @@ def _read_capable(console, path, capability, params=None):
     return data
 
 
+def _same_id(value, pinned):
+    """True when value is the id `pinned` (plain digits, any leading zeros, at most 20 digits: a longer text is never an id here)."""
+    return is_id(value) and len(str(value)) <= 20 and str(int(str(value))) == pinned
+
+
 def _find_player(console, character, progress, what, actor_id=None):
     """(player id, search row) of the one player with exactly this character name, or None, saying why.
 
@@ -620,14 +625,15 @@ def _find_player(console, character, progress, what, actor_id=None):
     pinned = str(int(str(actor_id))) if actor_id is not None else None
     status, data = console.get("/api/players/search", {"q": character})
     if status in (403, 404):
-        progress("  %s: the key may not read players (it needs players:read), so the portal leaves them out" % what)
+        progress("  %s: the key may not read players (it needs players:read), so the portal leaves them out" % what if not pinned
+                 else "  %s: the player search was refused; the reads go to the character's own routes" % what)
         return (pinned, {}) if pinned else None  # pinned: the reads below go to the id's own routes and say for themselves
     rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
     if not isinstance(rows, list):
         progress("  %s: unexpected answer from /api/players/search, left out" % what)
         return (pinned, {}) if pinned else None  # pinned: a search that fails (a 5xx, an odd answer) does not drop the tabs
     if pinned:
-        own = [r for r in rows if isinstance(r, dict) and is_id(r.get("actor_id")) and str(int(str(r["actor_id"]))) == pinned]
+        own = [r for r in rows if isinstance(r, dict) and _same_id(r.get("actor_id"), pinned)]
         return pinned, (own[0] if own else {})
     wanted = character.strip().casefold()
     mine = [r for r in rows if isinstance(r, dict) and is_id(r.get("actor_id"))
@@ -1004,8 +1010,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
         player = {"overview": overview}
         status, data = console.get(base)
         profile = data.get("player") if status == 200 and isinstance(data, dict) else None
-        if actor_id is not None and isinstance(profile, dict) and not (
-                is_id(profile.get("actor_id")) and str(int(str(profile["actor_id"]))) == pid):
+        if actor_id is not None and isinstance(profile, dict) and not _same_id(profile.get("actor_id"), pid):
             progress("  Character tabs: the player profile is for a different character or names none, left out")
             return None  # a pinned read that the console answers for another id, or for none, is not used
         if isinstance(profile, dict):
@@ -1148,7 +1153,11 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
         name = overview.get("guild")
         if name:
             own_ids = _own_ids(profile, pid) if actor_id is not None else None
-            player["guild"] = _guild(console, name, progress, own_ids)
+            try:  # optional on top of optional: whatever goes wrong in the guild reads leaves only the guild's count and members out
+                player["guild"] = _guild(console, name, progress, own_ids)
+            except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
+                progress("  Character tabs: the guild could not be read, only its name is kept")
+                player["guild"] = {"name": name}
         try:  # optional on top of optional: whatever goes wrong here leaves only the board out
             board = _landsraad(console)
         except (ConsoleError, AttributeError, TypeError, ValueError, KeyError, RecursionError):
@@ -1341,7 +1350,8 @@ def _landsraad_decrees(console):
     return out or None
 
 
-MAX_GUILD_CANDIDATES = 5  # guilds with the viewer's guild name whose member lists a pinned read looks at, at most
+MAX_GUILD_CANDIDATES = 5  # guilds of the viewer's guild name whose member lists a pinned read looks at, at most
+GUILD_SEARCH_CAP = 50     # rows the console's guild search answers at most: a full answer may be missing guilds
 
 
 def _own_ids(profile, pid):
@@ -1376,23 +1386,34 @@ def _guild(console, name, progress, own_ids=None):
     when its own member list names this character by one of its ids, and only when exactly one of the guilds with the name does. A
     search that holds only another guild of the same name, a member list that does not name the character (or names no ids at all, as
     a key without the right to see them gets), or a failing read gives the name alone: no count and no member is taken from any guild
-    that was not shown to be the character's own."""
+    that was not shown to be the character's own. So do a search that came back full (it may be missing guilds), a guild of the name
+    that cannot be asked about, and more than MAX_GUILD_CANDIDATES guilds of the name (none of their member lists is read then)."""
     guild = {"name": name}
     status, data = console.get("/api/guilds", {"q": name})
     rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
     same = [g for g in rows or [] if isinstance(g, dict) and str(g.get("guild_name", "")).strip().casefold() == name.casefold()]
     if own_ids is not None:
-        mine = []
-        for g in same[:MAX_GUILD_CANDIDATES]:
-            if not is_id(g.get("guild_id")):
-                continue
-            members = _guild_members(console, g["guild_id"])
-            if members is not None and _holds(members, own_ids):
-                mine.append((g, members))
-        if len(mine) != 1 or len(same) > MAX_GUILD_CANDIDATES:
-            progress("  Character tabs: no guild named like yours was shown to hold your character, so no member list or count was kept")
+        # A guild counts only when the candidates are known to be complete and every one of them was read: a search that may be cut, a
+        # candidate that cannot be asked about, a failing member read or more candidates than we read all give the name alone, so that
+        # no other guild can be taken for the viewer's by being the only one that could be checked.
+        usable = [g for g in same if is_id(g.get("guild_id")) and len(str(g["guild_id"])) <= 20]
+        ids = list(dict.fromkeys(str(int(str(g["guild_id"]))) for g in usable))  # a guild the search lists twice is one candidate
+        if len(rows or []) >= GUILD_SEARCH_CAP or len(usable) != len(same) or len(ids) > MAX_GUILD_CANDIDATES:
+            progress("  Character tabs: the guilds named like yours could not all be checked, so no member list or count was kept")
             return guild
-        g, members = mine[0]
+        held = {}
+        for gid in ids:
+            members = _guild_members(console, gid)
+            if members is None:
+                progress("  Character tabs: a member list of a guild named like yours could not be read, so none was kept")
+                return guild
+            if _holds(members, own_ids):
+                held[gid] = members
+        if len(held) != 1:
+            progress("  Character tabs: no one guild named like yours was shown to hold your character, so no member list or count was kept")
+            return guild
+        (gid, members), = held.items()
+        g = next(g for g in usable if str(int(str(g["guild_id"]))) == gid)
         count = _num(g.get("member_count"))
         if count is not None:
             guild["membershipCount"] = count
