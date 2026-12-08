@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+const PLATFORM_ID = "7656119" + "0000000001"; // shaped like a platform id (made up; built from parts so no public-safety scan reads it as real)
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf8");
 const sample = JSON.parse(read("../sample/d1.json"));
@@ -101,7 +102,7 @@ test("skills: the module tag, where the data has a good one, is the id; a bad on
   const a = build(withSpec({ skills: [
     { name: "A", module: "Skills.Perk.BodyShots", type: "Ability", rank: 1, maxRank: 3, pointsSpent: 2, school: "Trooper" },
     { name: "B", module: "Skills.Ability.X<img>", rank: 1, maxRank: 3, school: "Trooper" },
-    { name: "C", module: "76561198000000001", rank: 1, maxRank: 3, school: "Trooper" },
+    { name: "C", module: PLATFORM_ID, rank: 1, maxRank: 3, school: "Trooper" },
     { name: "D", module: "Skills.Spice.Y", rank: 0, maxRank: 1, school: "Mentat" }] }))[SKILLS];
   assert.deepEqual(a.modules.map((m) => [m.id, m.kind, m.type]), [["Skills.Perk.BodyShots", "Perk", "Technique"], ["skill-2", "", ""], ["skill-3", "", ""], ["Skills.Spice.Y", "Spice", "Spice effect"]]);
 });
@@ -182,9 +183,9 @@ function walk(v, visit, path = "") {
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) { visit(k, x, `${path}.${k}`); walk(x, visit, `${path}.${k}`); }
   else visit(null, v, path);
 }
-const SEEDS = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: "76561198000000001", funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337,
+const SEEDS = { x: -98000.5, y: 45000.25, z: 1234.5, platformId: PLATFORM_ID, funcomId: "F-123456", flsId: "fls-777", accountId: 424242, controllerId: 515151, id: 99887766, dbId: 31337,
   module_id: 777001, moduleId: 777002, track_id: 777003, trackId: 777004, actor_id: 777005, partition_id: 777006, player_id: 777007, entity_id: 777008, keystone_id: 777009, position: { x: 1, y: 2, z: 3 }, location: [1, 2, 3], coords: "98765,43210" };
-const NEEDLES = ["76561198000000001", "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "7770", "98000", "45000.25", "1234.5", "98765", "43210"];
+const NEEDLES = [PLATFORM_ID, "F-123456", "fls-777", "424242", "515151", "99887766", "31337", "7770", "98000", "45000.25", "1234.5", "98765", "43210"];
 
 // every section of the data that these routes read gets every kind of id and coordinate: the specializations part, its tracks and skills, the character's level record and overview
 function dirty() {

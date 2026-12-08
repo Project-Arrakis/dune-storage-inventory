@@ -37,7 +37,7 @@ test("the rules file is well formed and every value rule compiles", () => {
 
 test("PLANTED: each kind of value is found, by its own rule, so a clean run means something", () => {
   const cases = {
-    "Steam id": PLANT.steam, "17 digits": "86561190000000001", "handle": PLANT.handle, "UUID": PLANT.uuid, "hex": PLANT.hex, "service token": PLANT.token,
+    "Steam id": PLANT.steam, "17 digits": "8656119" + "0000000001", "handle": PLANT.handle, "UUID": PLANT.uuid, "hex": PLANT.hex, "service token": PLANT.token,
     "console API key": PLANT.dak, "Windows path": PLANT.winPath, "Unix home": PLANT.unixPath, "internal host": PLANT.host, "private IPv4": PLANT.lan,
     "mail": PLANT.mail, "bearer": "Bearer " + "abcdEFGH0123".repeat(2), "private key": "-----BEGIN " + "RSA PRIVATE KEY-----",
     "assigned secret": 'token: "' + "q".repeat(20) + '"', "session cookie": "sid=" + "x".repeat(20), "file URL": "file" + ":///x",
