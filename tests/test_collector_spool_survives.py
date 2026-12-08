@@ -82,8 +82,8 @@ class SpoolAsksSurvive(unittest.TestCase):
         work = os.path.join(rig.spool, hosted_spool.WORK)
         real, late = hosted_spool.read_asks, []
 
-        def read_then_append(path, now):
-            found = real(path, now)  # the real read ...
+        def read_then_append(path, now, start=0):
+            found = real(path, now, start)  # the real read ...
             if not late:  # ... and then an append that was already under way when the file was renamed lands in it
                 late.append(1)
                 with open(work, "ab") as f:
@@ -110,8 +110,8 @@ class SpoolAsksSurvive(unittest.TestCase):
         work = os.path.join(rig.spool, hosted_spool.WORK)
         real, reads = hosted_spool.read_asks, []
 
-        def read_then_grow(path, now):
-            found = real(path, now)
+        def read_then_grow(path, now, start=0):
+            found = real(path, now, start)
             reads.append(1)
             with open(work, "ab") as f:  # a writer that never stops
                 f.write(line(SID_B, rig.now))
