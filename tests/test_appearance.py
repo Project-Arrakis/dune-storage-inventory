@@ -120,7 +120,7 @@ class Gear(unittest.TestCase):
         g = appearance.gear_of(dataset([{"item": "Gun_One", "kind": "Loadout", "category": "Ranged Weapons"}, {"item": "Tool_One", "kind": "Loadout", "category": "Tools"},
                                         {"item": "NoCat", "kind": "Loadout"}]))
         self.assertEqual([w["item"] for w in g["weapons"]], ["Gun_One"])
-        self.assertEqual([t["item"] for t in g["tools"]], ["Tool_One", "NoCat"])
+        self.assertEqual([t["item"] for t in g["tools"]], ["NoCat", "Tool_One"])  # by hotbar position, then by key
 
 
 class Pick(unittest.TestCase):

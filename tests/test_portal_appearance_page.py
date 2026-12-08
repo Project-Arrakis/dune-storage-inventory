@@ -88,8 +88,14 @@ class AppearancePage(unittest.TestCase):
         return page
 
     def loaded(self, page, count):
-        page.wait_for_function("n => document.querySelectorAll('#panel-appearance img').length === n && "
-                               "[...document.querySelectorAll('#panel-appearance img')].every(i => i.complete && i.naturalWidth > 0)", arg=count)
+        """Every picture is in the page and has its pixels (they are lazy, so each is scrolled to first)."""
+        try:
+            page.wait_for_function("n => document.querySelectorAll('#panel-appearance img').length === n", arg=count, timeout=10000)
+            page.evaluate("document.querySelectorAll('#panel-appearance img').forEach(i => i.scrollIntoView())")
+            page.wait_for_function("[...document.querySelectorAll('#panel-appearance img')].every(i => i.complete && i.naturalWidth > 0)", timeout=10000)
+        except Exception:
+            seen = page.evaluate("[...document.querySelectorAll('#panel-appearance img')].map(i => [i.getAttribute('src'), i.currentSrc, i.complete, i.naturalWidth])")
+            self.fail("pictures did not load: %s; requests %s; problems %s; text %r" % (seen, [u for u in self.requests if "appearance" in u], self.problems, page.inner_text("#panel-appearance")[:300]))
 
     def check_fit(self, page, width):
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)  # nothing scrolls sideways
@@ -115,8 +121,8 @@ class AppearancePage(unittest.TestCase):
             self.loaded(page, 2)
             self.check_fit(page, width)
             self.assertEqual(page.eval_on_selector_all("#panel-appearance img", "els => els.map(e => e.getAttribute('src'))"), ["appearance/i2.webp", "appearance/i4.webp"])
-            self.assertIn("Worn", page.inner_text("#panel-appearance"))
-            self.assertIn("Not reported", page.inner_text("#panel-appearance"))
+            self.assertIn("worn", page.inner_text("#panel-appearance").lower())
+            self.assertIn("not reported", page.inner_text("#panel-appearance").lower())
             self.assertEqual(self.problems, [])
             mine = [u for u in self.requests if "appearance" in u]
             self.assertTrue(all(u.startswith(self.origin + "/portal/data/d1/appearance") for u in mine), mine)  # the page asks only its own server, for its own character
@@ -142,7 +148,7 @@ class AppearancePage(unittest.TestCase):
             page.wait_for_selector("#panel-appearance .ap-empty")
             text = page.inner_text("#panel-appearance")
             self.assertIn("No picture of this character yet", text)
-            self.assertIn("Worn", text)
+            self.assertIn("worn", text.lower())  # (the small headings are upper-cased by the style)
             self.assertEqual(page.locator("#panel-appearance img").count(), 0)
             self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
             self.assertEqual(self.problems, [])
