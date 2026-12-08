@@ -337,7 +337,7 @@ class ShellAnswers(unittest.TestCase):
         self.assertNotIn(b"app.js", body)
 
     def test_the_entry_address_pages_use_the_static_buckets_and_not_the_data_routes(self):
-        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), static=(5, 0.0001), static_all=(1000, 0.0001))
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0), player=(1000, 100.0), player_static=(1000, 100.0), anon=(5, 0.0001), static_all=(1000, 0.0001))
         site = Site(self, limits=limits, on=False)
         env = site.env
         env.app.limiter.buckets.clear()
@@ -385,12 +385,13 @@ class ShellAnswers(unittest.TestCase):
                 a.get(url)
             Browser(env).get("/new/")  # a visitor too
         after = {k: v[0] for k, v in env.app.limiter.buckets.items()}
-        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 20 * (len(URLS) + 1))
+        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 20 * len(URLS))  # the signed-in reader's files only
+        self.assertEqual(env.app.limiter.buckets[("anon_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["anon_all"][0] - 20)  # the visitor's 20 pages: the anonymous budget, never the signed-in one
         self.assertEqual(before[("all", "*")], after[("all", "*")])
         self.assertEqual([k for k in after if k[0] == "read" and after[k] != before.get(k)], [])
 
     def test_the_static_bucket_refuses_shell_requests_with_429_and_the_data_route_answers(self):
-        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0),
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0), anon=(1000, 100.0), player=(1000, 100.0), player_static=(1000, 100.0),
                       static=(5, 0.0001), static_all=(1000, 0.0001))
         site = Site(self, limits=limits)
         codes = [site.a.get("/new/")[0] for _ in range(8)]

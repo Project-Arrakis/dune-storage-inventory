@@ -86,6 +86,9 @@ class Site:
             test.addCleanup(shutil.rmtree, vendor, True)
             write_tree(vendor, SYNTHETIC)
         self.vendor = vendor
+        if kw.get("limits") is None:  # these walks make many requests as a visitor from one address: the visitors' per-address limit has its own tests
+            kw["limits"] = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0),
+                                login_all=(1000, 100.0), callback_all=(1000, 100.0), anon=(10**6, 1e3))
         self.env = Env(test, app_kw=dict(vendor_dir=vendor, **kw.pop("app_kw", {})), **kw)
         self.a = Browser(self.env)
         self.env.sign_in(self.a, STEAM_A)
@@ -583,7 +586,10 @@ class Answers(unittest.TestCase):
             hosted_static.Table.load(folder)  # a manifest that names a picture there builds no table at all
 
     def test_a_signed_out_request_gets_no_player_data_from_any_route(self):
-        env = Env(self, app_kw=dict(vendor_dir=REAL))
+        # one visitor walks every route twice from one address: the per-address limit for visitors has its own tests
+        env = Env(self, app_kw=dict(vendor_dir=REAL), limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0),
+                                                                post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0),
+                                                                anon=(10**6, 1e3)))
         a = Browser(env)
         env.sign_in(a, STEAM_A)
         self.assertIn("CharAaa", a.get("/portal/data/d1.json")[2].decode())  # the data is there, for the one signed in
@@ -713,12 +719,13 @@ class Answers(unittest.TestCase):
             a.get("/not-in-the-table.js")  # this one is not static: it is not part of the check below
         after = {k: v[0] for k, v in env.app.limiter.buckets.items()}
         self.assertTrue(any(k[0] == "static" for k in after))
-        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 60 * 5 * 1.0)
+        self.assertEqual(env.app.limiter.buckets[("static_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["static_all"][0] - 60 * 4 * 1.0)  # the signed-in reader's four requests a round
+        self.assertEqual(env.app.limiter.buckets[("anon_all", "*")][0], hosted_pilot.DEFAULT_LIMITS["anon_all"][0] - 60)  # the visitor's one a round: the anonymous budget
         # "all" paid only for the 60 unknown paths (the clock is fixed, so there is no refill to blur the count)
         self.assertEqual(before[("all", "*")] - after[("all", "*")], 60)
 
     def test_the_static_buckets_refuse_with_429_and_leave_the_data_route_alone(self):
-        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0),
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0), anon=(1000, 100.0), player=(1000, 100.0), player_static=(1000, 100.0),
                       static=(5, 0.0001), static_all=(1000, 0.0001))
         site = Site(self, limits=limits)
         answers = [site.a.get("/app.js")[:2] for _ in range(8)]
@@ -1055,7 +1062,7 @@ class Load(unittest.TestCase):
         requests" on a script file (a blank page). Now they are static requests: 20 players (each their own address), each booting the whole page and
         reading their data, all at once, are all answered 200."""
         players = int(os.environ.get("HOSTED_CLASSIC_PLAYERS", "20"))
-        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0))
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0), anon=(1000, 100.0), player=(1000, 100.0), player_static=(1000, 100.0))
         site, cookie = self.player(limits=limits, app_kw=dict(forwarded_header="X-Forwarded-For"))
         env = site.env
         env.app.clock = env.app.limiter.clock = time.time
@@ -1090,7 +1097,7 @@ class Load(unittest.TestCase):
     def test_3_static_hammering_cannot_starve_the_data_route(self):
         clients = int(os.environ.get("HOSTED_LOAD_CLIENTS", "48"))
         seconds = float(os.environ.get("HOSTED_LOAD_SECONDS", "3"))
-        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), static_all=(300, 100.0))
+        limits = dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0), anon=(1000, 100.0), player=(1000, 100.0), player_static=(1000, 100.0), static_all=(300, 100.0))
         site, cookie = self.player(limits=limits, app_kw=dict(forwarded_header="X-Forwarded-For"))
         env = site.env
         env.app.clock = env.app.limiter.clock = time.time  # real time: the buckets refill while the test runs
