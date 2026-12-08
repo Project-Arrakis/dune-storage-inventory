@@ -1415,7 +1415,8 @@ class Dropped(unittest.TestCase):
         collector = rig.start()
         collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_spool.MAX_AGE - 10)}]
         counts = rig.run()
-        self.assertEqual((counts["built"], counts["dropped"]), (0, 1))
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 0))  # taken out of the queue at the start of the pass (issue 317): no console read, no line
+        self.assertEqual((collector.queue, rig.fake.requests), ([], []))
 
     def test_a_symlink_in_place_of_the_spool_file_is_never_followed(self):
         rig = self.rig

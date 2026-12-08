@@ -445,6 +445,7 @@ class Collector:
         # but refresh_listing reads its rows, so a half-read list is never taken for the whole one (issue 317).
         self.listing, self.listing_at = {}, 0.0  # actor id -> character name
         self.list_walk = None
+        self.walk_restarted = False              # a walk was dropped for its age and began again, and none has completed since: its queries are not counted as progress
         self.list_answered = 0                   # list queries answered in this pass (the run line says it when the list is still unfinished at the end of the pass)
         self.interval = interval                 # seconds between passes (the list is reused for longer than a pass plus this)
         self.profiles = {}                       # actor id -> (keyed hash of its Steam id, None, or UNKNOWN, when read)
@@ -772,6 +773,19 @@ class Collector:
             self.queue = [q for q in self.queue if q not in gone]
             for q in gone:  # an end of the request like any other: its blip count goes with it
                 self.blips.pop(("s", self.hash_of(q["s"])), None)
+        # An ask that needs no console read to be refused (the player deleted their data since it was queued, or it is older than the spool
+        # allows) does not wait in the saved queue for a long walk of the player list to end: its Steam id would sit in the state file all that time.
+        try:
+            state = self.portal_state()
+        except Unsafe:
+            state = None  # the pass stops on it later
+        stale = [q for q in self.queue if now - q["t"] > hosted_spool.MAX_AGE or (state is not None and self.tombstoned(q["s"], state))]
+        if stale:
+            self.queue = [q for q in self.queue if q not in stale]
+            for q in stale:
+                key = self.hash_of(q["s"])
+                self.blips.pop(("s", key), None)
+                self.cuts.pop(key, None)
         latest = {}
         for sid, at in asks:  # one entry per Steam id, with the newest time it was asked
             latest[sid] = max(at, latest.get(sid, at))
@@ -816,6 +830,7 @@ class Collector:
         walk = self.list_walk
         if walk is not None and now - walk.at > self.partial_ttl:
             self.log.emit("listing-restart", listed=len(walk.seen), queries=walk.asked)
+            self.walk_restarted = True  # until a walk completes, the run line does not call its queries progress (see run_once)
             walk = None  # too old to go on from: its names may have changed hands
         if walk is None:
             walk = self.list_walk = ListWalk(now)
@@ -826,7 +841,7 @@ class Collector:
             if isinstance(e, TimeUp):
                 self.cut_in_shared = True
             raise
-        self.list_walk = None
+        self.list_walk, self.walk_restarted = None, False
         self.listing, self.listing_at = walk.seen, self.clock()  # stamped when it completes, not when it began
         self.log.emit("listing", listed=len(walk.seen), total=walk.total if walk.total is not None else "unknown", queries=walk.asked)
         if walk.total is not None and len(walk.seen) < walk.total:
@@ -835,6 +850,8 @@ class Collector:
     def walk_list(self, reader, walk):
         """Ask the queries `walk` has not asked yet. A query leaves the walk's queue only after its answer was taken in, so a read that
         fails or is cut (any exception) leaves the walk as it was, to be gone on from."""
+        worked = []
+
         def ask(q):
             status, data = reader.get("/api/players/search", {"q": q, "page": 0, "pageSize": SEARCH_CAP})
             rows = data.get("rows") if status == 200 and isinstance(data, dict) else None
@@ -853,12 +870,14 @@ class Collector:
                 if actor not in walk.seen and isinstance(name, str) and 0 < len(name.strip()) <= 100 and len(walk.seen) < MAX_LISTED:
                     walk.seen[actor] = name.strip()
             self.list_answered += 1
+            if not worked:  # this call of walk_list has made progress: it is one more pass of the walk (a call cut before its first answer is not)
+                worked.append(True)
+                walk.passes += 1
             return len(rows)
 
         def complete():
             return walk.total is not None and len(walk.seen) >= walk.total
 
-        walk.passes += 1
         if walk.todo is None:  # the empty query has not been answered yet
             first = ask("")
             walk.asked = 1
@@ -874,9 +893,10 @@ class Collector:
                 if filled and len(q) < MAX_LIST_DEPTH:
                     walk.todo.extend(q + c for c in LIST_ALPHABET + LIST_EXTRA)
             # A walk that took more than one pass read its first answer, and with it the console's total, some time ago; characters made since
-            # may be missing from what it read. It stopped because it reached that old total with queries left: the console is asked its total
+            # may be missing from what it read. It stopped because it reached that old total (or its last query): the console is asked its total
             # again, once, and the walk goes on when the total has grown (so a list is never called whole for want of a character it never asked for).
-            if rechecked or walk.passes < 2 or not walk.todo or walk.asked >= MAX_LIST_QUERIES or not complete():
+            # Also when it ended on its very last query. A re-ask that is cut by the clock is made again by the next call.
+            if rechecked or walk.passes < 2 or walk.asked >= MAX_LIST_QUERIES:
                 break
             rechecked = True
             ask("")
@@ -1557,7 +1577,7 @@ class Collector:
             except OSError:  # the queue is then only in memory; the pass still ends cleanly
                 self.log.emit("run-stopped", err="StateNotSaved")
         counts["waiting"] = len(self.queue)
-        counts["listed"] = self.list_answered if self.list_walk is not None else 0  # list queries answered by a pass that left the list unfinished (the watcher counts them as progress)
+        counts["listed"] = self.list_answered if self.list_walk is not None and not self.walk_restarted else 0  # list queries answered by a pass that left the list unfinished (the watcher counts them as progress)
         self.log.emit("run", **counts)
         return counts
 

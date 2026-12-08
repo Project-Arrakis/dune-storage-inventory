@@ -200,13 +200,42 @@ class Erasure(Base):
         rig.ask(SID_A)
         rig.run()
         self.assertEqual(rig.fake.searches, ["", "a"])  # the walk is half read
+        self.assertIn(SID_A.encode(), rig.every_file_text())  # the waiting ask is in the saved queue
         self.tombstone_for(rig, SID_A)
         reads = len(rig.fake.requests)
         counts = rig.run()
-        self.assertEqual((counts["built"], counts["dropped"], counts["waiting"]), (0, 1, 0), rig.logbuf.getvalue())
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 0), rig.logbuf.getvalue())
         self.assertEqual(len(rig.fake.requests), reads)  # no read for a deleted player: the walk was not gone on with for them either
-        self.assertIn("why=refused", rig.logbuf.getvalue())
+        self.assertEqual(collector.queue, [])
+        self.assertNotIn(SID_A.encode(), rig.every_file_text())  # and the Steam id is not left in the saved queue for the rest of the walk
         self.assertEqual((rig.rows(), os.listdir(rig.datasets)), ([], []))
+
+    def test_an_ask_that_is_not_reached_by_the_pass_does_not_keep_a_deleted_players_id_in_the_saved_queue(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=30)
+        rig.ask(SID_B)
+        rig.ask(SID_A)  # behind the first: the pass is cut in the first one, so this one is not reached
+        rig.run()
+        self.assertEqual(sorted(q["s"] for q in collector.queue), sorted([SID_A, SID_B]))
+        self.tombstone_for(rig, SID_A)
+        rig.run()
+        self.assertEqual([q["s"] for q in collector.queue], [SID_B])  # taken out at the start of the pass, though nothing asked about it
+        self.assertNotIn(SID_A.encode(), rig.every_file_text())
+
+    def test_an_ask_that_is_too_old_does_not_wait_in_the_saved_queue_for_the_walk(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=30)
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual([q["s"] for q in collector.queue], [SID_A])
+        rig.now += hosted_collector.hosted_spool.MAX_AGE + 1
+        reads = len(rig.fake.requests)
+        rig.run()
+        self.assertEqual(collector.queue, [])
+        self.assertEqual(len(rig.fake.requests), reads)
+        self.assertNotIn(SID_A.encode(), rig.every_file_text())
 
     def test_a_refresh_of_a_deleted_players_dataset_never_writes_it_again_while_the_list_is_half_read(self):
         rig, clock = Rig(self, refresh_hours=1), Clock()
@@ -364,6 +393,80 @@ class CutInSharedWork(Base):
             rig.run()
             self.assertEqual(collector.built[token]["at"], due)
         self.assertIsNone(collector.cut_key)
+
+
+class Counted(Base):
+    def test_a_call_that_is_cut_or_fails_before_its_first_answer_is_not_a_pass_of_the_walk(self):
+        rig, clock = Rig(self), Clock()
+        collector = self.launch(rig, clock, pause=0.0)
+        path = "/api/players/search?q=&page=0&pageSize=%d" % CAP
+        rig.fake.override[path] = (500, {})  # the console fails on the very first query
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(collector.list_walk.passes, 0)
+        del rig.fake.override[path]
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+        self.assertEqual(rig.fake.searches.count(""), 1)  # the walk finished in its first pass that worked: there is no second look at the total
+
+    def test_a_walk_that_ends_on_its_last_query_asks_the_total_again_and_a_re_ask_that_is_cut_is_made_again(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=15)  # one read a pass
+        rig.ask(SID_B)
+        for _ in range(3):
+            rig.run()
+        self.assertEqual(rig.fake.searches, ["", "a", "b"])
+        self.assertEqual(collector.listing, {})  # "b" reached the total, and the next read (the total again) is the next pass
+        rig.run()
+        self.assertEqual(rig.fake.searches, ["", "a", "b", ""])
+        self.assertEqual(len(collector.listing), 5)
+        self.assertEqual(rig.logbuf.getvalue().count("event=listing listed=5 total=5"), 1)
+
+
+class Priced(Clock):
+    """A clock that also moves with the reads the stand-in console has served: a read of a path that holds one of the texts costs that many
+    seconds, any other read one second."""
+
+    def __init__(self, rig, prices):
+        super().__init__()
+        self.rig, self.prices = rig, prices
+
+    def monotonic(self):
+        return self.now + sum(next((p for text, p in self.prices if text in path), 1) for _, path in self.rig.fake.requests)
+
+
+class Boundary(Base):
+    """The build had the pass to itself when it began with at least ALONE_SHARE (nine tenths) of the pass left: the line is pinned from both sides."""
+
+    def counts_after(self, list_cost):
+        rig = Rig(self)
+        clock = Priced(rig, [("search?q=&", list_cost), ("/api/players/102/", 500)])  # the first read of the list costs `list_cost`; character 102's build far more than a pass
+        collector = self.launch(rig, clock, pause=0.0, max_seconds=100)
+        rig.ask(SID_B)
+        rig.run()
+        self.assertIn("event=run-cut err=TimeUp", rig.logbuf.getvalue())
+        return collector.cuts
+
+    def test_a_build_that_began_with_seven_tenths_of_the_pass_left_is_not_blamed(self):
+        self.assertEqual(self.counts_after(28), {})  # 100 - 28 - two profile reads = 70 seconds left
+
+    def test_a_build_that_began_with_nearly_the_whole_pass_left_is_blamed(self):
+        collector_cuts = self.counts_after(5)  # 93 seconds left
+        self.assertEqual(list(collector_cuts.values()), [1])
+
+
+class LastQuery(Base):
+    def test_a_walk_that_ends_on_its_very_last_query_asks_the_total_again_too(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, [("4001", "p"), ("4002", "q"), ("4003", "r"), ("4004", "9")])  # "p", "q", "r" fill the first answer; "9" is the last query of all
+        rig.fake.platforms = {}
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=410)  # about twenty reads a pass: the walk takes two
+        rig.ask(SID_A)
+        rig.run()
+        self.assertIsNotNone(collector.list_walk)
+        rig.run()
+        self.assertEqual(len(collector.listing), 4)
+        self.assertEqual(rig.fake.searches, [""] + list("abcdefghijklmnopqrstuvwxyz0123456789") + [""])
 
 
 class Blame(Base):

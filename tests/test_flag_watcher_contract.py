@@ -93,6 +93,24 @@ class RealLog(unittest.TestCase):
         self.assertEqual((self.sent, self.watcher.cut_passes), ([], 0))
         self.assertEqual(len(collector.queue), 1)
 
+    def test_a_walk_that_keeps_being_dropped_for_its_age_is_not_progress(self):
+        """A walk that cannot finish within its limit begins again for ever: each pass answers queries, but none of that is progress, so the cut
+        passes are said after a few in a row, as for any other stall."""
+        rig = self.rig
+        rig.fake.players = [("%d" % (3000 + i), c) for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")]
+        rig.fake.platforms, rig.fake.search_cap = {}, 3
+        with mock.patch.object(hosted_collector, "SEARCH_CAP", 3):
+            collector = self.collector(pause=20.0, max_seconds=30)
+            rig.ask(SID_A)
+            self.pass_and_feed()  # a walk begins: two queries answered, that is progress
+            self.assertEqual((self.sent, self.watcher.cut_passes), ([], 0))
+            for n in range(flag_watcher.CUT_PASSES_IN_A_ROW):
+                self.assertEqual(self.sent, [], "before pass %d" % (n + 2))
+                rig.now += collector.partial_ttl + 1  # too old to go on from: it begins again
+                lines = self.pass_and_feed()
+        self.assertTrue(any("event=listing-restart" in line for line in lines), lines)
+        self.assertEqual(self.sent, [flag_watcher.COLLECTOR_TEXTS["cut-passes"]], "\n".join(lines))
+
 
 if __name__ == "__main__":
     unittest.main()
