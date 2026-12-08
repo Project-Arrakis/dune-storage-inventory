@@ -65,9 +65,10 @@ class LateAppend(unittest.TestCase):
         with mock.patch.object(hosted_collector.Collector, "spool_size", staticmethod(size_then_late_append)):
             kept, _ = rig.collector.ingest()
         self.assertEqual((kept, queued(rig.collector)), (1, [SID_A]))
-        self.assertEqual(len(held_files(rig)), 1)  # the file is held, not deleted
+        files = os.listdir(rig.spool)  # the file is held, not deleted (checked below)
         kept, _ = rig.collector.ingest()  # the next pass reads what came after the queued part
         self.assertEqual((kept, queued(rig.collector)), (1, sorted([SID_A, SID_B])))
+        self.assertEqual(len(files), 1)
         self.assertEqual(os.listdir(rig.spool), [])  # and only then is it deleted
         self.assertEqual(queued(self.restart(rig)), sorted([SID_A, SID_B]))  # the late ask is in the saved queue
 
@@ -87,10 +88,10 @@ class LateAppend(unittest.TestCase):
             kept, refused = rig.collector.ingest()
         self.assertEqual((kept, refused), (0, 1))
         self.assertIn("event=spool err=Unreadable", rig.logbuf.getvalue())
-        (name,) = held_files(rig)  # held from byte 0: nothing of it is queued
-        self.assertEqual(hosted_spool.held_offset(name), 0)
+        files = os.listdir(rig.spool)  # held from byte 0: nothing of it is queued (checked below)
         kept, _ = rig.collector.ingest()
         self.assertEqual((kept, queued(rig.collector)), (1, [SID_A]))
+        self.assertEqual([hosted_spool.held_offset(n) for n in files], [0])
         self.assertEqual(os.listdir(rig.spool), [])
 
     def test_a_whole_pass_after_a_pass_builds_the_ask_that_came_late(self):
