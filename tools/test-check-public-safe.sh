@@ -25,7 +25,7 @@ v6() { join : "$@"; }
 uuid() { join - "$@"; }
 key() { join _ dak "$@"; }
 sid() { join '' 7656119 "$@"; }  # a Steam-shaped id: 7656119 and ten more digits
-handle() { join '#' "$@"; }      # Name#12345
+handle() { join "#" "$@"; }      # a player handle: a name, a hash sign, digits
 mail() { join @ "$@"; }
 test_prefix='76561190'           # the one made-up id prefix the check lets through (the same as in the check)
 
