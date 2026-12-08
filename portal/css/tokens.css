@@ -13,6 +13,7 @@
   --c-hover:  #2b241b;   /* a hovered button */
   --c-scrim:  rgba(0, 0, 0, .72);   /* behind a dialog */
   --c-art:    #1d1812;   /* the tile behind a game picture: dark in both themes, the pictures are pale line art */
+  --c-shot:   #1a1f2c;   /* the tile behind a character capture: the game's own night-blue, so a screenshot's backdrop and the frame meet without a seam; dark in both themes */
 
   --c-rule:   #94794a;   /* the edge of a control: etched bronze */
   --c-hair:   #4a3b28;   /* a divider, a panel edge */

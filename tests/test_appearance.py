@@ -433,6 +433,28 @@ class Ingest(unittest.TestCase):
         r, g, b = out.getpixel((80, 200))                                       # inside the second area, whose edge touches the tan arm: still navy
         self.assertTrue(abs(r - 30) < 8 and abs(b - 50) < 8, (r, g, b))
 
+    def test_the_preview_site_holds_the_page_the_answer_and_only_the_approved_pictures(self):
+        import appearance_preview
+        self.assertEqual(self.run_tool("add", "--source", self.src(), "--view", "card", "--variant", "hooded"), 0)
+        self.assertEqual(self.run_tool("add", "--source", self.src(), "--view", "card", "--variant", "unhooded"), 0)
+        self.run_tool("approve", "1")                                            # picture 2 stays waiting
+        out = os.path.join(self.root, "preview")
+        self.assertEqual(appearance_preview.build_site(self.caps, "cd" * 16 + ".json", out, name="Preview Person"), 1)
+        site = os.path.join(out, "portal")
+        for name in ("index.html", "js/appearanceview.js", "css/appearance.css", "data/profile.json", "data/d1.json", "data/d1/appearance.json", "data/d1/appearance/i1.webp"):
+            self.assertTrue(os.path.isfile(os.path.join(site, *name.split("/"))), name)
+        self.assertFalse(os.path.exists(os.path.join(site, "data", "d1", "appearance", "i2.webp")))
+        self.assertFalse(os.path.exists(os.path.join(site, "tests")))
+        with open(os.path.join(site, "data", "d1", "appearance.json"), encoding="utf-8") as f:
+            answer = json.load(f)
+        self.assertEqual([i["src"] for i in answer["images"]], ["appearance/i1.webp"])
+        with open(os.path.join(site, "data", "profile.json"), encoding="utf-8") as f:
+            self.assertEqual([d["id"] for d in json.load(f)["datasets"]], ["d1"])
+        with open(os.path.join(site, "data", "d1.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["player"]["overview"]["characterName"], "Preview Person")
+        with self.assertRaises(SystemExit):
+            appearance_preview.build_site(self.caps, "not-a-token.json", out)
+
     def test_a_big_picture_is_scaled_to_the_limit(self):
         self.assertEqual(self.run_tool("add", "--source", self.src(size=(2400, 3600)), "--view", "card", "--variant", "unhooded", "--eyes", "ibad"), 0)
         e = self.loaded()["images"][0]

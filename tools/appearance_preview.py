@@ -55,6 +55,8 @@ def build_site(captures, token, out, dataset=None, name=None, now=None):
     os.makedirs(os.path.join(folder, "d1", "appearance"))
     with open(os.path.join(PORTAL, "sample", "profile.json"), encoding="utf-8") as f:
         profile = json.load(f)
+    profile["datasets"] = [d for d in profile.get("datasets", []) if d.get("id") == "d1"]  # one character here
+    profile["generated"] = when
     for path, body in (("profile.json", profile), ("d1.json", data), (os.path.join("d1", "appearance.json"), appearance.build(data, manifest, now if now is not None else time.time()))):
         with open(os.path.join(folder, path), "w", encoding="utf-8") as f:
             json.dump(body, f)
