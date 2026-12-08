@@ -131,6 +131,7 @@ PASS_SECONDS = 300           # wall-clock seconds one pass may take before it st
 SLOW_DOWN_SECONDS = 180      # seconds one pass may spend waiting after the console's "slow down" answers, all reads together
 MAX_LIMIT_SECONDS = 86400    # the two limits above are refused past a day at the command line (an absurd value would only fail inside a pass)
 SPOOL_REREADS = 3            # times the spool's work file is read again when it grew while it was being taken in (a late append)
+SPOOL_KEEP_PASSES = 3        # passes in a row the work file is kept because the queue cannot be saved; then it is let go so new asks can be taken in
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
@@ -444,6 +445,8 @@ class Collector:
         self.sit_out = None                      # a request that was cut twice in a row: it misses the next pass, so the others and the refreshes run
         self.cuts = {}                           # hash of a Steam id -> passes in which its build, with the pass to itself, ran out of time
         self.cut_in_build = False                # the TimeUp in flight came from building a first-time player's dataset
+        self.work_taken = 0                      # the bytes of a kept spool work file that are already in the queue in memory (see ingest)
+        self.work_kept = 0                       # passes in a row the work file was kept because the queue could not be saved
         self.lock_fd = None
         self.load_state()
 
@@ -590,21 +593,25 @@ class Collector:
         except OSError:
             self.log.emit("spool", err="RenameFailed")
         kept = no_room = lines_refused = 0
-        keep = False  # the work file stays when the queue could not be saved: the next pass reads it again (an ask is never added twice)
+        keep = False  # the work file stays when the queue could not be saved: the next pass reads what came after it, not all of it again
+        taken = self.work_taken if os.path.lexists(work) else 0  # a file kept by an earlier pass of this process: its first bytes are queued
         reads = 0
         while True:
-            asks, lines_refused, size = [], 0, None  # the lines refused are those of the last read
+            asks, bad, size, readable = [], 0, None, True
             if os.path.lexists(work):
                 size = self.spool_size(work)
+                if size is not None and taken > size:
+                    taken = 0  # not the file that was kept: read all of it
                 try:
-                    asks, lines_refused = hosted_spool.read_asks(work, now)
+                    asks, bad = hosted_spool.read_asks(work, now, taken)
                 except OSError:
                     self.log.emit("spool", err="Unreadable")
-                    asks, lines_refused = [], 1
+                    asks, bad, readable = [], 1, False
             more, extra = self.take_in(asks, now)
-            kept, no_room = kept + more, extra  # the room refusals of the last read: it holds every line the earlier reads did
+            kept, no_room, lines_refused = kept + more, no_room + extra, lines_refused + bad
             if size is None:
                 break
+            taken = size if readable else taken  # its asks are in the queue now, saved or not
             try:
                 self.save_state()
             except OSError:
@@ -614,6 +621,13 @@ class Collector:
             reads += 1
             if reads >= SPOOL_REREADS or self.spool_size(work) in (None, size):
                 break
+        if keep:
+            self.work_taken, self.work_kept = taken, self.work_kept + 1
+            if self.work_kept >= SPOOL_KEEP_PASSES:  # the queue could not be saved for several passes: new asks must not wait for ever behind this file
+                self.log.emit("spool", err="StateNotSaved", why="Released")
+                keep = False
+        if not keep:
+            self.work_taken = self.work_kept = 0
         if os.path.lexists(work) and not keep:
             try:
                 os.remove(work)

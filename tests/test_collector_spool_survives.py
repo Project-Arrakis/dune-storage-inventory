@@ -60,8 +60,8 @@ class SpoolAsksSurvive(unittest.TestCase):
         self.assertTrue(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))  # not removed: it is all that holds the ask
         self.assertIn("event=spool err=StateNotSaved", rig.logbuf.getvalue())
         os.rmdir(os.path.join(rig.workdir, hosted_collector.STATE_FILE))
-        rig.collector.queue = []  # a restart: nothing in memory
-        kept, _ = rig.collector.ingest()  # the next pass reads the work file again
+        again = self.restart(rig)  # a restart: nothing in memory, so the work file is read in full
+        kept, _ = again.ingest()
         self.assertEqual(kept, 1)
         self.assertEqual(queued(self.restart(rig)), [SID_A])
         self.assertFalse(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))
