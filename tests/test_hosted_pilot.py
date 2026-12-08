@@ -5,7 +5,7 @@ Steam's answer is a stub; nothing here reaches the internet. Every marker is bui
 import ipaddress
 from unittest import mock
 from unittest.mock import patch as mock_patch
-import contextlib, hashlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest
+import collections, contextlib, hashlib, http.client, io, json, os, re, secrets, shutil, socket, ssl, struct, subprocess, sys, tempfile, threading, time, unittest
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -132,7 +132,7 @@ class Env:
             self.rows.append({"steam_id": sid, "dataset": token, "note": "Player " + tag})
         self.write_links(links if links is not None else self.rows)
         self.clock, self.stub, self.logbuf = Clock(), Stub(), io.StringIO()
-        limits = limits or dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0))
+        limits = limits or dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0))
         self.server = hosted_pilot.make_server(self.datasets, self.links_path, self.state_path, port=0,
                                                public_url="https://portal.example.test" if https else None,
                                                verifier=verifier or self.stub, clock=self.clock, limits=limits,
@@ -153,6 +153,10 @@ class Env:
         st = os.stat(self.links_path)
         os.utime(self.links_path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000 * (getattr(self, "_bump", 0) + 1)))
         self._bump = getattr(self, "_bump", 0) + 1
+
+    def session_cookie(self):
+        """A Cookie header value for a valid session of a player nobody linked: for requests that must get as far as their body."""
+        return "%s=%s" % (self.app.cookie_session, self.app.new_session(secrets.token_hex(32)))
 
     def write_state(self, value):
         """Replace the state file with any JSON value (and make sure the server sees that it changed)."""
@@ -368,7 +372,7 @@ class SignIn(unittest.TestCase):
         self.env.stub.register(params)
         self.refused(self.a, Browser(self.env).get(self.env.callback_url(return_to, params)), before)
         # a state cookie that is not this state
-        self.a.jar[self.env.app.cookie_state] = secrets.token_hex(16)
+        self.a.jar[self.env.app.cookie_state] = secrets.token_hex(32)
         self.refused(self.a, self.a.get(self.env.callback_url(return_to, params)), before)
         # right cookie, but Steam's answer is for someone else: A's assertion with B's id swapped in
         other = Browser(self.env)
@@ -650,7 +654,7 @@ class SeveralDatasets(unittest.TestCase):
     PLAYERS = (("Aaa", 1, STEAM_A), ("Aab", 3, STEAM_A), ("Bbb", 2, STEAM_B))
 
     def setUp(self):
-        roomy = dict(hosted_pilot.DEFAULT_LIMITS, login=(10**6, 1e3), callback=(10**6, 1e3), post=(10**6, 1e3), read=(10**6, 1e3), all=(10**6, 1e3))
+        roomy = dict(hosted_pilot.DEFAULT_LIMITS, login=(10**6, 1e3), callback=(10**6, 1e3), post=(10**6, 1e3), read=(10**6, 1e3), all=(10**6, 1e3), anon_all=(10**6, 1e3), login_all=(10**6, 1e3), callback_all=(10**6, 1e3), anon=(10**6, 1e3), player=(10**6, 1e3), player_static=(10**6, 1e3))
         self.env = Env(self, players=self.PLAYERS, limits=roomy)  # the loops below ask hundreds of times
         self.a, self.b = Browser(self.env), Browser(self.env)
         self.env.sign_in(self.a, STEAM_A)
@@ -846,7 +850,7 @@ class SlotsOwnershipCache(unittest.TestCase):
     and the cache is bounded and does not read an unchanged file twice."""
 
     def roomy(self):
-        return dict(hosted_pilot.DEFAULT_LIMITS, login=(10**6, 1e3), callback=(10**6, 1e3), post=(10**6, 1e3), read=(10**6, 1e3), all=(10**6, 1e3))
+        return dict(hosted_pilot.DEFAULT_LIMITS, login=(10**6, 1e3), callback=(10**6, 1e3), post=(10**6, 1e3), read=(10**6, 1e3), all=(10**6, 1e3), anon_all=(10**6, 1e3), login_all=(10**6, 1e3), callback_all=(10**6, 1e3), anon=(10**6, 1e3), player=(10**6, 1e3), player_static=(10**6, 1e3))
 
     def test_unlink_revokes_and_deletes_every_dataset_even_past_the_serving_limit(self):
         count = hosted_pilot.MAX_PLAYER_DATASETS + 3  # 23 datasets of one Steam id; 20 are served
@@ -1206,7 +1210,7 @@ class Surface(unittest.TestCase):
             self.assertEqual(status, 421, host)
 
     def test_the_limits_answer_429_with_a_wait_and_recover(self):
-        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(2, 0.01), read=(5, 0.01), post=(2, 0.01)))
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(2, 0.01), anon=(5, 0.01), post=(2, 0.01)))
         b = Browser(env)
         codes = [b.get("/login")[0] for _ in range(4)]
         self.assertEqual(codes, [302, 302, 429, 429])
@@ -1256,11 +1260,11 @@ class PageFiles(unittest.TestCase):
         self.assertIn("err=PageChanged", env.logbuf.getvalue())
 
     def test_a_client_over_its_own_limit_does_not_spend_the_shared_one(self):
-        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(1, 0.0001), **{"all": (10, 0.0001)}))
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(1, 0.0001), login_all=(10, 0.0001)))
         b = Browser(env)
         for _ in range(8):
             b.get("/login")
-        self.assertGreaterEqual(env.app.limiter.buckets[("all", "*")][0], 7)
+        self.assertGreaterEqual(env.app.limiter.buckets[("login_all", "*")][0], 7)
 
     def test_a_new_push_replaces_the_cached_dataset(self):
         env = Env(self)
@@ -1380,7 +1384,7 @@ class TrustedProxy(unittest.TestCase):
         lim.buckets.clear()
         status, _, _, _ = Browser(env).request("GET", "/", headers=headers)
         self.assertEqual(status, 200)
-        return {who for (name, who) in lim.buckets if name == "read"}
+        return {who for (name, who) in lim.buckets if name == "anon"}
 
     def test_a_header_from_a_trusted_peer_is_used_and_its_last_line_and_value_win(self):
         env = Env(self, app_kw=dict(forwarded_header="X-Real", trusted_proxies=["127.0.0.1"]))
@@ -1394,7 +1398,7 @@ class TrustedProxy(unittest.TestCase):
         for claim in ("198.51.100.3", "192.0.2.7", "127.0.0.1", "198.51.100.3, 192.0.2.7"):
             self.assertEqual(self.seen(env, [("X-Real", claim)]), {lim.who("127.0.0.1")}, claim)  # always the real peer
         # a client that fakes the proxy's own address in the header cannot become another client, nor borrow its limit
-        self.assertNotIn(("read", lim.who("192.0.2.7")), lim.buckets)
+        self.assertNotIn(("anon", lim.who("192.0.2.7")), lim.buckets)
 
     def test_with_the_option_this_computer_is_no_longer_believed_unless_it_is_listed(self):
         env = Env(self, app_kw=dict(forwarded_header="X-Real", trusted_proxies=["192.0.2.7"]))
@@ -1501,13 +1505,42 @@ class Hardening(unittest.TestCase):
         finally:
             s.close()
 
+    def status_of(self, env, request_line, extra=b"", body=b""):
+        data = request_line + b"\r\nHost: " + env.host.encode() + b"\r\n" + extra + b"\r\n" + body
+        return int(self.raw(env, data).split(b" ", 2)[1])
+
+    def test_a_target_the_parser_refuses_or_that_starts_with_two_slashes_is_a_404_and_a_body_length_that_is_not_plain_digits_is_a_400(self):
+        env = Env(self)
+        for target in (b"//[x", b"//example.com/login", b"/[x]/", b"/[x"):  # (over a real connection the standard library has already turned a leading // into one slash)
+            self.assertEqual(self.status_of(env, b"GET " + target + b" HTTP/1.0"), 404, target)
+        self.assertEqual(self.status_of(env, b"GET /nothing HTTP/1.0"), 404)
+        browser = Browser(env)
+        (status, _, _), _, _ = env.sign_in(browser, STEAM_A)
+        self.assertEqual(status, 303)
+        cookie = ("%s=%s" % (env.app.cookie_session, browser.jar[env.app.cookie_session])).encode()
+        form = b"Content-Type: application/x-www-form-urlencoded\r\nCookie: " + cookie + b"\r\nContent-Length: "
+        for length in (b"\xb2", b"1\xb2", b"-1", b"+5", b"5 5", b"999999", b"123456", b""):
+            self.assertEqual(self.status_of(env, b"POST /logout HTTP/1.0", form + length + b"\r\n", b"csrf="), 400, length)
+        self.assertNotIn("err=ValueError", env.logbuf.getvalue())
+        self.assertNotIn("status=500", env.logbuf.getvalue())
+
+    def test_a_target_the_parser_refuses_is_a_404_not_a_failure(self):
+        # Honest note: the standard library already turns a leading // into one slash before the route sees it, and urlsplit refuses nothing that
+        # starts with a single slash, so over a real connection neither the two-slash refusal nor this branch can be reached on current Python.
+        # The branch is covered by making urlsplit refuse, as it did for "//[x" on versions that passed such a target on.
+        env = Env(self)
+        with mock_patch.object(hosted_pilot, "urlsplit", side_effect=ValueError("Invalid IPv6 URL")):
+            self.assertEqual(self.status_of(env, b"GET /x HTTP/1.0"), 404)
+        self.assertNotIn("status=500", env.logbuf.getvalue())
+        self.assertNotIn("err=ValueError", env.logbuf.getvalue())
+
     def test_a_connection_reset_mid_request_leaves_one_fixed_shape_line_and_nothing_on_standard_error(self):
         env = Env(self)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             self.reset(env, b"GET /portal/data/d1.json HTTP/1.1\r\nHost: " + env.host.encode())  # cut inside the headers
             self.assertTrue(self.wait_for(env, "event=conn"), env.logbuf.getvalue())
-            self.reset(env, b"POST /logout HTTP/1.0\r\nHost: " + env.host.encode() + b"\r\nContent-Length: 500\r\n"
+            self.reset(env, b"POST /logout HTTP/1.0\r\nHost: " + env.host.encode() + b"\r\nContent-Length: 500\r\nCookie: " + env.session_cookie().encode() + b"\r\n"
                        b"Content-Type: application/x-www-form-urlencoded\r\n\r\ncsrf=")  # cut inside the body
             self.assertTrue(self.wait_for(env, "ConnectionResetError", 2), env.logbuf.getvalue())
         text = env.logbuf.getvalue()
@@ -1547,17 +1580,17 @@ class Hardening(unittest.TestCase):
         browser = Browser(env)
         browser.get("/")  # not named yet: the header is ignored
         lim = env.app.limiter
-        self.assertIn(("read", lim.who("127.0.0.1")), lim.buckets)
+        self.assertIn(("anon", lim.who("127.0.0.1")), lim.buckets)
         env.app.forwarded_header = "X-Real"
         lim.buckets.clear()
         status, _, _, _ = browser.request("GET", "/", headers=[("X-Real", "198.51.100.1"), ("X-Real", "198.51.100.2, 198.51.100.3")])
         self.assertEqual(status, 200)
-        seen = {who for (name, who) in lim.buckets if name == "read"}
+        seen = {who for (name, who) in lim.buckets if name == "anon"}
         self.assertEqual(seen, {lim.who("198.51.100.3")})  # the last line's last value: the one the proxy itself added
         # the same name given by a client in front of the proxy is not believed over the proxy's own
         lim.buckets.clear()
         browser.request("GET", "/", headers=[("X-Real", "203.0.113.5"), ("X-Real", "198.51.100.9")])
-        self.assertEqual({who for (name, who) in lim.buckets if name == "read"}, {lim.who("198.51.100.9")})
+        self.assertEqual({who for (name, who) in lim.buckets if name == "anon"}, {lim.who("198.51.100.9")})
 
     def test_a_forwarded_header_is_not_believed_from_another_address(self):
         env = Env(self)
@@ -2501,8 +2534,8 @@ class StrictCookies(unittest.TestCase):
 
     def setUp(self):
         self.env = Env(self)
-        self.sid, self.ls = secrets.token_urlsafe(32), secrets.token_hex(16)
-        self.assertEqual((len(self.sid), len(self.ls)), (43, 32))
+        self.sid, self.ls = secrets.token_urlsafe(32), secrets.token_hex(32)
+        self.assertEqual((len(self.sid), len(self.ls)), (43, 64))
 
     def read(self, *lines):
         handler = hosted_pilot.Handler.__new__(hosted_pilot.Handler)
@@ -2580,32 +2613,37 @@ class ClientKeysAndStates(unittest.TestCase):
         self.assertNotIn("2001", who("2001:db8:1:2::1"))  # still only a keyed hash
 
     def test_the_limit_is_shared_by_a_whole_64_over_a_real_connection(self):
-        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, read=(3, 0.0001)))
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, anon=(3, 0.0001)))
         env.app.forwarded_header = "X-Real"
         codes = [Browser(env).request("GET", "/nothing", headers=[("X-Real", "2001:db8:1:2:%x::1" % n)])[0] for n in range(1, 6)]
         self.assertEqual(codes, [404, 404, 404, 429, 429])  # five addresses of one /64 are one client
 
-    def test_one_client_cannot_hold_more_than_its_share_of_sign_in_states(self):
+    def test_sign_in_starts_cost_the_server_no_memory_and_never_fill_anything(self):
         env = Env(self)
         app = env.app
-        for _ in range(hosted_pilot.MAX_STATES_PER_CLIENT):
-            self.assertIsNotNone(app.start_login("client-one")[0])
-        self.assertEqual(app.start_login("client-one"), (None, None))
-        self.assertIsNotNone(app.start_login("client-two")[0])  # another client still can
-        env.clock.now += hosted_pilot.STATE_LIFETIME + 1
-        self.assertIsNotNone(app.start_login("client-one")[0])  # and the first one's expire
-        self.assertLess(len(app.states), hosted_pilot.MAX_STATES)
+        self.assertFalse(hasattr(app, "states"))  # there is no table of started sign-ins any more
+        for n in range(3000):
+            state, where = app.start_login()
+            self.assertIsNotNone(state)
+            self.assertTrue(hosted_pilot.STATE.fullmatch(state))
+        self.assertEqual(len(app.spent), 0)  # only a state that came back is ever remembered
+        self.assertFalse(hasattr(app, "states"))
 
-    def test_over_http_the_next_login_of_a_full_client_is_the_same_503_and_another_client_is_not_affected(self):
+    def test_over_http_many_clients_starting_sign_ins_are_all_answered_and_a_real_sign_in_still_finishes(self):
         env = Env(self)
-        browser = Browser(env)
-        codes = [browser.get("/login")[0] for _ in range(hosted_pilot.MAX_STATES_PER_CLIENT + 2)]
-        self.assertEqual(codes, [302] * hosted_pilot.MAX_STATES_PER_CLIENT + [503, 503])
-        self.assertEqual(len(env.app.states), hosted_pilot.MAX_STATES_PER_CLIENT)
         env.app.forwarded_header = "X-Real"  # the test client is this computer: believed
-        self.assertEqual(Browser(env).request("GET", "/login", headers=[("X-Real", "198.51.100.77")])[0], 302)
+        for n in range(1, 130):
+            self.assertEqual(Browser(env).request("GET", "/login", headers=[("X-Real", "198.51.100.%d" % (n % 250 + 1))])[0], 302)
+        one = Browser(env)
+        for _ in range(60):  # and one client starting again and again
+            self.assertEqual(one.get("/login")[0], 302)
+        self.assertEqual(len(env.app.spent), 0)
+        a = Browser(env)
+        (status, _, _), _, _ = env.sign_in(a, STEAM_A)
+        self.assertEqual(status, 303)
+        self.assertEqual(len(env.app.spent), 1)  # the one that finished
 
-    def test_a_sign_in_still_finishes_with_the_client_recorded_in_the_state(self):
+    def test_a_sign_in_still_finishes(self):
         env = Env(self)
         a = Browser(env)
         (status, _, _), _, _ = env.sign_in(a, STEAM_A)
@@ -2627,7 +2665,9 @@ def stall(test, env, address=None, header="X-Real"):
     address: what the trusted proxy says the client is (the header must be named on the app, see Capacity.forwarded)."""
     s = socket.create_connection(("127.0.0.1", env.port), timeout=10)
     test.addCleanup(s.close)
-    lines = ["POST /logout HTTP/1.0", "Host: " + env.host, "Content-Type: application/x-www-form-urlencoded", "Content-Length: 5"]
+    env.app.body_wait = 25.0  # a real server cuts a body that is slow after a few seconds (its own test); here the place is held on purpose
+    lines = ["POST /logout HTTP/1.0", "Host: " + env.host, "Content-Type: application/x-www-form-urlencoded", "Content-Length: 5",
+             "Cookie: " + env.session_cookie()]  # a POST without a session is answered at once, so this one has one
     if address is not None:
         lines.append("%s: %s" % (header, address))
     s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
@@ -2636,6 +2676,597 @@ def stall(test, env, address=None, header="X-Real"):
 
 def in_flight(env):
     return sum(env.server.in_flight.values())
+
+
+class IpNetworks(unittest.TestCase):
+    """Many /64 networks of one /56 (or /48) are one client once enough of them are active at once."""
+
+    def names(self, env, addresses):
+        return [env.app.limiter.name(a) for a in addresses]
+
+    def test_a_few_networks_of_one_prefix_stay_separate_clients(self):
+        env = Env(self)
+        names = self.names(env, ["2001:db8:aa:bb%02x::1" % n for n in range(hosted_pilot.NET56_SPREAD - 1)])
+        self.assertEqual(len(set(names)), hosted_pilot.NET56_SPREAD - 1)
+        self.assertTrue(all(n.endswith("/64") for n in names))
+
+    def test_many_networks_of_one_56_become_one_client_and_it_includes_the_first_ones_later_requests(self):
+        env = Env(self)
+        addresses = ["2001:db8:aa:bb%02x::1" % n for n in range(hosted_pilot.NET48_SPREAD - 1)]  # fewer than the /48 needs
+        names = self.names(env, addresses)
+        self.assertTrue(all(n.endswith("/64") for n in names[:hosted_pilot.NET56_SPREAD - 1]))
+        self.assertEqual(set(names[hosted_pilot.NET56_SPREAD - 1:]), {"2001:db8:aa:bb00::/56"})
+        self.assertEqual(env.app.limiter.name("2001:db8:aa:bb00::1"), "2001:db8:aa:bb00::/56")  # the first network too, from now on
+        self.assertEqual(len({env.app.limiter.who(a) for a in addresses[hosted_pilot.NET56_SPREAD - 1:]}), 1)
+        self.assertNotEqual(env.app.limiter.who("2001:db8:ab:bc00::1"), env.app.limiter.who(addresses[-1]))  # the next /56 is another client
+        self.assertEqual(env.app.limiter.name("2001:db8:ab:bc00::1"), "2001:db8:ab:bc00::/64")
+
+    def test_many_56s_of_one_48_become_one_client(self):
+        env = Env(self)
+        names = self.names(env, ["2001:db8:cc:%02x00::1" % n for n in range(hosted_pilot.NET48_SPREAD + 20)])
+        self.assertTrue(all(n.endswith("/64") for n in names[:hosted_pilot.NET48_SPREAD - 1]))  # one network in each /56: no /56 is crowded
+        self.assertEqual(set(names[hosted_pilot.NET48_SPREAD - 1:]), {"2001:db8:cc::/48"})
+        self.assertEqual(env.app.limiter.name("2001:db8:dd::1"), "2001:db8:dd::/64")  # another /48 is not touched
+
+    def test_the_count_forgets_networks_that_went_quiet(self):
+        env = Env(self)
+        names = self.names(env, ["2001:db8:aa:bb%02x::1" % n for n in range(20)])
+        self.assertEqual(names[-1], "2001:db8:aa:bb00::/56")
+        env.clock.now += hosted_pilot.NET_WINDOW + 1
+        self.assertEqual(env.app.limiter.name("2001:db8:aa:bb05::1"), "2001:db8:aa:bb05::/64")
+        self.assertEqual(env.app.limiter.name("2001:db8:aa:bb06::1"), "2001:db8:aa:bb06::/64")
+
+    def test_ipv4_and_mapped_addresses_and_odd_values_are_not_touched(self):
+        env = Env(self)
+        lim = env.app.limiter
+        for n in range(80):
+            self.assertEqual(lim.name("203.0.113.%d" % (n + 1)), "203.0.113.%d" % (n + 1))
+            self.assertEqual(lim.name("::ffff:203.0.113.%d" % (n + 1)), "203.0.113.%d" % (n + 1))
+        self.assertEqual(lim.name("not an address"), "not an address")
+        self.assertEqual(lim.nets, {})  # nothing of them was remembered
+
+    def test_a_full_table_of_prefixes_is_cleaned_at_most_every_few_seconds(self):
+        env = Env(self)
+        lim = env.app.limiter
+        with mock_patch.object(hosted_pilot, "NET_TRACK_MAX", 20):
+            for n in range(20):
+                lim.name("2001:db8:%x:1::1" % n)
+            env.clock.now += hosted_pilot.NET_WINDOW + 1  # all 20 are quiet now, but a new prefix finds the table full until the next cleaning
+            lim.nets_swept = env.clock.now - 1
+            self.assertEqual(lim.name("2001:db8:ffff:1::1"), "2001:db8:ffff:1::/64")
+            self.assertEqual(len(lim.nets), 20)
+            env.clock.now += hosted_pilot.NET_SWEEP_EVERY
+            lim.name("2001:db8:fffe:1::1")
+            self.assertEqual(len(lim.nets), 1)
+
+    def test_what_is_remembered_is_bounded_and_holds_no_address(self):
+        env = Env(self)
+        lim = env.app.limiter
+        with mock_patch.object(hosted_pilot, "NET_TRACK_MAX", 50):
+            for n in range(200):
+                lim.name("2001:db8:%x:1::1" % n)
+            self.assertLessEqual(len(lim.nets), 50)
+            self.assertEqual(lim.name("2001:db8:ffff:1::1"), "2001:db8:ffff:1::/64")  # no room to count: it keeps its /64
+        for label, family in lim.nets.items():
+            self.assertEqual(len(label), 12)  # a keyed hash, not a prefix
+            self.assertTrue(all(isinstance(n, int) and 0 <= n < 65536 for n in family))
+        with mock_patch.object(hosted_pilot, "NET_FAMILY_MAX", 5):
+            lim.nets.clear()
+            for n in range(40):
+                lim.name("2001:db8:ab:%x::1" % (n * 256 + 1))
+            self.assertLessEqual(max(len(f) for f in lim.nets.values()), 5)
+
+    def test_over_http_a_rented_prefix_is_one_client_for_visitors(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, anon=(3, 0.0001), login_all=(1000, 100.0), callback_all=(1000, 100.0), player=(1000, 100.0), player_static=(1000, 100.0)))
+        env.app.forwarded_header = "X-Real"
+        codes = [Browser(env).request("GET", "/nothing", headers=[("X-Real", "2001:db8:ee:ff%02x::1" % n)])[0] for n in range(30)]
+        crowd = hosted_pilot.NET56_SPREAD - 1
+        # the first networks are clients of their own (one 404 each), then the whole /56 shares one bucket of 3
+        self.assertEqual(codes.count(404), crowd + 3)
+        self.assertEqual(codes.count(429), 30 - crowd - 3)
+        self.assertEqual(codes[:crowd], [404] * crowd)
+        # another household's single network is not affected
+        self.assertEqual(Browser(env).request("GET", "/nothing", headers=[("X-Real", "2001:db8:ee:aa00::1")])[0], 404)
+
+
+class SessionBudgets(unittest.TestCase):
+    """Which budgets a request draws on is decided by its session, looked up before anything is charged: a player with data here, a visitor and a
+    session of someone with none each draw on their own shared budget, and one account or one visitor address is only ever one share."""
+
+    def limits(self, **over):
+        roomy = {name: (10**6, 1e3) for name in ("login", "callback", "post", "read", "static", "player", "player_static", "all", "static_all",
+                                                 "anon", "anon_all", "login_all", "callback_all", "player_none", "none_all")}
+        roomy.update(over)
+        return dict(hosted_pilot.DEFAULT_LIMITS, **roomy)
+
+    def fresh(self, **over):
+        env = Env(self, limits=self.limits(**over))
+        env.app.forwarded_header = "X-Real"  # this computer is the proxy: believed
+        a = Browser(env)
+        (status, _, _), _, _ = env.sign_in(a, STEAM_A)
+        self.assertEqual(status, 303)
+        return env, a
+
+    def at(self, env, path, address, browser=None):
+        return (browser or Browser(env)).request("GET", path, headers=[("X-Real", address)])[0]
+
+    def level(self, env, name):
+        return env.app.limiter.buckets.get((name, "*"), (env.app.limiter.limits[name][0],))[0]  # a bucket nobody has spent is full
+
+    def use_up(self, env, name, path, per_client):
+        """Visitors from as many addresses as it takes, each within its own limit, until the shared bucket `name` is empty."""
+        burst = env.app.limiter.limits[name][0]
+        seen = collections.Counter()
+        for n in range(1, burst // per_client + 3):
+            for _ in range(per_client):
+                seen[self.at(env, path, "198.51.100.%d" % n)] += 1
+        self.assertLess(self.level(env, name), 1, "the shared bucket is empty")
+        self.assertGreater(seen[429], 0)
+
+    def player_is_unharmed(self, env, a):
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
+        self.assertEqual(a.get("/portal/data/profile.json")[0], 200)
+        self.assertEqual(a.get("/")[0], 200)
+        self.assertEqual(a.get("/portal/js/main.js")[0], 200)  # a classic file: the static buckets
+
+    def test_requests_without_a_session_draw_on_the_visitors_budget_only(self):
+        for path in ("/nothing", "/", "/new/", "/portal/js/main.js", "/app.js"):
+            with self.subTest(path=path):
+                env, a = self.fresh(anon=(4, 0.0001), anon_all=(24, 0.0001), all=(40, 0.0001), static_all=(40, 0.0001))
+                self.use_up(env, "anon_all", path, 4)
+                buckets = env.app.limiter.buckets
+                self.assertNotIn(("all", "*"), buckets)
+                self.assertNotIn(("static_all", "*"), buckets)
+                self.player_is_unharmed(env, a)
+                self.assertGreater(self.level(env, "all"), 40 - 6)  # only what the player itself used
+
+    def test_starting_a_sign_in_has_a_budget_of_its_own_and_a_started_one_still_finishes(self):
+        env, a = self.fresh(login_all=(10, 0.0001), anon_all=(10**6, 1e3))
+        b = Browser(env)
+        return_to, _ = env.begin(b)  # a sign-in in flight
+        self.use_up(env, "login_all", "/login", 3)
+        self.assertEqual(self.at(env, "/", "198.51.100.200"), 200)  # visitors' pages: not this budget
+        self.assertNotIn(("all", "*"), env.app.limiter.buckets)
+        self.player_is_unharmed(env, a)
+        params = env.assertion(return_to, STEAM_B)
+        env.stub.register(params)
+        self.assertEqual(b.request("GET", env.callback_url(return_to, params))[0], 303)  # the way back has its own budget
+
+    def test_the_way_back_from_steam_draws_on_its_budget_only_with_the_state_of_the_cookie(self):
+        env, a = self.fresh(callback_all=(50, 0.0001), anon_all=(50, 0.0001))
+        v = Browser(env)
+        v.get("/login")
+        state = v.jar[env.app.cookie_state]
+        other = env.app.new_state(env.clock())
+        now = lambda: (self.level(env, "callback_all"), self.level(env, "anon_all"))
+
+        def way_back(query):  # a refused answer clears the cookie, so each try starts with the good cookie again
+            v.jar[env.app.cookie_state] = state
+            v.get("/auth/callback" + query)
+        before = now()
+        way_back("")  # a good cookie and no state in the address
+        way_back("?state=" + other)  # a good cookie and another state of ours
+        way_back("?state=" + state[:-1] + ("1" if state[-1] != "1" else "2"))  # a state that is not one of ours
+        way_back("?state=" + state + "&state=" + state)  # given twice
+        after = now()
+        self.assertEqual(after[0], before[0])
+        self.assertEqual(before[1] - after[1], 4)
+        way_back("?state=" + state)  # the state of the cookie: the one way back
+        self.assertEqual(now(), (after[0] - 1, after[1]))
+        way_back("?state=" + state)  # now used: nothing more of this budget
+        self.assertEqual(now()[0], after[0] - 1)
+        self.assertEqual(now()[1], after[1] - 1)
+
+    def test_one_session_used_from_many_addresses_is_one_players_share(self):
+        for path, own, shared in (("/portal/data/d1.json", "player", "all"), ("/portal/js/main.js", "player_static", "static_all")):
+            with self.subTest(path=path):
+                env, a = self.fresh(**{own: (12, 0.0001), shared: (100, 0.0001)})
+                codes = [self.at(env, path, "198.51.100.%d" % n, a) for n in range(1, 61)]
+                self.assertEqual(codes.count(200), 12)
+                self.assertEqual(codes.count(429), 48)
+                self.assertGreater(self.level(env, shared), 100 - 14)  # the budget of the others is hardly touched
+                b = Browser(env)
+                (status, _, _), _, _ = env.sign_in(b, STEAM_B)
+                self.assertEqual(status, 303)
+                self.assertEqual(self.at(env, path, "198.51.100.99", b), 200)  # another player is not affected
+
+    def test_one_visitor_address_has_one_small_limit_on_every_path(self):
+        env, a = self.fresh(anon=(5, 0.0001), anon_all=(40, 0.0001))
+        v = Browser(env)
+        statuses = [v.request("GET", p, headers=[("X-Real", "198.51.100.7")])[0] for p in ("/new/", "/portal/js/main.js", "/", "/nothing", "/app.js") * 4]
+        self.assertEqual(statuses.count(429), 20 - 5)
+        self.assertEqual(40 - self.level(env, "anon_all"), 5)  # the rest of the shared budget is for other visitors
+        self.assertEqual(self.at(env, "/", "198.51.100.8"), 200)
+        status, headers, body = v.request("GET", "/", headers=[("X-Real", "198.51.100.7")])[:3]
+        self.assertEqual(status, 429)
+        self.assertIn('href="/login"', body.decode() if isinstance(body, bytes) else body)  # an empty budget never hides the way in
+        self.player_is_unharmed(env, a)
+
+    def test_a_session_whose_player_has_no_data_here_has_budgets_of_its_own(self):
+        env, a = self.fresh(player_none=(6, 0.0001), none_all=(30, 0.0001), anon_all=(20, 0.0001))
+        c = Browser(env)
+        (status, _, _), _, _ = env.sign_in(c, STEAM_C)  # anyone with a Steam account has a session
+        self.assertEqual(status, 303)
+        codes = [self.at(env, "/portal/js/main.js", "198.51.100.5", c) for _ in range(40)]
+        self.assertEqual(codes.count(200), 6)  # the account's own small bucket, from one address ...
+        codes = [self.at(env, "/portal/js/main.js", "198.51.100.%d" % (60 + n), c) for n in range(20)]
+        self.assertEqual(codes.count(200), 0)  # ... and from others
+        buckets = env.app.limiter.buckets
+        for name in ("all", "static_all", "anon_all"):
+            self.assertNotIn((name, "*"), buckets)  # nothing that players with data or visitors need was touched
+        self.assertEqual(self.at(env, "/", "198.51.100.9"), 200)
+        self.player_is_unharmed(env, a)
+
+    def test_one_session_without_data_hammering_at_the_shipped_limits_leaves_visitors_alone(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS))
+        env.app.forwarded_header = "X-Real"
+        c = Browser(env)
+        (status, _, _), _, _ = env.sign_in(c, STEAM_C)
+        self.assertEqual(status, 303)
+        burst = hosted_pilot.DEFAULT_LIMITS["player_none"][0]
+        codes = [self.at(env, "/portal/js/main.js", "198.51.100.5", c) for _ in range(3 * burst)]
+        self.assertLessEqual(codes.count(200), burst + 2)
+        self.assertNotIn(("anon_all", "*"), env.app.limiter.buckets)
+        self.assertEqual(self.at(env, "/", "198.51.100.9"), 200)
+        self.assertEqual(self.at(env, "/new/", "198.51.100.10"), 403)  # the sign-in page of the new page: not 429
+
+    def test_a_way_back_that_is_refused_for_a_repeated_field_still_uses_up_its_state(self):
+        env, a = self.fresh(callback_all=(50, 0.0001), anon_all=(50, 0.0001))
+        v = Browser(env)
+        v.get("/login")
+        state = v.jar[env.app.cookie_state]
+        now = lambda: (self.level(env, "callback_all"), self.level(env, "anon_all"))
+
+        def way_back(query):
+            v.jar[env.app.cookie_state] = state
+            return v.get("/auth/callback" + query)[0]
+        before = now()
+        self.assertEqual(way_back("?state=%s&openid.x=1&openid.x=2" % state), 400)
+        self.assertEqual(now(), (before[0] - 1, before[1]))
+        for _ in range(5):  # the same state again, with the same repeated field: it is used up, so these draw on the visitors' budget
+            way_back("?state=%s&openid.x=1&openid.x=2" % state)
+        self.assertEqual(now(), (before[0] - 1, before[1] - 5))
+
+    def test_a_state_is_claimed_by_one_request_only(self):
+        env = Env(self)
+        state, _ = env.app.start_login()
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(env.app.claim_state(state, state))) for _ in range(12)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(results.count(True), 1)
+        self.assertFalse(env.app.claim_state(state, state))
+        self.assertFalse(env.app.claim_state(env.app.new_state(env.clock()), state))  # not the cookie's state
+        self.assertFalse(env.app.claim_state(env.app.new_state(env.clock() - 10**6), state))
+
+    def test_a_way_back_with_many_fields_is_a_plain_400_and_charges_the_client(self):
+        env, _ = self.fresh()
+        for fields in (21, 61, 150):
+            v = Browser(env)
+            env.app.limiter.buckets.clear()
+            status = v.get("/auth/callback?" + "&".join("a%d=1" % i for i in range(fields)))[0]
+            self.assertEqual(status, 400, fields)
+            self.assertTrue(any(k[0] == "callback" for k in env.app.limiter.buckets), fields)  # the client's own bucket was charged
+        self.assertNotIn("status=500", env.logbuf.getvalue())
+        self.assertNotIn("err=ValueError", env.logbuf.getvalue())
+
+    def test_a_players_requests_are_counted_by_their_own_64_not_by_a_crowd_in_the_prefix(self):
+        env, a = self.fresh(read=(4, 0.0001), static=(4, 0.0001))
+        b = Browser(env)
+        (status, _, _), _, _ = env.sign_in(b, STEAM_B)
+        self.assertEqual(status, 303)
+        folded = ["2001:db8:ee:%x00::1" % n for n in range(hosted_pilot.NET48_SPREAD + 2)]
+        for address in folded:  # visitors: the whole /48 becomes one client
+            self.at(env, "/nothing", address)
+        lim = env.app.limiter
+        self.assertTrue(lim.name(folded[-1]).endswith("/48"))
+        self.assertTrue(lim.name(folded[-1], collapse=False).endswith("/64"))
+        mine, other = "2001:db8:ee:ff00::1", "2001:db8:ee:fe00::1"  # two more networks of the same /48
+        for path in ("/portal/data/d1.json", "/portal/js/main.js"):
+            self.assertIn(429, [self.at(env, path, mine, b) for _ in range(8)])  # one player empties its own network's bucket
+            self.assertEqual(self.at(env, path, other, a), 200)  # another player in the same /48 is not counted with it
+
+    def test_a_players_in_flight_places_are_counted_by_their_own_64(self):
+        env, a = self.fresh()
+        folded = ["2001:db8:ee:%x00::1" % n for n in range(hosted_pilot.NET48_SPREAD + 2)]
+        for address in folded:
+            self.at(env, "/nothing", address)
+        key = env.app.limiter.who(folded[-1])  # the key visitors of the /48 hold their places under
+        for _ in range(env.server.per_client):
+            self.assertTrue(env.server.enter_client(key))
+        self.assertEqual(self.at(env, "/nothing", "2001:db8:ee:ff00::1"), 503)  # a visitor of the /48: no place left
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "2001:db8:ee:ff00::1", a), 200)  # a player there: counted by their own /64
+
+    def test_a_visitors_whole_path_fits_the_small_limit_of_one_address(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS))
+        env.app.forwarded_header = "X-Real"
+        v = Browser(env)
+        head = [("X-Real", "198.51.100.77")]
+        status, _, body = v.request("GET", "/", headers=head)[:3]
+        self.assertEqual(status, 200)
+        text = body.decode() if isinstance(body, bytes) else body
+        assets = sorted(set(re.findall(r'(?:src|href)="(/[^"#?]*)"', text)) - {"/login", "/"})
+        self.assertLessEqual(len(assets), 15)
+        codes = [v.request("GET", path, headers=head)[0] for path in assets]
+        self.assertNotIn(429, codes)
+        (status, _, _), _, _ = env.sign_in(v, STEAM_A)  # the sign-in and the way back have their own limits
+        self.assertEqual(status, 303)
+        self.assertEqual(v.request("GET", "/", headers=head)[0], 200)
+
+    def test_a_post_with_a_session_and_a_body_that_drips_in_is_cut_after_the_wait_in_all(self):
+        env, _ = self.fresh()
+        self.assertLessEqual(hosted_pilot.BODY_WAIT, 5)  # the shipped wait: this test does not change it
+        s = socket.create_connection(("127.0.0.1", env.port), timeout=15)
+        self.addCleanup(s.close)
+        s.sendall(("POST /logout HTTP/1.0\r\nHost: %s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 100\r\nCookie: %s\r\n\r\n"
+                   % (env.host, env.session_cookie())).encode())
+        done = threading.Event()
+
+        def drip():  # one byte a second: every single read is far inside any per-read wait
+            while not done.is_set():
+                try:
+                    s.sendall(b"c")
+                except OSError:
+                    return
+                done.wait(1.0)
+        t = threading.Thread(target=drip, daemon=True)
+        t.start()
+        self.addCleanup(done.set)
+        started = time.monotonic()
+        first = s.recv(200).split(b"\r\n")[0]
+        took = time.monotonic() - started
+        self.assertIn(b" 408 ", first)
+        self.assertLess(took, hosted_pilot.BODY_WAIT + 3)  # not the 20 s of a read, not the 30 s of the connection
+        self.assertTrue(self.wait_for_log(env, "err=BodyTimeout"))
+
+    def test_one_player_may_not_hold_more_places_than_a_client_from_any_number_of_addresses(self):
+        env, a = self.fresh()
+        player = next(iter(env.app.sessions.values()))["player"]
+        for _ in range(env.server.per_client):
+            self.assertTrue(env.server.enter_player(player))
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.40", a), 503)
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.41", a), 503)
+        b = Browser(env)
+        (status, _, _), _, _ = env.sign_in(b, STEAM_B)
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.42", b), 200)  # another player is not affected
+        env.server.leave_player(player)
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.43", a), 200)
+
+    def test_a_post_always_gets_through_while_the_players_places_are_all_held(self):
+        env, a = self.fresh()
+        token = a.csrf()
+        player = next(iter(env.app.sessions.values()))["player"]
+        for _ in range(env.server.per_client):
+            self.assertTrue(env.server.enter_player(player))
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.50", a), 503)  # a read is refused while the places are held
+        self.assertEqual(a.post("/logout-all", csrf=token)[0], 303)  # but the player can still end every session of the account
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.51", a), 404)
+
+    def test_every_kind_of_answer_gives_the_places_of_a_player_back(self):
+        env, a = self.fresh(player=(14, 0.0001))
+        b = Browser(env)
+        env.sign_in(b, STEAM_B)
+        env.app.body_wait = 0.5
+        seen = collections.Counter()
+        n = [0]
+
+        def address():
+            n[0] += 1
+            return "198.51.101.%d" % n[0]
+
+        def note(status):
+            seen[status] += 1
+            return status
+
+        def raw(browser, head, body=b"", close_early=False):
+            lines = ["Host: " + env.host, "Cookie: " + "; ".join("%s=%s" % kv for kv in browser.jar.items()), "X-Real: " + address(),
+                     "Content-Type: application/x-www-form-urlencoded"] + head
+            s = socket.create_connection(("127.0.0.1", env.port), timeout=10)
+            try:
+                s.sendall(("POST /logout HTTP/1.0\r\n" + "\r\n".join(lines) + "\r\n\r\n").encode() + body)
+                if close_early:
+                    return None
+                data = s.recv(200)
+            finally:
+                s.close()
+            return int(data.split(b" ")[1])
+
+        note(raw(a, ["Content-Length: abc"]))  # 400
+        note(raw(a, ["Content-Length: 5"]))  # 408: the body never comes
+        raw(a, ["Content-Length: 50"], b"abc", close_early=True)  # cut in the middle of its body
+        note(a.post("/logout", csrf="not-the-token", headers={"X-Real": address()})[0])  # 403
+        note(b.request("GET", "/portal/data/profile.json", headers=[("X-Real", address())])[0])
+        note(a.request("HEAD", "/portal/data/d1.json", headers=[("X-Real", address())])[0])
+        note(a.request("PUT", "/portal/data/d1.json", headers=[("X-Real", address())])[0])  # 405
+        note(a.request("GET", "/portal/data/missing.json", headers=[("X-Real", address())])[0])  # 404
+        note(a.request("GET", "/", headers=[("X-Real", address())])[0])
+        note(a.request("GET", "/portal/index.html", headers=[("X-Real", address())])[0])
+        note(a.request("GET", "/", headers=[("X-Real", address())], host="not-this-host.invalid")[0])  # 421
+        for _ in range(40):  # until this player's own bucket says no
+            if note(a.request("GET", "/portal/data/d1.json", headers=[("X-Real", address())])[0]) == 429:
+                break
+        note(b.post("/logout", csrf=b.csrf(), headers={"X-Real": address()})[0])  # a sign-out
+        for status in (400, 403, 404, 405, 408, 421, 429):
+            self.assertIn(status, seen, dict(seen))
+        self.assertTrue(wait_until(lambda: env.server.in_flight == {} and env.server.in_flight_players == {}, 10),
+                        (env.server.in_flight, env.server.in_flight_players))
+
+    def test_a_claimed_state_is_lost_when_the_clients_own_way_back_bucket_is_empty(self):
+        env, a = self.fresh(callback=(1, 0.0001))  # accepted: the state is used up before the client's own limit refuses the request
+        v = Browser(env)
+        go = lambda path: v.request("GET", path, headers=[("X-Real", "198.51.100.60")])[0]  # one client of its own
+        go("/login")
+        first = v.jar[env.app.cookie_state]
+        go("/login")
+        second = v.jar[env.app.cookie_state]
+        v.jar[env.app.cookie_state] = first
+        self.assertEqual(go("/auth/callback?state=" + first), 400)
+        v.jar[env.app.cookie_state] = second
+        self.assertEqual(go("/auth/callback?state=" + second), 429)
+        self.assertFalse(env.app.claim_state(second, second))  # the player starts again
+
+    def test_a_state_made_for_a_request_with_a_session_finishes_a_sign_in_but_never_draws_on_the_budget_of_the_way_back(self):
+        env, a = self.fresh(callback_all=(50, 0.0001), anon_all=(50, 0.0001))
+        a.get("/login")  # with a session
+        made = a.jar[env.app.cookie_state]
+        self.assertTrue(env.app.state_fresh(made, env.clock()))
+        self.assertFalse(env.app.state_fresh(made, env.clock(), plain_only=True))
+        before = (self.level(env, "callback_all"), self.level(env, "anon_all"))
+        v = Browser(env)
+        v.jar[env.app.cookie_state] = made
+        v.get("/auth/callback?state=" + made)  # sent back without the session
+        self.assertEqual((self.level(env, "callback_all"), self.level(env, "anon_all")), (before[0], before[1] - 1))
+        plain = env.app.new_state(env.clock())
+        self.assertTrue(env.app.claim_state(plain, plain))  # one made for a visitor can
+        a.get("/login")  # and a state made for a session still finishes a sign-in, sent back without the session
+        made = a.jar[env.app.cookie_state]
+        back = Browser(env)
+        back.jar[env.app.cookie_state] = made
+        return_to = env.app.return_to(made)
+        params = env.assertion(return_to, STEAM_B)
+        env.stub.register(params)
+        self.assertEqual(back.request("GET", env.callback_url(return_to, params))[0], 303)
+
+    def wait_for_log(self, env, text):
+        return wait_until(lambda: text in env.logbuf.getvalue(), 5)
+
+    def test_a_post_without_a_session_is_answered_before_its_body_is_read(self):
+        env, _ = self.fresh()
+        s = socket.create_connection(("127.0.0.1", env.port), timeout=5)
+        self.addCleanup(s.close)
+        s.sendall(("POST /logout HTTP/1.0\r\nHost: %s\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 5\r\n\r\n"
+                   % env.host).encode())  # the body never comes
+        self.assertIn(b" 403 ", s.recv(200).split(b"\r\n")[0])
+
+    def test_the_budgets_are_named_and_sized_as_documented(self):
+        limits = hosted_pilot.DEFAULT_LIMITS
+        self.assertLess(limits["anon"][0], limits["anon_all"][0])  # one visitor address is a small part of the visitors' budget
+        self.assertEqual((limits["player"], limits["player_static"]), (limits["read"], limits["static"]))  # a player is one client's share
+        self.assertGreaterEqual(limits["login_all"][0], limits["anon_all"][0])  # a sign-in start costs one MAC and stores nothing
+        self.assertLessEqual(limits["player_none"][1] * 10, limits["none_all"][1])  # one account without data is a small part of what its class shares
+        self.assertLess(limits["none_all"][1], limits["anon_all"][1])
+
+
+class StatelessSignIn(unittest.TestCase):
+    """The sign-in state is a signed, timed value: nothing is stored when a sign-in starts, and every property of the stored one is kept."""
+
+    def setUp(self):
+        self.env = Env(self)
+        self.app = self.env.app
+
+    def callback(self, browser, state, **over):
+        """A callback whose return address and cookie both carry `state` (so only the state itself can be what is wrong), Steam's answer registered."""
+        return_to = self.app.return_to(state)
+        params = self.env.assertion(return_to, STEAM_A, **over)
+        self.env.stub.register(params)
+        browser.jar[self.app.cookie_state] = state
+        return browser.get(self.env.callback_url(return_to, params)), params
+
+    def test_a_state_is_time_random_and_mac(self):
+        state = self.app.new_state(1_700_000_000.9)
+        self.assertEqual(len(state), 64)
+        self.assertEqual(state[:8], "%08x" % 1_700_000_000)
+        self.assertNotEqual(state, self.app.new_state(1_700_000_000.9))  # 96 random bits
+        self.assertEqual(state[32:], self.app._state_mac(state[:32]))
+
+    def test_only_a_fresh_state_made_by_this_server_is_accepted(self):
+        now = self.env.clock()
+        state = self.app.new_state(now)
+        self.assertTrue(self.app.state_fresh(state, now))
+        self.assertTrue(self.app.state_fresh(state, now + hosted_pilot.STATE_LIFETIME - 1))
+        self.assertFalse(self.app.state_fresh(state, now + hosted_pilot.STATE_LIFETIME + 2))  # too old
+        self.assertFalse(self.app.state_fresh(self.app.new_state(now + 100), now))  # made in the future
+        self.assertFalse(self.app.state_fresh(state[:-1] + ("0" if state[-1] != "0" else "1"), now))  # one digit of the MAC
+        self.assertFalse(self.app.state_fresh(("0" if state[0] != "0" else "1") + state[1:], now))  # one digit of the time
+        self.assertFalse(self.app.state_fresh(state[:8] + secrets.token_hex(12) + state[32:], now))  # another random part under the old MAC
+        self.assertFalse(self.app.state_fresh(state.upper(), now))
+        self.assertFalse(self.app.state_fresh(state[:32], now))
+        self.assertFalse(self.app.state_fresh(None, now))
+        self.assertFalse(self.app.state_fresh(secrets.token_hex(32), now))
+        other = Env(self).app  # another process, another key
+        self.assertFalse(other.state_fresh(state, now))
+
+    def test_a_state_this_server_did_not_make_is_refused_before_steam_is_asked(self):
+        before = self.env.stub.calls
+        now = self.env.clock()
+        for name, state in (("another key", Env(self).app.new_state(now)), ("random", secrets.token_hex(32)),
+                            ("old", self.app.new_state(now - hosted_pilot.STATE_LIFETIME - 5)), ("future", self.app.new_state(now + 500))):
+            browser = Browser(self.env)
+            (status, _, _), _ = self.callback(browser, state)
+            self.assertEqual(status, 400, name)
+            self.assertNotIn(self.app.cookie_session, browser.jar, name)
+        self.assertEqual(self.env.stub.calls, before)
+
+    def test_a_good_state_finishes_once_and_a_second_use_is_refused(self):
+        state = self.app.new_state(self.env.clock())
+        a = Browser(self.env)
+        (status, _, _), params = self.callback(a, state)
+        self.assertEqual(status, 303)
+        self.assertIn(state, self.app.spent)
+        calls = self.env.stub.calls
+        again = Browser(self.env)
+        (status, _, _), _ = self.callback(again, state)  # the same state, a fresh assertion for it
+        self.assertEqual(status, 400)
+        self.assertNotIn(self.app.cookie_session, again.jar)
+        self.assertEqual(self.env.stub.calls, calls)
+
+    def test_a_state_is_used_up_even_when_the_rest_of_the_sign_in_fails(self):
+        state = self.app.new_state(self.env.clock())
+        a = Browser(self.env)
+        (status, _, _), _ = self.callback(a, state, **{"openid.claimed_id": "https://evil.example/openid/id/" + STEAM_A})
+        self.assertEqual(status, 400)
+        (status, _, _), _ = self.callback(Browser(self.env), state)  # the right assertion, the same state
+        self.assertEqual(status, 400)
+
+    def test_the_state_in_the_cookie_must_be_the_state_in_the_return_address(self):
+        one, two = self.app.new_state(self.env.clock()), self.app.new_state(self.env.clock())
+        a = Browser(self.env)
+        params = self.env.assertion(self.app.return_to(one), STEAM_A)
+        self.env.stub.register(params)
+        a.jar[self.app.cookie_state] = two
+        status, _, _ = a.get(self.env.callback_url(self.app.return_to(one), params))
+        self.assertEqual(status, 400)
+        self.assertEqual(self.env.stub.calls, 0)
+
+    def test_the_table_of_used_states_is_bounded_and_forgets_old_ones_first(self):
+        with mock_patch.object(hosted_pilot, "MAX_SPENT_STATES", 5):
+            now = self.env.clock()
+            states = [self.app.new_state(now) for _ in range(8)]
+            for state in states:
+                self.assertTrue(self.app.spend_state(state, now))
+            self.assertEqual(len(self.app.spent), 5)
+            self.assertEqual(list(self.app.spent), states[3:])
+            self.assertFalse(self.app.spend_state(states[-1], now))
+            self.env.clock.now += hosted_pilot.STATE_LIFETIME + 5  # all of them are too old to be accepted anyway: they are dropped first
+            late = self.app.new_state(self.env.clock())
+            for _ in range(5):
+                self.assertTrue(self.app.spend_state(self.app.new_state(self.env.clock()), self.env.clock()))
+            self.assertTrue(self.app.spend_state(late, self.env.clock()))
+            self.assertLessEqual(len(self.app.spent), 5)
+            self.assertNotIn(states[-1], self.app.spent)
+
+    def test_a_forgotten_state_does_not_let_a_genuine_assertion_be_used_twice(self):
+        state = self.app.new_state(self.env.clock())
+        a = Browser(self.env)
+        (status, _, _), params = self.callback(a, state)
+        self.assertEqual(status, 303)
+        self.app.spent.clear()  # the table lost the state (it was full): the nonce table is the second wall
+        calls = self.env.stub.calls
+        again = Browser(self.env)
+        return_to = self.app.return_to(state)
+        again.jar[self.app.cookie_state] = state
+        status, _, _ = again.get(self.env.callback_url(return_to, params))
+        self.assertEqual(status, 400)
+        self.assertNotIn(self.app.cookie_session, again.jar)
+        self.assertEqual(self.env.stub.calls, calls)
+
+    def test_a_started_state_survives_nothing_but_the_key(self):
+        state, _ = self.app.start_login()
+        other = Env(self).app  # a restart without --keep-sessions has a new key: a state made before it is refused
+        self.assertFalse(other.state_fresh(state, self.env.clock()))
+        self.assertTrue(self.app.state_fresh(state, self.env.clock()))
 
 
 class Capacity(unittest.TestCase):
@@ -2723,9 +3354,9 @@ class Capacity(unittest.TestCase):
         self.assertEqual(self.get_as(env, "198.51.100.1")[0], 503)
         for s in held:
             s.close()
-        self.assertTrue(self.wait(lambda: env.server.in_flight == {}), env.server.in_flight)
+        self.assertTrue(self.wait(lambda: env.server.in_flight == {} and env.server.in_flight_players == {}), (env.server.in_flight, env.server.in_flight_players))
         self.assertEqual(self.get_as(env, "198.51.100.1")[0], 200)
-        self.assertEqual(env.server.in_flight, {})  # an answered request gives its place back too
+        self.assertEqual((env.server.in_flight, env.server.in_flight_players), ({}, {}))  # an answered request gives its places back too
 
     def test_a_missing_or_unusable_forwarded_value_is_counted_against_the_proxy_not_skipped(self):
         env = self.forwarded(per_client=3)
@@ -2776,7 +3407,7 @@ class Capacity(unittest.TestCase):
             self.assertNotIn("127.0.0.1", line)
         self.assertTrue(self.wait(lambda: env.server.active == 0))
         self.assertNotIn("event=request", env.logbuf.getvalue())  # the half-sent request was cut, not run afterwards
-        self.assertEqual(env.server.in_flight, {})
+        self.assertEqual((env.server.in_flight, env.server.in_flight_players), ({}, {}))
         self.assertEqual(Browser(env).get("/")[0], 200)
 
     def test_a_client_whose_headers_arrive_in_time_keeps_the_whole_deadline_for_its_body(self):
@@ -2791,7 +3422,7 @@ class Capacity(unittest.TestCase):
         self.assertEqual(s.recv(1), b"")  # cut by the 3 second deadline
         self.assertTrue(self.wait(lambda: "err=Deadline" in env.logbuf.getvalue()), env.logbuf.getvalue())
         self.assertNotIn("err=Headers", env.logbuf.getvalue())
-        self.assertTrue(self.wait(lambda: env.server.in_flight == {}), env.server.in_flight)
+        self.assertTrue(self.wait(lambda: env.server.in_flight == {} and env.server.in_flight_players == {}), (env.server.in_flight, env.server.in_flight_players))
 
     def test_a_connection_past_the_cap_is_refused_and_normal_requests_work_once_the_idle_ones_are_dropped(self):
         cap = 64  # the cap is a setting (the default is MAX_CONNECTIONS): a small one keeps the test small
@@ -2829,7 +3460,7 @@ class Capacity(unittest.TestCase):
             Hardening.raw(self, env, b"GARBAGE\r\n\r\n")
         self.assertTrue(self.wait(lambda: env.server.active == 0))
         self.assertEqual(Browser(env).get("/")[0], 200)
-        self.assertEqual(env.server.in_flight, {})  # and no client keeps a place of its own either
+        self.assertEqual((env.server.in_flight, env.server.in_flight_players), ({}, {}))  # and no client or player keeps a place either
 
 
 class Sweeper(unittest.TestCase):
@@ -3332,6 +3963,14 @@ class KeepSessions(unittest.TestCase):
         self.folder = os.path.dirname(self.env.state_path)
         self.sessions_file = os.path.join(self.folder, hosted_pilot.SESSIONS_FILE)
         self.key_file = os.path.join(self.folder, hosted_pilot.KEY_FILE)
+
+    def test_a_state_made_before_a_restart_is_refused_although_the_key_is_kept(self):
+        old, _ = self.env.app.start_login()
+        app, _ = self.restart()
+        self.assertEqual(app.key, self.env.app.key)  # the stable key of --keep-sessions
+        self.assertTrue(self.env.app.state_fresh(old, self.env.clock()))
+        self.assertFalse(app.state_fresh(old, self.env.clock()))
+        self.assertTrue(app.state_fresh(app.new_state(self.env.clock()), self.env.clock()))
 
     def restart(self, **kw):
         buf = io.StringIO()

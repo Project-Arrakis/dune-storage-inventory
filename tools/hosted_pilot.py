@@ -25,8 +25,9 @@ What it is not:
     believed about the client's address (--forwarded-header). Without --trusted-proxy only this computer is believed.
 
 What it does (threat model sections 5 to 12):
-  * Steam OpenID sign-in, verified server-side: a one-time `state` bound to the browser by a cookie, the exact return
-    address, the exact Steam claimed id, the signed fields, a fresh unseen nonce, and Steam's own positive answer.
+  * Steam OpenID sign-in, verified server-side: a one-time `state` bound to the browser by a cookie (made by the server's key and the time, so
+    nothing is stored when a sign-in starts; Pilot.new_state), the exact return address, the exact Steam claimed id, the signed fields, a
+    fresh unseen nonce, and Steam's own positive answer.
   * a session is opaque, random, kept on the server, rotated at login, idle and absolute expiry; the datasets a request may
     read are a function of the session alone. The page asks for d1.json, d2.json, ... : a position in the session's own list,
     never a player, an id or a dataset file name (no path, query or header ever carries one).
@@ -80,7 +81,8 @@ STEAM_ID = re.compile(r"7656119[0-9]{10}")
 NONCE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z[!-~]{0,100}")
 REQUIRED_SIGNED = {"op_endpoint", "claimed_id", "identity", "return_to", "response_nonce"}
 TOKEN_FILE = build_hosted.TOKEN_FILE
-STATE = re.compile(r"[0-9a-f]{32}")
+STATE = re.compile(r"[0-9a-f]{64}")  # a sign-in state: 8 hex digits of issue time, 24 random, 32 of keyed MAC (Pilot.new_state); nothing is stored for it
+STATE_LABEL, STATE_LABEL_SESSION = b"state|", b"state-s|"  # what the state's MAC covers besides the state: the second for a state made for a request with a session
 HEX64 = re.compile(r"[0-9a-f]{64}")  # the pepper and every tombstone
 SESSION = re.compile(r"[A-Za-z0-9_-]{43}")
 STATIC = re.compile(r"/portal/(index\.html|css/[a-z]+\.css|js/[a-z]+\.js|img/[a-z]+/[a-z0-9]+\.png)")  # img: the pictures under portal/img, by exact name
@@ -114,12 +116,12 @@ IDLE_EXPIRY = 12 * 3600
 ABSOLUTE_EXPIRY = 7 * 24 * 3600
 MAX_LINKS_FILE = 16 << 20    # the most the portal reads or rewrites as a link table
 MAX_BODY = 2048
+BODY_WAIT = 3.0              # seconds a request with a session may take to send its (at most MAX_BODY) bytes after its headers
 MAX_QUERY = 4096
 MAX_DATASET = 8 << 20
 CACHE_ENTRIES = 256           # parsed datasets kept in memory: at most this many ...
 CACHE_BYTES = 64 << 20        # ... and at most this many bytes in all (the least recently used go first)
-MAX_STATES = 2000
-MAX_STATES_PER_CLIENT = 20   # sign-ins one client (see Limiter.who) may have started and not finished
+MAX_SPENT_STATES = 5000      # sign-in states remembered as used, for the length of STATE_LIFETIME (the oldest go first when the table is full)
 MAX_SESSIONS = 5000
 MAX_PLAYER_DATASETS = 20     # datasets of one Steam id; a table that names more is cut here (and flagged)
 MAX_PLAYER_SESSIONS = 5      # one Steam account's sessions; the oldest of its own is dropped for a new one
@@ -147,12 +149,33 @@ ROWS_RETRY_EVERY = 3600      # seconds between the portal's own tries to remove 
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 NEW_ENTRY = "/new/"          # the new page's one entry address: the only address that explains itself to a visitor with no session or while the switch is off
 SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns the vendored page's files on; anything else, or no file, is off
-# name -> (burst, refill per second), counted per rotating keyed hash of the client address; "all" counts everyone together
+# name -> (burst, refill per second), counted per rotating keyed hash of the client address; the shared buckets count everyone together.
 # "static" (the vendored page's files) is counted per client and for everyone together, in buckets of its own: a static request charges
 # neither "read" nor "all", so a page's files cannot use up what the data route needs (sized for a boot of about 50 files and a long scroll
 # of pictures, tests/test_hosted_static.py)
+# The session is looked up BEFORE anything is charged, and it decides what a request draws on (docs/HOSTED-PORTAL-THREAT-MODEL.md section 11):
+#   a request with a valid session is charged its client's own bucket, then its player's ("player", "player_static": one account is one share
+#   however many addresses it uses), then "all" (or "static_all" for the page's files) when the player has data here; a session of a player
+#   with none (anyone with a Steam account has a session) is charged a small bucket of its player ("player_none") and then "none_all", so it
+#   draws on nothing that visitors or players with data need;
+#   a request without a session is charged one small bucket of its client ("anon") and then "anon_all";
+#   "login_all" is the shared budget of starting a sign-in; "callback_all" is the shared budget of the way back from Steam, and a request draws
+#   on it only by using up a state: the one in the browser's cookie, made here, fresh and unused (Pilot.claim_state).
+#   A bucket is empty only for the class it serves.
 DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0),
-                  "static": (400, 40.0), "static_all": (1200, 200.0)}
+                  "static": (400, 40.0), "static_all": (1200, 200.0), "anon": (30, 0.5), "player": (150, 5.0), "player_static": (400, 40.0),
+                  "player_none": (120, 2.0), "none_all": (200, 20.0),
+                  "anon_all": (400, 40.0), "login_all": (400, 40.0), "callback_all": (100, 10.0)}
+# IPv6 clients. One household holds a whole /64, but one rented host holds a /56 or a /48, which would look like 256 or 65,536 clients. When at least
+# NET56_SPREAD different /64 networks of one /56 have been seen in the last NET_WINDOW seconds they are counted as one client (the /56); when at least
+# NET48_SPREAD different /64 networks of one /48 have, as one client (the /48). Only networks that sent a request are counted; nothing is kept but
+# a keyed hash of the /48 and the 16 bits of the network's number inside it, for NET_WINDOW seconds.
+NET_WINDOW = 600
+NET56_SPREAD = 8
+NET48_SPREAD = 32
+NET_FAMILY_MAX = 64          # networks remembered per /48 (more than NET48_SPREAD, so a full list still counts as a spread)
+NET_SWEEP_EVERY = 10         # seconds between two cleanings of a full table of prefixes
+NET_TRACK_MAX = 4000         # /48 prefixes remembered at one time; past that a new one is counted by its /64 until room is made
 
 # What every answer carries. Pages with a form say form-action 'self'; everything else says 'none'.
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
@@ -517,17 +540,71 @@ def client_address(address):
     return str(ip)
 
 
+def ipv6_number(address):
+    """The address as a number when it is a real IPv6 address (not an IPv4-mapped one), else None."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return None
+    if ip.version != 6 or getattr(ip, "ipv4_mapped", None) is not None:
+        return None
+    return int(ip)
+
+
 class Limiter:
-    """A token bucket per (name, client). The client is a keyed hash of the address (see client_address) that changes every day;
-    nothing is stored durably and nothing is logged."""
+    """A token bucket per (name, client). The client is a keyed hash of the address (see client_address and Limiter.width) that changes every
+    day; nothing is stored durably and nothing is logged."""
 
     def __init__(self, limits, key, clock):
-        self.limits, self.key, self.clock = dict(limits), key, clock
+        self.limits, self.key, self.clock = dict(DEFAULT_LIMITS, **limits), key, clock  # a name the caller leaves out has its default
         self.buckets, self.lock = {}, threading.Lock()
+        self.nets_swept = 0.0
+        self.nets, self.nets_lock = {}, threading.Lock()  # keyed hash of a /48 -> {the network's number inside the /48 (16 bits): when it last sent a request}
 
-    def who(self, address):
+    def width(self, number):  # (records that this /64 network sent a request, and says how wide its key is)
+        """The prefix length (64, 56 or 48) an IPv6 address is counted at, and it remembers that this /64 network sent a request now. A /64 is
+        one client until NET56_SPREAD different /64 networks of its /56 (or NET48_SPREAD of its /48) have sent a request within NET_WINDOW seconds:
+        then the whole /56 (or /48) is one client, for everyone in it, until they go quiet. The 48 test comes first."""
+        network = number >> 64
+        inside = network & 0xFFFF
+        label = hmac.new(self.key, b"net|" + (network >> 16).to_bytes(6, "big"), hashlib.sha256).digest()[:12]
+        now = self.clock()
+        with self.nets_lock:
+            seen = self.nets.get(label)
+            if seen is None:
+                if len(self.nets) >= NET_TRACK_MAX:
+                    if now - self.nets_swept >= NET_SWEEP_EVERY:  # a full table is cleaned at most this often, so a stream of new prefixes cannot make each request pay for a scan
+                        self.nets_swept = now
+                        for k in [k for k, v in self.nets.items() if all(now - t > NET_WINDOW for t in v.values())]:
+                            del self.nets[k]
+                    if len(self.nets) >= NET_TRACK_MAX:
+                        return 64  # no room to count this /48: it keeps the /64 key it always had
+                seen = self.nets[label] = {}
+            for n in [n for n, t in seen.items() if now - t > NET_WINDOW]:
+                del seen[n]
+            if inside in seen or len(seen) < NET_FAMILY_MAX:
+                seen[inside] = now
+            in48 = len(seen)  # at most NET_FAMILY_MAX: a full list is still more than NET48_SPREAD
+            in56 = sum(1 for n in seen if n >> 8 == inside >> 8)
+        if in48 >= NET48_SPREAD:
+            return 48
+        return 56 if in56 >= NET56_SPREAD else 64
+
+    def name(self, address, collapse=True):
+        """What the client is called before it is hashed: see client_address; an IPv6 address may be its /56 or /48 instead (width), unless
+        collapse is False: a request with a valid session is always counted by its /64 (and by its player), so that another network's
+        crowd cannot use up a signed-in player's own limit. The network is recorded either way."""
+        number = ipv6_number(address)
+        if number is None:
+            return client_address(address)
+        width = self.width(number)
+        if not collapse:
+            width = 64
+        return "%s/%d" % (ipaddress.IPv6Address(number >> (128 - width) << (128 - width)), width)
+
+    def who(self, address, collapse=True):
         day = str(int(self.clock() // 86400)).encode()
-        return hmac.new(self.key + day, client_address(address).encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:20]
+        return hmac.new(self.key + day, self.name(address, collapse).encode("utf-8", "replace"), hashlib.sha256).hexdigest()[:20]
 
     def allow(self, name, who):
         """None when allowed, else the whole seconds to wait."""
@@ -648,7 +725,9 @@ class Pilot:
                     pass
         self.limiter = Limiter(limits or DEFAULT_LIMITS, self.key, clock)
         self.lock = threading.RLock()
-        self.sessions, self.states, self.nonces = {}, {}, {}
+        self.body_wait = BODY_WAIT
+        self.state_key = secrets.token_bytes(32)  # new at every start, kept or not: a state made before a restart fails its MAC (the used-state table and the nonces start empty)
+        self.sessions, self.spent, self.nonces = {}, collections.OrderedDict(), {}  # spent: sign-in states already used (state -> when it was made)
         self.cache, self.cache_bytes = collections.OrderedDict(), 0  # token -> (signature, body or None); see remember()
         self._links, self._revoked, self._signature = Links([], self.key), set(), None
         self._pepper, self._tombstones, self._healthy = None, set(), False
@@ -947,43 +1026,91 @@ class Pilot:
     def return_to(self, state):
         return "%s/auth/callback?state=%s" % (self.origin, state)
 
-    def start_login(self, client=None):
-        """(state, the address to send the browser to). The state is one-time, kept here, and tied to the browser by a cookie.
-        One client (the limiter's key for the address) may hold at most MAX_STATES_PER_CLIENT unfinished sign-ins, so one
-        address cannot fill the table for everybody."""
-        now = self.clock()
+    def new_state(self, now, signed_in=False):
+        """A sign-in state that this server can tell it made, without keeping anything: the time it was made (8 hex digits, whole seconds),
+        24 random hex digits and a 32 digit MAC of those two under a key made at this start (state_key). It is carried in the return address and
+        in the browser's cookie, and nowhere else, so starting a sign-in costs the server no memory at all, whoever starts it and however often.
+        A state made for a request that carried a session has a second label in its MAC: it finishes a sign-in like any other, but it cannot
+        be used up for the budget of the way back (claim_state)."""
+        body = "%08x%s" % (int(now), secrets.token_hex(12))
+        return body + self._state_mac(body, STATE_LABEL_SESSION if signed_in else STATE_LABEL)
+
+    def _state_mac(self, body, label=None):
+        return hmac.new(self.state_key, (label or STATE_LABEL) + body.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+
+    def state_fresh(self, state, now, plain_only=False):
+        """Whether this is a state this server made at this start (the MAC matches) not more than STATE_LIFETIME seconds ago, and not in the future.
+        plain_only: only one made for a request without a session."""
+        if not (isinstance(state, str) and STATE.fullmatch(state)):
+            return False
+        body, mac = state[:32], state[32:]
+        ok = hmac.compare_digest(mac.encode(), self._state_mac(body).encode())
+        if not ok and not plain_only:
+            ok = hmac.compare_digest(mac.encode(), self._state_mac(body, STATE_LABEL_SESSION).encode())
+        return ok and 0 <= now - int(body[:8], 16) <= STATE_LIFETIME
+
+    def claim_state(self, state, cookie_state):
+        """Use up a state for the way back that carries it, if it is the one in the browser's cookie (compared in constant time), made by this
+        server, fresh and not used yet. One step under the lock, so a state is claimed by one request only; the answer is the right to draw on the
+        budget of the way back. finish_login is told which state a request claimed and does not spend it again."""
+        if not (isinstance(state, str) and isinstance(cookie_state, str) and STATE.fullmatch(state)
+                and hmac.compare_digest(state.encode(), cookie_state.encode())):
+            return False
         with self.lock:
-            for s in [s for s, (t, _) in self.states.items() if now - t > STATE_LIFETIME]:
-                del self.states[s]
-            if len(self.states) >= MAX_STATES:
-                return None, None
-            if client is not None and sum(1 for _, c in self.states.values() if c == client) >= MAX_STATES_PER_CLIENT:
-                return None, None
-            state = secrets.token_hex(16)
-            self.states[state] = (now, client)
+            now = self.clock()
+            return self.state_fresh(state, now, plain_only=True) and self.spend_state(state, now)
+
+    def is_linked(self, player):
+        """Whether this player has data served here right now (a memory lookup: no file is read)."""
+        with self.lock:
+            return player in self._links.active
+
+    def spend_state(self, state, now):
+        """Mark a state as used; False when it was used already. The table holds only states that came back with a good MAC and the cookie
+        they were made for, never one that was merely started, and it is kept for STATE_LIFETIME (older states are refused as too old
+        anyway); when it is full the oldest entry goes. A state forgotten that way can come back once more, but a genuine assertion cannot be
+        used twice in any case: its nonce is checked and recorded by finish_login, which is the replay table of the threat model."""
+        with self.lock:
+            if state in self.spent:
+                return False
+            if len(self.spent) >= MAX_SPENT_STATES:
+                for old in [s for s, made in self.spent.items() if now - made > STATE_LIFETIME]:
+                    del self.spent[old]
+                if len(self.spent) >= MAX_SPENT_STATES:
+                    self.spent.popitem(last=False)
+            self.spent[state] = int(state[:8], 16)
+            return True
+
+    def start_login(self, signed_in=False):
+        """(state, the address to send the browser to). The state is stateless (new_state): it is tied to the browser by a cookie, expires
+        after STATE_LIFETIME, and is used once (spend_state)."""
+        state = self.new_state(self.clock(), signed_in)
         query = urlencode({"openid.ns": OPENID_NS, "openid.mode": "checkid_setup", "openid.return_to": self.return_to(state),
                            "openid.realm": self.origin + "/", "openid.identity": IDENTIFIER_SELECT,
                            "openid.claimed_id": IDENTIFIER_SELECT})
         return state, STEAM_ENDPOINT + "?" + query
 
-    def finish_login(self, pairs, cookie_state):
+    def finish_login(self, pairs, cookie_state, claimed=None):
         """The player (a keyed hash) a genuine Steam assertion names, or (None, a coarse error class). Every refusal looks the
-        same to the browser; the class goes to the log only."""
-        params = {}
+        same to the browser; the class goes to the log only. `claimed` is the state this request has already used up (claim_state)."""
+        params, repeated = {}, False
         for key, value in pairs:
             if key == "state" or key.startswith("openid."):
                 if key in params:
-                    return None, "Duplicate"
-                params[key] = value
+                    if key == "state":
+                        return None, "Duplicate"
+                    repeated = True  # refused below, after the state is used up: a state that came back is never usable again
+                else:
+                    params[key] = value
         state = params.get("state")
         if not (isinstance(state, str) and STATE.fullmatch(state) and isinstance(cookie_state, str)
                 and hmac.compare_digest(state.encode(), cookie_state.encode())):
             return None, "State"
         now = self.clock()
-        with self.lock:  # one use: consumed here whatever happens next
-            started = self.states.pop(state, (None, None))[0]
-        if started is None or now - started > STATE_LIFETIME:
+        if not self.state_fresh(state, now) or not (state == claimed or self.spend_state(state, now)):  # one use: consumed here whatever happens next
             return None, "State"
+        if repeated:
+            return None, "Duplicate"
         if params.get("openid.ns") != OPENID_NS or params.get("openid.mode") != "id_res" \
                 or params.get("openid.op_endpoint") != STEAM_ENDPOINT or params.get("openid.return_to") != self.return_to(state):
             return None, "Params"
@@ -1422,6 +1549,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.finished, self.timer, self.header_timer, self.headers_done, self.client_key, self.cutoff = False, None, None, False, None, False
+        self.player_key = None
         deadline = getattr(self.server, "deadline", None)
         if deadline:  # one timer per connection, from accept: a client that sends a byte at a time cannot hold the thread
             self.timer = threading.Timer(deadline, self.cut)
@@ -1459,6 +1587,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.client_key is not None:
             self.server.leave_client(self.client_key)  # the place is given back when the exchange is over, answered or not
             self.client_key = None
+        if self.player_key is not None:
+            self.server.leave_player(self.player_key)
+            self.player_key = None
         super().finish()
 
     def log_message(self, *args):  # the standard log lines hold the address and the whole path: never
@@ -1552,6 +1683,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         value = self.app.session(sid)
         return (sid, value) if value else (None, None)
 
+    def charge(self, own, who, session, shared, linked=True):
+        """None when allowed, else the seconds to wait. The client's own bucket first, then the player's (a session only; a small one when the
+        player has no data here), then the shared one: a noisy client or player cannot spend what others share."""
+        limiter = self.app.limiter
+        wait = limiter.allow(own, who)
+        if wait is None and session is not None:
+            wait = limiter.allow("player_none" if not linked else "player_static" if own == "static" else "player", session["player"])
+        return wait if wait is not None else limiter.allow(shared, "*")
+
+    def shared_bucket(self, path, session, linked, claimed):
+        """The shared bucket a request spends: "all" for a request with a valid session whose player has data here, "none_all" for a session of
+        a player with none. Without a session: "login_all" for the start of a sign-in, "callback_all" for a way back that has used up a state
+        (claimed), "anon_all" for everything else."""
+        if session is not None:
+            return "all" if linked else "none_all"
+        if path == "/login":
+            return "login_all"
+        return "callback_all" if claimed else "anon_all"
+
+    def too_many(self, wait, session):
+        self.event = "limited"
+        body = "" if session is not None else "<p class=\"lead\">Too many requests. Try again in a moment.</p><p>" + SIGN_IN + "</p>"
+        return self.send(429, page("Too many requests", body), extra=[("Retry-After", str(wait))])
+
     # -- dispatch ----------------------------------------------------------------------------------------------
     def do_GET(self):
         self.dispatch("GET")
@@ -1579,14 +1734,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.headers_done = True  # the request line and headers are in: the header deadline is over, the whole-connection one runs on
         if self.header_timer is not None:
             self.header_timer.cancel()
+        self.sid, self.sess = None, None
         try:
-            key = self.app.limiter.who(self.address())
+            self.sid, self.sess = self.session()  # first: the key of the in-flight places is the player's /64 with a session, a visitor's wider prefix without
+            key = self.app.limiter.who(self.address(), collapse=self.sess is None)
             if not self.server.enter_client(key):  # one client may not hold more than its share of the places (every route, signed in or not)
                 self.event, self.err = "limited", "Busy"
                 self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
             else:
                 self.client_key = key
-                self.route(method)
+                if self.sess is not None and method != "POST" and not self.server.enter_player(self.sess["player"]):  # one account may not hold more than a client may, from any number of addresses; a POST (sign out everywhere) always gets through
+                    self.event, self.err = "limited", "Busy"
+                    self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
+                else:
+                    self.player_key = self.sess["player"] if self.sess is not None and method != "POST" else None
+                    self.route(method)
         except Exception as e:  # nothing about the failure reaches the browser or the log but its class
             self.err = type(e).__name__[:40]
             try:
@@ -1604,30 +1766,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.event = "host"
             return self.plain(421, "Misdirected request")
         raw = self.path
-        if len(raw) > MAX_QUERY or not raw.startswith("/") or "\\" in raw or "\x00" in raw:
+        if len(raw) > MAX_QUERY or not raw.startswith("/") or raw.startswith("//") or "\\" in raw or "\x00" in raw:
             self.event = "path"
             return self.plain(404, "Not found")
-        parts = urlsplit(raw)
+        try:
+            parts = urlsplit(raw)
+        except ValueError:  # a target the parser refuses is a visitor's mistake, not a failure here
+            self.event = "path"
+            return self.plain(404, "Not found")
         path = parts.path
         app.check_switch()
         table = app.vendored
         entry = table.get(path) if table is not None and method == "GET" else None  # an exact match on the path as sent, nothing decoded
         if path == NEW_ENTRY and method == "GET":  # the new page's entry address, and only it: a small page for a visitor with no session, and while the switch is off
-            return self.vendored(entry, app.limiter.who(self.address()), self.entry_signed_out, self.entry_switch_off)
+            return self.vendored(entry, self.entry_signed_out, self.entry_switch_off)
         if entry is not None:  # a file of the vendored page: its own limits, no link table, no sweep (it carries no player data)
-            return self.vendored(entry, app.limiter.who(self.address()))
+            return self.vendored(entry)
         key = classic_key(path) if method == "GET" else None
         if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
-            return self.classic(key, app.limiter.who(self.address()), path)
+            return self.classic(key, path)
         app.refresh()  # the link table and the revoked list, and any revoked file that has come back
-        who = app.limiter.who(self.address())
-        bucket = {"/login": "login", "/auth/callback": "callback"}.get(path, "post" if method == "POST" else "read")
-        wait = app.limiter.allow(bucket, who) or app.limiter.allow("all", "*")  # the client's own limit first: a noisy one cannot spend everyone's
-        if wait is not None:
-            self.event = "limited"
-            return self.send(429, page("Too many requests", ""), extra=[("Retry-After", str(wait))])
-        sid, session = self.session()
+        sid, session = self.sid, self.sess  # looked up before anything is charged: a valid session decides what a request draws on
         self.ref = session["ref"] if session else None
+        who = self.client_key  # a session's client is its /64; a visitor's may be a wider prefix (dispatch)
+        linked = session is not None and app.is_linked(session["player"])
+        pairs, claimed = [], None
+        if path == "/auth/callback":  # read once, here: what draws on the budget of the way back is what the sign-in then works on
+            try:
+                pairs = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=60)
+            except ValueError:
+                pairs = []
+            states = [v for k, v in pairs if k == "state"]
+            if session is None and method == "GET" and len(states) == 1 and app.claim_state(states[0], self.cookies().get(app.cookie_state)):
+                claimed = states[0]
+        bucket = {"/login": "login", "/auth/callback": "callback"}.get(path)
+        if bucket is None:
+            bucket = "anon" if session is None else "post" if method == "POST" else "read"
+        wait = self.charge(bucket, who, session, self.shared_bucket(path, session, linked, claimed), linked)
+        if wait is not None:
+            return self.too_many(wait, session)
         if path == "/classic" and method == "GET":  # the classic pages: the same pages and data routes as /portal/, kept at their own address
             self.event = "portal"
             return self.redirect("/classic/", 302)
@@ -1640,10 +1817,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.home(session)
         if path == "/login":
             self.event = "login"
-            return self.login(who)
+            return self.login()
         if path == "/auth/callback":
             self.event = "callback"
-            return self.callback(parts.query, sid)
+            return self.callback(pairs, sid, claimed)
         if DATA.fullmatch(path):
             self.event = "data"
             return self.data(path, session)
@@ -1675,20 +1852,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "<button type=\"submit\" class=\"danger\">Unlink and delete my data</button></form>" % csrf)
         return self.send(200, page("Imperium", "".join(out) + NOTICE), form=True)
 
-    def login(self, who):
-        state, where = self.app.start_login(who)
-        if state is None:
-            return self.plain(503, "Try again later")
+    def login(self):
+        state, where = self.app.start_login(self.sess is not None)
         self.redirect(where, 302, [self.cookie_text(self.app.cookie_state, state, STATE_LIFETIME)])
 
-    def callback(self, query, sid):
+    def callback(self, pairs, sid, claimed=None):
         app = self.app
         clear = [self.cookie_text(app.cookie_state, "", 0)]
-        try:
-            pairs = parse_qsl(query, keep_blank_values=True, max_num_fields=60)
-        except ValueError:
-            pairs = []
-        player, err = app.finish_login(pairs, self.cookies().get(app.cookie_state))
+        player, err = app.finish_login(pairs, self.cookies().get(app.cookie_state), claimed)
         if player is None:
             self.err = err
             return self.send(400, page("Sign-in did not work. Please try again.", "<p>" + SIGN_IN + "</p>"),
@@ -1701,34 +1872,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.ref = app.session(new)["ref"]
         self.redirect("/", 303, clear + [self.cookie_text(app.cookie_session, new, ABSOLUTE_EXPIRY)])
 
-    def vendored(self, entry, who, signed_out=None, switch_off=None):
+    def vendored(self, entry, signed_out=None, switch_off=None):
         """A file of the vendored page, from the table. The client's own static limit comes first, then the shared static one: neither
         is "read" or "all", which the data route spends. A visitor with no session gets the same 404 as any other path, except at the
         entry address (signed_out says what it gets there). A repeat is a 304 on the ETag; every answer carries nosniff and the static
         policy. At most static_cap files are being sent at one moment. entry None is the entry address while the switch is off
         (switch_off answers it, to a signed-in player only: a visitor with no session never learns the state of the switch)."""
         self.event = "vendored"
-        return self.serve_static(who, lambda: entry, hosted_static.STATIC_POLICY, signed_out, switch_off)
+        return self.serve_static(lambda: entry, hosted_static.STATIC_POLICY, signed_out, switch_off)
 
-    def classic(self, key, who, path):
+    def classic(self, key, path):
         """A file of the classic page (build_classic), through the same gate as the vendored files: the static buckets, the session check, the cap on files
         being sent, the ETag and the 304. No session: the page itself ("/portal", "/portal/", "/classic/") sends the visitor to the sign-in home, any other
         file is the plain 404. A page that is not what the server expects is a 500 (err=PageChanged), never a guess. The classic pages keep the strict policy
         of the pages (no font): the typeface is the new page's."""
         self.event = "portal" if key == "/portal/index.html" else "static"
         home = path in ("/portal", "/portal/", "/classic/")
-        return self.serve_static(who, lambda: self.app.classic().get(key), None, (lambda: self.redirect("/")) if home else None)
+        return self.serve_static(lambda: self.app.classic().get(key), None, (lambda: self.redirect("/")) if home else None)
 
-    def serve_static(self, who, find, policy, signed_out=None, switch_off=None):
+    def serve_static(self, find, policy, signed_out=None, switch_off=None):
         """The shared answer of a file from a static table. `find` gives the entry (None is a 404; ValueError is a changed page). A visitor with no session gets
         signed_out() or the plain 404, and never a 304."""
         app = self.app
-        wait = app.limiter.allow("static", who) or app.limiter.allow("static_all", "*")
-        if wait is not None:
-            self.event = "limited"
-            return self.send(429, page("Too many requests", ""), extra=[("Retry-After", str(wait))])
-        sid, session = self.session()
+        sid, session = self.sid, self.sess  # looked up first: only a request with a valid session may spend a session's budgets
         self.ref = session["ref"] if session else None
+        who = self.client_key
+        if session is None:
+            wait = self.charge("anon", who, None, "anon_all")
+        else:
+            linked = app.is_linked(session["player"])
+            wait = self.charge("static", who, session, "static_all" if linked else "none_all", linked)
+        if wait is not None:
+            return self.too_many(wait, session)
         if session is None:
             return signed_out() if signed_out else self.plain(404, "Not found")
         if not app.static_enter():
@@ -1798,11 +1973,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.event is None:
             self.event = "notfound"
             return self.plain(404, "Not found")
+        if session is None:  # nothing to act on: refused before a body is read, so a connection with no session holds no place waiting for one
+            self.err = "Csrf"
+            return self.plain(403, "Refused")
         length = self.headers.get("Content-Length", "")
-        if not length.isdigit() or int(length) > MAX_BODY or \
+        if not re.fullmatch(r"[0-9]{1,5}", length) or int(length) > MAX_BODY or \
                 self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/x-www-form-urlencoded":
             return self.plain(400, "Bad request")
-        form = dict(parse_qsl(self.rfile.read(int(length)).decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=10))
+        need, raw_body, end = int(length), b"", time.monotonic() + app.body_wait  # at most MAX_BODY bytes, in BODY_WAIT seconds in all (not per read)
+        try:
+            while len(raw_body) < need:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(need - len(raw_body))
+                if not chunk:
+                    break
+                raw_body += chunk
+        except TimeoutError:
+            self.err, self.close_connection = "BodyTimeout", True
+            self.connection.settimeout(self.timeout)
+            return self.plain(408, "Request timeout")
+        self.connection.settimeout(self.timeout)
+        form = dict(parse_qsl(raw_body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=10))
         origin_ok = self.headers.get("Origin") == app.origin
         fetch_ok = self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
         token_ok = session is not None and hmac.compare_digest(str(form.get("csrf", "")).encode(), session["csrf"].encode())
@@ -1838,6 +2032,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.tls = tls  # an ssl.SSLContext, or None for plain http (see load_tls)
         self.deadline = deadline  # seconds from accept to the end of the answer, per connection (see Handler.setup)
         self.header_deadline = header_deadline  # seconds from accept until the request line and headers are complete
+        self.in_flight_players = {}  # in-flight connections by player (a keyed hash): the same cap as a client, whatever the number of addresses
         self.per_client, self.in_flight, self.peak_client = per_client, {}, 0  # in-flight connections by limiter key; the most one client had at once
         self.slots = threading.BoundedSemaphore(max_connections)
         self.active, self.refused, self.slot_lock, self.last_busy, self.last_tls = 0, 0, threading.Lock(), None, None
@@ -1911,6 +2106,23 @@ class Server(http.server.ThreadingHTTPServer):
             self.in_flight[key] = n + 1
             self.peak_client = max(self.peak_client, n + 1)
             return True
+
+    def enter_player(self, player):
+        """Take one in-flight place for a signed-in player (at most per_client of them, as for a client). False when they hold that many."""
+        with self.slot_lock:
+            n = self.in_flight_players.get(player, 0)
+            if n >= self.per_client:
+                return False
+            self.in_flight_players[player] = n + 1
+            return True
+
+    def leave_player(self, player):
+        with self.slot_lock:
+            n = self.in_flight_players.get(player, 0) - 1
+            if n > 0:
+                self.in_flight_players[player] = n
+            else:
+                self.in_flight_players.pop(player, None)
 
     def leave_client(self, key):
         with self.slot_lock:
