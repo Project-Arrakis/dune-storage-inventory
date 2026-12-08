@@ -687,22 +687,23 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
             out.update(intel=_num(intel.get("intel")), maxIntel=_num(intel.get("maxIntel")))
         coin = _read_capable(console, base + "solaris-coin", "solarisCoin")
         if coin:
-            out["solarisBackpack"] = _num(coin.get("total"))
+            out["solarisBackpack"] = _amount(coin.get("total"))
         ice = _read_capable(console, base + "processed-ice", "processedIce")  # the new currency, "Ice in backpack" next to Solari
         if ice:
-            out["iceBackpack"] = _num(ice.get("total"))
+            out["iceBackpack"] = _amount(ice.get("total"))
         wallet = console.get(base + "currency")[1]
         rows = wallet.get("rows") if isinstance(wallet, dict) and isinstance(wallet.get("rows"), list) else []
         labels, wallet_rows = [], []
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            label, balance = str(row.get("label", "")).casefold(), _num(row.get("balance"))
+            # a balance in the range of platform ids is no amount (issue 303): the field is left out, the other rows are kept
+            label, balance = str(row.get("label", "")).casefold(), _amount(row.get("balance"))
             labels.append(label[:40])
             if balance is None:
                 continue
             # every currency the route lists, by its label and balance (the route's own currency key is not kept)
-            if _label(row.get("label"), 40) and _amount(balance) is not None and len(wallet_rows) < MAX_CURRENCIES:
+            if _label(row.get("label"), 40) and len(wallet_rows) < MAX_CURRENCIES:
                 wallet_rows.append({"label": _label(row.get("label"), 40), "balance": balance})
             if "house" in label:
                 out.setdefault("houseCredit", balance)
@@ -1236,7 +1237,7 @@ def _exchange_stats(console):
     data = _read_capable(console, "/api/exchange/stats", "exchange")
     if not data:
         return None
-    out = {k: _num(data.get(k)) for k in ("totalListings", "playerListings", "botListings", "uniqueItems")}
+    out = {k: _amount(data.get(k)) for k in ("totalListings", "playerListings", "botListings", "uniqueItems")}
     return {k: v for k, v in out.items() if v is not None} or None
 
 
@@ -1254,12 +1255,13 @@ def _exchange_items(console):
         rows = data.get("rows") if data else None
         if not isinstance(rows, list):
             break
-        total = _num(data.get("totalItems", data.get("totalCount"))) if total is None else total
+        total = _amount(data.get("totalItems", data.get("totalCount"))) if total is None else total
         for r in rows:
             if isinstance(r, dict) and _text(r.get("display_name"), 120):
-                items.append({"displayName": _text(r.get("display_name"), 120), "qualityLevel": _num(r.get("quality_level")),
-                              "listingCount": _num(r.get("listing_count")), "totalUnits": _num(r.get("total_stock")),
-                              "lowestPrice": _num(r.get("lowest_price"))})
+                # the prices and stock are set by other players, server-wide: a figure in the range of platform ids is left out (issue 303)
+                items.append({"displayName": _text(r.get("display_name"), 120), "qualityLevel": _amount(r.get("quality_level")),
+                              "listingCount": _amount(r.get("listing_count")), "totalUnits": _amount(r.get("total_stock")),
+                              "lowestPrice": _amount(r.get("lowest_price"))})
         if len(rows) < 50:
             break
     if not items:
@@ -1274,8 +1276,8 @@ def _market_bot(console):
     buyback = data.get("buyback") if data else None
     if not isinstance(buyback, dict):
         return None
-    out = {"enabled": buyback.get("enabled") if isinstance(buyback.get("enabled"), bool) else None, "buybackPercent": _num(buyback.get("buybackPercent")),
-           "buybackPriceBasis": _text(buyback.get("buybackPriceBasis"), 60), "maxBuys": _num(buyback.get("maxBuys")),
+    out = {"enabled": buyback.get("enabled") if isinstance(buyback.get("enabled"), bool) else None, "buybackPercent": _amount(buyback.get("buybackPercent")),
+           "buybackPriceBasis": _text(buyback.get("buybackPriceBasis"), 60), "maxBuys": _amount(buyback.get("maxBuys")),
            "evaluatedAt": _iso(buyback.get("lastRunAt")), "lastRunStatus": _text(buyback.get("lastRunStatus"), 40)}
     return {k: v for k, v in out.items() if v is not None and v != ""}
 
