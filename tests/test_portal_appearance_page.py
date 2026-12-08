@@ -87,13 +87,21 @@ class AppearancePage(unittest.TestCase):
         page.wait_for_selector("#panel-appearance:not([hidden])")
         return page
 
+    def until(self, page, expression, seconds=10):
+        """Poll an expression in the page (the page's policy forbids the string evaluation page.wait_for_function does)."""
+        for _ in range(int(seconds * 10)):
+            if page.evaluate(expression):
+                return
+            page.wait_for_timeout(100)
+        self.fail("the page never reached: %s" % expression)
+
     def loaded(self, page, count):
         """Every picture is in the page and has its pixels (they are lazy, so each is scrolled to first)."""
         try:
-            page.wait_for_function("n => document.querySelectorAll('#panel-appearance img').length === n", arg=count, timeout=10000)
+            self.until(page, "document.querySelectorAll('#panel-appearance img').length === %d" % count)
             page.evaluate("document.querySelectorAll('#panel-appearance img').forEach(i => i.scrollIntoView())")
-            page.wait_for_function("[...document.querySelectorAll('#panel-appearance img')].every(i => i.complete && i.naturalWidth > 0)", timeout=10000)
-        except Exception:
+            self.until(page, "[...document.querySelectorAll('#panel-appearance img')].every(i => i.complete && i.naturalWidth > 0)")
+        except AssertionError:
             seen = page.evaluate("[...document.querySelectorAll('#panel-appearance img')].map(i => [i.getAttribute('src'), i.currentSrc, i.complete, i.naturalWidth])")
             self.fail("pictures did not load: %s; requests %s; problems %s; text %r" % (seen, [u for u in self.requests if "appearance" in u], self.problems, page.inner_text("#panel-appearance")[:300]))
 
@@ -112,15 +120,15 @@ class AppearancePage(unittest.TestCase):
             self.loaded(page, 2)
             self.check_fit(page, width)
             first = page.eval_on_selector_all("#panel-appearance img", "els => els.map(e => e.getAttribute('src'))")
-            self.assertEqual(first, ["appearance/i1.webp", "appearance/i3.webp"])  # the manifest's hooded default: the avatar and the card
+            self.assertEqual(first, ["data/d1/appearance/i1.webp", "data/d1/appearance/i3.webp"])  # the manifest's hooded default: the avatar and the card
             for alt in page.eval_on_selector_all("#panel-appearance img", "els => els.map(e => e.alt)"):
                 self.assertGreater(len(alt.strip()), 8)
             self.assertEqual(page.get_attribute("#panel-appearance [aria-label=Hood] button:first-of-type", "aria-pressed"), "true")
             page.click("#panel-appearance [aria-label=Hood] button:nth-of-type(2)")
-            page.wait_for_function("document.querySelector('#panel-appearance img').getAttribute('src') === 'appearance/i2.webp'")
+            self.until(page, "document.querySelector('#panel-appearance img').getAttribute('src') === 'data/d1/appearance/i2.webp'")
             self.loaded(page, 2)
             self.check_fit(page, width)
-            self.assertEqual(page.eval_on_selector_all("#panel-appearance img", "els => els.map(e => e.getAttribute('src'))"), ["appearance/i2.webp", "appearance/i4.webp"])
+            self.assertEqual(page.eval_on_selector_all("#panel-appearance img", "els => els.map(e => e.getAttribute('src'))"), ["data/d1/appearance/i2.webp", "data/d1/appearance/i4.webp"])
             self.assertIn("worn", page.inner_text("#panel-appearance").lower())
             self.assertIn("not reported", page.inner_text("#panel-appearance").lower())
             self.assertEqual(self.problems, [])
@@ -136,7 +144,7 @@ class AppearancePage(unittest.TestCase):
         page.keyboard.press("Tab")
         self.assertEqual(page.evaluate("document.activeElement.textContent"), page.inner_text("#panel-appearance [aria-label=Hood] button:nth-of-type(2)"))
         page.keyboard.press("Enter")
-        page.wait_for_function("document.querySelector('#panel-appearance img').getAttribute('src') === 'appearance/i2.webp'")
+        self.until(page, "document.querySelector('#panel-appearance img').getAttribute('src') === 'data/d1/appearance/i2.webp'")
         ring = page.evaluate("(() => { const s = getComputedStyle(document.activeElement); return [s.outlineStyle, parseFloat(s.outlineWidth)]; })()")
         self.assertNotEqual(ring[0], "none")
         self.assertGreater(ring[1], 0)

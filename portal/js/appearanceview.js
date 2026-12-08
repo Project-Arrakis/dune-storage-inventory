@@ -15,11 +15,11 @@ const when = (iso) => `${stamp(iso)}, ${ago(iso)}`;
 const VARIANT_WORDS = { hooded: "Hooded", unhooded: "Unhooded" };
 const VIEW_WORDS = { avatar: "head and shoulders", card: "full body" };
 
-function picture(match, view, characterName) {
+function picture(match, view, characterName, where) {
   const i = match.image, img = document.createElement("img");
   const eyes = i.variant === "unhooded" && i.eyes === "ibad" ? ", Eyes of Ibad" : "";
   img.className = `ap-img ap-${view}`;
-  img.setAttribute("src", i.src); // rebuilt by parse() from the picture's number: nothing from the answer's text
+  img.setAttribute("src", where + i.src); // i.src is rebuilt by parse() from the picture's number: nothing from the answer's text; where is this page's own data folder and the position
   img.setAttribute("alt", maskText(`${characterName || "Character"}, ${i.variant}, ${VIEW_WORDS[view]}${eyes}${i.weapon ? ", holding a weapon" : ""}`));
   img.setAttribute("width", String(i.width));
   img.setAttribute("height", String(i.height));
@@ -58,14 +58,14 @@ export function renderAppearance(feed, id, available, base = "data/") {
   loadAppearance(base, id).then((text) => {
     const model = parse(text);
     if (!model) throw new Error("shape");
-    body.replaceChildren(...draw(model, characterName));
+    body.replaceChildren(...draw(model, characterName, `${base}${id}/`));
   }).catch((e) => {
     body.replaceChildren(h("p", { class: "dim", role: "status" }, e && e.status === 404 ? "No appearance is served for this character here." : "Appearance could not be read right now. Try again after the next update."));
   });
   return panel;
 }
 
-function draw(model, characterName) {
+function draw(model, characterName, where) {
   const out = [];
   const state = { variant: model.defaults.variant, eyes: model.defaults.eyes, weapon: model.displayWeapon ? model.displayWeapon.item : null };
   const weapons = model.gear ? model.gear.weapons : [];
@@ -87,7 +87,7 @@ function draw(model, characterName) {
       if (!match) continue;
       const i = match.image;
       kids.push(h("figure", { class: `ap-frame ap-frame-${view}` },
-        picture(match, view, characterName),
+        picture(match, view, characterName, where),
         h("figcaption", { class: "ap-cap" }, h("span", { class: "ap-cap-view" }, view === "avatar" ? "Avatar" : "Full body"),
           h("span", { class: i.state === "out-of-date" ? "chip warn cut" : "dim" }, i.state === "out-of-date" ? "May be out of date" : `Captured ${when(i.capturedAt)}`),
           i.state === "out-of-date" ? h("span", { class: "dim" }, `Captured ${when(i.capturedAt)}`) : null)));

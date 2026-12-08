@@ -67,7 +67,7 @@ async function open(model, { available = true, status = 200 } = {}) {
   return { document, panel, calls, text: () => panel.textContent.replace(/\s+/g, " ") };
 }
 const click = (el) => el.dispatchEvent(new (el.ownerDocument.defaultView.Event)("click", { bubbles: true }));
-const sources = (t) => [...t.panel.querySelectorAll("img")].map((i) => i.getAttribute("src"));
+const sources = (t) => [...t.panel.querySelectorAll("img")].map((i) => i.getAttribute("src").replace("data/d1/", ""));  // the page puts the data folder and the position in front
 
 test("with no picture the tab says so, shows the gear and offers no toggle", { skip }, async () => {
   const t = await open(answer());
