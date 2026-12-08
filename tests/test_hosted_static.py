@@ -675,28 +675,38 @@ class Answers(unittest.TestCase):
         switch(env, "on\n")
         self.assertEqual(site.a.get("/app.js")[0], 200)
 
-    def test_a_server_that_starts_with_the_switch_on_and_a_wrong_tree_does_not_start(self):
-        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as vendor:
-            write_tree(vendor, SYNTHETIC)
-            with open(os.path.join(vendor, "tau", "app.js"), "wb") as f:
-                f.write(b"tampered")
-            for name, content in (("datasets", None), ("revoked.json", '{"revoked": []}'), ("links.json", '{"links": []}'), ("sw", "on\n")):
-                path = os.path.join(work, name)
-                if content is None:
-                    os.mkdir(path)
-                else:
-                    with open(path, "w", encoding="utf-8") as f:
-                        f.write(content)
-            with self.assertRaises(ValueError) as caught:
-                hosted_pilot.make_server(os.path.join(work, "datasets"), os.path.join(work, "links.json"), os.path.join(work, "revoked.json"),
-                                         port=0, vendor_dir=vendor, switch_file=os.path.join(work, "sw"))
-            self.assertIn("app.js", str(caught.exception))
-            with open(os.path.join(work, "sw"), "w", encoding="utf-8") as f:
-                f.write("off")  # the same tree with the switch off starts: the tree is not looked at
-            server = hosted_pilot.make_server(os.path.join(work, "datasets"), os.path.join(work, "links.json"), os.path.join(work, "revoked.json"),
-                                              port=0, vendor_dir=vendor, switch_file=os.path.join(work, "sw"))
-            self.addCleanup(server.server_close)
-            self.assertIsNone(server.app.vendored)
+    def test_a_server_that_starts_with_the_switch_on_and_a_wrong_tree_starts_with_the_new_routes_off(self):
+        vendor, switch_dir = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, vendor, True)
+        self.addCleanup(shutil.rmtree, switch_dir, True)
+        write_tree(vendor, SYNTHETIC)
+        with open(os.path.join(vendor, "tau", "app.js"), "wb") as f:
+            f.write(b"tampered")
+        switch_file = os.path.join(switch_dir, "sw")
+        with open(switch_file, "w", encoding="utf-8") as f:
+            f.write("on\n")  # already on when the server starts
+        env = Env(self, app_kw=dict(vendor_dir=vendor, switch_file=switch_file))  # make_server must not raise
+        self.assertIsNone(env.app.vendored)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        self.assertEqual(Browser(env).get("/")[0], 200)  # the sign-in page
+        self.assertEqual(a.get("/")[0], 200)
+        self.assertEqual(a.get("/portal/data/d1.json")[0], 200)  # the classic page's data
+        self.assertEqual(a.get("/classic/data/d1.json")[0], 200)
+        self.assertEqual(a.get("/portal/js/load.js")[0], 200)
+        self.assertEqual(a.get("/app.js")[0], 404)  # the new routes are off
+        self.assertEqual(a.get("/new/")[0], 503)
+        text = env.logbuf.getvalue()
+        self.assertEqual(text.count("event=vendored status=500"), 1, text)  # one line, not one per request
+        self.assertIn("err=TableRefused", text)
+        for line in text.strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+            self.assertNotIn("app.js", line)
+        with open(os.path.join(vendor, "tau", "app.js"), "wb") as f:  # put right and flip the switch: the routes come on without a restart
+            f.write(SYNTHETIC["tau/app.js"])
+        switch(env, "off")
+        switch(env, "on\n")
+        self.assertEqual(a.get("/app.js")[0], 200)
 
     def test_the_switch_file_is_beside_the_state_file_by_default_and_the_default_is_off(self):
         env = Env(self)
