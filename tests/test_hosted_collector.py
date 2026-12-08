@@ -1415,7 +1415,8 @@ class Dropped(unittest.TestCase):
         collector = rig.start()
         collector.queue = [{"s": SID_A, "t": int(rig.now - hosted_spool.MAX_AGE - 10)}]
         counts = rig.run()
-        self.assertEqual((counts["built"], counts["dropped"]), (0, 1))
+        self.assertEqual((counts["built"], counts["waiting"]), (0, 0))  # taken out of the queue at the start of the pass (issue 317): no console read, no line
+        self.assertEqual((collector.queue, rig.fake.requests), ([], []))
 
     def test_a_symlink_in_place_of_the_spool_file_is_never_followed(self):
         rig = self.rig
@@ -1839,7 +1840,7 @@ class AdoptHandMadeDatasets(unittest.TestCase):
         first = len(calls)
         self.assertGreaterEqual(first, 1)
         for _ in range(3):
-            rig.now += 400  # past the listing's own cache time, inside the skip time
+            rig.now += rig.collector.list_ttl + 1  # past the listing's own cache time, inside the skip time
             rig.run()
         self.assertEqual(len(calls), first)
 
@@ -2004,7 +2005,7 @@ class RefreshWhenOpened(unittest.TestCase):
     def test_a_character_the_console_no_longer_lists_is_logged_as_not_listed(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
-        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.now += rig.collector.list_ttl + 1  # the list is read again (it is reused for a little longer than a pass and the wait after it) and the refresh is due
         rig.fake.players = []
         rig.ask(SID_A)
         self.assertEqual(rig.run()["refreshed"], 0)

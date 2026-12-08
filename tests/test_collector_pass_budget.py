@@ -244,9 +244,14 @@ class PassBudget(unittest.TestCase):
                 rig.ask(SID_B)  # the oversized first-time build goes first, as every first-time player does
                 if how.startswith("a refresh ask"):
                     rig.ask(SID_A)
-                seen = [rig.run() for _ in range(4)]
+                seen = []
+                for _ in range(8):  # the first pass reads the expired list again before the build, so its cut is not counted (issue 317): three counted cuts come later
+                    seen.append(rig.run())
+                    if not queued(collector):
+                        break
                 log = rig.logbuf.getvalue()
-                self.assertEqual([c["refreshed"] for c in seen], [0, 0, 1, 0], log)  # the others get a pass of their own by the third
+                self.assertEqual([c["refreshed"] for c in seen][:3], [0, 0, 1], log)  # the others get a pass of their own by the third
+                self.assertEqual(sum(c["refreshed"] for c in seen), 1, log)
                 self.assertEqual(sorted(r["steam_id"] for r in rig.rows()), [SID_A], log)  # the oversized build was never written
                 self.assertEqual(queued(collector), [], log)  # and it is set aside, not tried from the start for ever
                 self.assertIn("event=unbuildable err=TimeUp", log)
