@@ -1361,7 +1361,7 @@ class Dropped(unittest.TestCase):
         self.assertEqual(kept, 1)
         self.assertEqual(refused, len(junk))  # every junk line counted, none kept; the 40 copies of the real one are one request
         self.assertEqual([q["s"] for q in collector.queue], [SID_A])
-        self.assertEqual(os.listdir(rig.spool), [])  # the work file is gone
+        self.assertEqual(os.listdir(rig.spool), [hosted_spool.held_name(len(b"".join(junk)) + len(good) * 40)])  # the work file is held for one more pass (issue 309)
 
     def test_a_flood_is_bounded_in_the_queue_in_the_console_reads_and_in_the_builds(self):
         rig = self.rig

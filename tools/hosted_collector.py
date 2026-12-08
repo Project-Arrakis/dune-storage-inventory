@@ -30,7 +30,7 @@ link table. A 429 makes the console client wait as the console asks, but only fo
 that has used --max-seconds starts no new read, keeps its queue and ends (`run-cut err=TimeUp` or `err=SlowDown`), and the next one
 goes on, first-time players first; a console that keeps failing makes the whole run stop and the next one wait longer. The log holds event names and counts only: never an id, a name, a path or a key.
 """
-import argparse, collections, hashlib, hmac, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
+import argparse, collections, hashlib, hmac, itertools, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -131,6 +131,7 @@ PASS_SECONDS = 300           # wall-clock seconds one pass may take before it st
 SLOW_DOWN_SECONDS = 180      # seconds one pass may spend waiting after the console's "slow down" answers, all reads together
 MAX_LIMIT_SECONDS = 86400    # the two limits above are refused past a day at the command line (an absurd value would only fail inside a pass)
 SPOOL_REREADS = 3            # times the spool's work file is read again when it grew while it was being taken in (a late append)
+SPOOL_SCAN = 64              # entries of the spool folder looked at when the collector looks for the file the last pass kept
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
 SCOPE_WARNING = ("the key's scopes were not checked for write access; this collector sends GET requests only, and a key that "
@@ -576,12 +577,18 @@ class Collector:
         """Move the portal's spool file aside and read it. Returns (kept, refused). Lines that are not exactly what the portal
         writes are counted and dropped; the queue is bounded; a Steam id already waiting or recently failed is not added again.
 
-        The asks are in the saved queue before the work file is removed (issue 241): a stop, a kill or a crash after the read loses
+        The asks are in the saved queue before the work file is moved on (issue 241): a stop, a kill or a crash after the read loses
         nothing, because the next start reads the queue (or, if the queue could not be saved, the work file that is still there). A work
         file that grew while it was being taken in (an append that was already under way when it was renamed) is read again, up to
-        SPOOL_REREADS times, before it is removed."""
+        SPOOL_REREADS times.
+
+        The file is then not deleted but kept for one more pass, under the name `requests.held-<N>`, N being the bytes that are in the saved
+        queue (issue 309). The next pass reads what was written after byte N and only then deletes it (held_over). An append that
+        landed after the last size check of this pass, or into a file that could not be read for a moment (the portal creates it and then sets
+        its mode), is therefore still taken in, unless the portal stalls for longer than a whole pass between its open and its write."""
         source, work = os.path.join(self.spool, hosted_spool.FILE), os.path.join(self.spool, hosted_spool.WORK)
         now = int(self.clock())
+        late, late_refused = self.held_over(now)
         try:
             if not os.path.lexists(work):
                 os.rename(source, work)
@@ -591,16 +598,17 @@ class Collector:
             self.log.emit("spool", err="RenameFailed")
         kept = no_room = lines_refused = 0
         keep = False  # the work file stays when the queue could not be saved: the next pass reads it again (an ask is never added twice)
+        taken = 0     # the bytes of the work file that are in the saved queue
         reads = 0
         while True:
-            asks, lines_refused, size = [], 0, None  # the lines refused are those of the last read
+            asks, lines_refused, size, readable = [], 0, None, True  # the lines refused are those of the last read
             if os.path.lexists(work):
                 size = self.spool_size(work)
                 try:
                     asks, lines_refused = hosted_spool.read_asks(work, now)
                 except OSError:
                     self.log.emit("spool", err="Unreadable")
-                    asks, lines_refused = [], 1
+                    asks, lines_refused, readable = [], 1, False
             more, extra = self.take_in(asks, now)
             kept, no_room = kept + more, extra  # the room refusals of the last read: it holds every line the earlier reads did
             if size is None:
@@ -611,18 +619,58 @@ class Collector:
                 self.log.emit("spool", err="StateNotSaved")
                 keep = True
                 break
+            taken = size if readable else taken
             reads += 1
             if reads >= SPOOL_REREADS or self.spool_size(work) in (None, size):
                 break
         if os.path.lexists(work) and not keep:
+            held = os.path.join(self.spool, hosted_spool.held_name(taken))
             try:
-                os.remove(work)
+                if size is None:
+                    raise OSError("not a plain file: nothing of it is queued")  # a link, a pipe or a folder in the file's place goes at once
+                os.rename(work, held)
             except OSError:
-                try:
-                    os.rmdir(work)  # a folder put in the file's place (by anything that can write the spool folder)
-                except OSError:
-                    self.log.emit("spool", err="RemoveFailed")
-        return kept, lines_refused + no_room
+                self.discard(work)
+        return kept + late, lines_refused + no_room + late_refused
+
+    def held_over(self, now):
+        """The file the last pass kept (`requests.held-<N>`, see ingest): read what was written after byte N into the queue, save the
+        queue, and only then delete the file. Returns (asks added, lines refused). When the queue cannot be saved the file stays, and the
+        next pass reads the same part again (an ask already waiting is never added twice). A file that cannot be read is deleted,
+        a pass later than it used to be."""
+        try:
+            with os.scandir(self.spool) as entries:
+                found = [(e.name, hosted_spool.held_offset(e.name)) for e in itertools.islice(entries, SPOOL_SCAN)]
+        except OSError:
+            return 0, 0
+        found = sorted((name, at) for name, at in found if at is not None)
+        if not found:
+            return 0, 0
+        path = os.path.join(self.spool, found[0][0])
+        asks, refused = [], 0
+        try:
+            asks, refused = hosted_spool.read_asks(path, now, found[0][1])
+        except OSError:
+            self.log.emit("spool", err="Unreadable")
+            refused = 1
+        more, extra = self.take_in(asks, now)
+        try:
+            self.save_state()
+        except OSError:
+            self.log.emit("spool", err="StateNotSaved")
+            return more, refused + extra
+        self.discard(path)
+        return more, refused + extra
+
+    def discard(self, path):
+        """Delete a spool file of ours, or the folder put in its place (by anything that can write the spool folder)."""
+        try:
+            os.remove(path)
+        except OSError:
+            try:
+                os.rmdir(path)
+            except OSError:
+                self.log.emit("spool", err="RemoveFailed")
 
     @staticmethod
     def spool_size(path):
