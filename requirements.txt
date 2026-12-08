@@ -1,3 +1,5 @@
-# Needed for the portal source (tools/fetch_feed.py, tools/fetch_servers.py) and the page tests.
+# Needed for the portal source (tools/fetch_feed.py, tools/fetch_servers.py) and the page tests. Pillow is for the picture tools (tools/portal_pictures.py,
+# tools/item_pictures.py) and their tests: CI installs it so that the tests that build and measure pictures run there instead of being skipped (issue 251).
 # Everything else uses the standard library only.
 playwright==1.65.3
+Pillow==13.0.0
