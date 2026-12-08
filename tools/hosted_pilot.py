@@ -1806,22 +1806,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """A request target this site never serves (too long, two slashes, a backslash, a NUL, one the parser refuses): a plain 404, but not a
         free one. It is charged like any other request that finds nothing (the client's bucket, then the player's, then the shared one), so a
         flood of them is limited like a flood of any other request."""
-        self.event = "path"
+        return self.refuse("path", 404, "Not found")
+
+    def refuse(self, event, status, text, extra=()):
+        """A fixed answer to a request that is not served (a host name that is not ours, a method this site does not take, a target it never
+        serves): charged first, like a request that finds nothing, so a flood of them is limited and costs the sender something (issue 315)."""
+        self.event = event
         session = self.sess
         linked = session is not None and self.app.is_linked(session["player"])
         wait = self.charge("anon" if session is None else "read", self.client_key, session, self.shared_bucket("", session, linked, None), linked)
         if wait is not None:
             return self.too_many(wait, session)
-        return self.plain(404, "Not found")
+        return self.plain(status, text, extra=list(extra))
 
     def route(self, method):
         app = self.app
         if method == "OTHER":
-            self.event = "method"
-            return self.plain(405, "Only GET and POST", extra=[("Allow", "GET, HEAD, POST")])
+            return self.refuse("method", 405, "Only GET and POST", [("Allow", "GET, HEAD, POST")])
         if (self.headers.get("Host") or "").strip().lower() != app.host:  # a name that points here but is not ours (rebinding)
-            self.event = "host"
-            return self.plain(421, "Misdirected request")
+            return self.refuse("host", 421, "Misdirected request")
         raw = self.path
         if len(raw) > MAX_QUERY or not raw.startswith("/") or raw.startswith("//") or "\\" in raw or "\x00" in raw:
             return self.refuse_path()
