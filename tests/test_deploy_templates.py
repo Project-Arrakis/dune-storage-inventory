@@ -218,6 +218,33 @@ class PathsAndNames(unittest.TestCase):
         self.assertIn("checkout --detach", section)
         self.assertIn("imperium-verify-commit.sh <id>", section)
 
+    def test_the_state_folder_has_the_group_bit_like_the_other_shared_folders(self):
+        # issue 319: the portal rewrites the state file by writing a new one and renaming it; without the group bit the new file takes
+        # the portal's own group and the collector cannot read it after the first deletion
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        section = page[page.index("### 8.4 Folders"):page.index("### 8.4a")]
+        row = [r for r in section.splitlines() if r.startswith("| `/var/lib/imperium/state/")]
+        self.assertEqual(len(row), 1)
+        self.assertIn("`2750`", row[0])
+        self.assertNotIn("`0750`", row[0])
+        for r in section.splitlines():  # the three shared folders and the state folder all carry the group bit
+            if r.startswith(("| `/var/lib/imperium/datasets", "| `/var/lib/imperium/links", "| `/var/lib/imperium/spool")):
+                self.assertIn("`2770`", r)
+        steps = page[page.index("### 8.5 The checklist"):page.index("### 8.6")]
+        install = re.findall(r"install -d [^`]*?/var/lib/imperium/state", steps)
+        self.assertEqual(len(install), 1)
+        self.assertIn("-m 2750 ", install[0])
+        self.assertNotIn("-m 0750", install[0])
+        self.assertNotIn("0750 /var/lib/imperium/state", page)
+
+    def test_both_deletion_drills_read_the_state_file_as_the_collectors_user(self):
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        read_as_collector = "sudo -u imperium-collector cat /var/lib/imperium/state/hosted-revoked.json >/dev/null"
+        drill = page[page.index("**The deletion drill**"):page.index("**The deletion drill**") + 2500]
+        self.assertIn(read_as_collector, drill)
+        step13 = re.search(r"^13\. \*\*Before this goes beyond you:.*$", page, re.M).group(0)
+        self.assertIn(read_as_collector, step13)
+
     def test_no_template_is_a_secret_or_a_live_value(self):
         for path in deploy_files():
             text = read(path)

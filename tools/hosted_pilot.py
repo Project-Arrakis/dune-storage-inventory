@@ -268,6 +268,19 @@ def parse_proxies(values):
     return frozenset(out)
 
 
+def _take_folders_group(fd, folder):
+    """Give the open file the group of its folder when the two differ and the process may (issue 319). A folder without the group bit
+    (setgid) hands a new file the writer's own primary group, so a file meant for the folder's group to read (the state file, which the
+    collector reads) would stay unreadable for it after a rewrite. Only the group changes, never a mode; where the system or the
+    process does not allow it, nothing changes and nothing is raised."""
+    try:
+        folder_gid = os.stat(folder).st_gid
+        if os.fstat(fd).st_gid != folder_gid:
+            os.fchown(fd, -1, folder_gid)
+    except (AttributeError, OSError):  # no fchown on this platform, or the process is not in that group
+        pass
+
+
 def atomic_write(path, data, mode=None, check=None):
     """Write the whole file or none of it, and make it durable: the temporary file is flushed to disk before the rename, and the
     folder after it (best effort: some platforms cannot open a folder, and then only the first part is done). mode, when given,
@@ -280,6 +293,8 @@ def atomic_write(path, data, mode=None, check=None):
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+            if mode is not None and mode & 0o070:
+                _take_folders_group(f.fileno(), folder)  # before the mode: a group-readable file must be in the group that is meant to read it
             if mode is not None and hasattr(os, "fchmod"):
                 os.fchmod(f.fileno(), mode)  # only now: a temporary file left by a killed process is never group-readable
         if check is not None:
