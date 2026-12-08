@@ -582,7 +582,7 @@ class Collector:
         file that grew while it was being taken in (an append that was already under way when it was renamed) is read again, up to
         SPOOL_REREADS times.
 
-        The file is then not deleted but kept for one more pass, under the name `requests.held-<N>`, N being the bytes that are in the saved
+        The file is then not deleted but kept for one more pass, under a held name that carries N, the bytes that are in the saved
         queue (issue 309). The next pass reads what was written after byte N and only then deletes it (held_over). An append that
         landed after the last size check of this pass, or into a file that could not be read for a moment (the portal creates it and then sets
         its mode), is therefore still taken in, unless the portal stalls for longer than a whole pass between its open and its write."""
@@ -634,7 +634,7 @@ class Collector:
         return kept + late, lines_refused + no_room + late_refused
 
     def held_over(self, now):
-        """The file the last pass kept (`requests.held-<N>`, see ingest): read what was written after byte N into the queue, save the
+        """The file the last pass kept (the held name of hosted_spool, see ingest): read what was written after byte N into the queue, save the
         queue, and only then delete the file. Returns (asks added, lines refused). When the queue cannot be saved the file stays, and the
         next pass reads the same part again (an ask already waiting is never added twice). A file that cannot be read is deleted,
         a pass later than it used to be."""

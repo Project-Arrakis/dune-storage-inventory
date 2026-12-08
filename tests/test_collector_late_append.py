@@ -127,7 +127,8 @@ class LateAppend(unittest.TestCase):
         (name,) = held_files(rig)
         self.append_to(os.path.join(rig.spool, name), SID_B, now=rig.now)
         state = os.path.join(rig.workdir, hosted_collector.STATE_FILE)
-        os.mkdir(state)  # the state file cannot be written
+        os.remove(state)
+        os.mkdir(state)  # the state file cannot be written: a folder is in its place
         kept, _ = rig.collector.ingest()
         self.assertEqual(kept, 1)
         self.assertIn("event=spool err=StateNotSaved", rig.logbuf.getvalue())

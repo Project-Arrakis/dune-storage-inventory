@@ -1496,7 +1496,10 @@ class Dropped(unittest.TestCase):
         new = made - before
         allowed = (rig.datasets, os.path.dirname(rig.links), rig.workdir)
         for path in new:
-            self.assertIn(os.path.dirname(path), allowed, path)
+            if os.path.dirname(path) == rig.spool:  # the one file the collector leaves in the spool folder: the held file, named by a number it computed (issue 309)
+                self.assertIsNotNone(hosted_spool.held_offset(os.path.basename(path)), path)
+            else:
+                self.assertIn(os.path.dirname(path), allowed, path)
         self.assertFalse(any("passwd" in p for p in made))
 
 
