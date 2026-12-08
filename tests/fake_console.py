@@ -162,6 +162,7 @@ GUILDS = [{"guild_id": "77", "guild_name": "Example Guild", "member_count": 3, "
           {"guild_id": "78", "guild_name": "Example Guild Two", "member_count": 9}]
 GUILD_MEMBERS = [{"character_name": "Tester", "player_id": "NOT-COPIED", "role_id": 1},
                  {"character_name": "Friend One", "player_id": "NOT-COPIED", "role_id": 3}]
+GUILD_MEMBERS_BY_GUILD = {"77": GUILD_MEMBERS}  # guild id -> the rows of its member route (a test may patch more in)
 TABLE = ("DIMENSION  DISPLAY NAME    PASSWORD\n"
          "0          Sietch Example  (unset)\n"
          "1          Sietch Sample   (set)\n")
@@ -275,8 +276,8 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "guilds"] and console.tabs:
             wanted = query.get("q", "").lower()
             return self.reply(200, {"capabilities": {"guilds": True}, "rows": [g for g in GUILDS if wanted in g["guild_name"].lower()]})
-        if parts[:2] == ["api", "guilds"] and parts[3:] == ["members"] and console.tabs and parts[2] == "77":
-            return self.reply(200, {"capabilities": {"guildMembers": True}, "rows": GUILD_MEMBERS})
+        if parts[:2] == ["api", "guilds"] and parts[3:] == ["members"] and console.tabs and parts[2] in GUILD_MEMBERS_BY_GUILD:
+            return self.reply(200, {"capabilities": {"guildMembers": True}, "rows": GUILD_MEMBERS_BY_GUILD[parts[2]]})
         if parts[:2] == ["api", "bases"] and parts[3:] == ["permissions"]:
             base_id = int(parts[2])
             entries = [{"playerId": player, "name": "Made Up", "rank": rank, "label": "x", "canonical": True}
