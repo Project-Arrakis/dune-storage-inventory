@@ -1757,6 +1757,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
         self.log_once()
 
+    def refuse_path(self):
+        """A request target this site never serves (too long, two slashes, a backslash, a NUL, one the parser refuses): a plain 404, but not a
+        free one. It is charged like any other request that finds nothing (the client's bucket, then the player's, then the shared one), so a
+        flood of them is limited like a flood of any other request."""
+        self.event = "path"
+        session = self.sess
+        linked = session is not None and self.app.is_linked(session["player"])
+        wait = self.charge("anon" if session is None else "read", self.client_key, session, self.shared_bucket("", session, linked, None), linked)
+        if wait is not None:
+            return self.too_many(wait, session)
+        return self.plain(404, "Not found")
+
     def route(self, method):
         app = self.app
         if method == "OTHER":
@@ -1767,13 +1779,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.plain(421, "Misdirected request")
         raw = self.path
         if len(raw) > MAX_QUERY or not raw.startswith("/") or raw.startswith("//") or "\\" in raw or "\x00" in raw:
-            self.event = "path"
-            return self.plain(404, "Not found")
+            return self.refuse_path()
         try:
             parts = urlsplit(raw)
         except ValueError:  # a target the parser refuses is a visitor's mistake, not a failure here
-            self.event = "path"
-            return self.plain(404, "Not found")
+            return self.refuse_path()
         path = parts.path
         app.check_switch()
         table = app.vendored
