@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
 
 import hosted_collector, hosted_spool  # noqa: E402
-from test_hosted_collector import SID_A, SID_B, SID_C, Rig  # noqa: E402
+from test_hosted_collector import AGE, SID_A, SID_B, SID_C, Rig  # noqa: E402
 
 
 class StateCannotBeSaved(unittest.TestCase):
@@ -63,16 +63,29 @@ class StateCannotBeSaved(unittest.TestCase):
         rig.ask(SID_B)
         self.assertEqual(rig.run()["built"], 1)  # and the next ask is taken in on the next pass as usual
 
+    def launch(self, rig):
+        """A collector over the rig's folders, as a new process makes one (its own lock, nothing in memory but what its state file holds)."""
+        rig.collector = hosted_collector.build_collector(rig.args, log=hosted_collector.Log(rig.logbuf), find=lambda: AGE,
+                                                         sleep=rig.sleeps.append, clock=lambda: rig.now)
+        self.addCleanup(self.die, rig.collector)
+        return rig.collector
+
+    @staticmethod
+    def die(collector):
+        """The process ends: the system releases its lock."""
+        if collector.lock_fd is not None:
+            os.close(collector.lock_fd)
+            collector.lock_fd = None
+
     def test_the_work_file_a_stopped_process_left_is_read_in_full_by_the_next(self):
         rig = Rig(self)
         path = self.broken(rig)
         rig.ask(SID_A, SID_B)
-        collector = rig.start()
+        collector = self.launch(rig)
         self.assertEqual(collector.ingest(), (2, 0))
-        os.close(collector.lock_fd)  # the process ends with nothing saved
-        collector.lock_fd = None
+        self.die(collector)  # the process ends with nothing saved
         os.rmdir(path)
-        later = rig.start()  # a new process knows nothing of what the old one had in memory
+        later = self.launch(rig)  # a new process knows nothing of what the old one had in memory
         self.assertEqual(later.ingest(), (2, 0))
         self.assertEqual(sorted(q["s"] for q in later.queue), sorted([SID_A, SID_B]))
 
@@ -80,12 +93,11 @@ class StateCannotBeSaved(unittest.TestCase):
         rig = Rig(self)
         self.broken(rig)
         rig.ask(SID_A)
-        collector = rig.start()
+        collector = self.launch(rig)
         self.assertEqual(collector.ingest(), (1, 0))
         work = os.path.join(rig.spool, hosted_spool.WORK)
-        os.remove(work)  # the kept file goes and another, longer one is put in its place: the offset of the first means nothing to it
-        rig.ask(SID_B, SID_C)
-        os.rename(os.path.join(rig.spool, hosted_spool.FILE), work)
+        rig.ask(SID_B, SID_C)  # another, longer file is made while the kept one is still there (so it has another inode) ...
+        os.replace(os.path.join(rig.spool, hosted_spool.FILE), work)  # ... and put in its place: the offset of the first means nothing to it
         self.assertEqual(collector.ingest(), (2, 0))
         self.assertEqual(sorted(q["s"] for q in collector.queue), sorted([SID_A, SID_B, SID_C]))
 
