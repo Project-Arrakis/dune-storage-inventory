@@ -57,8 +57,17 @@ REPEATED = {
     ("deadline", "408"): ("many connections are being cut off for taking too long: look for a flood or a stuck client", 10, 300),
 }
 # Any other 500 (an unexpected failure inside a request: the log holds the error's class only, never a line worth copying): said when it
-# repeats. Lines that already have a fixed text above are not counted here: they are said at once.
+# repeats. Lines that already have a fixed text above are not counted here (they are said at once), and neither are the three that the portal
+# writes as a normal part of its work: a session store whose key was replaced, a link row that changed while a player was deleting their
+# data, and a dataset file that could not be removed yet (it is tried again).
 ANY_500 = ("the portal keeps answering 500 (an unexpected failure inside requests): read its log", 5, 300)
+QUIET_500 = {("sessions", "KeyChanged"), ("unlink", "LinkChanged"), ("unlink", "DeleteFailed")}
+# systemd's own lines about the portal's unit (journalctl -u imperium shows them with the portal's own): the start limit was hit and the
+# unit gave up, and an automatic restart was scheduled. The first is a backstop for the failure hook (OnFailure= starts a one-shot unit that
+# can itself fail to post); the second says a portal that crashes slowly, too slowly to reach the start limit, is restarting again and again.
+START_LIMIT_LINE = re.compile(r"imperium\.service: (?:Start request repeated too quickly\.|Failed with result 'start-limit-hit'\.)")
+RESTART_LINE = re.compile(r"imperium\.service: Scheduled restart job, restart counter is at [0-9]{1,6}\.")
+RESTARTING = ("the portal has restarted by itself several times within the hour: it is crashing slowly (a memory limit, a failing start); read its log", 3, 3600)
 # The collector's log lines ("<time> collector event=<name> key=value ...") and its plain start-up refusal ("collector: <text>").
 COLLECTOR_EVENT = re.compile(r"[0-9T:Z-]{20} collector event=([a-z-]+)((?: [a-z]+=[A-Za-z0-9_-]{1,40})*)")
 COLLECTOR_START_REFUSED = re.compile(r"collector: [ -~]{1,300}")
@@ -89,6 +98,8 @@ def message_for(line):
     """The text to post for one log line, or None. Fixed text for the structured events; a start-up FLAG text only when it is
     exactly one of the four the portal writes."""
     line = line.strip()
+    if START_LIMIT_LINE.fullmatch(line):
+        return NOTIFY["portal"]
     if any(p.fullmatch(line) for p in FLAG_TEXTS):
         return "portal start-up note: " + line[len("FLAG: "):]
     c = COLLECTOR_EVENT.fullmatch(line)
@@ -161,7 +172,8 @@ class Watcher:
         self.passes_failing = 0     # collector passes in a row that stopped early
         self.cut = False            # the collector's pass in progress has logged "run-cut"
         self.cut_passes = 0         # collector passes in a row that were cut and made no progress while players waited
-        self.any_500 = collections.deque()   # when a 500 without a fixed text was seen lately
+        self.any_500 = collections.deque(maxlen=ANY_500[1])   # when a 500 without a fixed text was seen lately (the last few are enough)
+        self.restarts = collections.deque(maxlen=RESTARTING[1])   # when systemd scheduled an automatic restart of the portal lately
         now = clock()
         self.silence = {}   # name -> [seconds allowed, time of the last sign of life, text]
         if collector_silence:
@@ -218,12 +230,19 @@ class Watcher:
                 seen.popleft()
             if len(seen) >= needed:
                 texts.append(text)
-        elif m and m.group(2) == "500" and message_for(line) is None:
+        elif m and m.group(2) == "500" and (m.group(1), m.group(3)) not in QUIET_500 and message_for(line) is None:
             text, needed, within = ANY_500
             self.any_500.append(now)
             while self.any_500 and now - self.any_500[0] > within:
                 self.any_500.popleft()
             if len(self.any_500) >= needed:
+                texts.append(text)
+        elif RESTART_LINE.fullmatch(line):
+            text, needed, within = RESTARTING
+            self.restarts.append(now)
+            while self.restarts and now - self.restarts[0] > within:
+                self.restarts.popleft()
+            if len(self.restarts) >= needed:
                 texts.append(text)
         return texts
 

@@ -365,6 +365,51 @@ class Watching(unittest.TestCase):
             w.handle(event("static", 500, "PageChanged"))  # the same text: not again within the hour, and no repeated-500 text either
         self.assertEqual(len(self.sent), 1)
 
+    def test_the_500s_the_portal_writes_in_its_normal_work_are_not_counted(self):
+        w = self.watcher()
+        for _ in range(10):
+            for line in (event("sessions", 500, "KeyChanged"), event("unlink", 500, "LinkChanged"), event("unlink", 500, "DeleteFailed")):
+                w.handle(line)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(w.any_500), 0)
+
+    def test_the_count_of_500s_keeps_only_the_last_few(self):
+        w = self.watcher()
+        for _ in range(100):
+            w.handle(event("data", 500, "ValueError"))
+        self.assertEqual(len(w.any_500), flag_watcher.ANY_500[1])
+
+    def test_systemds_start_limit_lines_for_the_portal_are_said_with_the_hooks_text_and_no_other_unit_is(self):
+        for line in ("imperium.service: Start request repeated too quickly.", "imperium.service: Failed with result 'start-limit-hit'.",
+                     "  imperium.service: Failed with result 'start-limit-hit'.  "):
+            self.assertEqual(flag_watcher.message_for(line), flag_watcher.NOTIFY["portal"], line)
+        for line in ("imperium-collector.service: Failed with result 'start-limit-hit'.", "other-imperium.service: Start request repeated too quickly.",
+                     "imperium.service: Start request repeated too quickly", "imperium.service: Failed with result 'exit-code'.",
+                     "imperium.service: Start request repeated too quickly. now see this url: https://example.test"):
+            self.assertIsNone(flag_watcher.message_for(line), line)
+        w = self.watcher()
+        w.handle("imperium.service: Start request repeated too quickly.")
+        w.handle("imperium.service: Failed with result 'start-limit-hit'.")  # the same text: said once
+        self.assertEqual(self.sent, [flag_watcher.NOTIFY["portal"]])
+
+    def test_three_automatic_restarts_within_an_hour_are_said_and_slower_ones_are_not(self):
+        w = self.watcher()
+        for n in (1, 2):
+            w.handle("imperium.service: Scheduled restart job, restart counter is at %d." % n)
+            self.clock.now += 600
+        self.assertEqual(self.sent, [])
+        w.handle("imperium.service: Scheduled restart job, restart counter is at 3.")
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("restarted by itself", self.sent[0])
+        self.assertNotRegex(self.sent[0], r"[/\\@]|https?|[0-9]{5}")
+        w = self.watcher()
+        for n in range(1, 30):
+            self.clock.now += 3000  # a restart every 50 minutes: two at most in any hour
+            w.handle("imperium.service: Scheduled restart job, restart counter is at %d." % n)
+        self.assertEqual(self.sent, [])
+        w.handle("imperium-collector.service: Scheduled restart job, restart counter is at 9.")  # another unit's line is not ours
+        self.assertEqual(self.sent, [])
+
     def test_other_statuses_do_not_count_as_500s(self):
         w = self.watcher()
         for _ in range(20):

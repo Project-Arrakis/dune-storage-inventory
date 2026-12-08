@@ -134,8 +134,9 @@ class PortalUnit(unittest.TestCase):
         self.assertGreaterEqual(burst, 2)
         wait = int(service["RestartSec"][0])
         # the burst-th start comes (burst - 1) waits after the first: it must still be inside the interval, or the limit is never reached
-        self.assertLess((burst - 1) * wait, interval)
-        self.assertLess(burst * wait, interval)
+        self.assertLess(burst * wait, interval)  # `burst` starts pass and the next one is refused: it comes `burst` waits after the first
+        # ... and a short failure that one more restart would cure is not made permanent within seconds: it takes at least two minutes
+        self.assertGreaterEqual(burst * wait, 120)
         self.assertEqual(service.get("Restart"), ["on-failure"])
         self.assertNotIn("OnFailure", service)  # not in [Service]
 
@@ -306,12 +307,38 @@ class TightenedUnits(unittest.TestCase):
         self.assertIn("**Portal alerts (issue 318).**", page)
         paragraph = page[page.index("**Portal alerts (issue 318).**"):]
         paragraph = paragraph[:paragraph.index("\n")]
-        for needle in ("StartLimitIntervalSec=300", "StartLimitBurst=5", "OnFailure=imperium-alert-portal.service", "stays down", "reset-failed imperium",
-                       "err=PageChanged", "five of them come within five minutes", "systemctl start imperium-alert-portal.service"):
+        unit = settings(PORTAL_UNIT)
+        for needle in ("RestartSec=%s" % unit["RestartSec"][0], "StartLimitIntervalSec=%s" % unit["StartLimitIntervalSec"][0],
+                       "StartLimitBurst=%s" % unit["StartLimitBurst"][0]):
+            self.assertIn(needle, paragraph, needle)  # the page's numbers are the template's
+        for needle in ("OnFailure=imperium-alert-portal.service", "stays down", "reset-failed imperium", "ninth", "imperium-portfilter", "inactive, not failed",
+                       "err=PageChanged", "five of them come within five minutes", "start-limit-hit", "Scheduled restart job", "need a start test on a scratch host",
+                       "systemctl start imperium-alert-portal.service"):
             self.assertIn(needle, paragraph, needle)
         seven_a = page[page.index("## 7a."):page.index("## 8. Self-service")]
         self.assertIn("systemctl start imperium-alert-portal.service", seven_a)  # the start test of the new hook
-        self.assertIn("StartLimitBurst=5", page[page.index("4. **The portal's unit matches the template"):])
+        step4 = page[page.index("4. **The portal's unit matches the template"):]
+        self.assertIn("StartLimitBurst=%s" % settings(PORTAL_UNIT)["StartLimitBurst"][0], step4)
+        self.assertIn("StartLimitIntervalSec=%s" % settings(PORTAL_UNIT)["StartLimitIntervalSec"][0], step4)
+
+    def test_the_three_failure_hooks_are_the_same_unit_apart_from_their_name_and_text(self):
+        """Issue 318: the portal's hook was copied from the collector's. A later change to one must not leave the others behind."""
+        def shape(path):
+            name = os.path.basename(path)[len("imperium-alert-"):-len(".service")]
+            s = settings(path)
+            command = re.sub(r"--notify \S+$", "--notify NAME", " ".join(s.pop("ExecStart")))
+            s.pop("Description")
+            block = comment_above(path, "IPAddressDeny")
+            block = block.replace("imperium-flags imperium-alert-collector imperium-alert-backup imperium-alert-portal", "LIST")
+            block = re.sub(r"imperium-alert-%s\b" % name, "imperium-alert-NAME", block)
+            block = re.sub(r"the %s unit" % name, "the NAME unit", block)
+            return command, s, block
+        shapes = [shape(p) for p in ALERT_UNITS]
+        self.assertEqual(len(shapes), 3)
+        for other in shapes[1:]:
+            self.assertEqual(shapes[0][0], other[0])
+            self.assertEqual(shapes[0][1], other[1])
+            self.assertEqual(shapes[0][2], other[2])
 
     def test_each_watcher_unit_names_its_own_start_test_and_the_hooks_no_longer_say_never_started_by_hand(self):
         self.assertIn("self-test", comment_above(FLAGS_UNIT, "IPAddressDeny"))
