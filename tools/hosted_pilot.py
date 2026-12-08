@@ -45,7 +45,7 @@ What it does (threat model sections 5 to 12):
   * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
     shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
   * a connection lives at most REQUEST_DEADLINE seconds (HEADER_DEADLINE of them for the request line and headers), at most MAX_CONNECTIONS
-    are served at once and one client has at most MAX_PER_CLIENT in flight once its headers are read; a timer sweeps revoked
+    are served at once and one client has at most MAX_PER_CLIENT in flight (and one signed-in player at most MAX_PER_PLAYER) once its headers are read; a timer sweeps revoked
     files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
@@ -144,7 +144,8 @@ STATIC_MAX_ACTIVE = 192      # of those, at most this many may be sending a stat
 TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake (only when --tls-cert is used)
 REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
 HEADER_DEADLINE = 10         # of those, seconds a client gets to finish the request line and headers: no address is known before that, so a slow start must not hold a place for the whole 30
-MAX_PER_CLIENT = 48          # connections one client (the limiter's key) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json)
+MAX_PER_CLIENT = 96          # connections one client (the limiter's key: an address, so possibly several players behind it) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json), so two players sharing an address can both boot at once
+MAX_PER_PLAYER = 48          # connections one signed-in player may have in flight, from any number of addresses: one page boot and room for a second tab's first requests
 ROWS_RETRY_EVERY = 3600      # seconds between the portal's own tries to remove the link rows of a player who deleted their data
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 NEW_ENTRY = "/new/"          # the new page's one entry address: the only address that explains itself to a visitor with no session or while the switch is off
@@ -739,9 +740,10 @@ class Pilot:
         self.shell_dir = shell_dir
         self.switch_path = switch_file or os.path.join(os.path.dirname(os.path.abspath(state)), SWITCH_FILE)
         self.vendored, self._switch_signature, self._switch_lock = None, "unread", threading.Lock()
+        self.vendored_failure = None  # why the table could not be built at the last check (a public file name and a reason), for the start-up FLAG line only: never logged, never sent
         self.static_active, self.static_cap, self._static_lock = 0, STATIC_MAX_ACTIVE, threading.Lock()
         self._classic, self._classic_lock = None, threading.Lock()  # the classic page's files (build_classic): read once, on first use, never replaced
-        self.check_switch(strict=True)
+        self.check_switch()  # a switch that is on with files that do not match leaves the new routes off and says so; it never stops the start
         self.refresh()
         self.load_sessions()
 
@@ -755,19 +757,23 @@ class Pilot:
             return None
 
     def refresh(self):
-        """Read the link table and the revoked list again when either file changed. A table that cannot be read or is not
-        what it should be gives nobody anything (it fails closed)."""
+        """Read the link table and the revoked list again when either file changed, and then delete the files the revoked list names. A table
+        that cannot be read or is not what it should be gives nobody anything (it fails closed). Returns whether it read the files again.
+        The deleting is not done on a request that finds nothing changed: it costs one system call for each name ever revoked, under the
+        lock, and the list only grows. The timer (maintain) sweeps every minute, and this does at a change of either file."""
         with self.lock:
             signature = (self._stat(self.links_path), self._stat(self.state_path))
-            if signature != self._signature:
-                self._reload(signature)
+            if signature == self._signature:
+                return False
+            self._reload(signature)
             self.sweep()
+            return True
 
-    def check_switch(self, strict=False):
+    def check_switch(self):
         """Read the switch file again when it changed (one stat per request). "on" builds the table of vendored files, which checks every
         file against the manifest; anything else, a missing file or a table that cannot be built leaves the vendored routes off (fail
-        closed). At start (strict) a switch that is on with a table that cannot be built stops the start with a plain message; later it
-        is one fixed log line and the routes stay off until the file changes again."""
+        closed), at start and later alike: it is one fixed log line and the routes stay off until the file changes again. A bad checkout
+        must not take down the sign-in and the classic page with it (a restart loop), so it never stops the start."""
         if self._stat(self.switch_path) == self._switch_signature:
             return
         with self._switch_lock:
@@ -775,6 +781,7 @@ class Pilot:
             if signature == self._switch_signature:
                 return
             table, failure = None, None
+            self.vendored_failure = None
             if signature is not None and self._switch_is_on():
                 try:
                     table = hosted_static.Table.load(self.vendor_dir, shell_dir=self.shell_dir)
@@ -782,8 +789,7 @@ class Pilot:
                     failure = e
             self._switch_signature, self.vendored = signature, table
             if failure is not None:
-                if strict:
-                    raise ValueError("the new-portal switch is on but the vendored files cannot be served: %s" % failure)
+                self.vendored_failure = str(failure)
                 self.log.emit("vendored", 500, "00000000", err="TableRefused")
 
     def _switch_is_on(self):
@@ -839,11 +845,13 @@ class Pilot:
         return sum(1 for n in names if TOKEN_FILE.fullmatch(n) and n not in self._links.named and n not in self._revoked)
 
     def maintain(self):
-        """The timer's tick (and a test's): read the files again if they changed, delete revoked files, and say once, in one
-        fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the operator decides."""
+        """The timer's tick (and a test's): read the files again if they changed, delete revoked files (the only regular sweep: a request
+        does not), and say once, in one fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the
+        operator decides."""
         try:
             with self.lock:
-                self.refresh()
+                if not self.refresh():  # a refresh that read the files again has just swept
+                    self.sweep()
                 self.finish_deleted_rows()
                 orphans = self.orphans()
                 self.expire_sessions(self.clock())
@@ -1187,7 +1195,8 @@ class Pilot:
         caps as note_request, and at most REFRESH_WINDOW_MAX of the spool's room; at most once per REFRESH_ASK_INTERVAL per player
         (an ask that could not be made counts too, so a full spool is not retried on every reload). The Steam id is read from the
         link table for this one purpose, goes into the one spool line and nowhere else. Never raises and never changes what the
-        request does."""
+        request does. The lock is held for the checks and the counting only: the link file is read and the spool is appended to
+        outside it (the room is counted first and given back when no line is written), so a slow disk does not hold up every request. An unlink that finishes between the check and the append can leave one line for a player who just deleted their data; the collector drops it (it checks the tombstone before it builds and again before it writes), as it did for an ask written just before an unlink."""
         if self.spool is None:
             return
         try:
@@ -1208,15 +1217,22 @@ class Pilot:
                 if len(self.spool_times) >= SPOOL_WINDOW_MAX or len(self.refresh_times) >= REFRESH_WINDOW_MAX:
                     self.log.emit("spool", 429, "00000000", err="Busy")
                     return
-                steam_id = self._steam_id_of(player)
-                if steam_id is None:
-                    return
-                result = hosted_spool.append(self.spool, steam_id, now)
-                if result != "ok":
-                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
-                    return
-                self.spool_times.append(now)
+                self.spool_times.append(now)  # the room is taken before the lock is let go, so two asks cannot both count the same room
                 self.refresh_times.append(now)
+            steam_id, result = self._steam_id_of(player), None
+            if steam_id is not None:
+                result = hosted_spool.append(self.spool, steam_id, now)
+            if result != "ok":
+                with self.lock:
+                    for times in (self.spool_times, self.refresh_times):  # no line was written: the room is given back
+                        try:
+                            times.remove(now)
+                        except ValueError:
+                            pass
+                if steam_id is not None:
+                    self.log.emit("spool", 503, "00000000", err="Full" if result == "full" else "Failed")
+                return
+            with self.lock:
                 snapshot = self.snapshot_time(player)
                 if snapshot is not None and now - snapshot >= SYNC_OLD_ENOUGH:  # a younger snapshot is not rebuilt, so nothing is coming
                     for old in [p for p, t in self.sync_asked.items() if now - t > SYNC_KEEP]:
@@ -1488,7 +1504,7 @@ class Pilot:
                     os.remove(os.path.join(self.datasets, token))
                 except FileNotFoundError:
                     pass
-                except OSError:  # the token is revoked already, so it is never served; the sweep on every request tries again
+                except OSError:  # the token is revoked already, so it is never served; the next sweep of the timer tries again
                     self.log.emit("unlink", 500, "00000000", err="DeleteFailed")
             self._signature = None
             self.refresh()
@@ -1743,7 +1759,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
             else:
                 self.client_key = key
-                if self.sess is not None and method != "POST" and not self.server.enter_player(self.sess["player"]):  # one account may not hold more than a client may, from any number of addresses; a POST (sign out everywhere) always gets through
+                if self.sess is not None and method != "POST" and not self.server.enter_player(self.sess["player"]):  # one account may not hold more than a player may, from any number of addresses; a POST (sign out everywhere) always gets through
                     self.event, self.err = "limited", "Busy"
                     self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
                 else:
@@ -1757,6 +1773,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 pass
         self.log_once()
 
+    def refuse_path(self):
+        """A request target this site never serves (too long, two slashes, a backslash, a NUL, one the parser refuses): a plain 404, but not a
+        free one. It is charged like any other request that finds nothing (the client's bucket, then the player's, then the shared one), so a
+        flood of them is limited like a flood of any other request."""
+        self.event = "path"
+        session = self.sess
+        linked = session is not None and self.app.is_linked(session["player"])
+        wait = self.charge("anon" if session is None else "read", self.client_key, session, self.shared_bucket("", session, linked, None), linked)
+        if wait is not None:
+            return self.too_many(wait, session)
+        return self.plain(404, "Not found")
+
     def route(self, method):
         app = self.app
         if method == "OTHER":
@@ -1767,13 +1795,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.plain(421, "Misdirected request")
         raw = self.path
         if len(raw) > MAX_QUERY or not raw.startswith("/") or raw.startswith("//") or "\\" in raw or "\x00" in raw:
-            self.event = "path"
-            return self.plain(404, "Not found")
+            return self.refuse_path()
         try:
             parts = urlsplit(raw)
         except ValueError:  # a target the parser refuses is a visitor's mistake, not a failure here
-            self.event = "path"
-            return self.plain(404, "Not found")
+            return self.refuse_path()
         path = parts.path
         app.check_switch()
         table = app.vendored
@@ -1785,7 +1811,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         key = classic_key(path) if method == "GET" else None
         if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
             return self.classic(key, path)
-        app.refresh()  # the link table and the revoked list, and any revoked file that has come back
+        app.refresh()  # the link table and the revoked list, when either file changed (a revoked file that has come back is the timer's, issue 237)
         sid, session = self.sid, self.sess  # looked up before anything is charged: a valid session decides what a request draws on
         self.ref = session["ref"] if session else None
         who = self.client_key  # a session's client is its /64; a visitor's may be a wider prefix (dispatch)
@@ -2027,12 +2053,13 @@ class Server(http.server.ThreadingHTTPServer):
     BUSY_LOG_EVERY = 10  # seconds: a flood of refused connections leaves one line per this long, not one per connection
 
     def __init__(self, address, app, deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, tls=None,
-                 header_deadline=HEADER_DEADLINE, per_client=MAX_PER_CLIENT):
+                 header_deadline=HEADER_DEADLINE, per_client=MAX_PER_CLIENT, per_player=MAX_PER_PLAYER):
         self.app = app
         self.tls = tls  # an ssl.SSLContext, or None for plain http (see load_tls)
         self.deadline = deadline  # seconds from accept to the end of the answer, per connection (see Handler.setup)
         self.header_deadline = header_deadline  # seconds from accept until the request line and headers are complete
-        self.in_flight_players = {}  # in-flight connections by player (a keyed hash): the same cap as a client, whatever the number of addresses
+        self.in_flight_players = {}  # in-flight connections by player (a keyed hash): a cap of its own, whatever the number of addresses
+        self.per_player = per_player
         self.per_client, self.in_flight, self.peak_client = per_client, {}, 0  # in-flight connections by limiter key; the most one client had at once
         self.slots = threading.BoundedSemaphore(max_connections)
         self.active, self.refused, self.slot_lock, self.last_busy, self.last_tls = 0, 0, threading.Lock(), None, None
@@ -2108,10 +2135,10 @@ class Server(http.server.ThreadingHTTPServer):
             return True
 
     def enter_player(self, player):
-        """Take one in-flight place for a signed-in player (at most per_client of them, as for a client). False when they hold that many."""
+        """Take one in-flight place for a signed-in player (at most per_player of them). False when they hold that many."""
         with self.slot_lock:
             n = self.in_flight_players.get(player, 0)
-            if n >= self.per_client:
+            if n >= self.per_player:
                 return False
             self.in_flight_players[player] = n + 1
             return True
@@ -2204,7 +2231,7 @@ def tokens_in(folder):
 
 def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=None, allow_network=False, init_state=False,
                 deadline=REQUEST_DEADLINE, max_connections=MAX_CONNECTIONS, sweep_interval=SWEEP_INTERVAL, header_deadline=HEADER_DEADLINE, per_client=MAX_PER_CLIENT,
-                tls_cert=None, tls_key=None, **kw):
+                per_player=MAX_PER_PLAYER, tls_cert=None, tls_key=None, **kw):
     """The server, not yet serving. Listens on this computer unless allow_network, and then needs an https public_url.
 
     The revoked list (state) must already exist: a missing one would serve every dataset a player deleted. init_state=True
@@ -2230,7 +2257,7 @@ def make_server(datasets, links, state, host="127.0.0.1", port=8090, public_url=
         if wildcard or host in ("", "0"):  # a proxy is trusted by its address, so listen on ONE address, not on every interface
             raise ValueError("with --trusted-proxy, --host must be the one address the proxy connects to, not a wildcard")
     tls = load_tls(tls_cert, tls_key)
-    server = Server((host, port), None, deadline, max_connections, tls, header_deadline, per_client)
+    server = Server((host, port), None, deadline, max_connections, tls, header_deadline, per_client, per_player)
     try:
         if init_state:  # after every check above and the bind: a start that fails leaves nothing behind
             os.makedirs(os.path.dirname(os.path.abspath(state)), exist_ok=True)
@@ -2313,6 +2340,8 @@ def main(argv=None):
         print("FLAG:", flag, file=sys.stderr)
     for note in server.app.notes():
         print("NOTE:", note, file=sys.stderr)
+    if server.app.vendored_failure:  # the log line names only the class; the operator who starts the server sees which file
+        print("FLAG: the switch is on but the new page's files are off:", server.app.vendored_failure, file=sys.stderr)
     print("Imperium pilot: %s/ (Ctrl+C stops it); vendored page files: %s" % (server.app.origin, "on" if server.app.vendored else "off"), flush=True)
     if hasattr(signal, "SIGTERM"):  # systemd stops the service with SIGTERM: leave through the same path as Ctrl+C, so the sessions are saved
         signal.signal(signal.SIGTERM, stop_on_term)
