@@ -46,6 +46,18 @@ It returns one JSON value: `helmetShown`, `eyesOfIbad`, and `items` (each worn a
 - No route reads the pawn's properties, so the hood and Eyes of Ibad flags are not in any answer. The API also has no field for a drawn weapon, because the game does not store one.
 - So the Appearance tab cannot get these from the Console as it stands. Two ways exist: change the Console to return them (a new field on the inventory rows plus a read of the two pawn flags; the Console is the upstream Dune Docker project, so this would be a private fork change only), or read them from the database directly. **Decision (operator, 2026-12-08): the collector reads them from the database itself**, through one function and a login that can only call it. See `tools/look_reader.py`, `deploy/look-db/` and `docs/HOSTED-PORTAL-DEPLOYMENT.md` section 8.11. Until the operator applies that, the tab shows these facts as "Not reported", as before.
 
+## Other cosmetic data in the same database (seen in real data, not live-tested)
+
+| What | Where | Notes |
+|---|---|---|
+| Owned customization unlocks (owned, not applied) | `dune.actors.properties` of the pawn -> `CustomizationLibraryActorComponent` -> `m_UnlockedCustomizationSerializableList` -> `m_UnlockedCustomizationIds`, an array of `{"m_CustomizationId": "<id>"}` | Present on every pawn. This is what the Console's `customizations` route reads. |
+| Vehicle paint / look | the vehicle actor's `m_CustomizationId` (text, `"None"` or an id such as a water-shippers light ornithopter or buggy-nomad look) under the vehicle class's component key in `dune.actors.properties`; `backup_vehicles.customization_id` and `recovered_vehicles.customization_id` for stored vehicles | Vehicle ownership is not `owner_account_id` (null for vehicles): it is `permission_actor` / `permission_actor_rank` rank 1. |
+| Vehicle part dye | `dune.vehicle_modules.stats` -> `FCustomizationStats` -> element 1 -> `SwatchId` | `{}` when none. |
+| Base and building cosmetics | every placeable actor: `m_CurrentSwatchCustomization` (text, `"None"` or a dye pack id) and `m_SandBuildUpColor` (a number, the sand build-up tint) | Ownership goes through the base and permission tables. |
+| Emotes | item stats `FEmoteItemStats` (`EmoteEventTag`, `EmoteOptionalOverrideTags`); inventory types 14 and 27 are the emote and cosmetic containers the Console leaves out of its inventory route | Contents not read. |
+
+Not found: title, emblem, banner (no column or key of those names anywhere); guild or house colors and emblem (`dune.guilds` has id, name, description, faction, creator and two edited-by columns only); face, body type, skin, hair, eye colour (no column, and no key of such a name in any actor; the pawn has exactly ten own keys and eight components). This was a search of names across every table, every non-placeable actor's JSON at any depth and every `items.stats` group; a value hidden under an unrelated name would not show up, and blob values were not read.
+
 ## What is verified and what is not
 
 Verified live, one change at a time: hood/helmet, Eyes of Ibad, applied variant on five worn pieces, swatch on five worn pieces. Verified absent: drawn weapon. Not verified: that the face/body data exists anywhere server-side; the same results on other players (all 108 pawns on the test server have the same ten pawn keys, and the worn-item stats carry `FCustomizationStats` for 100 of 100 players with worn gear).
