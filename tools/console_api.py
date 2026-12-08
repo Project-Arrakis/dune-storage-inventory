@@ -732,9 +732,12 @@ STEAM_LOW, STEAM_HIGH = 76561190000000000, 76561199999999999  # the same shape a
 def _text(value, limit=80):
     """The console's text, trimmed and cut to `limit`, else None. A text shaped like a platform id is no text (issue 238): the hosted
     build refuses a whole dataset for one, so a name that holds one (a guild, a base, a vehicle, a character, a server) is dropped here,
-    at the source, and only that one field is lost. What is kept is what was checked: the check runs after the cut."""
-    text = value.strip()[:limit] if isinstance(value, str) else None
-    return None if text and STEAM_TEXT.search(text) else text
+    at the source, and only that one field is lost. The check runs on the whole trimmed text, before the cut (issue 302): an id that
+    straddles the limit would otherwise keep up to 16 of its 17 digits, so a text that holds one anywhere is dropped whole, never cut."""
+    text = value.strip() if isinstance(value, str) else None
+    if text and STEAM_TEXT.search(text):
+        return None
+    return text[:limit] if text is not None else None
 
 
 def _unshaped(value):
@@ -1497,7 +1500,9 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
     bases, containers, rows = [], [], []
     for b in live:
         base_id, partition = str(b["base_id"]), str(b["partition_id"])
-        sietch = (override.get(partition) or names.get((b["partitionMap"], partition))
+        # the Sietch name (the operator's own or the console's) is cleaned like every other name: one shaped like a platform id would stop
+        # the whole hosted dataset, so it is left out and the numbered name stands (issue 302). Not cut: its length is as it was.
+        sietch = (_unshaped(override.get(partition) or None) or _unshaped(names.get((b["partitionMap"], partition)))
                   or "Partition %s" % partition)
         name = numbered.get(base_id) or b.get("name")
         # a name shaped like a platform id would stop the whole hosted dataset: the field is left out here, at the source (issue 238)

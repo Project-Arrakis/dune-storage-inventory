@@ -124,6 +124,86 @@ class ShapedNames(unittest.TestCase):
                 data, _ = self.built(plant)
                 self.assertEqual(data["player"]["storage"]["bases"][0]["containers"][0]["items"][0]["item"], "OilAaa")  # the rest is there
 
+    def two_bases(self, rig, name5, name6, **row):
+        """The character owns two bases (5 in Sietch 1, 6 in Sietch 2), on the tab and in the storage view, with a box in each."""
+        second = dict(base_row(6, name6), partition_id=2, **row)
+        first = dict(base_row(5, name5), **row)
+        rig.fake.actor_tabs["101"] = tab("101", "Aaa", [first, second], [vehicle_row("VehAaa")], guild="Example Guild")
+        rig.fake.bases[0]["name"] = name5
+        rig.fake.bases.append({"base_id": 6, "name": name6, "map": "HaggaBasin", "owner_name": "Aaa", "partition_id": 2,
+                               "partitionMap": "Survival_1"})
+        rig.fake.rosters[6] = [("101", 1)]
+        for target, new in ((fake_console.BOXES, {6: [{"placeableId": "987610", "name": "BoxCcc", "typeName": "Medium Storage",
+                                                       "items": [{"templateId": "OilCcc", "quantity": 3}]}]}),
+                            (fake_console.SLOTS, {"987610": [{"templateId": "OilCcc", "quantity": 3, "qualityLevel": 0}]})):
+            patch = mock.patch.dict(target, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def table(self, first, second):
+        patch = mock.patch.object(fake_console, "TABLE", "DIMENSION  DISPLAY NAME    PASSWORD\n0          %s  (unset)\n1          %s  (set)\n" % (first, second))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_two_bases_with_names_shaped_like_a_platform_id_each_lose_only_the_name(self):
+        data, _ = self.built(lambda rig: self.two_bases(rig, "Camp " + SHAPED, SHAPED + " Camp"))
+        self.assertEqual(len(data["player"]["bases"]), 2)
+        for base in data["player"]["bases"]:
+            self.assertNotIn("name", base)
+            self.assertEqual(base["type"], "Fief")
+        stored = data["player"]["storage"]["bases"]
+        self.assertEqual([b["name"] for b in stored], ["", ""])
+        self.assertEqual([c["name"] for b in stored for c in b["containers"]], ["BoxAaa", "BoxCcc"])  # the boxes and their items stay
+        self.assertEqual([c["items"][0]["item"] for b in stored for c in b["containers"]], ["OilAaa", "OilCcc"])
+
+    def test_a_sietch_name_shaped_like_a_platform_id_gives_the_numbered_name_and_the_dataset_is_built(self):
+        """Issue 302: the Sietch name reached the dataset unchecked, so one such name made every dataset of that server unusable."""
+        def plant(rig):
+            self.two_bases(rig, "BaseAaa", "BaseCcc")
+            self.table("Sietch " + SHAPED, SHAPED)
+        data, _ = self.built(plant)
+        self.assertEqual([b["sietch"] for b in data["player"]["storage"]["bases"]], ["Partition 1", "Partition 2"])
+        self.assertEqual([b["name"] for b in data["player"]["storage"]["bases"]], ["BaseAaa", "BaseCcc"])  # nothing else was lost
+
+    def test_one_shaped_sietch_name_leaves_the_other_one_alone(self):
+        def plant(rig):
+            self.two_bases(rig, "BaseAaa", "BaseCcc")
+            self.table("Sietch " + SHAPED, "Sietch Sample")
+        data, _ = self.built(plant)
+        self.assertEqual([b["sietch"] for b in data["player"]["storage"]["bases"]], ["Partition 1", "Sietch Sample"])
+
+    def test_an_id_that_straddles_the_length_limit_of_a_name_is_dropped_whole_not_cut(self):
+        """A base name is cut at 120 and a vehicle name at 80; the id begins just before each limit."""
+        def plant(rig):
+            rig.fake.actor_tabs["101"] = tab("101", "Aaa", [base_row(5, "b" * 112 + SHAPED)], [vehicle_row("v" * 72 + SHAPED)], guild="Example Guild")
+        data, _ = self.built(plant)
+        self.assertNotIn("name", data["player"]["bases"][0])
+        self.assertNotIn("b" * 100, json.dumps(data))  # the long name is gone whole, not kept without its tail
+        self.assertNotIn("v" * 72, json.dumps(data))
+        self.assertNotIn("7656119", json.dumps(data))  # not even the start of the id is left
+
+    def test_every_carried_text_field_at_once_with_two_bases_and_the_sietch_still_builds_the_dataset(self):
+        def plant(rig):
+            self.two_bases(rig, "Camp " + SHAPED, SHAPED, base_type="Type " + SHAPED, map="Map" + SHAPED)
+            found = rig.fake.actor_tabs["101"]
+            found[""]["player"].update(character_name="Aaa " + SHAPED, faction="House " + SHAPED, map="Map" + SHAPED, guild=SHAPED)
+            found["vehicles"]["rows"] = [dict(vehicle_row("Hopper " + SHAPED), type="Type " + SHAPED, map="Map" + SHAPED)]
+            rig.fake.players[0] = ("101", "Aaa " + SHAPED)
+            for mine in (rig.fake.bases[0], rig.fake.bases[2]):  # bases 5 and 6, the character's two (base 8 is another player's)
+                mine["owner_name"], mine["map"] = "Aaa " + SHAPED, "Map" + SHAPED
+            rig.fake.title = "Server " + SHAPED
+            fake_console.BOXES[5][0]["name"] = "Crate " + SHAPED
+            fake_console.BOXES[6][0]["name"] = SHAPED
+            self.table("Sietch " + SHAPED, SHAPED + " Sietch")
+            patch = mock.patch.object(fake_console, "GUILDS", [{"guild_id": "79", "guild_name": SHAPED, "member_count": 2}])
+            patch.start()
+            self.addCleanup(patch.stop)
+        data, _ = self.built(plant)
+        stored = data["player"]["storage"]["bases"]
+        self.assertEqual(len(stored), 2)
+        self.assertEqual([b["sietch"] for b in stored], ["Partition 1", "Partition 2"])
+        self.assertEqual([c["items"][0]["item"] for b in stored for c in b["containers"]], ["OilAaa", "OilCcc"])
+
     def test_the_last_check_is_still_there_for_a_name_that_gets_past_the_cleaner(self):
         data, rig = self.built(lambda rig: None)
         data["player"]["overview"]["somethingNew"] = SHAPED
@@ -144,12 +224,41 @@ class Cleaner(unittest.TestCase):
         for value in (None, 5, 5.5, ["x"], {"a": 1}):
             self.assertIsNone(console_api._text(value))
 
-    def test_text_checks_what_it_keeps_so_an_id_cut_in_two_is_no_id(self):
-        long_name = "x" * 70 + SHAPED  # the id starts at 70: the cut at 80 leaves ten of its seventeen digits
-        kept = console_api._text(long_name, 80)
-        self.assertEqual(len(kept), 80)
-        self.assertNotRegex(kept, console_api.STEAM_TEXT)
-        self.assertIsNone(console_api._text(long_name, 100))  # whole inside the limit: dropped
+    def test_text_checks_the_whole_text_before_the_cut_so_an_id_cut_in_two_is_dropped_whole(self):
+        """Issue 302: the check used to run after the cut, so an id that straddled the limit kept up to 16 of its 17 digits."""
+        for limit in (1, 8, 40, 80, 120, 200):
+            for start in range(0, limit + 20):  # the id begins before, across and after the limit: every place it can straddle
+                name = "x" * start + SHAPED + "y"
+                self.assertIsNone(console_api._text(name, limit), (limit, start))
+                self.assertIsNone(console_api._label(name, limit), (limit, start))
+        long_name = "x" * 70 + SHAPED  # the id starts at 70: a cut at 80 would keep ten of its seventeen digits
+        self.assertIsNone(console_api._text(long_name, 80))
+        self.assertIsNone(console_api._text(long_name, 100))
+        self.assertIsNone(console_api._text("  " + long_name + "  ", 80))
+
+    def test_text_still_cuts_a_long_name_that_holds_no_id_and_never_to_more_than_the_limit(self):
+        self.assertEqual(console_api._text("x" * 300, 80), "x" * 80)
+        self.assertEqual(console_api._text("  " + "x" * 300, 120), "x" * 120)
+        self.assertEqual(console_api._text("x" * 70 + "7656119" + "012345678", 80), "x" * 70 + "7656119012")  # nine digits: no id; cut as before
+        self.assertEqual(console_api._text("x" * 79 + "yz", 80), "x" * 79 + "y")
+
+    def test_the_id_shape_is_the_same_in_every_tool_that_checks_for_it(self):
+        """Issue 302: the shape lives in several files and nothing tied them together. A change to one without the others would let a text
+        pass one check and stop the dataset at the next, or the other way round."""
+        import hosted_pilot, hosted_spool, make_links  # noqa: E402
+        shape = console_api.STEAM_TEXT
+        for name, other in (("build_hosted.STEAM_ID", build_hosted.STEAM_ID), ("hosted_spool.STEAM_ID", hosted_spool.STEAM_ID),
+                            ("make_links.STEAM_ID", make_links.STEAM_ID), ("hosted_pilot.STEAM_ID", hosted_pilot.STEAM_ID)):
+            self.assertEqual((other.pattern, other.flags), (shape.pattern, shape.flags), name)
+        self.assertEqual((console_api.STEAM_LOW, console_api.STEAM_HIGH), (build_hosted.STEAM_LOW, build_hosted.STEAM_HIGH))
+        # and they agree on what they see: the made-up id, with text around it, is found by both; a near miss by neither
+        for text, found in (("Camp " + SHAPED, True), (SHAPED + "9", True), ("7656118" + "0123456789", False), ("7656119" + "012345678", False)):
+            self.assertEqual(bool(shape.search(text)), found, text)
+            self.assertEqual(bool(build_hosted.STEAM_ID.search(text)), found, text)
+        for number, found in ((int(SHAPED), True), (console_api.STEAM_LOW, True), (console_api.STEAM_HIGH, True),
+                              (console_api.STEAM_LOW - 1, False), (console_api.STEAM_HIGH + 1, False)):
+            self.assertEqual(console_api._amount(number) is None, found, number)
+            self.assertEqual(build_hosted.steam_number(number), found, number)
 
     def test_unshaped_leaves_a_name_whole_and_drops_one_shaped_like_an_id_of_any_type(self):
         self.assertEqual(console_api._unshaped("x" * 300), "x" * 300)  # never cut
@@ -157,6 +266,34 @@ class Cleaner(unittest.TestCase):
         self.assertEqual(console_api._unshaped(12), 12)
         self.assertIsNone(console_api._unshaped("Camp " + SHAPED))
         self.assertIsNone(console_api._unshaped(int(SHAPED)))
+
+
+class SietchOverride(unittest.TestCase):
+    """The operator's own Sietch names (sietches in server.json) are cleaned like the console's (issue 302)."""
+
+    def setUp(self):
+        self.fake = fake_console.FakeConsole()
+        self.addCleanup(self.fake.close)
+
+    def sietches(self, override):
+        console = console_api.Console(self.fake.url, fake_console.KEY, sleep=lambda seconds: None)
+        self.addCleanup(console.close)
+        return [b["sietch"] for b in console_api.fetch(console, "Tester", sietch_override=override)["player"]["bases"]]
+
+    def test_a_shaped_name_of_the_operator_is_set_aside_for_the_consoles_name_or_else_the_numbered_name(self):
+        self.assertEqual(self.sietches({"1": "Mine"}), ["Mine", "Sietch Sample"])
+        # the console is not asked for a partition the operator named, so with every partition named the numbered name stands
+        self.assertEqual(self.sietches({"1": "Mine " + SHAPED, "2": SHAPED}), ["Partition 1", "Partition 2"])
+        # the console was asked for the other partition and named both: its clean name stands
+        self.assertEqual(self.sietches({"1": "Mine " + SHAPED}), ["Sietch Example", "Sietch Sample"])
+
+    def test_with_no_name_from_the_console_a_shaped_name_gives_the_numbered_name(self):
+        self.fake.override["/api/sietches/dimensions"] = (403, {"error": "missing scope"})
+        self.assertEqual(self.sietches({"1": "Mine " + SHAPED, "2": "Camp"}), ["Partition 1", "Camp"])
+
+    def test_a_shaped_name_from_the_console_gives_the_numbered_name(self):
+        with mock.patch.object(fake_console, "TABLE", "DIMENSION  DISPLAY NAME    PASSWORD\n0          Sietch " + SHAPED + "  (unset)\n1          Fine  (set)\n"):
+            self.assertEqual(self.sietches({}), ["Partition 1", "Fine"])
 
 
 if __name__ == "__main__":
