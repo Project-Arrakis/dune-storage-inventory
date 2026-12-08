@@ -127,7 +127,7 @@ test("the display weapon is a choice among the hotbar weapons, the gear panel ma
   assert.deepEqual(sources(t), ["appearance/i1.webp"]);
   assert.match(t.text(), /No full-body picture shows Maula Pistol, so the hands are empty here\./);
   assert.equal(t.panel.querySelector(".chip.ok").textContent, "Display weapon");
-  select.value = "Sword_A";
+  for (const o of select.querySelectorAll("option")) { if (o.getAttribute("value") === "Sword_A") o.setAttribute("selected", ""); else o.removeAttribute("selected"); }  // linkedom's select.value has only a getter
   select.dispatchEvent(new (t.document.defaultView.Event)("change", { bubbles: true }));
   assert.deepEqual(sources(t), ["appearance/i2.webp"]);
   assert.doesNotMatch(t.text(), /No full-body picture shows/);
