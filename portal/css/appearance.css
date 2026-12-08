@@ -1,12 +1,12 @@
 /* The Appearance tab. Colours and sizes come from tokens.css; this file adds layout only, and no inline style is needed (the page policy allows none).
-   A picture sits in a framed tile of the game's night-blue (--c-shot); the caption sits on the page's own surface. */
+   A picture sits in a frame on the page's own surface, with its caption below; no colour is defined here. */
 .ap-stage { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: flex-start; }
 .ap-frame { --cut: 10px; margin: 0; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; max-width: 100%;
   background: var(--c-raised);
   border: 1px solid var(--c-hair); }
 .ap-frame-avatar { flex: 0 1 320px; }
 .ap-frame-card { flex: 0 1 420px; }
-.ap-img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(72vh, 680px); margin: 0 auto; background: var(--c-shot); }  /* a picture keeps its own proportions; the tile behind it is the game's own night-blue */
+.ap-img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(72vh, 680px); margin: 0 auto; background: var(--c-art); }  /* a picture keeps its own proportions; the tile behind it (until it has loaded) is the page's art tile */
 .ap-avatar { width: 100%; aspect-ratio: 1; object-fit: cover; }
 .ap-cap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); font-size: var(--t-sm); }
 .ap-cap-view { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: var(--t-track-caps); text-transform: uppercase; color: var(--c-gold); }
