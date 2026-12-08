@@ -265,6 +265,20 @@ The tab shows a player pictures of their own character that they took in the gam
 
 Residual risks: a picture is the player's own face-of-a-character screenshot and can show text the operator did not paint out (the approval step is where it is looked at); the operator's machine holds the source screenshots; an operator mistake puts one player's picture in another's folder (the folder name is a token, never a name, and the approval step shows the picture next to the character it is for).
 
+
+## 11c. The collector's read of look settings from the game database (optional)
+
+This adds one thing the collector never had: a database connection. It is optional (`--look-db`), off unless the operator sets it up, and built to be as small as a connection can be.
+
+| Question | Answer |
+|---|---|
+| What can it reach | One function, `portal_look.look_of(account)`, through a login role that has no table or schema rights, is read-only and has a 5 s statement limit and two connections (`deploy/look-db/look-role.sql`, not applied by the repository). A compromised collector can ask that function for any account's hood flag, Eyes of Ibad flag and worn/hotbar item variants and swatches, and nothing else. It cannot read names, ids, positions, storage, or write. |
+| Whose account | Only the account number of the character the collector already matched to the signed-in Steam id, from that character's own search row (the pinned actor); never a number from the browser or the spool. |
+| What reaches the browser | `helmetShown`, `eyesOfIbad`, and per item `item`, `kind`, `slot`, `variant`, `swatch`; the hosted allow-list cuts anything else and the key names carry no id. Cut again when the Appearance answer is built. |
+| Secrets | The password is in a mode-0600 file named by `PGPASSFILE`, never in an argument or log; TLS is required; the superuser is refused. |
+| Failure | A failed, slow, huge or odd answer is "not read": the tab says Not reported. It never stops a dataset from being built. |
+| Privacy | A character's look is as private as the rest of the dataset (the owner sees it). The portal never stores or serves a picture it did not get from the operator. |
+
 ## 12. Logging, privacy and retention
 
 **Logging (no personal data)**

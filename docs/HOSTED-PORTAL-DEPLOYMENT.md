@@ -345,6 +345,22 @@ The tab works without any of this: with no `--captures` it shows a player their 
 5. **What is not read.** The portal never reads a source screenshot, never decodes a picture and never writes into a player's folder. The check of a picture at serve time is its size, its WebP header and its SHA-256 against the manifest.
 6. **The collector.** The gear read time (`player.inventory.observedAt`) is written by the collector when it runs this version; a dataset built before then has none and the page says when the gear was last read is not reported. Nothing else changes for the collector (no new route, no new scope: the inventory route is already read).
 
+### 8.11 Look settings from the game database (optional; the Appearance tab)
+
+What and why: the Console does not return the hood setting, Eyes of Ibad, or the applied armor variant and swatch of a character, but the game stores them (`docs/APPEARANCE-DATA.md`: where, and how to query). With this step the collector reads exactly those fields and the Appearance tab shows them as saved in the game instead of "Not reported". Without it nothing changes. The drawn weapon is not stored anywhere and is never shown as drawn.
+
+How it is kept narrow:
+- **One function, one login.** `deploy/look-db/look-role.sql` (reviewed and run once by the operator, as the database owner; it is **not applied anywhere by this repository**) creates `portal_look.look_of(account)` and a login role `portal_look_reader` that may call that function and nothing else: no table, no other schema, read-only, a 5 second statement limit, two connections at most. The function is the allow-list: worn and hotbar item keys, slots, variant and swatch, and the two flags. No name, id, position, backpack or stack.
+- **The collector asks for one account at a time**, the account number of the character it already matched to the signed-in Steam id (the player's own search row), through `psql` as a child process: the password is in a file (`PGPASSFILE`, mode 0600) and never on a command line; TLS is required (`verify-full` by default); the child gets a small environment; the answer is capped at 32 KiB and every field is checked again (`tools/look_reader.py`), and once more when the Appearance answer is built.
+- **The superuser is refused** at start-up (`user` may not be `postgres`).
+
+Operator steps (none is done by the repository):
+1. Read `deploy/look-db/look-role.sql`. Replace `CHANGE_ME`, run it once as the database owner on the game database. To undo it: the three `drop` lines at its end.
+2. Allow that role from the collector's host only, over TLS (a `hostssl` line in `pg_hba.conf` for the role and the collector's address); the file explains it. Test as the role: `select portal_look.look_of(<an account>)` works, and `select 1 from dune.actors limit 1` is refused.
+3. Put the password in a file readable only by the collector (`pgpass` line `host:port:dbname:portal_look_reader:password`, mode 0600). Write a small JSON config: `{"host", "port", "dbname": "dune", "user": "portal_look_reader", "passfile": "/path", "sslmode": "verify-full"}`.
+4. Start the collector with `--look-db <that config>` and `psql` installed for its user. A bad config stops start-up with a plain message; a failed read of one player only leaves that player's look settings out (the tab says "Not reported").
+5. Check on one test character: change the hood setting in the game, wait for the next update, reload the Appearance tab: "Helmet shown or hidden" under "Saved in the game" follows it.
+
 ## 9. Deploying a change to the pilot: a generic checklist (added 2026-12-07)
 
 For any host that runs the portal, the collector, the backup and the alert watcher as the templates of section 7a describe. It names no host, address or live port: those belong in the operator's own private runbook, which can add the host's facts under the same step numbers. This repository ships files and does not touch any host; every step below on a production host is the operator's, taken when the operator says so. Nothing here has been run by this repository. Compare each live unit with its template (`systemctl cat <unit>`) before changing it: a live unit may differ from a template, and a difference is settled on purpose, never by copying over it.
