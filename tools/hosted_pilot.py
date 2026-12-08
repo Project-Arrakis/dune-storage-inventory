@@ -740,9 +740,10 @@ class Pilot:
         self.shell_dir = shell_dir
         self.switch_path = switch_file or os.path.join(os.path.dirname(os.path.abspath(state)), SWITCH_FILE)
         self.vendored, self._switch_signature, self._switch_lock = None, "unread", threading.Lock()
+        self.vendored_failure = None  # why the table could not be built at the last check (a public file name and a reason), for the start-up FLAG line only: never logged, never sent
         self.static_active, self.static_cap, self._static_lock = 0, STATIC_MAX_ACTIVE, threading.Lock()
         self._classic, self._classic_lock = None, threading.Lock()  # the classic page's files (build_classic): read once, on first use, never replaced
-        self.check_switch(strict=True)
+        self.check_switch()  # a switch that is on with files that do not match leaves the new routes off and says so; it never stops the start
         self.refresh()
         self.load_sessions()
 
@@ -764,11 +765,11 @@ class Pilot:
                 self._reload(signature)
             self.sweep()
 
-    def check_switch(self, strict=False):
+    def check_switch(self):
         """Read the switch file again when it changed (one stat per request). "on" builds the table of vendored files, which checks every
         file against the manifest; anything else, a missing file or a table that cannot be built leaves the vendored routes off (fail
-        closed). At start (strict) a switch that is on with a table that cannot be built stops the start with a plain message; later it
-        is one fixed log line and the routes stay off until the file changes again."""
+        closed), at start and later alike: it is one fixed log line and the routes stay off until the file changes again. A bad checkout
+        must not take down the sign-in and the classic page with it (a restart loop), so it never stops the start."""
         if self._stat(self.switch_path) == self._switch_signature:
             return
         with self._switch_lock:
@@ -776,6 +777,7 @@ class Pilot:
             if signature == self._switch_signature:
                 return
             table, failure = None, None
+            self.vendored_failure = None
             if signature is not None and self._switch_is_on():
                 try:
                     table = hosted_static.Table.load(self.vendor_dir, shell_dir=self.shell_dir)
@@ -783,8 +785,7 @@ class Pilot:
                     failure = e
             self._switch_signature, self.vendored = signature, table
             if failure is not None:
-                if strict:
-                    raise ValueError("the new-portal switch is on but the vendored files cannot be served: %s" % failure)
+                self.vendored_failure = str(failure)
                 self.log.emit("vendored", 500, "00000000", err="TableRefused")
 
     def _switch_is_on(self):
@@ -2325,6 +2326,8 @@ def main(argv=None):
         print("FLAG:", flag, file=sys.stderr)
     for note in server.app.notes():
         print("NOTE:", note, file=sys.stderr)
+    if server.app.vendored_failure:  # the log line names only the class; the operator who starts the server sees which file
+        print("FLAG: the switch is on but the new page's files are off:", server.app.vendored_failure, file=sys.stderr)
     print("Imperium pilot: %s/ (Ctrl+C stops it); vendored page files: %s" % (server.app.origin, "on" if server.app.vendored else "off"), flush=True)
     if hasattr(signal, "SIGTERM"):  # systemd stops the service with SIGTERM: leave through the same path as Ctrl+C, so the sessions are saved
         signal.signal(signal.SIGTERM, stop_on_term)
