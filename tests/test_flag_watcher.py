@@ -290,7 +290,7 @@ class Watching(unittest.TestCase):
     def cut_pass(self, w, err="TimeUp", **counts):
         """One collector pass as the log shows it: the cut line, then the pass's one `run` line."""
         w.handle(collector_line("run-cut", err=err))
-        fields = dict(kept=0, refused=0, built=0, dropped=0, waiting=5, refreshed=0, adopted=0)
+        fields = dict(kept=0, refused=0, built=0, dropped=0, waiting=5, refreshed=0, adopted=0, listed=0)
         fields.update(counts)
         w.handle(collector_line("run", **fields))
 
@@ -314,6 +314,7 @@ class Watching(unittest.TestCase):
 
     def test_a_cut_pass_that_got_work_done_or_left_nobody_waiting_or_a_whole_pass_starts_the_count_again(self):
         for good in (lambda w: self.cut_pass(w, built=1), lambda w: self.cut_pass(w, refreshed=2), lambda w: self.cut_pass(w, waiting=0),
+                     lambda w: self.cut_pass(w, listed=2),  # the pass got further in the player list: a long list being read, not a stall
                      lambda w: w.handle(collector_line("run", kept=0, built=0, waiting=5, refreshed=0))):  # the last one was not cut at all
             w = self.watcher()
             for _ in range(flag_watcher.CUT_PASSES_IN_A_ROW - 1):

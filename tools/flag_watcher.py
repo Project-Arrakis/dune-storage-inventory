@@ -207,9 +207,9 @@ class Watcher:
                 self.passes_failing = self.passes_failing + 1 if self.stopped_early else 0
                 self.stopped_early = False
                 # a pass that ran out of time (or of its slow-down allowance) ends normally: it is failing only when it also built and
-                # refreshed nothing and players are still waiting (a pass that was cut but got work done is a backlog being worked off)
+                # refreshed nothing, got no further in the player list and players are still waiting (a pass that was cut but got work done is a backlog being worked off)
                 fields = dict(f.split("=", 1) for f in c.group(2).split())
-                got_nothing = all(fields.get(k, "0") == "0" for k in ("built", "refreshed"))
+                got_nothing = all(fields.get(k, "0") == "0" for k in ("built", "refreshed", "listed"))  # "listed": player list queries answered (a long list read over several passes is progress)
                 waiting = fields.get("waiting", "0") != "0"
                 self.cut_passes = self.cut_passes + 1 if self.cut and got_nothing and waiting else 0
                 self.cut = False

@@ -5,6 +5,7 @@ tests/test_flag_watcher.py feeds the watcher lines that the tests write themselv
 run the real collector against the stand-in console and give the watcher the lines it really logs.
 """
 import io, os, sys, unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
@@ -71,9 +72,26 @@ class RealLog(unittest.TestCase):
         self.collector()
         self.rig.ask(SID_A)
         line = [l for l in self.pass_and_feed() if "event=run " in l][-1]
-        for key in ("built", "refreshed", "waiting"):
+        for key in ("built", "refreshed", "waiting", "listed"):
             self.assertRegex(line, r" %s=[0-9]+" % key)
         self.assertIsNotNone(flag_watcher.COLLECTOR_EVENT.fullmatch(line))
+
+    def test_passes_that_only_get_further_in_a_long_player_list_are_not_said_to_be_stalled(self):
+        """A list that needs more than a few passes is read over several: every one of those passes is cut with nothing built, but each answers
+        queries (`listed` on the run line), so the watcher does not count them."""
+        rig = self.rig
+        rig.fake.players = [("%d" % (3000 + i), c) for i, c in enumerate("abcdefghijklmnopqrstuvwxyz")]
+        rig.fake.platforms, rig.fake.search_cap = {}, 3
+        with mock.patch.object(hosted_collector, "SEARCH_CAP", 3):
+            collector = self.collector(pause=20.0, max_seconds=30)  # two reads a pass: thirteen passes for 27 queries
+            rig.ask(SID_A)
+            lines = []
+            for _ in range(flag_watcher.CUT_PASSES_IN_A_ROW + 2):
+                lines = self.pass_and_feed()
+        self.assertTrue(any("event=run-cut" in line for line in lines), lines)
+        self.assertRegex([l for l in lines if "event=run " in l][-1], r" listed=2( |$)")
+        self.assertEqual((self.sent, self.watcher.cut_passes), ([], 0))
+        self.assertEqual(len(collector.queue), 1)
 
 
 if __name__ == "__main__":

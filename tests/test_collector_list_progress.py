@@ -8,7 +8,7 @@ their own (a read costs `pause` seconds of it, so a pass of 30 seconds with a pa
 long: the console answers three rows to a search at most, so the list is read as "", then one query per letter until the console's own total is met.
 Every Steam id is built from parts so that no public-safety scan reads it as real.
 """
-import os, sys, unittest
+import collections, os, sys, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,7 +59,7 @@ class Progress(Base):
         self.assertIn("event=run-cut err=TimeUp", rig.logbuf.getvalue())
         self.assertEqual(collector.listing, {})  # not finished: there is no list yet, whatever has been read
         rig.run()
-        self.assertEqual(rig.fake.searches, ["", "a", "b"])  # the second pass went on with "b": it did not begin again
+        self.assertEqual(rig.fake.searches, ["", "a", "b", ""])  # the second pass went on with "b" (it did not begin again), then asked the total once more
         self.assertEqual(len(collector.listing), 5)
         log = rig.logbuf.getvalue()
         self.assertEqual(log.count("event=listing listed=5 total=5"), 1, log)
@@ -82,7 +82,7 @@ class Progress(Base):
             asked.append(collector.list_walk.asked if collector.list_walk else None)
         self.assertEqual(asked, [2, 4, 6, 8, 10, None], rig.logbuf.getvalue())  # six passes; None once the walk is done and the list is kept
         self.assertEqual(len(collector.listing), 10)
-        self.assertEqual(rig.fake.searches, [""] + list("abcdefghij"))  # nothing was asked twice
+        self.assertEqual(rig.fake.searches, [""] + list("abcdefghij") + [""])  # nothing was asked twice, but the total, once more when the walk was done
         self.assertEqual(rig.logbuf.getvalue().count("event=listing-partial"), 5)  # one line each time a pass left the walk unfinished
 
     def test_a_list_that_is_not_finished_is_never_taken_for_the_whole_one(self):
@@ -219,11 +219,17 @@ class Erasure(Base):
         self.tombstone_for(rig, SID_A)
         self.crowd(rig, FIVE)
         rig.now += 2 * 3600  # the dataset is due and the list has expired
+        walk = hosted_collector.ListWalk(rig.now)  # a half-read list is waiting: three rows read, the queries from "a" still to ask
+        walk.seen, walk.asked, walk.todo, walk.passes = {"2001": "x1", "2002": "x2", "2003": "x3"}, 1, collections.deque("abc"), 1
+        collector.list_walk = walk
         collector.pause, collector.max_seconds = 20.0, 30
+        reads = len(rig.fake.requests)
         rig.run()
         self.assertFalse(os.path.exists(path))  # not written back
         self.assertEqual(collector.built, {})  # forgotten, as before
-        self.assertEqual(collector.list_walk, None)  # and no list was read for it
+        self.assertIs(collector.list_walk, walk)  # the walk was not touched ...
+        self.assertEqual((walk.asked, list(walk.todo), len(walk.seen)), (1, ["a", "b", "c"], 3))
+        self.assertEqual(len(rig.fake.requests), reads)  # ... and not one read was made for the deleted player
 
 
 class WhoUsedTheTime(Base):
@@ -253,6 +259,157 @@ class WhoUsedTheTime(Base):
         rig.ask(SID_B)
         rig.run()
         self.assertEqual(collector.cuts, {collector.hash_of(SID_B): 1}, rig.logbuf.getvalue())  # nothing before the build used the pass
+
+class WalkEdges(Base):
+    def test_a_failure_that_is_not_the_clock_leaves_the_walk_where_it_was(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        collector = self.launch(rig, clock, pause=0.0)
+        rig.fake.override["/api/players/search?q=b&page=0&pageSize=%d" % CAP] = (500, {})  # the console fails on the third query
+        rig.ask(SID_B)
+        rig.run()
+        self.assertIn("event=run-stopped err=PlayersUnavailable", rig.logbuf.getvalue())
+        self.assertEqual((collector.list_walk.asked, collector.list_walk.todo[0], len(collector.list_walk.seen)), (2, "b", 4))
+        self.assertEqual(collector.listing, {})
+        del rig.fake.override["/api/players/search?q=b&page=0&pageSize=%d" % CAP]
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+        self.assertEqual(rig.fake.searches[:3], ["", "a", "b"])  # the failed query was asked again, nothing before it was
+
+    def test_the_query_limit_holds_for_the_whole_walk_not_for_each_pass(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, [("%d" % (3000 + i), c) for i, c in enumerate("abcdefghij")])
+        rig.fake.platforms = {}
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=30)  # two reads a pass
+        rig.ask(SID_A)
+        with mock.patch.object(hosted_collector, "MAX_LIST_QUERIES", 4):
+            for _ in range(6):
+                if collector.listing:
+                    break
+                rig.run()
+        self.assertEqual(rig.fake.searches, ["", "a", "b", "c"])  # four queries in all, over two passes
+        self.assertIn("event=listing-incomplete listed=3 total=10", rig.logbuf.getvalue())
+        self.assertEqual(len(collector.listing), 3)
+
+    def test_a_character_made_while_the_walk_went_on_is_not_left_out_of_the_list(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=30)
+        rig.ask(SID_B)
+        rig.run()
+        self.assertEqual(collector.list_walk.total, 5)
+        rig.fake.players.append(("2005", "Ddd"))  # made after the first answer was read
+        collector.pause, collector.max_seconds = 0.0, 300
+        rig.run()
+        self.assertIn("Ddd", collector.listing.values())  # the old total of 5 was reached with queries left: the total was asked again
+        self.assertEqual(len(collector.listing), 6)
+        self.assertEqual(rig.fake.searches[:6], ["", "a", "b", "", "c", "d"])
+        self.assertNotIn("listing-incomplete", rig.logbuf.getvalue())
+
+    def test_a_character_the_walk_cannot_reach_is_said_to_be_missing_from_the_list(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=30)
+        rig.ask(SID_B)
+        rig.run()
+        rig.fake.players.append(("2005", "魔法"))  # a name with none of the characters the walk tries
+        collector.pause, collector.max_seconds = 0.0, 300
+        rig.run()
+        self.assertEqual(len(collector.listing), 5)
+        self.assertIn("event=listing-incomplete listed=5 total=6", rig.logbuf.getvalue())
+
+    def test_a_walk_that_is_dropped_for_its_age_says_so(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=30)
+        rig.ask(SID_B)
+        rig.run()
+        rig.now += collector.partial_ttl + 1
+        rig.run()
+        self.assertIn("event=listing-restart listed=4 queries=2", rig.logbuf.getvalue())
+
+    def test_the_run_line_counts_the_list_queries_a_pass_answered(self):
+        rig, clock = Rig(self), Clock()
+        self.crowd(rig, FIVE)
+        self.launch(rig, clock, pause=20.0, max_seconds=30)
+        rig.ask(SID_B)
+        rig.run()
+        rig.run()
+        runs = [l for l in rig.logbuf.getvalue().splitlines() if "event=run " in l]
+        self.assertRegex(runs[0], r" listed=2( |$)")
+        self.assertRegex(runs[1], r" listed=0( |$)")  # "b" completes the list (and the total is asked once more): a finished list is not a walk, the pass is counted as before
+
+
+class CutInSharedWork(Base):
+    def test_a_cut_in_the_profiles_does_not_send_the_request_behind_the_others(self):
+        rig, clock = Rig(self), Clock()
+        collector = self.launch(rig, clock, pause=20.0, max_seconds=30)  # two reads a pass: the list and one profile, then the next pass
+        rig.ask(SID_B)
+        rig.run()
+        self.assertIsNone(collector.cut_key)  # not this request's cut
+        rig.run()
+        self.assertIsNone(collector.sit_out)  # so it does not miss the next pass
+        self.assertEqual([q["s"] for q in collector.queue], [SID_B])
+
+    def test_a_due_dataset_cut_in_the_list_keeps_its_turn(self):
+        rig, clock = Rig(self, refresh_hours=1), Clock()
+        collector = self.launch(rig, clock, pause=0.0)
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1)
+        (token,) = collector.built
+        self.crowd(rig, FIVE)
+        rig.now += 2 * 3600  # due, and the list has expired
+        due = collector.built[token]["at"]
+        collector.pause, collector.max_seconds = 20.0, 30
+        for _ in range(2):  # twice in a row it is cut in the list and the profiles, whose time is not its own
+            rig.run()
+            self.assertEqual(collector.built[token]["at"], due)
+        self.assertIsNone(collector.cut_key)
+
+
+class Blame(Base):
+    """Who is set aside for the clock: the player whose own build does not fit in a pass, not one that came after other work used it."""
+
+    def passes_until_set_aside(self, rig, collector, each=lambda: None):
+        for n in range(1, 9):
+            each()
+            rig.run()
+            if not collector.queue:
+                return n
+        return None
+
+    def test_a_player_whose_second_character_does_not_fit_is_set_aside_all_the_same(self):
+        rig = Rig(self)
+        rig.fake.players.append(("103", "Ccc"))
+        rig.fake.platforms["103"] = {"platform_id": SID_B, "platform_name": "Steam"}  # a second character of the same Steam id
+        clock = Cost(rig, "/api/players/103/", heavy=500)  # the second one's build costs far more than the pass has
+        collector = self.launch(rig, clock, pause=0.0, max_seconds=300)
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1)  # the list and the profiles are read and kept
+        rig.ask(SID_B)
+        n = self.passes_until_set_aside(rig, collector)
+        log = rig.logbuf.getvalue()
+        self.assertIsNotNone(n, log)  # the first character's reads are before the cut, but they are this player's own work
+        self.assertIn("event=unbuildable err=TimeUp", log)
+        self.assertEqual(sorted(r["steam_id"] for r in rig.rows()), [SID_A])
+
+    def test_one_cheap_profile_read_again_does_not_clear_the_blame_of_a_build_that_never_fits(self):
+        rig = Rig(self, max_seconds=900)
+        rig.fake.players.append(("103", "Ccc"))
+        rig.fake.platforms["103"] = {"platform_id": None, "platform_name": "Steam"}  # no Steam id: its profile is read again every PROFILE_FAIL_TTL
+        clock = Cost(rig, "/api/players/102/", heavy=500)
+        collector = self.launch(rig, clock, pause=0.0, max_seconds=900)
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1)
+
+        def later():
+            rig.now += hosted_collector.PROFILE_FAIL_TTL + 1  # the profile that gave no Steam id is read again in this pass (one read of one second)
+
+        rig.ask(SID_B)
+        n = self.passes_until_set_aside(rig, collector, later)
+        self.assertIsNotNone(n, rig.logbuf.getvalue())
+        self.assertIn("event=unbuildable err=TimeUp", rig.logbuf.getvalue())
+        self.assertGreater(rig.fake.requests.count(("GET", "/api/players/103")), 1)  # and it really was read again
+
 
 
 if __name__ == "__main__":
