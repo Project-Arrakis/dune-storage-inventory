@@ -6,8 +6,8 @@
   border: 1px solid var(--c-hair); }
 .ap-frame-avatar { flex: 0 1 320px; }
 .ap-frame-card { flex: 0 1 420px; }
-.ap-img { display: block; width: 100%; height: auto; max-height: min(72vh, 680px); object-fit: contain; background: var(--c-art); }
-.ap-avatar { aspect-ratio: 1; }
+.ap-img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(72vh, 680px); margin: 0 auto; }  /* a picture keeps its own proportions; the frame's gradient is the backdrop */
+.ap-avatar { width: 100%; aspect-ratio: 1; object-fit: cover; }
 .ap-cap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); font-size: var(--t-sm); }
 .ap-cap-view { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: var(--t-track-caps); text-transform: uppercase; color: var(--c-gold); }
 .ap-controls { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); align-items: center; margin-bottom: var(--s-3); }
