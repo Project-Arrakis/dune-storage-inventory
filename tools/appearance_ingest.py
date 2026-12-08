@@ -3,7 +3,7 @@
 writes the capture folder; it makes no network call and never touches the game, the Console or a dataset's data.
 
   python tools/appearance_ingest.py --captures DIR --token <dataset file name> add --source FILE --view card --variant hooded
-        [--eyes ibad] [--weapon ITEM_KEY] [--crop X,Y,W,H] [--redact X,Y,W,H ...] [--captured-at ISO]
+        [--eyes ibad] [--weapon ITEM_KEY] [--crop X,Y,W,H] [--redact X,Y,W,H ... [--redact-blend]] [--captured-at ISO]
         [--depicts-from-dataset DATASETS_DIR | --gear KEY,KEY,...]
   python tools/appearance_ingest.py ... list
   python tools/appearance_ingest.py ... approve N        look at the picture first: only approved pictures are ever shown; it replaces the approved
@@ -73,7 +73,22 @@ def open_source(path):
     return image.convert("RGBA" if "A" in image.getbands() or image.mode in ("P", "LA") else "RGB")
 
 
-def prepare(image, view, crop=None, redact=()):
+def surround(image, x, y, rw, rh, ring=3):
+    """The middle colour of the pixels in a thin frame just outside a rectangle (the backdrop next to it), so a painted-out area blends in."""
+    w, h = image.size
+    seen = []  # only the backdrop's own (bluish, dark) pixels count: an arm or a boot at the edge must not tint the patch
+    for py in range(max(0, y - ring), min(h, y + rh + ring)):
+        for px in range(max(0, x - ring), min(w, x + rw + ring)):
+            if not (x <= px < x + rw and y <= py < y + rh):
+                c = image.getpixel((px, py))[:3]
+                if c[2] >= c[0] + 6 and max(c) < 110:
+                    seen.append(c)
+    if not seen:
+        return FILL
+    return tuple(sorted(c[i] for c in seen)[len(seen) // 2] for i in range(3))
+
+
+def prepare(image, view, crop=None, redact=(), blend=False):
     """The picture as it will be kept: cropped, redacted, resized to the limit, no metadata. The avatar must come out square."""
     from PIL import Image, ImageDraw
     w, h = image.size
@@ -83,9 +98,10 @@ def prepare(image, view, crop=None, redact=()):
         if x + cw > w or y + ch > h:
             raise SystemExit("the crop runs outside the picture (%d x %d)" % (w, h))
         box = (x, y, x + cw, y + ch)
+    fills = [surround(image, *r) if blend else FILL for r in redact]  # read before anything is painted
     draw = ImageDraw.Draw(image)
-    for x, y, rw, rh in redact:  # in the SOURCE picture's pixels, before the crop, so the numbers are read off the screenshot
-        draw.rectangle((x, y, x + rw - 1, y + rh - 1), fill=FILL + ((255,) if image.mode == "RGBA" else ()))
+    for (x, y, rw, rh), fill in zip(redact, fills):  # in the SOURCE picture's pixels, before the crop, so the numbers are read off the screenshot
+        draw.rectangle((x, y, x + rw - 1, y + rh - 1), fill=tuple(fill) + ((255,) if image.mode == "RGBA" else ()))
     image = image.crop(box)
     if view == "avatar" and image.size[0] != image.size[1]:
         raise SystemExit("the avatar must be square after the crop (it is %d x %d): give --crop with an equal width and height" % image.size)
@@ -187,7 +203,7 @@ def cmd_add(a, folder):
     if appearance.parse_time(captured) is None:
         raise SystemExit("--captured-at is a time with a zone, like 2026-12-07T21:30:00-08:00")
     depicts = depicts_from(a, a.token)
-    image = prepare(open_source(a.source), a.view, rect(a.crop) if a.crop else None, [rect(r) for r in a.redact])
+    image = prepare(open_source(a.source), a.view, rect(a.crop) if a.crop else None, [rect(r) for r in a.redact], a.redact_blend)
     body = encode(image)
     raw = read_raw(folder)
     n = next((i for i in range(1, 100) if i not in {e.get("n") for e in raw["images"] if isinstance(e, dict)}), None)
@@ -281,6 +297,7 @@ def main(argv=None):
     add.add_argument("--weapon")
     add.add_argument("--crop", metavar="X,Y,W,H")
     add.add_argument("--redact", action="append", default=[], metavar="X,Y,W,H")
+    add.add_argument("--redact-blend", action="store_true", help="paint each --redact area with the backdrop colour next to it instead of the dark neutral")
     add.add_argument("--captured-at", metavar="ISO")
     group = add.add_mutually_exclusive_group()
     group.add_argument("--depicts-from-dataset", metavar="DATASETS_DIR")

@@ -416,6 +416,23 @@ class Ingest(unittest.TestCase):
         self.assertLess(sum(out.getpixel((50, 50))), 200)          # painted dark
         self.assertGreater(sum(out.getpixel((300, 300))), 600)     # untouched
 
+    def test_a_blended_redaction_takes_the_backdrop_colour_next_to_it_and_ignores_the_figure(self):
+        path = os.path.join(self.root, "b.png")
+        image = Image.new("RGB", (400, 400), (30, 34, 50))                      # a navy backdrop
+        for x in range(0, 60):
+            for y in range(150, 250):
+                image.putpixel((x, y), (170, 130, 80))                          # a tan arm at the left edge, beside the area
+        image.save(path)
+        self.assertEqual(self.run_tool("add", "--source", path, "--view", "avatar", "--variant", "hooded", "--crop", "0,0,400,400",
+                                       "--redact", "10,50,80,60", "--redact", "0,100,70,200", "--redact-blend"), 0)
+        self.run_tool("approve", "1")
+        body, _ = appearance.read_image(self.caps, "cd" * 16, 1)
+        out = Image.open(io.BytesIO(body)).convert("RGB")
+        r, g, b = out.getpixel((50, 80))
+        self.assertTrue(abs(r - 30) < 8 and abs(g - 34) < 8 and abs(b - 50) < 8, (r, g, b))      # navy, not the dark neutral and not tan
+        r, g, b = out.getpixel((30, 200))                                       # inside the second area, which touches the tan arm: still navy
+        self.assertTrue(abs(r - 30) < 8 and abs(b - 50) < 8, (r, g, b))
+
     def test_a_big_picture_is_scaled_to_the_limit(self):
         self.assertEqual(self.run_tool("add", "--source", self.src(size=(2400, 3600)), "--view", "card", "--variant", "unhooded", "--eyes", "ibad"), 0)
         e = self.loaded()["images"][0]
