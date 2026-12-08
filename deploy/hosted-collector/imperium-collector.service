@@ -87,9 +87,9 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=127.0.0.53
 IPAddressAllow=192.0.2.10
-# Only with --look-db: the database host's address (a documentation address here, like the console's), nothing wider. Without this line the
+# Only with --look-db: the database host's address (its own, nothing wider). Without this line the
 # first read fails and the collector logs one resting line. The look files live under /etc/imperium-collector/look/ (read-only for this unit).
-#IPAddressAllow=192.0.2.20
+#IPAddressAllow=<the database host's address>
 
 # size
 MemoryMax=512M
