@@ -268,6 +268,19 @@ def parse_proxies(values):
     return frozenset(out)
 
 
+def _take_folders_group(fd, folder):
+    """Give the open file the group of its folder when the two differ and the process may (issue 319). A folder without the group bit
+    (setgid) hands a new file the writer's own primary group, so a file meant for the folder's group to read (the state file, which the
+    collector reads) would stay unreadable for it after a rewrite. Only the group changes, never a mode; where the system or the
+    process does not allow it, nothing changes and nothing is raised."""
+    try:
+        folder_gid = os.stat(folder).st_gid
+        if os.fstat(fd).st_gid != folder_gid:
+            os.fchown(fd, -1, folder_gid)
+    except (AttributeError, OSError):  # no fchown on this platform, or the process is not in that group
+        pass
+
+
 def atomic_write(path, data, mode=None, check=None):
     """Write the whole file or none of it, and make it durable: the temporary file is flushed to disk before the rename, and the
     folder after it (best effort: some platforms cannot open a folder, and then only the first part is done). mode, when given,
@@ -280,6 +293,8 @@ def atomic_write(path, data, mode=None, check=None):
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+            if mode is not None and mode & 0o070:
+                _take_folders_group(f.fileno(), folder)  # before the mode: a group-readable file must be in the group that is meant to read it
             if mode is not None and hasattr(os, "fchmod"):
                 os.fchmod(f.fileno(), mode)  # only now: a temporary file left by a killed process is never group-readable
         if check is not None:
@@ -1554,6 +1569,26 @@ NOTICE = ("<dl class=\"facts\">"
           "in your browser's local and session storage; no player data is stored there.</dd></div>"
           "</dl>")
 SIGN_IN = "<a class=\"btn\" href=\"/login\">Sign in with Steam</a>"
+HOME_LINK = "<p><a href=\"/\">Imperium home</a></p>"
+# One short plain sentence for every status this server draws itself, so no error page is a heading and nothing else. A status that is not here
+# (the library's own 414, 431, 501) gets the last one.
+ERROR_SENTENCES = {
+    400: "That request could not be used. Go back and try again.",
+    403: "That was not allowed. Open the page again, then try once more.",
+    404: "There is nothing at this address.",
+    405: "This address does not take that kind of request.",
+    408: "The request took too long. Try again.",
+    421: "This address is not served here.",
+    429: "Too many requests right now. Wait a minute, then reload.",
+    500: "Something went wrong on our side. Try again in a moment.",
+    503: "The site is busy right now. Wait a moment, then try again.",
+}
+ERROR_FALLBACK = "That request could not be handled. Go back and try again."
+
+
+def error_body(status, sign_in=False):
+    """The body of an error page: the sentence for the status, the sign-in button when asked for (a visitor's), and a link to the home page."""
+    return ("<p class=\"lead\">" + ERROR_SENTENCES.get(status, ERROR_FALLBACK) + "</p>" + ("<p>" + SIGN_IN + "</p>" if sign_in else "") + HOME_LINK)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -1689,7 +1724,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def plain(self, status, text, **kw):
-        return self.send(status, page(text, ""), **kw)
+        return self.send(status, page(text, error_body(status)), **kw)
 
     def redirect(self, where, status=303, cookies=()):
         return self.send(status, b"", cookies=cookies, extra=[("Location", where)])
@@ -1720,8 +1755,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def too_many(self, wait, session):
         self.event = "limited"
-        body = "" if session is not None else "<p class=\"lead\">Too many requests. Try again in a moment.</p><p>" + SIGN_IN + "</p>"
-        return self.send(429, page("Too many requests", body), extra=[("Retry-After", str(wait))])
+        return self.send(429, page("Too many requests", error_body(429, sign_in=session is None)), extra=[("Retry-After", str(wait))])
 
     # -- dispatch ----------------------------------------------------------------------------------------------
     def do_GET(self):
@@ -1756,12 +1790,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             key = self.app.limiter.who(self.address(), collapse=self.sess is None)
             if not self.server.enter_client(key):  # one client may not hold more than its share of the places (every route, signed in or not)
                 self.event, self.err = "limited", "Busy"
-                self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
+                self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
             else:
                 self.client_key = key
                 if self.sess is not None and method != "POST" and not self.server.enter_player(self.sess["player"]):  # one account may not hold more than a player may, from any number of addresses; a POST (sign out everywhere) always gets through
                     self.event, self.err = "limited", "Busy"
-                    self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
+                    self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
                 else:
                     self.player_key = self.sess["player"] if self.sess is not None and method != "POST" else None
                     self.route(method)
@@ -1789,7 +1823,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         app = self.app
         if method == "OTHER":
             self.event = "method"
-            return self.send(405, page("Only GET and POST", ""), extra=[("Allow", "GET, HEAD, POST")])
+            return self.plain(405, "Only GET and POST", extra=[("Allow", "GET, HEAD, POST")])
         if (self.headers.get("Host") or "").strip().lower() != app.host:  # a name that points here but is not ours (rebinding)
             self.event = "host"
             return self.plain(421, "Misdirected request")
@@ -1888,7 +1922,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         player, err = app.finish_login(pairs, self.cookies().get(app.cookie_state), claimed)
         if player is None:
             self.err = err
-            return self.send(400, page("Sign-in did not work. Please try again.", "<p>" + SIGN_IN + "</p>"),
+            return self.send(400, page("Sign-in did not work. Please try again.", "<p>" + SIGN_IN + "</p>" + HOME_LINK),
                              cookies=clear)
         if sid:
             app.end_session(sid)  # never keep a session that was presented before sign-in (fixation)
@@ -1934,7 +1968,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return signed_out() if signed_out else self.plain(404, "Not found")
         if not app.static_enter():
             self.err = "Busy"
-            return self.send(503, page("Busy, try again", ""), extra=[("Retry-After", "1")])
+            return self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
         try:
             try:
                 entry = find()

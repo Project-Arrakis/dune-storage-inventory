@@ -6,9 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Hosted server and deploy page (issue 319): the state folder carries the group bit, so the first deletion no longer stops the collector. The recipe made the three shared folders `2770` and the state folder `0750`; the portal rewrites the revoked list by writing a new file and renaming it, and in a folder without the group bit the new file took the portal's own group, which the collector is not in, so the collector could not read the list and refused every build and refresh (it failed closed: no deleted data came back, but nobody got new data). The deployment page's folder table and step 3 now say `2750` (with the one-time command for a host built with `0750`), and the deletion drill and the checklist's last step read the state file as the collector's user. `atomic_write` also gives a new group-readable file its folder's group when the two differ and the process may (only the group, never a mode; where it is not allowed nothing changes). Tests: the folder mode in the page, the drill step, and the new file's group (one test with a stand-in for the system call, one with a real second group).
+
 ### Changed
 
 - Docs: `docs/PORTAL.md`, `docs/PORTAL-TAU-GAPS.md`, `docs/PORTAL-TAU-PARITY.md`, the README and this file match main (issues 263, 265 and 266). PORTAL.md says the hosted version is built, describes the new page at `/new/` (the switch, the vendored page and its pin, the shell, the adapter, the tests, and the tabs it does not have), fixes the numbering and the pull request citations and drops sentences that no longer held. The gaps page and the parity page are rewritten from the adapter and the allow-lists and say for each row whether it is about the classic page or the new one. The README now says what `serve_page.py` serves, which files git ignores, which tests CI runs and what `deploy/` holds. This file is cut into dated sections (the day each change was merged), with one heading of each kind in each section, and entries that no longer held carry a note saying what superseded them.
+- Hosted portal, what a player reads (issues 322, 321 and 332): every error page the server draws has one short plain sentence and a visible link to the home page, and a signed-in player's "too many requests" is the visitor's page without the sign-in button; the new page no longer loads the skin studio's script and style, so the theme menu has no studio entry (the vendored files are unchanged); the Notices page no longer says a guild role is shown, because none is. The shell manifest and the size budgets follow.
 
 ### Fixed
 
