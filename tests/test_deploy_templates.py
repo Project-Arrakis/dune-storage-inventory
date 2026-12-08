@@ -19,11 +19,12 @@ COLLECTOR_UNIT = os.path.join(DEPLOY, "hosted-collector", "imperium-collector.se
 BACKUP_UNIT = os.path.join(DEPLOY, "imperium", "imperium-backup.service")
 BACKUP_SCRIPT = os.path.join(DEPLOY, "imperium", "imperium-backup.sh")
 FLAGS_UNIT = os.path.join(DEPLOY, "imperium", "imperium-flags.service")
-ALERT_UNITS = (os.path.join(DEPLOY, "imperium", "imperium-alert-collector.service"), os.path.join(DEPLOY, "imperium", "imperium-alert-backup.service"))
+ALERT_UNITS = (os.path.join(DEPLOY, "imperium", "imperium-alert-collector.service"), os.path.join(DEPLOY, "imperium", "imperium-alert-backup.service"),
+               os.path.join(DEPLOY, "imperium", "imperium-alert-portal.service"))
 STUB_RESOLVER = "127.0.0.53"
 TEMPLATES = ("imperium.service", "imperium-portfilter.service", "imperium-portfilter.nft", "imperium-journald-retention.conf",
              "imperium-verify-commit.sh", "imperium-collector.service", "imperium-backup.service", "imperium-flags.service",
-             "imperium-alert-collector.service", "imperium-alert-backup.service")
+             "imperium-alert-collector.service", "imperium-alert-backup.service", "imperium-alert-portal.service")
 
 
 def read(path):
@@ -121,6 +122,33 @@ class PortalUnit(unittest.TestCase):
         self.assertIn("imperium-portfilter.service", " ".join(s["Requires"]))
         self.assertIn("imperium-portfilter.service", " ".join(s["After"]))
         self.assertIn("imperium.service", " ".join(settings(FILTER_UNIT)["Before"]))
+
+    def test_a_portal_that_keeps_failing_reaches_the_failed_state_and_the_operator_is_told(self):
+        """Issue 318: Restart=on-failure with no start limit restarted a portal that cannot start every 5 seconds for ever, and nothing
+        told the operator. The limit must be reachable (its burst of starts fits inside its interval at the restart wait) and the hook set."""
+        s = settings(PORTAL_UNIT, "Unit")  # in [Unit]: an option in the wrong section does nothing in systemd
+        service = settings(PORTAL_UNIT, "Service")
+        self.assertEqual(s.get("OnFailure"), ["imperium-alert-portal.service"])
+        interval, burst = int(s["StartLimitIntervalSec"][0]), int(s["StartLimitBurst"][0])
+        self.assertGreater(interval, 0)  # 0 would switch the limit off
+        self.assertGreaterEqual(burst, 2)
+        wait = int(service["RestartSec"][0])
+        # the burst-th start comes (burst - 1) waits after the first: it must still be inside the interval, or the limit is never reached
+        self.assertLess((burst - 1) * wait, interval)
+        self.assertLess(burst * wait, interval)
+        self.assertEqual(service.get("Restart"), ["on-failure"])
+        self.assertNotIn("OnFailure", service)  # not in [Service]
+
+    def test_the_failure_hook_exists_and_posts_the_text_the_tool_has_for_the_portal(self):
+        import flag_watcher
+        hook = os.path.join(DEPLOY, "imperium", settings(PORTAL_UNIT, "Unit")["OnFailure"][0])
+        self.assertTrue(os.path.isfile(hook), hook)
+        self.assertIn(hook, ALERT_UNITS)  # held to the same limits as the other two hooks (TightenedUnits)
+        exec_start = " ".join(settings(hook, "Service")["ExecStart"])
+        self.assertTrue(exec_start.endswith("--notify portal"), exec_start)
+        self.assertIn("portal", flag_watcher.NOTIFY)
+        self.assertEqual(settings(hook, "Service")["Type"], ["oneshot"])
+        self.assertNotIn("[Install]", read(hook))  # started by the portal's unit only
 
     def test_it_holds_no_secret(self):
         text = read(PORTAL_UNIT)
@@ -269,8 +297,21 @@ class TightenedUnits(unittest.TestCase):
             self.assertEqual(s.get("RestrictAddressFamilies"), ["AF_INET AF_INET6 AF_UNIX"], name)
             self.assertEqual(s.get("CapabilityBoundingSet"), [""], name)  # what it had before stays
             values.append(sorted(allowed))
-        self.assertEqual(values[0], values[1])  # the three units hold the same list (the page has the check on the host)
-        self.assertEqual(values[0], values[2])
+        self.assertEqual(len(values), 4)  # the watcher and the three hooks
+        for other in values[1:]:
+            self.assertEqual(values[0], other)  # the four units hold the same list (the page has the check on the host)
+
+    def test_the_page_has_a_paragraph_on_the_portal_alerts_and_the_start_tests_of_the_new_hook(self):
+        page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
+        self.assertIn("**Portal alerts (issue 318).**", page)
+        paragraph = page[page.index("**Portal alerts (issue 318).**"):]
+        paragraph = paragraph[:paragraph.index("\n")]
+        for needle in ("StartLimitIntervalSec=300", "StartLimitBurst=5", "OnFailure=imperium-alert-portal.service", "stays down", "reset-failed imperium",
+                       "err=PageChanged", "five of them come within five minutes", "systemctl start imperium-alert-portal.service"):
+            self.assertIn(needle, paragraph, needle)
+        seven_a = page[page.index("## 7a."):page.index("## 8. Self-service")]
+        self.assertIn("systemctl start imperium-alert-portal.service", seven_a)  # the start test of the new hook
+        self.assertIn("StartLimitBurst=5", page[page.index("4. **The portal's unit matches the template"):])
 
     def test_each_watcher_unit_names_its_own_start_test_and_the_hooks_no_longer_say_never_started_by_hand(self):
         self.assertIn("self-test", comment_above(FLAGS_UNIT, "IPAddressDeny"))
@@ -327,7 +368,7 @@ class TightenedUnits(unittest.TestCase):
         self.assertIn("`chmod 0660`", seven)
         self.assertIn("/etc/resolv.conf", page[page.index("## 7a."):page.index("## 8. Self-service")])
         self.assertIn("/etc/resolv.conf", page[page.index("## 9."):])
-        self.assertIn("systemctl show -p IPAddressAllow imperium-flags imperium-alert-collector imperium-alert-backup", page)
+        self.assertIn("systemctl show -p IPAddressAllow imperium-flags imperium-alert-collector imperium-alert-backup imperium-alert-portal", page)
         self.assertIn("--self-test", page[page.index("## 7a."):page.index("## 8. Self-service")])
 
 
