@@ -806,6 +806,7 @@ class Check(unittest.TestCase):
     def test_a_number_shaped_like_a_steam_id_is_refused_wherever_it_is(self):
         shaped = 7656119 * 10 ** 10 + 123
         low, high = build_hosted.STEAM_LOW, build_hosted.STEAM_HIGH
+        self.assertEqual((low, high), (7656119 * 10 ** 10, 7656119 * 10 ** 10 + 9999999999))  # the bounds keep the value they had when they were written as literals
         for value in (shaped, low, high, float(shaped)):
             found = build_hosted.forbidden_keys({"a": {"count": value}})
             self.assertEqual(found, ["a.count (a number shaped like a Steam id)"], value)
