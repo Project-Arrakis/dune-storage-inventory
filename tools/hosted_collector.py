@@ -27,7 +27,7 @@ in memory; the console has no GET route that maps a Steam id to a character dire
 
 Limits per run: console reads (and a pause between them), datasets built, wall-clock seconds, requests kept in the queue, rows in the
 link table. A 429 makes the console client wait as the console asks, but only for a total of --max-slow-seconds in one pass; a pass
-that has used --max-seconds starts no new read, keeps its queue and ends (`run-stopped err=TimeUp` or `err=SlowDown`), and the next one
+that has used --max-seconds starts no new read, keeps its queue and ends (`run-cut err=TimeUp` or `err=SlowDown`), and the next one
 goes on, first-time players first; a console that keeps failing makes the whole run stop and the next one wait longer. The log holds event names and counts only: never an id, a name, a path or a key.
 """
 import argparse, collections, hashlib, hmac, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
@@ -127,8 +127,9 @@ MAX_LINK_FILE = 8 << 20
 SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
 STALE_TMP = 3600             # seconds before a leftover temporary file of a killed process is removed
 MAX_QUEUE = 200              # requests kept waiting
-PASS_SECONDS = 300           # wall-clock seconds one pass may take before it stops (a read already under way may run over; see Reader.get)
+PASS_SECONDS = 300           # wall-clock seconds one pass may take before it stops (a read already under way is not held to it; see Reader.get)
 SLOW_DOWN_SECONDS = 180      # seconds one pass may spend waiting after the console's "slow down" answers, all reads together
+MAX_LIMIT_SECONDS = 86400    # the two limits above are refused past a day at the command line (an absurd value would only fail inside a pass)
 SPOOL_REREADS = 3            # times the spool's work file is read again when it grew while it was being taken in (a late append)
 MAX_BUILD_READS = 4000       # console reads one dataset may take
 MAX_DATASET = hosted_pilot.MAX_DATASET
@@ -310,8 +311,8 @@ class Reader(console_api.Console):
 
     def wait(self, seconds):
         """The console asked us to slow down: wait as it asks, unless the pass has no time left for it or has waited long enough already.
-        Raises TimeUp before sleeping, so a wait that cannot be afforded is not made. (One read already under way, up to the socket's 60
-        seconds, is not cut short: the limit is checked before each read, not inside it.)"""
+        Raises TimeUp before sleeping, so a wait that cannot be afforded is not made. (A read already under way is not cut short: the limit is
+        checked before each read, not inside it, and the socket's own timeout of 60 seconds applies to each step of a read, not to the read.)"""
         if self.slow_left is not None and seconds > self.slow_left:
             raise TimeUp("SlowDown")
         if self.deadline is not None and self.monotonic() + seconds >= self.deadline:
@@ -440,6 +441,9 @@ class Collector:
         self.profile_failed = {}                 # actor id -> the pass in which its profile read failed: not read again in that pass
         self.degraded_taken = False              # the last build_dataset left out an optional part that keeps failing (see accept_degraded)
         self.cut_key = None                      # the work in hand when the last pass ran out of time (see cut_short)
+        self.sit_out = None                      # a request that was cut twice in a row: it misses the next pass, so the others and the refreshes run
+        self.cuts = {}                           # hash of a Steam id -> passes in which its build, with the pass to itself, ran out of time
+        self.cut_in_build = False                # the TimeUp in flight came from building a first-time player's dataset
         self.lock_fd = None
         self.load_state()
 
@@ -471,6 +475,23 @@ class Collector:
         again = self.cut_key == key
         self.cut_key = None if again else key
         return again
+
+    def cut_alone(self, request):
+        """The pass ran out of time inside this first-time player's build while it was the first work of the pass (nothing else had used
+        the time). After MAX_BLIPS such passes the build does not fit in --max-seconds at all: it is set aside like any build that fails
+        every time, instead of being tried again from the start for ever and keeping the console busy (issue 242). True when it was set
+        aside. In memory only."""
+        key = self.hash_of(request["s"])
+        self.cuts[key] = self.cuts.get(key, 0) + 1
+        if self.cuts[key] < MAX_BLIPS:
+            return False
+        self.log.emit("unbuildable", err="TimeUp")
+        self.drop(request["s"], "retry")
+        self.blips.pop(("s", key), None)
+        self.cuts.pop(key, None)
+        self.sit_out = None
+        self.queue = [q for q in self.queue if q is not request]
+        return True
 
     def hash_of(self, steam_id):
         return hmac.new(self.pepper, steam_id.encode("ascii"), hashlib.sha256).hexdigest()
@@ -886,6 +907,7 @@ class Collector:
         result = self.answer(request, reader, room)
         if result != "wait" and isinstance(request.get("s"), str):
             self.blips.pop(("s", self.hash_of(request["s"])), None)
+            self.cuts.pop(self.hash_of(request["s"]), None)
         return result
 
     def answer(self, request, reader, room=None):
@@ -917,6 +939,9 @@ class Collector:
             try:
                 text = self.build_dataset(reader, actor, accept_degraded=self.tolerates_optional(("s", self.hash_of(sid))))
                 degraded += self.degraded_taken
+            except TimeUp:
+                self.cut_in_build = True  # the clock ran out inside this player's build (not in the listing or the profiles): see run_once
+                raise
             except Unbuildable as e:
                 self.log.emit("unbuildable", err=str(e))
                 reasons.append(str(e))
@@ -1073,6 +1098,9 @@ class Collector:
         """_refresh_one, and the dataset's blip count is cleared on every end but a console failure that ends the pass (Transient)."""
         try:
             result = self._refresh_one(token, reader)
+        except TimeUp as e:
+            self.skipped(str(e))  # one line for a refresh that gave up, whichever read the clock ran out in; no failure count moves
+            raise
         except Transient:
             raise
         except BaseException:
@@ -1096,9 +1124,8 @@ class Collector:
         reader.hard = self.max_reads
         try:
             self.refresh_listing(reader)
-        except TimeUp as e:
-            self.skipped(str(e))  # the pass ends; the line says it was the clock, not the reads
-            raise
+        except TimeUp:
+            raise  # logged once, by refresh_one
         except Budget:
             self.skipped("ReadsRanOut")  # the pass still ends (the callers let Budget through); the line says why nothing was rebuilt
             raise
@@ -1242,18 +1269,27 @@ class Collector:
             if queue:  # first-time players before refresh asks of players who already have data: a new player is never starved
                 _, link_rows = self.link_table()
                 queue.sort(key=lambda r: self.has_row(link_rows, r["s"]))
+            sits_out, self.sit_out = self.sit_out, None  # cut twice in a row last time: it misses this pass, so the rest and the refreshes run
+            tried = 0
             for request in queue:  # a request leaves the queue the moment it is answered or dropped
                 if builds >= self.max_builds or reader.used >= self.max_reads:
                     break
                 if reader.out_of_time():
                     raise TimeUp("TimeUp")  # the rest waits in the queue (saved below) for the next pass
+                if request["s"] == sits_out:
+                    continue
                 self.open_tried = self.open_done = 0
+                self.cut_in_build = False
+                alone, tried = tried == 0, tried + 1  # the first work of the pass has the whole pass to itself
                 try:
                     result = self.handle(request, reader, self.max_builds - builds)
                 except TimeUp:
+                    if self.cut_in_build and alone and self.cut_alone(request):  # a build that had the whole pass and did not fit in it
+                        counts["dropped"] += 1  # after MAX_BLIPS of them: set aside
+                        self.log.emit("dropped", why="retry")
                     if self.cut_short(("s", request["s"])) and request in self.queue:
-                        self.queue.remove(request)  # the second pass in a row it was cut in: behind the others
-                        self.queue.append(request)
+                        self.sit_out = request["s"]  # the second pass in a row it was cut in: behind the others, and it misses the next pass
+                        self.queue = [q for q in self.queue if q is not request] + [request]  # one assignment: a stop signal cannot lose it
                     raise
                 except (Budget, Unsafe, Transient, console_api.ConsoleError, OSError):
                     raise  # the pass ends (below); the request waits
@@ -1301,10 +1337,12 @@ class Collector:
                     else:
                         self.forget(token)  # the portal's files no longer support it; never tried again
             self.fail_streak = 0
+            self.cut_key = None  # a pass that ended whole: the next cut is a first cut again
         except TimeUp as e:
-            # the pass used its time (or its share of "slow down" waits): what is waiting stays queued and saved, nobody is set aside, and the
-            # next pass comes at the normal interval (fail_streak is not touched: a slow console is no reason to wait longer to look again)
-            self.log.emit("run-stopped", err=str(e))
+            # the pass used its time (or its share of "slow down" waits): what is waiting stays queued and saved, nobody is set aside for
+            # the clock alone, and the next pass comes at the normal interval (fail_streak is not touched: a slow console is no reason to
+            # wait longer to look again). Its own event, not run-stopped: a backlog is no failure and the FLAG watcher counts run-stopped.
+            self.log.emit("run-cut", err=str(e))
         except Budget:
             pass
         except Unsafe as e:
@@ -1490,6 +1528,9 @@ def main(argv=None):
     for name in ("interval", "max_reads", "max_builds", "max_players", "max_seconds", "max_slow_seconds"):
         if getattr(a, name) < 1:
             sys.exit("--%s must be at least 1" % name.replace("_", "-"))
+    for name in ("max_seconds", "max_slow_seconds"):
+        if getattr(a, name) > MAX_LIMIT_SECONDS:
+            sys.exit("--%s must be at most %d" % (name.replace("_", "-"), MAX_LIMIT_SECONDS))
     if a.pause < 0 or a.refresh_hours < 0:
         sys.exit("--pause and --refresh-hours cannot be negative")
     try:
