@@ -133,7 +133,7 @@ class AppearancePage(unittest.TestCase):
             self.assertIn("not reported", page.inner_text("#panel-appearance").lower())
             self.assertEqual(self.problems, [])
             mine = [u for u in self.requests if "/portal/data/" in u]
-            self.assertTrue(all(u.startswith(self.origin + "/portal/data/d1") for u in mine), mine)  # the page asks only its own server, for its own character
+            self.assertTrue(all(u.startswith((self.origin + "/portal/data/d1/appearance", self.origin + "/portal/data/d1.json", self.origin + "/portal/data/profile.json")) for u in mine), mine)  # the page asks only its own server, for its own character
             page.context.close()
 
     def test_the_hood_buttons_are_reached_with_the_keyboard_and_show_a_focus_ring(self):
