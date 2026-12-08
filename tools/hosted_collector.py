@@ -119,7 +119,8 @@ MAX_LIST_QUERIES = 300       # player searches made to build one list, at most
 MAX_LIST_DEPTH = 3           # characters in the longest query tried
 LIST_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 LIST_EXTRA = " _-."
-PROFILE_FAIL_TTL = 900       # seconds a profile that gave no Steam id is trusted (a hiccup must not hide a player for a day)
+PROFILE_FAIL_TTL = 900       # seconds a profile that gave no Steam id (or could not be read) is trusted (a hiccup must not hide a player for a day)
+UNKNOWN = "unknown"          # in `profiles`: the console failed on this profile every try; nothing is known (never equal to a keyed hash)
 MAX_STATE_FILE = 1 << 20     # the portal's state file is never read past this
 MAX_LINK_FILE = 8 << 20
 SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
@@ -402,6 +403,8 @@ class Collector:
         self.blips = {}
         self.pass_no = 0                         # counts run_once calls: a blip counts once per pass, however often the pass meets it
         self.unread = set()                      # actors whose profile the console could not answer in the last read_profiles
+        self.profile_failed = {}                 # actor id -> the pass in which its profile read failed: not read again in that pass
+        self.degraded_taken = False              # the last build_dataset left out an optional part that keeps failing (see accept_degraded)
         self.lock_fd = None
         self.load_state()
 
@@ -618,9 +621,17 @@ class Collector:
         now = self.clock()
         ok = failed = 0
         self.unread = set()
+        for key in [k for k in self.blips if k[0] == "p" and k[1] not in self.listing]:
+            del self.blips[key]  # an actor that left the listing keeps no counter
+        for actor in [a for a in self.profile_failed if a not in self.listing]:
+            del self.profile_failed[actor]
         for actor in self.listing:
             have = self.profiles.get(actor)
-            if have is not None and now - have[1] < (PROFILE_TTL if have[0] is not None else PROFILE_FAIL_TTL):
+            known = have is not None and have[0] not in (None, UNKNOWN)
+            if have is not None and now - have[1] < (PROFILE_TTL if known else PROFILE_FAIL_TTL):
+                continue
+            if self.profile_failed.get(actor) == self.pass_no:
+                self.unread.add(actor)  # it failed earlier in this very pass: not asked again for every request of the pass
                 continue
             if reader.used >= self.max_reads:
                 return False
@@ -629,16 +640,20 @@ class Collector:
             if reader.failures > before:
                 # The console failed on this read (a 5xx), which says nothing about the player. A good entry is kept (its Steam id does
                 # not change), not overwritten with "no Steam id": a refresh would otherwise find the dataset no longer theirs and
-                # forget it for ever. With no entry yet the read is tried again, MAX_BLIPS times, and then recorded as unread.
-                if have is not None and have[0] is not None:
+                # forget it for ever. With no entry yet the read is tried again, MAX_BLIPS times, and then recorded as UNKNOWN: still
+                # not "no Steam id" (a refresh of that character's dataset waits, it does not forget), and not read again for a while.
+                if known:
                     self.profiles[actor] = (have[0], now)
                     continue
                 if self.blip(("p", actor)) < MAX_BLIPS:
                     self.unread.add(actor)  # not known this pass; the others are read, and the callers that need it wait
+                    self.profile_failed[actor] = self.pass_no
                     continue
                 self.blips.pop(("p", actor), None)
-            else:
-                self.blips.pop(("p", actor), None)
+                self.profiles[actor] = (UNKNOWN, now)
+                continue
+            self.blips.pop(("p", actor), None)
+            self.profile_failed.pop(actor, None)
             if why and why.startswith("the key may not read"):
                 failed += 1
                 if failed >= 5 and not ok:
@@ -659,6 +674,7 @@ class Collector:
         an actor-id route or must show that same actor id), and a name that now points at someone else is refused."""
         name = self.listing[actor]
         mark = reader.failures
+        self.degraded_taken = False
         # Who the viewer is was settled by the Steam id (the profile's platform id, matched in read_profiles). The name is only a search
         # term from here on: every read of this character goes to an actor-id route, and nothing is taken from a row of another actor.
         # This one check only refuses (a stale listing: the console now has this name on someone else); it never decides whose data it is.
@@ -676,10 +692,11 @@ class Collector:
             # answer "left out" for it, so a file built from what is left would replace a complete one with a degraded one. Checked
             # after each step so the reads that would follow are not spent. Server-wide routes are counted apart and never come here.
             if reader.failures > mark:
-                if optional and accept_degraded:
-                    # a first build that has failed this way in earlier passes (and only this way): there is no earlier file to protect,
-                    # so the player gets the dataset without the part that keeps failing
-                    self.log.emit("built-degraded")
+                if optional and accept_degraded and not reader.refused:
+                    # a build that has failed this way in earlier passes (and only this way) and whose key was not refused: the player gets
+                    # the dataset without the part that keeps failing. The caller says so in the log once the file is really written, and a
+                    # refresh checks first that the old file shows no more than this one (no_poorer).
+                    self.degraded_taken = True
                     return
                 blip = Transient("Degraded")
                 blip.optional = optional  # only the tabs and the status are optional; a failed base or storage read never is
@@ -801,11 +818,12 @@ class Collector:
         actors = self.actors_for(sid)
         if not actors:
             return self.drop(sid, "missing")
-        items, reasons = [], []
+        items, reasons, degraded = [], [], 0
         for actor in actors:
             reader.hard = reader.used + MAX_BUILD_READS
             try:
                 text = self.build_dataset(reader, actor, accept_degraded=self.tolerates_optional(("s", self.hash_of(sid))))
+                degraded += self.degraded_taken
             except Unbuildable as e:
                 self.log.emit("unbuildable", err=str(e))
                 reasons.append(str(e))
@@ -813,9 +831,9 @@ class Collector:
             except Transient as e:
                 # The console failed on this player's reads. The pass ends and the ask waits, but only MAX_BLIPS times in a row: a
                 # route that always fails for this one player must not hold the head of the queue and end every pass for ever.
-                if (str(e) not in ("Degraded", "ConsoleFailed")
+                if (str(e) not in ("Degraded", "ConsoleFailed") or reader.refused
                         or self.blip(("s", self.hash_of(sid)), getattr(e, "optional", False)) < MAX_BLIPS):
-                    raise
+                    raise  # a refused key is never "set aside": the pass ends and run_once stops the collector
                 self.log.emit("unbuildable", err=str(e))
                 return self.drop(sid, "retry")
             items.append((self.new_token(state[0], rows + [{"dataset": t} for t, _, _ in items]), text, actor))
@@ -829,6 +847,8 @@ class Collector:
         self.blips.pop(("s", self.hash_of(sid)), None)
         for token in tokens:
             self.built[token] = {"actor": next(a for t, _, a in items if t == token), "at": int(now)}
+        for _ in range(degraded):  # said only now: the file is written, every check passed
+            self.log.emit("built-degraded")
         return "built"
 
     # -- refreshing --------------------------------------------------------------------------------------------
@@ -992,16 +1012,19 @@ class Collector:
         if not self.read_profiles(reader):
             self.skipped("ReadsRanOut")
             return None
-        if actor in self.unread:  # this dataset's own character could not be confirmed now (a profile the console failed on)
+        if actor in self.unread or self.profiles.get(actor, (None,))[0] == UNKNOWN:
+            # this dataset's own character could not be confirmed now (a profile the console failed on, now or on every try since a
+            # restart): not known is not "someone else's". The file stays; it is asked again after another interval.
             self.skipped("ConsoleFailed")
             return None
         if self.profiles.get(actor, (None,))[0] != self.hash_of(sid):
             return False
         reader.hard = reader.used + MAX_BUILD_READS
         try:
-            text = self.build_dataset(reader, actor, self.aliases_for(row, actor))
+            text = self.build_dataset(reader, actor, self.aliases_for(row, actor),
+                                      accept_degraded=self.tolerates_optional(("t", token)))
         except Transient as e:
-            if str(e) not in ("Degraded", "ConsoleFailed"):
+            if str(e) not in ("Degraded", "ConsoleFailed") or reader.refused:
                 raise
             count = self.blip(("t", token), getattr(e, "optional", False))
             if count < MAX_BLIPS:
@@ -1011,12 +1034,44 @@ class Collector:
             # on. A failure of optional parts only has its own word, so the operator can find these players.
             self.skipped("SetAside" if self.blips[("t", token)][2] else str(e))
             return None
+        if self.degraded_taken and not self.no_poorer(text, path):
+            # the third try of an optional part that keeps failing, but the old file shows something this one has not: it stays
+            self.skipped("SetAside")
+            return None
         state = self.portal_state()  # again, just before the file is replaced
         _, rows = self.link_table()  # and the link table: the build may have taken a long time
         if token in state[0] or self.tombstoned(sid, state) or not self.sound_row(rows, token, sid) or not os.path.isfile(path):
             return False
+        taken = self.degraded_taken
         hosted_pilot.atomic_write(path, text, FILE_MODE)
+        if taken:
+            self.log.emit("built-degraded")  # said once the file is written
         return True
+
+    @staticmethod
+    def shown_keys(data):
+        """What a dataset shows of the optional parts, as a set: the keys of its player section, of the overview and of the status
+        numbers. None when the dataset has no player section."""
+        player = data.get("player") if isinstance(data, dict) else None
+        if not isinstance(player, dict):
+            return None
+        keys = {("player", k) for k in player}
+        for part in ("overview", "console"):
+            if isinstance(player.get(part), dict):
+                keys |= {(part, k) for k in player[part]}
+        return keys
+
+    def no_poorer(self, text, path):
+        """True when the dataset `text` shows at least everything the file at `path` shows (compared by the keys of shown_keys), so
+        replacing the file with it loses no part. False for a file that cannot be read as a dataset."""
+        try:
+            plain_file(path, MAX_DATASET)
+            with open(path, encoding="utf-8") as f:
+                old = self.shown_keys(json.load(f))
+            new = self.shown_keys(json.loads(text))
+        except (OSError, ValueError, RecursionError):
+            return False
+        return old is not None and new is not None and old <= new
 
     def scrub_old_datasets(self):
         """Take the positions out of the datasets an earlier version of this collector built (they carry x and y and `mapEnabled: true`), in
@@ -1094,6 +1149,7 @@ class Collector:
                     raise  # the pass ends (below); the request waits
                 except Exception:  # anything unforeseen in one request: that request is dropped and not tried again for a while
                     result = self.drop(request["s"], "unbuildable")
+                    self.blips.pop(("s", self.hash_of(request["s"])), None)  # an end of the request like any other: its counter goes
                     self.log.emit("unbuildable", err="Unexpected")
                 finally:  # a refresh-on-open request spent builds and rebuilt datasets even when the pass stops partway
                     builds += self.open_tried
