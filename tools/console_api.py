@@ -809,8 +809,10 @@ def player_inventory(console, base):
                "kind": INVENTORY_KINDS.get(_num(r.get("inventory_type"))), "durability": _num(r.get("current_durability")),
                "maxDurability": _num(r.get("max_durability")), "augments": _augments(r.get("augments"))}
         out.append({k: v for k, v in row.items() if v not in (None, "", [])})
+    # observedAt: when this read succeeded. A later dataset that could not read the route keeps the old section (the collector keeps the
+    # old complete file), so this is the time of the LAST SUCCESSFUL gear read, which the Appearance tab shows apart from the picture's.
     return {"maxSlots": _num(data.get("maxSlots")), "maxVolume": _num(data.get("maxVolume")),
-            "truncated": cut, "rows": out}
+            "truncated": cut, "observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "rows": out}
 
 
 def player_reputation(console, base):

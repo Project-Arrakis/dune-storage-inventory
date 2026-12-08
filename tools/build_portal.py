@@ -34,7 +34,7 @@ ALLOW = {
                         "skills": [{"name": True, "type": True, "module": True, "rank": True, "maxRank": True, "specialization": True, "pointsSpent": True}]},
     "journeys": {"completed": [{}], "current": [{}], "remaining": True},
     # What the character carries and its faction standing (console_api.player_inventory and player_reputation); no id of any kind.
-    "inventory": {"maxSlots": True, "maxVolume": True, "truncated": True,
+    "inventory": {"maxSlots": True, "maxVolume": True, "truncated": True, "observedAt": True,
                   "rows": [{"item": True, "name": True, "category": True, "stacks": True, "quality": True, "slot": True,
                             "kind": True, "durability": True, "maxDurability": True, "augments": [True]}]},
     "reputation": [{"faction": True, "reputation": True, "rank": True, "rankLimit": True}],
