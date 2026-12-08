@@ -507,6 +507,19 @@ class Actions(unittest.TestCase):
         status, _, _ = Browser(self.env).post("/logout", csrf="x" * 43)
         self.assertEqual(status, 403)
 
+    def test_a_form_with_more_than_ten_fields_is_a_400_not_a_500_and_ten_still_work(self):
+        eleven = {"f%d" % n: "x" for n in range(10)}  # ten of ours and the token: eleven fields
+        status, _, _ = self.a.post("/logout", eleven)
+        self.assertEqual(status, 400)
+        self.assertTrue(self.still_signed_in())
+        status, _, _ = self.a.post("/unlink", dict(eleven, confirm="delete"))
+        self.assertEqual(status, 400)
+        self.assertTrue(os.path.exists(os.path.join(self.env.datasets, self.env.tokens["Aaa"])))
+        self.assertNotIn("err=ValueError", self.env.logbuf.getvalue())
+        self.assertNotIn(" 500 ", self.env.logbuf.getvalue())
+        ten = {"f%d" % n: "x" for n in range(9)}  # nine of ours and the token: ten fields, the most there is room for
+        self.assertEqual(self.a.post("/logout", ten)[0], 303)
+
     def test_sign_out_ends_only_this_session_and_sign_out_everywhere_ends_all_of_the_players(self):
         second = Browser(self.env)
         self.env.sign_in(second, STEAM_A)
@@ -1227,6 +1240,39 @@ class Surface(unittest.TestCase):
         env.clock.now += 1000
         self.assertEqual(b.get("/")[0], 200)
         self.assertEqual(b.get("/login")[0], 302)
+
+    def test_a_wrong_host_name_and_a_method_the_site_does_not_take_are_charged_like_a_request_that_finds_nothing(self):
+        for kind in ("host", "method"):
+            with self.subTest(kind=kind):
+                env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, anon=(6, 0.0001), anon_all=(10**6, 1e3), read=(4, 0.0001), player=(10**6, 1e3)))
+                env.app.forwarded_header = "X-Real"  # this computer is the proxy: believed
+
+                def ask(browser, address):
+                    head = [("X-Real", address)]
+                    if kind == "host":
+                        return browser.request("GET", "/", headers=head, host="evil.example")[0]
+                    return browser.request("PUT", "/", headers=head)[0]
+                visitor = Browser(env)
+                self.assertEqual([ask(visitor, "198.51.100.7") for _ in range(8)], [421 if kind == "host" else 405] * 6 + [429, 429])  # the small limit of one address
+                self.assertEqual(ask(Browser(env), "198.51.100.8"), 421 if kind == "host" else 405)  # another address is not touched
+                self.assertEqual(visitor.request("GET", "/", headers=[("X-Real", "198.51.100.9")])[0], 200)  # and the real host name still works
+                a = Browser(env)  # a signed-in player draws on the client's own bucket for requests with a session ("read")
+                env.sign_in(a, STEAM_A)
+                self.assertEqual([ask(a, "198.51.100.10") for _ in range(6)], [421 if kind == "host" else 405] * 4 + [429, 429])
+                self.assertEqual(a.request("GET", "/portal/data/d1.json", headers=[("X-Real", "198.51.100.11")])[0], 200)  # from another address, still served
+                lines = env.logbuf.getvalue().splitlines()
+                self.assertIn("event=limited status=429", env.logbuf.getvalue())
+                for line in lines:
+                    self.assertRegex(line, hosted_pilot.Log.LINE)
+                for word in ("198.51.100", "evil.example", "X-Real"):
+                    self.assertNotIn(word, env.logbuf.getvalue())
+
+    def test_the_shared_visitor_bucket_is_charged_by_a_wrong_host_name_from_many_addresses(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, anon=(3, 0.0001), anon_all=(12, 0.0001)))
+        env.app.forwarded_header = "X-Real"
+        codes = [Browser(env).request("GET", "/", headers=[("X-Real", "198.51.100.%d" % n)], host="evil.example")[0] for n in range(1, 21)]
+        self.assertEqual(codes, [421] * 12 + [429] * 8)  # every address is within its own limit: the shared bucket is what runs out
+        self.assertEqual(Browser(env).request("GET", "/login", headers=[("X-Real", "198.51.100.99")])[0], 302)  # the sign-in start has its own
 
     def test_the_client_key_is_a_keyed_hash_that_changes_every_day(self):
         env = Env(self)
@@ -3061,6 +3107,79 @@ class SessionBudgets(unittest.TestCase):
         self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.42", b), 200)  # another player is not affected
         env.server.leave_player(player)
         self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.43", a), 200)
+
+    def test_the_static_files_of_a_page_are_not_counted_in_the_players_places(self):
+        env, a = self.fresh()
+        player = next(iter(env.app.sessions.values()))["player"]
+        for _ in range(env.server.per_player):
+            self.assertTrue(env.server.enter_player(player))  # a second tab, or a second device, is in the middle of its own page start
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.60", a), 503)  # data and pages: refused while the places are held
+        self.assertEqual(self.at(env, "/", "198.51.100.61", a), 503)
+        for path in ("/portal/js/main.js", "/portal/index.html", "/portal/", "/classic/js/main.js"):
+            self.assertEqual(self.at(env, path, "198.51.100.62", a), 200, path)  # the files of the page: never refused for this, or the tab stays blank
+        self.assertEqual(env.server.in_flight_players, {player: env.server.per_player})  # and they took no place of the player's
+        env.server.leave_player(player)
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.63", a), 200)
+
+    def test_the_vendored_files_and_the_entry_address_are_not_counted_in_the_players_places_either(self):
+        from test_hosted_static import Site  # here, not at the top: that file imports this one
+        site = Site(self, limits=self.limits(), app_kw=dict(forwarded_header="X-Real"))
+        env = site.env
+        player = next(iter(env.app.sessions.values()))["player"]
+        for _ in range(env.server.per_player):
+            self.assertTrue(env.server.enter_player(player))
+        self.assertEqual(site.a.get("/portal/data/d1.json", headers=[("X-Real", "198.51.100.70")])[0], 503)
+        for path in ("/app.js", "/new/"):
+            self.assertEqual(site.a.get(path, headers=[("X-Real", "198.51.100.71")])[0], 200, path)  # a vendored file and the new page's entry
+        self.assertEqual(env.server.in_flight_players, {player: env.server.per_player})
+
+    def test_a_head_request_for_data_still_takes_a_place_and_every_other_method_is_answered_405_without_one(self):
+        env, a = self.fresh()
+        player = next(iter(env.app.sessions.values()))["player"]
+        for _ in range(env.server.per_player):
+            self.assertTrue(env.server.enter_player(player))
+        head = [("X-Real", "198.51.100.72")]
+        self.assertEqual(a.request("HEAD", "/portal/data/d1.json", headers=head)[0], 503)  # HEAD is a read: it takes a place like GET
+        for method in ("OPTIONS", "DELETE", "PATCH", "PUT"):
+            self.assertEqual(a.request(method, "/portal/data/d1.json", headers=head)[0], 405, method)  # immediate and charged, not held
+        self.assertEqual(env.server.in_flight_players, {player: env.server.per_player})
+        env.server.leave_player(player)
+        self.assertEqual(a.request("HEAD", "/portal/data/d1.json", headers=head)[0], 200)
+
+    def test_one_account_cannot_take_every_static_place_from_two_addresses(self):
+        env, a = self.fresh()
+        b = Browser(env)
+        (status, _, _), _, _ = env.sign_in(b, STEAM_B)
+        self.assertEqual(status, 303)
+        player_a = [s["player"] for sid, s in env.app.sessions.items() if sid == hosted_pilot.session_hash(a.sid())][0]
+        for _ in range(env.server.per_player_static):
+            self.assertTrue(env.server.enter_static(player_a))  # one account, many sends in flight (from addresses of its own)
+        self.assertFalse(env.server.enter_static(player_a))
+        for address in ("198.51.100.80", "198.51.100.81"):
+            status, headers, _ = a.request("GET", "/portal/js/main.js", headers=[("X-Real", address)])[:3]
+            self.assertEqual((status, headers["retry-after"]), (503, "1"), address)
+        self.assertEqual(self.at(env, "/portal/data/d1.json", "198.51.100.82", a), 200)  # its data and pages are not behind this
+        self.assertEqual(self.at(env, "/portal/js/main.js", "198.51.100.83", b), 200)  # another player's page files are served
+        self.assertEqual(env.app.static_active, 0)  # the places every player shares were not taken
+        env.server.leave_static(player_a)
+        self.assertEqual(self.at(env, "/portal/js/main.js", "198.51.100.84", a), 200)
+
+    def test_a_static_file_takes_a_place_of_the_player_while_it_is_sent_and_gives_it_back(self):
+        env, a = self.fresh()
+        player = [s["player"] for sid, s in env.app.sessions.items() if sid == hosted_pilot.session_hash(a.sid())][0]
+        seen = []
+        real = env.app.static_enter
+
+        def watch():
+            seen.append(dict(env.server.in_flight_static))
+            return real()
+        env.app.static_enter = watch
+        self.assertEqual(self.at(env, "/portal/js/main.js", "198.51.100.85", a), 200)
+        self.assertEqual(seen, [{player: 1}])
+        self.assertEqual(env.server.in_flight_static, {})
+        env.app.static_cap = 0  # a refused take of the shared place gives the player's place back too
+        self.assertEqual(self.at(env, "/portal/js/main.js", "198.51.100.86", a), 503)
+        self.assertEqual(env.server.in_flight_static, {})
 
     def test_a_post_always_gets_through_while_the_players_places_are_all_held(self):
         env, a = self.fresh()
