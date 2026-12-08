@@ -8,7 +8,21 @@ OnFailure=imperium-alert-backup.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/imperium-backup.sh
+# a oneshot unit has NO start time limit unless one is set, and a pipe put in a table's place makes the copy wait for ever: five minutes
+# is far more than the copy of two small files, the check and the pruning need, and ends the run (the failure hook then tells the operator)
+TimeoutStartSec=300
 NoNewPrivileges=yes
+# Runs as root (no User=: it reads files that belong to the portal's and the collector's users, in folders only they may enter) but with
+# ONE capability: CAP_DAC_READ_SEARCH, to read and search where the file modes do not let root in. Nothing else is needed: the backup
+# folder is root's own (imperium-tmpfiles.conf, 0700 root), and the script no longer copies an owner (cp -p did, which needed CAP_CHOWN).
+# NEEDS A START TEST before it goes live: a missing capability shows as "Permission denied" on the state file in the unit's log.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=
+# the calls shells, coreutils and python3 use, nothing special-purpose; EPERM instead of a kill makes a call that is missing a plain
+# error in the log. NEEDS A START TEST too: a tool that needs a call outside the group fails with "Operation not permitted".
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

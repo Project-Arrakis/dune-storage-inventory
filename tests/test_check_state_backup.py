@@ -165,6 +165,69 @@ class BackupScript(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("20260101T000000Z", self.copies())
 
+    def run_script_with_limit(self, seconds=30, **env):
+        """Like run_script, but a run that waits (a pipe where a file should be) is ended after SECONDS and reported as a timeout."""
+        e = dict(os.environ, IMPERIUM_STATE_DIR=self.src, IMPERIUM_BACKUP_DIR=self.dst, IMPERIUM_APP_DIR=ROOT,
+                 IMPERIUM_KEEP_DAYS="30", IMPERIUM_PYTHON=sys.executable, **env)
+        out = os.path.join(self.work, "run.out")
+        with open(out, "wb") as sink:  # a file, not a pipe: a child left behind cannot hold a reader of ours
+            proc = subprocess.Popen(["sh", self.SCRIPT], env=e, stdout=sink, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                    start_new_session=True)
+            try:
+                code = proc.wait(timeout=seconds)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, 9)
+                proc.wait()
+                return None, "timeout"
+        with open(out, encoding="utf-8", errors="replace") as f:
+            return code, f.read()
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "needs links")
+    def test_a_link_in_the_place_of_a_state_file_is_refused_and_nothing_is_kept(self):
+        # a service user can put a link where the table is (the folder is group-writable): the old copy followed it and kept what it pointed at
+        elsewhere = os.path.join(self.work, "elsewhere-links.json")
+        os.replace(os.path.join(self.src, "hosted-links.json"), elsewhere)
+        os.symlink(elsewhere, os.path.join(self.src, "hosted-links.json"))
+        code, out = self.run_script_with_limit()
+        self.assertEqual(code, 1, out)
+        self.assertIn("not a plain file", out)
+        self.assertEqual(self.copies(), [])
+        self.assertEqual([n for n in os.listdir(self.dst) if n.startswith(".tmp")], [])
+        # the same for the file an explicit setting names
+        other = os.path.join(self.work, "state-link.json")
+        os.symlink(os.path.join(self.src, "hosted-revoked.json"), other)
+        os.remove(os.path.join(self.src, "hosted-links.json"))
+        os.replace(elsewhere, os.path.join(self.src, "hosted-links.json"))
+        code, out = self.run_script_with_limit(IMPERIUM_STATE_FILE=other)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.copies(), [])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo") and os.name == "posix", "needs pipes")
+    def test_a_pipe_in_the_place_of_a_state_file_ends_the_run_at_once_instead_of_waiting(self):
+        os.remove(os.path.join(self.src, "hosted-revoked.json"))
+        os.mkfifo(os.path.join(self.src, "hosted-revoked.json"))
+        code, out = self.run_script_with_limit(seconds=20)
+        self.assertIsNotNone(code, "the copy waited for a pipe")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.copies(), [])
+        self.assertEqual([n for n in os.listdir(self.dst) if n.startswith(".tmp")], [])
+
+    def test_the_kept_files_are_plain_files_and_no_owner_is_copied(self):
+        with open(self.SCRIPT, encoding="utf-8") as f:
+            script = f.read()
+        code = "
+".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotRegex(code, r"cp -[a-zA-Z]*p")  # cp -p copies the owner, which needs a capability the unit does not keep
+        self.assertIn("cp -P ", code)  # never follows a link
+        self.assertIn('[ -L "$1" ]', code)
+        self.assertIn('[ ! -f "$1" ]', code)
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (name,) = self.copies()
+        for n in ("hosted-revoked.json", "hosted-links.json"):
+            self.assertTrue(os.path.isfile(os.path.join(self.dst, name, n)))
+            self.assertFalse(os.path.islink(os.path.join(self.dst, name, n)))
+
     def test_a_working_folder_left_by_a_killed_run_is_removed_after_a_day(self):
         os.makedirs(os.path.join(self.dst, ".tmp.old"))
         os.makedirs(os.path.join(self.dst, ".tmp.new"))

@@ -3,6 +3,7 @@ Description=Imperium portal: tell the operator on Discord that the collector uni
 After=network-online.target
 Wants=network-online.target
 # does nothing while the webhook file is missing; the watcher's own unit explains how it is made
+# The webhook is the watcher's own (imperium-flags.service): the same sender, used by nothing else.
 ConditionPathExists=/etc/imperium/discord-webhook
 
 # Started by OnFailure= of imperium-collector.service; never enabled, never started by hand. "--notify collector" picks one fixed text inside the
@@ -35,4 +36,13 @@ SystemCallFilter=@system-service
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The network: the one host the webhook address names, and the machine's name resolver, nothing else. 127.0.0.53 is the stub resolver of
+# systemd-resolved (the default on Debian and Ubuntu): if your host's resolver is elsewhere, name that address instead, or no lookup
+# succeeds. REPLACE the documentation value 192.0.2.40 with the address range(s) the webhook host name resolves into (the host sits behind
+# a content network, so name its published ranges, not the one address one lookup gave: a list that goes stale stops the alerts, and the
+# watcher then says "could not post" in its log and tries again every half minute). NEEDS A START TEST before it goes live: run
+# "systemctl start imperium-alert-backup" once (it posts the backup unit's fixed failure text; tell the channel it is a test).
+IPAddressDeny=any
+IPAddressAllow=127.0.0.53
+IPAddressAllow=192.0.2.40
 MemoryMax=100M

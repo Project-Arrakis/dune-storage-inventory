@@ -58,17 +58,29 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
+# python3 and age need none of the privileged or the resource-changing calls (changing an owner, a user or group, a clock, a priority or a
+# limit): the second line takes both groups out of the first. A call that is denied answers EPERM, not a kill. NEEDS A START TEST before it
+# goes live: if the log shows "Operation not permitted" from a call the program makes, remove the second line in a drop-in and report it.
 SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
+# a user namespace of its own: inside it only this unit's user and group (and root of the namespace) exist, every other user and group is
+# "nobody", and the unit holds no capability in the real system either. The shared group imperium-data still gives the access of 8.4 (the
+# kernel checks the real group ids). NEEDS A START TEST before it goes live: the one thing that could break is the access to the datasets,
+# links, spool and state folders (the log would then show "Permission denied" at the first pass); remove this line in a drop-in if it does.
+PrivateUsers=yes
 # ONLY these folders are writable: the datasets, the link table's own folder, the spool, and this collector's own state.
 # The portal's state file (the revoked list and tombstones) is only READ.
 ReadWritePaths=/var/lib/imperium/datasets /var/lib/imperium/links /var/lib/imperium/spool /var/lib/imperium/collector
 ReadOnlyPaths=/var/lib/imperium/state /etc/imperium-collector /opt/imperium/app
 
-# the network: only the console (and this machine, for name lookups)
+# the network: only the console, and the one local address of the name resolver (it was all of "localhost", which also reached the portal's
+# own port and every other service of this machine). 127.0.0.53 is the stub resolver of systemd-resolved (the default on Debian and Ubuntu):
+# if your resolver is another address, name that one instead; if the console is given by address in the configuration, no lookup is made and
+# this line can go. NEEDS A START TEST before it goes live: a wrong resolver address shows as a name that cannot be found in the first pass.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
-IPAddressAllow=localhost
+IPAddressAllow=127.0.0.53
 IPAddressAllow=192.0.2.10
 
 # size
