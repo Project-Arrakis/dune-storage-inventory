@@ -1839,7 +1839,7 @@ class AdoptHandMadeDatasets(unittest.TestCase):
         first = len(calls)
         self.assertGreaterEqual(first, 1)
         for _ in range(3):
-            rig.now += 400  # past the listing's own cache time, inside the skip time
+            rig.now += rig.collector.list_ttl + 1  # past the listing's own cache time, inside the skip time
             rig.run()
         self.assertEqual(len(calls), first)
 
@@ -2004,7 +2004,7 @@ class RefreshWhenOpened(unittest.TestCase):
     def test_a_character_the_console_no_longer_lists_is_logged_as_not_listed(self):
         rig = Rig(self, refresh_hours=24)
         row, path = self.built(rig)
-        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.now += rig.collector.list_ttl + 1  # the list is read again (it is reused for a little longer than a pass and the wait after it) and the refresh is due
         rig.fake.players = []
         rig.ask(SID_A)
         self.assertEqual(rig.run()["refreshed"], 0)
