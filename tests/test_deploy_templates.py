@@ -227,21 +227,24 @@ class PathsAndNames(unittest.TestCase):
         self.assertEqual(len(row), 1)
         self.assertIn("`2750`", row[0])
         self.assertNotIn("`0750`", row[0])
-        for r in section.splitlines():  # the three shared folders and the state folder all carry the group bit
-            if r.startswith(("| `/var/lib/imperium/datasets", "| `/var/lib/imperium/links", "| `/var/lib/imperium/spool")):
-                self.assertIn("`2770`", r)
+        shared = [r for r in section.splitlines() if r.startswith(("| `/var/lib/imperium/datasets", "| `/var/lib/imperium/links", "| `/var/lib/imperium/spool"))]
+        self.assertEqual(len(shared), 3)  # the three shared folders and the state folder all carry the group bit
+        for r in shared:
+            self.assertIn("`2770`", r)
         steps = page[page.index("### 8.5 The checklist"):page.index("### 8.6")]
         install = re.findall(r"install -d [^`]*?/var/lib/imperium/state", steps)
         self.assertEqual(len(install), 1)
         self.assertIn("-m 2750 ", install[0])
         self.assertNotIn("-m 0750", install[0])
         self.assertNotIn("0750 /var/lib/imperium/state", page)
+        self.assertIn("`hosted-revoked.json` into `state` (`chmod 0640`, group `imperium-data`", steps)  # a moved file keeps its old group
 
     def test_both_deletion_drills_read_the_state_file_as_the_collectors_user(self):
         page = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md"))
         read_as_collector = "sudo -u imperium-collector cat /var/lib/imperium/state/hosted-revoked.json >/dev/null"
         drill = page[page.index("**The deletion drill**"):page.index("**The deletion drill**") + 2500]
         self.assertIn(read_as_collector, drill)
+        self.assertIn("on a host with the collector (section 8): the collector's user can still read the state file", drill)  # 3a also covers a host without one
         step13 = re.search(r"^13\. \*\*Before this goes beyond you:.*$", page, re.M).group(0)
         self.assertIn(read_as_collector, step13)
 
