@@ -539,7 +539,7 @@ class Collector:
                     self.log.emit("spool", err="Unreadable")
                     asks, lines_refused = [], 1
             more, extra = self.take_in(asks, now)
-            kept, no_room = kept + more, no_room + extra
+            kept, no_room = kept + more, extra  # the room refusals of the last read: it holds every line the earlier reads did
             if size is None:
                 break
             try:
@@ -800,8 +800,8 @@ class Collector:
         written = []
         try:
             for token, text, _ in items:
+                written.append(token)  # noted first: a stop landing just after the replace must still find the file to remove
                 hosted_pilot.atomic_write(os.path.join(self.datasets, token), text, FILE_MODE)
-                written.append(token)
             if self.tombstoned(steam_id, self.portal_state()):
                 raise Refused("refused")
             value, rows = self.link_table()
@@ -814,7 +814,16 @@ class Collector:
             value = dict(value, links=rows)
             hosted_pilot.atomic_write(self.links, json.dumps(value, indent=1).encode("utf-8"), FILE_MODE)
         except BaseException:
+            # A file the link table now names stays, whatever stopped this (issue 241): a stop signal arrives as KeyboardInterrupt and may
+            # land just after the table's replace (in its folder sync, or on the way back here), when the row is already served. The
+            # table is read again for the truth; if it cannot be read, no row can be served, and every file written here goes.
+            try:
+                kept = {r.get("dataset") for r in self.link_table()[1] if isinstance(r, dict)}
+            except Exception:
+                kept = set()
             for token in written:
+                if token in kept:
+                    continue
                 try:
                     os.remove(os.path.join(self.datasets, token))
                 except OSError:

@@ -5,7 +5,7 @@ The portal APPENDS one small line when a signed-in player has no data. The colle
 lines and builds that player's dataset. The portal never reads the spool and the collector never trusts a line.
 
   <spool folder>/requests.jsonl      what the portal appends to (a line is {"v":1,"t":<unix seconds>,"s":"<17 digits>"})
-  <spool folder>/requests.work       what the collector renames it to before reading (so a line is never read twice or lost)
+  <spool folder>/requests.work       what the collector renames it to before reading (so a new line goes to a new file; the collector keeps the asks in its saved queue before it deletes this one, and an ask read twice is one ask)
 
 A line holds only a Steam id of the 17-digit shape, a time and a version number: nothing in it is ever used as a path, a
 command or a name. The file is bounded (MAX_BYTES): when it is full the portal drops the request and the player asks again by

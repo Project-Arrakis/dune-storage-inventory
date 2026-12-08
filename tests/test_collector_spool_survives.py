@@ -11,7 +11,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
 
-import hosted_collector, hosted_spool  # noqa: E402
+import hosted_collector, hosted_pilot, hosted_spool  # noqa: E402
 from test_hosted_collector import AGE, SID_A, SID_B, SID_C, Rig, line  # noqa: E402
 
 
@@ -103,6 +103,27 @@ class SpoolAsksSurvive(unittest.TestCase):
         self.addCleanup(signal.signal, signal.SIGTERM, before)
         return seen
 
+    def test_a_work_file_that_keeps_growing_is_read_at_most_the_set_number_of_times_and_then_removed(self):
+        rig = Rig(self)
+        self.launch(rig)
+        rig.ask(SID_A)
+        work = os.path.join(rig.spool, hosted_spool.WORK)
+        real, reads = hosted_spool.read_asks, []
+
+        def read_then_grow(path, now):
+            found = real(path, now)
+            reads.append(1)
+            with open(work, "ab") as f:  # a writer that never stops
+                f.write(line(SID_B, rig.now))
+            return found
+
+        with mock.patch.object(hosted_spool, "read_asks", read_then_grow):
+            kept, _ = rig.collector.ingest()
+        self.assertEqual(len(reads), hosted_collector.SPOOL_REREADS)
+        self.assertFalse(os.path.lexists(work))  # the loop ended and the file went: it is bounded, whatever a writer does
+        self.assertEqual(queued(rig.collector), sorted([SID_A, SID_B]))
+        self.assertEqual(kept, 2)
+
     def test_the_stop_signal_ends_a_pass_with_the_queue_saved_and_nothing_built_twice(self):
         rig = Rig(self)
         rig.ask(SID_A, SID_B)
@@ -115,7 +136,11 @@ class SpoolAsksSurvive(unittest.TestCase):
                 signal.raise_signal(signal.SIGTERM)
 
         collector = self.launch(rig, pause_then_stop)
-        status = hosted_collector.serve(collector, interval=1, once=False)
+
+        def no_wait_after_the_pass(seconds):  # a collector that ignored the signal would finish the pass and come here: the test fails, it does not hang
+            self.fail("the pass was not cut by the stop signal")
+
+        status = hosted_collector.serve(collector, interval=1, once=False, sleep=no_wait_after_the_pass)
         self.assertEqual((status, stops), (0, [1]))
         self.assertEqual(rig.rows(), [], rig.logbuf.getvalue())  # the pass was cut: nothing was built
         self.assertIn("event=stopped why=Signal", rig.logbuf.getvalue())
@@ -134,6 +159,46 @@ class SpoolAsksSurvive(unittest.TestCase):
 
         self.assertEqual(hosted_collector.serve(rig.collector, interval=60, sleep=wait_then_stop), 0)
         self.assertEqual(waits, [60])  # it went to wait once and the stop ended the wait
+
+    def test_a_stop_just_after_the_link_table_is_written_keeps_the_dataset_the_new_row_names(self):
+        rig = Rig(self, refresh_hours=4)
+        self.launch(rig)
+        rig.ask(SID_A)
+        before = signal.signal(signal.SIGTERM, hosted_collector.stop_on_term)
+        self.addCleanup(signal.signal, signal.SIGTERM, before)
+        real = hosted_pilot.atomic_write
+
+        def write_then_stop(path, data, mode):
+            real(path, data, mode)  # the real write: the table is replaced and synced ...
+            if path == rig.links:
+                signal.raise_signal(signal.SIGTERM)  # ... and the stop lands on the way out of it
+
+        with mock.patch.object(hosted_pilot, "atomic_write", write_then_stop), self.assertRaises(KeyboardInterrupt):
+            rig.collector.run_once()
+        (row,) = rig.rows()  # the player's row is committed ...
+        self.assertTrue(os.path.isfile(os.path.join(rig.datasets, row["dataset"])), rig.logbuf.getvalue())  # ... so its file is still there
+        again = self.restart(rig)  # and the next start picks the dataset up for refreshing (adoption), as it does any hand-made one
+        self.assertEqual(rig.run()["adopted"], 1, rig.logbuf.getvalue())
+        self.assertIn(row["dataset"], again.built)
+
+    def test_a_stop_before_the_row_is_written_still_removes_the_dataset_file_nothing_names(self):
+        rig = Rig(self)
+        self.launch(rig)
+        rig.ask(SID_A)
+        before = signal.signal(signal.SIGTERM, hosted_collector.stop_on_term)
+        self.addCleanup(signal.signal, signal.SIGTERM, before)
+        real = hosted_pilot.atomic_write
+
+        def write_then_stop(path, data, mode):
+            real(path, data, mode)
+            if path.startswith(rig.datasets):  # the dataset file is on disk, the table is not yet written
+                signal.raise_signal(signal.SIGTERM)
+
+        with mock.patch.object(hosted_pilot, "atomic_write", write_then_stop), self.assertRaises(KeyboardInterrupt):
+            rig.collector.run_once()
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual([n for n in os.listdir(rig.datasets)], [])  # no file without a row
+        self.assertEqual(queued(rig.collector), [SID_A])  # and the ask still waits
 
     def test_a_refused_key_still_ends_with_status_three(self):
         rig = Rig(self)
