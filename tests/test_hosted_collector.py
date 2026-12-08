@@ -864,7 +864,292 @@ class ConsoleBlips(unittest.TestCase):
             self.assertNotIn("101", rig.collector.profiles)
             self.assertEqual(len(rig.collector.queue), 1)
         rig.run()
-        self.assertEqual(rig.collector.profiles["101"][0], None)
+        self.assertIs(rig.collector.profiles["101"][0], hosted_collector.UNKNOWN)  # not "no Steam id": nothing is known (issue 276)
+
+    # ---- issue 276: follow-ups to the console-failure handling ----
+
+    def test_a_restart_with_an_unread_profile_keeps_the_dataset_and_refreshes_it_when_the_profile_answers(self):
+        """Item 1: after a restart the profiles are gone; a profile that fails on every try is unknown, not "someone else's"."""
+        rig, path, complete = self.refreshed_rig()
+        (token,) = rig.collector.built
+        rig.collector.profiles.clear()  # profiles are held in memory only
+        rig.collector.listing, rig.collector.listing_at = {}, 0.0
+        rig.fake.override["/api/players/101"] = (503, {})
+        for _ in range(hosted_collector.MAX_BLIPS):
+            rig.ask(SID_A)
+            rig.run()
+            rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        self.assertNotIn("why=Forgotten", rig.logbuf.getvalue())
+        self.assertIn(token, rig.collector.built)
+        self.assertNotIn(token, rig.collector.dropped)
+        self.assertIs(rig.collector.profiles["101"][0], hosted_collector.UNKNOWN)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), complete)  # the file is kept
+        self.assertIn("why=ConsoleFailed", rig.logbuf.getvalue())  # and the skip is logged
+        del rig.fake.override["/api/players/101"]
+        rig.now += hosted_collector.PROFILE_FAIL_TTL + 1
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+
+    def test_a_profile_that_answers_with_another_steam_id_still_forgets_the_dataset(self):
+        """Item 1 keeps the other half: a different id hash is a real answer, and the dataset is forgotten."""
+        rig, path, complete = self.refreshed_rig()
+        rig.collector.profiles.clear()
+        rig.collector.listing, rig.collector.listing_at = {}, 0.0
+        rig.fake.platforms["101"] = {"platform_id": SID_C, "platform_name": "Steam"}
+        rig.ask(SID_A)
+        rig.run()
+        self.assertIn("why=Forgotten", rig.logbuf.getvalue())
+
+    def test_a_refresh_of_a_dataset_published_without_an_optional_part_takes_the_same_failure_on_its_third_try(self):
+        """Items 2 and 4: the stored file already lacks the status, so a fresh file that lacks it too is no poorer and replaces it."""
+        rig = Rig(self, refresh_hours=24)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(hosted_collector.MAX_BLIPS):
+            rig.run()
+        old = self.text(rig)
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        self.assertEqual(rig.logbuf.getvalue().count("event=built-degraded"), 1)
+        self.assertNotIn("BaseNew", old)
+        rig.fake.actor_tabs["101"]["bases"]["rows"][0]["name"] = "BaseNew"
+        refreshed = []
+        for _ in range(hosted_collector.MAX_BLIPS):
+            rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+            rig.ask(SID_A)
+            refreshed.append(rig.run()["refreshed"])
+        self.assertEqual(refreshed, [0, 0, 1], rig.logbuf.getvalue())
+        with open(path, encoding="utf-8") as f:
+            self.assertIn("BaseNew", f.read())
+        lines = [t.split("why=")[1] for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+        self.assertEqual(lines, ["Degraded", "Degraded"])
+        self.assertEqual(rig.logbuf.getvalue().count("event=built-degraded"), 2)  # said once the new file was written
+        self.assertNotIn(("t", next(iter(rig.collector.built))), rig.collector.blips)
+
+    def test_a_refresh_never_takes_the_degraded_file_when_the_old_one_shows_more(self):
+        """Item 2 stays safe: the third try accepts only a file that is no poorer; a complete one is kept (SetAside)."""
+        rig, path, complete = self.refreshed_rig()
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        for _ in range(hosted_collector.MAX_BLIPS):
+            rig.ask(SID_A)
+            rig.run()
+            rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), complete)
+        self.assertNotIn("built-degraded", rig.logbuf.getvalue())
+        self.assertIn("why=SetAside", rig.logbuf.getvalue())
+
+    def test_no_poorer_compares_what_a_dataset_shows(self):
+        rig = Rig(self)
+        collector = rig.start()
+        path = os.path.join(rig.work, "old.json")
+
+        def write(player):
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"player": player}, f)
+
+        write({"overview": {"characterName": "A"}, "vehicles": []})
+        same = json.dumps({"player": {"overview": {"characterName": "A"}, "vehicles": [], "skills": []}})
+        self.assertTrue(collector.no_poorer(same, path))
+        write({"overview": {"characterName": "A"}, "console": {"level": 3}})
+        self.assertFalse(collector.no_poorer(same, path))  # the old file shows the status, the new one does not
+        write({"overview": {"characterName": "A", "guild": "G"}})
+        self.assertFalse(collector.no_poorer(same, path))  # nor the guild in the overview
+        # a list section whose rows lose a key inside (a vehicle's cargo, a base's water) is poorer though the section is still there
+        write({"vehicles": [{"name": "A", "cargo": {}}, {"name": "B", "cargo": {}}], "bases": [{"name": "X", "waterStored": 1}]})
+        fewer_cargo = json.dumps({"player": {"vehicles": [{"name": "A", "cargo": {}}, {"name": "B"}], "bases": [{"name": "X", "waterStored": 1}]}})
+        no_water = json.dumps({"player": {"vehicles": [{"name": "A", "cargo": {}}, {"name": "B", "cargo": {}}], "bases": [{"name": "X"}]}})
+        everything = json.dumps({"player": {"vehicles": [{"name": "A", "cargo": {}}, {"name": "B", "cargo": {}}, {"name": "C"}],
+                                            "bases": [{"name": "X", "waterStored": 1}]}})
+        self.assertFalse(collector.no_poorer(fewer_cargo, path))
+        self.assertFalse(collector.no_poorer(no_water, path))
+        self.assertTrue(collector.no_poorer(everything, path))  # one more vehicle is not poorer
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        self.assertFalse(collector.no_poorer(same, path))
+        self.assertFalse(collector.no_poorer(same, os.path.join(rig.work, "missing.json")))
+
+    def complete_rig(self):
+        """A rig whose first dataset is complete, with a vehicle cargo hold and a base's water tanks in it."""
+        rig = Rig(self, refresh_hours=24)
+        rig.fake.actor_tabs["101"]["vehicles"]["rows"][0]["id"] = "4001"
+        rig.fake.vehicle_storage["4001"] = {"supported": True, "found": True, "maxSlots": 30, "usedSlots": 1, "maxVolume": 100,
+                                            "currentVolume": 7, "volumeComplete": True,
+                                            "slots": [{"templateId": "OilAaa", "quantity": 3, "qualityLevel": 0, "positionIndex": 0}]}
+        rig.fake.water["5"] = {"supported": True, "baseId": 5, "containers": [
+            {"type": "waterCistern", "count": 2, "stored": 100, "capacity": 200, "percent": 50}]}
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["built"], 1, rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "rb") as f:
+            complete = f.read()
+        self.assertIn(b'"cargo"', complete)
+        self.assertIn(b'"waterStored"', complete)
+        return rig, path, complete
+
+    def test_a_cargo_or_water_read_that_keeps_failing_never_replaces_a_complete_file(self):
+        """Review of PR 296, M1: the failure is inside a section that stays, so only counting rows per key sees the loss."""
+        for route, word in (("/api/vehicles/4001/storage", b'"cargo"'), ("/api/bases/5/water", b'"waterStored"')):
+            with self.subTest(route):
+                rig, path, complete = self.complete_rig()
+                rig.fake.override[route] = (503, {})
+                for _ in range(hosted_collector.MAX_BLIPS):
+                    rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+                    rig.ask(SID_A)
+                    rig.run()
+                with open(path, "rb") as f:
+                    self.assertEqual(f.read(), complete)  # byte for byte
+                self.assertNotIn("built-degraded", rig.logbuf.getvalue())
+                lines = [t.split("why=")[1] for t in rig.logbuf.getvalue().splitlines() if "event=refresh-skipped" in t]
+                self.assertEqual(lines, ["Degraded", "Degraded", "SetAside"])
+
+    def test_a_tombstone_that_appears_during_a_degraded_first_build_leaves_no_file_and_no_built_line(self):
+        """Review of PR 296, L2: the real final check of a first build is the one inside publish."""
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(hosted_collector.MAX_BLIPS - 1):
+            rig.run()
+        # the check at the start of the request says no tombstone; the one inside publish, after the build, says there is one
+        with mock.patch.object(hosted_collector.Collector, "tombstoned", side_effect=[False, True]):
+            rig.run()
+        self.assertEqual(rig.rows(), [])
+        self.assertEqual(os.listdir(rig.datasets), [])
+        self.assertNotIn("built-degraded", rig.logbuf.getvalue())
+
+    def test_a_file_that_stops_being_supported_during_a_degraded_third_try_is_not_written_or_announced(self):
+        """Review of PR 296, L2: the second state and link check of a refresh."""
+        rig = Rig(self, refresh_hours=24)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(hosted_collector.MAX_BLIPS):
+            rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, "rb") as f:
+            before = f.read()
+        self.assertEqual(rig.logbuf.getvalue().count("built-degraded"), 1)
+        rig.fake.actor_tabs["101"]["bases"]["rows"][0]["name"] = "BaseNew"
+        for _ in range(hosted_collector.MAX_BLIPS - 1):
+            rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+            rig.ask(SID_A)
+            rig.run()
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        with mock.patch.object(hosted_collector.Collector, "sound_row", side_effect=[True, False]):  # before the build, after it
+            rig.run()
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(rig.logbuf.getvalue().count("built-degraded"), 1)  # only the first build's
+        self.assertIn("why=Forgotten", rig.logbuf.getvalue())
+
+    def test_an_unknown_profile_is_skipped_by_the_scheduled_refresh_too(self):
+        rig = Rig(self, refresh_hours=1)
+        rig.ask(SID_A)
+        rig.run()
+        (token,) = rig.collector.built
+        rig.collector.profiles.clear()
+        rig.collector.listing, rig.collector.listing_at = {}, 0.0
+        rig.fake.override["/api/players/101"] = (503, {})
+        for _ in range(hosted_collector.MAX_BLIPS):
+            rig.now += 3700
+            rig.run()
+        self.assertIs(rig.collector.profiles["101"][0], hosted_collector.UNKNOWN)
+        self.assertIn(token, rig.collector.built)
+        self.assertNotIn("why=Forgotten", rig.logbuf.getvalue())
+
+    def test_a_key_refused_on_the_accepting_try_is_fatal_and_publishes_nothing(self):
+        """Item 3, first build."""
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(hosted_collector.MAX_BLIPS - 1):
+            rig.run()
+        rig.fake.override["/api/players/101/vitals"] = (401, {"error": "no"})
+        with self.assertRaises(hosted_collector.Fatal):
+            rig.run()
+        self.assertEqual(rig.rows(), [])
+        self.assertNotIn("built-degraded", rig.logbuf.getvalue())
+
+    def test_a_key_refused_on_the_accepting_try_of_a_refresh_is_fatal_and_keeps_the_file(self):
+        """Item 3, refresh."""
+        rig = Rig(self, refresh_hours=24)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(hosted_collector.MAX_BLIPS):
+            rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, encoding="utf-8") as f:
+            before = f.read()
+        rig.fake.actor_tabs["101"]["bases"]["rows"][0]["name"] = "BaseNew"
+        for _ in range(hosted_collector.MAX_BLIPS - 1):
+            rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+            rig.ask(SID_A)
+            rig.run()
+        rig.fake.override["/api/players/101/vitals"] = (401, {"error": "no"})
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.ask(SID_A)
+        with self.assertRaises(hosted_collector.Fatal):
+            rig.run()
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_the_degraded_built_line_comes_after_the_final_checks(self):
+        """Item 4: a dataset that then fails the size check is not announced as built."""
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        for _ in range(hosted_collector.MAX_BLIPS - 1):
+            rig.run()
+        with mock.patch.object(hosted_collector, "MAX_DATASET", 10):
+            rig.run()
+        self.assertEqual(rig.rows(), [])
+        self.assertIn("event=unbuildable err=Unusable", rig.logbuf.getvalue())
+        self.assertNotIn("built-degraded", rig.logbuf.getvalue())
+
+    def test_an_unread_profile_is_read_once_per_pass_however_many_asks_wait(self):
+        """Item 5: two asks, one failing profile: one failing read in the pass, and the counter still counts one pass."""
+        rig = Rig(self)
+        rig.fake.players.append(("105", "Eee"))
+        rig.fake.platforms["105"] = {"platform_id": SID_C, "platform_name": "Steam"}
+        rig.fake.override["/api/players/105"] = (503, {})
+        rig.ask(SID_A, SID_B)
+        for passes in (1, 2):
+            rig.run()
+            self.assertEqual([p for _, p in rig.fake.requests].count("/api/players/105"), passes)
+            self.assertEqual(rig.collector.blips[("p", "105")][0], passes)
+
+    def test_the_counter_of_a_request_that_ended_in_an_unexpected_error_is_dropped(self):
+        """Item 6, first counter."""
+        rig = Rig(self)
+        rig.fake.override["/api/players/101/vitals"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(len(rig.collector.blips), 1)
+        with mock.patch.object(hosted_collector.Collector, "build_dataset", side_effect=RuntimeError("odd")):
+            rig.run()
+        self.assertIn("event=unbuildable err=Unexpected", rig.logbuf.getvalue())
+        self.assertEqual(rig.collector.queue, [])
+        self.assertEqual(rig.collector.blips, {})
+
+    def test_the_profile_counter_of_an_actor_that_left_the_listing_is_dropped(self):
+        """Item 6, second counter."""
+        rig = Rig(self)
+        rig.fake.players.append(("105", "Eee"))
+        rig.fake.platforms["105"] = {"platform_id": SID_C, "platform_name": "Steam"}
+        rig.fake.override["/api/players/105"] = (503, {})
+        rig.ask(SID_A)
+        rig.run()
+        self.assertIn(("p", "105"), rig.collector.blips)
+        rig.fake.players = [p for p in rig.fake.players if p[0] != "105"]
+        rig.now += hosted_collector.LIST_TTL + 1
+        rig.ask(SID_A)
+        rig.run()
+        self.assertNotIn(("p", "105"), rig.collector.blips)
+        self.assertNotIn("105", rig.collector.profile_failed)
 
     def test_a_refresh_does_not_wait_for_an_unrelated_profile_the_console_cannot_answer(self):
         """Review 2, finding 1: a new character whose profile answers 503 holds back nobody's refresh and logs no ReadsRanOut."""
