@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Docs: `docs/PORTAL.md`, `docs/PORTAL-TAU-GAPS.md`, `docs/PORTAL-TAU-PARITY.md`, the README and this file match main (issues 263, 265 and 266). PORTAL.md says the hosted version is built, describes the new page at `/new/` (the switch, the vendored page and its pin, the shell, the adapter, the tests, and the tabs it does not have), fixes the numbering and the pull request citations and drops sentences that no longer held. The gaps page and the parity page are rewritten from the adapter and the allow-lists and say for each row whether it is about the classic page or the new one. The README now says what `serve_page.py` serves, which files git ignores, which tests CI runs and what `deploy/` holds. This file is cut into dated sections (the day each change was merged), with one heading of each kind in each section, and entries that no longer held carry a note saying what superseded them.
+- Hosted portal, what a player reads (issues 322, 321 and 332): every error page the server draws has one short plain sentence and a visible link to the home page, and a signed-in player's "too many requests" is the visitor's page without the sign-in button; the new page no longer loads the skin studio's script and style, so the theme menu has no studio entry (the vendored files are unchanged); the Notices page no longer says a guild role is shown, because none is. The shell manifest and the size budgets follow.
 
 ## 2026-12-07
 
