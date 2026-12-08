@@ -339,7 +339,7 @@ def look_of(data):
     return seen
 
 
-def _words(text):
+def _look_words(text):
     """A variant or swatch key as words for a person: underscores to spaces, nothing else changed."""
     return re.sub(r"\s+", " ", text.replace("_", " ")).strip()
 
@@ -351,7 +351,7 @@ def _attach_look(rows, kind, look):
     for r in rows:
         got = by.get((r["item"], r.get("position")))
         if got:
-            r = dict(r, **{k: _words(got[k]) for k in ("variant", "swatch") if k in got})
+            r = dict(r, **{k: _look_words(got[k]) for k in ("variant", "swatch") if k in got})
         out.append(r)
     return out
 
@@ -371,7 +371,7 @@ def _verified(look, gear):
         with_swatch = [i for i in worn if "swatch" in i]
         out["armorVariant"] = "%d of %d worn pieces carry an applied look" % (len(with_variant), len(worn)) if worn else "No worn pieces"
         out["transmog"] = "The game keeps an applied look as the item's variant: see each piece under Worn"
-        out["swatch"] = ", ".join(sorted({_words(i["swatch"]) for i in with_swatch})[:4]) or "None applied"
+        out["swatch"] = ", ".join(sorted({_look_words(i["swatch"]) for i in with_swatch})[:4]) or "None applied"
     return out
 
 

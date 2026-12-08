@@ -242,10 +242,16 @@ class Answer(unittest.TestCase):
         self.assertNotIn("variant", a["gear"]["equipped"][1])
 
     def test_a_dataset_look_that_is_not_the_allow_listed_shape_is_ignored_on_serving(self):
-        for bad in ({"helmetShown": "yes", "eyesOfIbad": None, "items": []}, {"helmetShown": True, "eyesOfIbad": True, "items": [], "name": "Someone"}, "text", []):
+        for bad in ({"helmetShown": "yes", "eyesOfIbad": None, "items": []}, {"helmetShown": True, "eyesOfIbad": True, "items": "no"}, "text", []):
             a = appearance.build(dataset(bad), None, NOW)
             self.assertIsNone(a["look"])
             self.assertEqual(a["applied"]["helmetVisibility"]["status"], "unknown")
+
+    def test_a_key_the_allow_list_does_not_name_never_reaches_the_answer(self):
+        a = appearance.build(dataset({"helmetShown": True, "eyesOfIbad": None, "items": [], "name": "Someone", "account": 2377}), None, NOW)
+        self.assertNotIn("Someone", json.dumps(a))
+        self.assertNotIn("2377", json.dumps(a))
+        self.assertEqual(a["applied"]["helmetVisibility"]["value"], "Shown")
 
     def test_the_saved_hood_setting_picks_the_matching_picture_until_the_player_chooses(self):
         def img(n, variant):
