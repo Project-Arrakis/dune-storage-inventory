@@ -100,7 +100,7 @@ class Rig:
             json.dump({"url": self.fake.url}, f)
         self.args = argparse.Namespace(config=self.config_path, key_file=self.key_path, identity=self.identity_path,
                                        datasets=self.datasets, links=self.links, state=self.state, spool=self.spool, workdir=self.workdir,
-                                       pause=0.0, max_reads=400, max_builds=3, max_players=500, refresh_hours=0)
+                                       pause=0.0, max_reads=400, max_builds=3, max_players=500, refresh_hours=0, max_seconds=300, max_slow_seconds=180)
         for name, value in override.items():
             setattr(self.args, name, value)
         self.logbuf, self.sleeps, self.now = io.StringIO(), [], time.time()
@@ -2034,7 +2034,7 @@ class RefreshWhenOpened(unittest.TestCase):
             "Degraded": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("Degraded"))],
             "ConsoleFailed": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("ConsoleFailed"))],
         }
-        self.assertEqual(set(cases) | {"Forgotten", "SetAside"}, set(hosted_collector.SKIP_REASONS))  # these two have tests of their own
+        self.assertEqual(set(cases) | {"Forgotten", "SetAside", "TimeUp", "SlowDown"}, set(hosted_collector.SKIP_REASONS))  # these have tests of their own
         for why, patches in cases.items():
             with self.subTest(why):
                 rig, path, lines = self.gave_up(*patches)
