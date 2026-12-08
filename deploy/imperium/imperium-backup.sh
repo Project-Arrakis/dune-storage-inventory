@@ -3,7 +3,11 @@
 # The datasets are NOT backed up: they are rebuilt on the operator's machine, and keeping them here would keep a deleted
 # player's data past the stated window. Copies expire so that none is older than KEEP_DAYS (the operator's answer: 30 days) when
 # the NEXT run has happened: the pruning comes first and does not depend on the copy succeeding.
-# Run as root (systemd timer). Needs python3 and the read-only checkout of this repository.
+# Run as root (systemd timer) with ONE capability, CAP_DAC_READ_SEARCH (imperium-backup.service): it reads files that belong to the portal's and
+# the collector's users and that root, with no other capability, could not read. Needs python3 and the read-only checkout of this repository
+# (root-owned and not writable by any service user: docs/HOSTED-PORTAL-DEPLOYMENT.md, section 7a). GNU cp (coreutils) is assumed.
+# The two state folders are writable by service users (group imperium-data), so every name in them is untrusted input: only a plain file is
+# copied, never a link and never a pipe or a device, and the copy keeps no owner and no mode (a root-only folder holds root-owned files).
 set -eu
 umask 077
 SRC="${IMPERIUM_STATE_DIR:-/var/lib/imperium}"
@@ -31,8 +35,17 @@ STATE_FILE="${IMPERIUM_STATE_FILE:-}"
 LINKS_FILE="${IMPERIUM_LINKS_FILE:-}"
 [ -n "$STATE_FILE" ] || { if [ -f "$SRC/state/hosted-revoked.json" ]; then STATE_FILE="$SRC/state/hosted-revoked.json"; else STATE_FILE="$SRC/hosted-revoked.json"; fi; }
 [ -n "$LINKS_FILE" ] || { if [ -f "$SRC/links/hosted-links.json" ]; then LINKS_FILE="$SRC/links/hosted-links.json"; else LINKS_FILE="$SRC/hosted-links.json"; fi; }
-cp -p "$STATE_FILE" "$tmp/hosted-revoked.json"
-cp -p "$LINKS_FILE" "$tmp/hosted-links.json"
+# copy_plain SOURCE NAME: SOURCE must be a plain file ([ -f ] follows a link, so a link is refused by name first; a pipe or a device is not
+# a plain file). cp -P never follows a link, so a name swapped for a link after the test is copied AS a link and refused by the second test;
+# a name swapped for a pipe after the test would make cp wait: the unit's TimeoutStartSec= ends that. No ownership is copied (cp -p would
+# need CAP_CHOWN), only the times; the mode is the one umask 077 gives (a root-only copy).
+copy_plain() {
+  if [ ! -f "$1" ] || [ -L "$1" ]; then echo "imperium-backup: $2 is not a plain file, or cannot be reached: nothing kept" >&2; exit 1; fi
+  cp -P --preserve=timestamps -- "$1" "$tmp/$2"
+  if [ ! -f "$tmp/$2" ] || [ -L "$tmp/$2" ]; then echo "imperium-backup: the copy of $2 is not a plain file: nothing kept" >&2; exit 1; fi
+}
+copy_plain "$STATE_FILE" hosted-revoked.json
+copy_plain "$LINKS_FILE" hosted-links.json
 # never keep a copy the server itself would refuse: a bad copy is worse than none
 "$PYTHON" -I -B "$APP/tools/check_state_backup.py" "$tmp"
 (cd "$tmp" && sha256sum hosted-revoked.json hosted-links.json > SHA256SUMS)
