@@ -11,24 +11,42 @@ Adding a reason to ALLOWED is a change that a reader of the pull request sees.
 import re
 import sys
 
-ALLOWED = (
-    "folder names are case-sensitive here",  # a test of a case-insensitive file system (Windows, macOS)
-    "Windows encryption",  # a test of the Windows-only way the key is saved
-)
-SKIPPED = re.compile(r" \.\.\. skipped '(.*)'$")
+# test id (module.Class.method, as unittest prints it) -> the reason it gives. Both must match: another test with the same words is not let through.
+ALLOWED = {
+    "test_build_hosted.Hosted.test_names_match_as_the_file_system_matches_them": "folder names are case-sensitive here",  # a case-insensitive file system (Windows, macOS)
+    "test_console_api.Keys.test_key_saved_by_windows_is_read": "Windows encryption",  # the Windows-only way the key is saved
+}
+# unittest prints `skipped {reason!r}`: single quotes, or double quotes when the reason holds an apostrophe. The result word is on the line of the test
+# (`... skipped 'x'`) or, when something else wrote a line in between, on a line of its own.
+SKIPPED = re.compile(r"""(?:^| \.\.\. )skipped (?:'(.*)'|"(.*)")$""")
+TEST = re.compile(r"^(test\w*) \(([\w.]+)\)")
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+TOTAL = re.compile(r"^(?:OK|FAILED) \((?:[^)]*, )?skipped=(\d+)", re.M)
 
 
 def check(text):
-    """A list of problems; empty when every skip is an allowed one and the log is a whole run."""
+    """A list of problems; empty when every skip is an allowed one, the number of skips equals the one unittest counts itself, and the log is a whole run."""
     problems = []
-    ran = RAN.search(text)
-    if not ran or int(ran.group(1)) == 0:
+    ran = RAN.findall(text)
+    if not ran or int(ran[-1]) == 0:
         problems.append("no test run in the log (no 'Ran N tests' line)")
+    current, accounted = None, 0
     for line in text.splitlines():
+        named = TEST.match(line)
+        if named:
+            current = named.group(2)
         found = SKIPPED.search(line)
-        if found and found.group(1) not in ALLOWED:
+        if not found:
+            continue
+        reason = found.group(1) if found.group(1) is not None else found.group(2)
+        if ALLOWED.get(current) == reason:
+            accounted += 1
+        else:
             problems.append("skipped test not allowed: %s" % line.strip())
+    total = TOTAL.search(text)
+    counted = int(total.group(1)) if total else 0
+    if counted != accounted:
+        problems.append("%d skipped in the summary, %d accounted for in the log" % (counted, accounted))
     return problems
 
 

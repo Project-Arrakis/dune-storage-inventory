@@ -202,6 +202,8 @@ container list always cover everything.
 opens your player page and then sends one request of its own for the feed. The page also makes its
 own requests, which may include that same one. Run it at most once a day.
 
+`requirements.txt` also names Pillow, which only the picture tools (`tools/portal_pictures.py`, `tools/item_pictures.py`) and their tests need; the feed fetch does not.
+
 ```sh
 pip install -r requirements.txt && python -m playwright install chromium
 python3 tools/fetch_feed.py --server-id <uuid> --login          # once, sign in when the window opens
@@ -253,7 +255,7 @@ The tests of the page's script need Playwright and its Chromium (see "Getting th
 install command) and are skipped without them; with the environment variable `REQUIRE_PAGE_TESTS=1`
 they fail instead. The tests of the picture tools need Pillow (in `requirements.txt`) and one test of
 the collector's key round trip needs the real `age` program; both are skipped without them, and with
-`REQUIRE_TOOL_TESTS=1` they fail instead. CI sets all three, and then runs `tools/check_test_skips.py`
+`REQUIRE_TOOL_TESTS=1` they fail instead. CI sets both, and then runs `tools/check_test_skips.py`
 over the log, which fails on any skip but the two tests that can run on another platform only. `-I`
 does not see packages installed for your user only, so install into a virtual environment and run the
 tests with its Python.
