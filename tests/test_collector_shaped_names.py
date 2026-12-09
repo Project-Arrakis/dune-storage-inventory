@@ -336,11 +336,11 @@ class ShapedNames(unittest.TestCase):
                 self.assertNotIn(text.replace(" ", ""), shown)
                 self.assertEqual(build_hosted.forbidden_keys(data), [])
                 (base,) = data["player"]["bases"]
-                self.assertNotIn("name", base)
+                self.assertEqual(base["name"], "Unnamed base 1")  # a dropped name is a nameless base (issue 304), never a field left out
                 self.assertNotIn("guild", data["player"])
                 self.assertEqual(data["player"]["vehicles"][0]["name"], "")
                 (stored,) = data["player"]["storage"]["bases"]
-                self.assertEqual(stored["name"], "")
+                self.assertEqual(stored["name"], "Unnamed base 1")
                 self.assertEqual(stored["sietch"], "Partition 1")
                 self.assertEqual([c["name"] for c in stored["containers"]], ["Medium Storage"])
                 self.assertEqual(stored["containers"][0]["items"][0]["item"], "OilAaa")  # the rest of the dataset is there
