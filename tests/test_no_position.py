@@ -284,6 +284,61 @@ class Scrub(unittest.TestCase):
             self.assertEqual(f.read(), before)
         self.assertNotIn("event=scrubbed", rig.logbuf.getvalue())
 
+    def deleted_during(self, rig, which, remove):
+        """Run the scrub of a start with `remove()` happening right after the `which`-th read of the portal's state (1 = the read before the
+        write, 2 = the read inside the write, just before the rename)."""
+        collector = rig.collector
+        real = collector.portal_state
+        calls = []
+
+        def state():
+            value = real()
+            calls.append(1)
+            if len(calls) == which:
+                remove()
+            return value
+        with mock.patch.object(collector, "portal_state", state):
+            done = collector.scrub_old_datasets()
+        return done, len(calls)
+
+    def test_a_dataset_the_portal_deleted_between_the_state_read_and_the_write_is_not_put_back_by_the_scrub(self):
+        for which in (1, 2):
+            with self.subTest(which=which):
+                rig = Rig(self)
+                path, _ = self.old_dataset(rig)
+                done, reads = self.deleted_during(rig, which, lambda: os.remove(path))
+                self.assertEqual(done, 0)
+                self.assertGreaterEqual(reads, which)
+                self.assertFalse(os.path.lexists(path))  # the file is not back
+                leftovers = [n for n in os.listdir(rig.datasets) if n.startswith(".tmp-")]
+                self.assertEqual(leftovers, [])  # and no temporary file holds its data
+
+    def test_a_dataset_whose_link_the_portal_removed_between_the_state_read_and_the_write_is_left_as_it_is(self):
+        rig = Rig(self)
+        path, _ = self.old_dataset(rig)
+        with open(path, "rb") as f:
+            before = f.read()
+
+        def unlink():
+            with open(rig.links, "w", encoding="utf-8") as f:
+                json.dump({"links": []}, f)
+        done, _ = self.deleted_during(rig, 1, unlink)
+        self.assertEqual(done, 0)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)  # not rewritten: the player is no longer linked
+        self.assertEqual([n for n in os.listdir(rig.datasets) if n.startswith(".tmp-")], [])
+
+    def test_a_dataset_with_no_link_row_is_not_rewritten_by_the_scrub(self):
+        rig = Rig(self)
+        path, _ = self.old_dataset(rig)
+        with open(rig.links, "w", encoding="utf-8") as f:
+            json.dump({"links": []}, f)
+        with open(path, "rb") as f:
+            before = f.read()
+        self.assertEqual(rig.collector.scrub_old_datasets(), 0)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)
+
     def test_the_scrub_takes_a_position_key_out_at_any_depth_and_touches_nothing_else(self):
         data = {"mapEnabled": True, "player": {"overview": {"map": "HaggaBasin", "x": 1, "y": 2},
                                                "bases": [{"name": "B", "region": "Hagga Rift", "position": {"x": 1, "y": 2}, "coordinates": [1, 2]}]}}
