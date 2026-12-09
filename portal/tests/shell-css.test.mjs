@@ -62,6 +62,7 @@ export const AT_EVERY_WIDTH = [
   ".lcc-bd-headlines .tier-key",
   ".card h3, h2.d-head",
   "details > summary",
+  "main.notices",
   "#synced[hidden]",
   "#chrome",
   "#chrome .d-alert",
@@ -135,6 +136,7 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(rule(".lcc-hc-t.uncertain"), /font:\s*800 12px/, "the number of an earned tier with no delivery record is real text, at 12 px");
   assert.match(rule(".card h3, h2.d-head"), /font-size:\s*var\(--t-sm\)/, "a card's heading is 12 px, not the editor's 11");
   assert.match(rule("details > summary"), /padding-block:\s*4px/, "an About row is a target of at least 24 px");
+  assert.match(rule("main.notices"), /max-width:\s*75ch/, "the Notices page is one column of about 80 characters to a line, not the width of the window (issue 337)");
   assert.match(rule("#main > #portal-note"), /display:\s*flex/, "the lead and the More button of the Landsraad stand on one row");
   const plaque = statements(css).find((s) => s.head === "@container (min-width: 940px)");
   assert.ok(plaque, "the wide plaque block");
@@ -177,4 +179,13 @@ test("the player's chrome (issue 185) has the rules it needs and nothing that hi
 test("the shell style sheet is small: it stays a few kilobytes and loads nothing", () => {
   assert.ok(Buffer.byteLength(css) < 12500, `${Buffer.byteLength(css)} bytes`);
   assert.ok(!/@import|url\(/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")));
+});
+
+test("issue 337: the Notices page loads the shell style sheet after the design files, for the 12 px floor of a card's heading and its line length", { skip }, () => {
+  const page = dom.parseHTML(read("shell/notices.html")).document;
+  const sheets = resources(page).filter((r) => r.kind === "style").map((r) => r.path);
+  assert.equal(sheets.at(-1), "/shell/shell.css");
+  assert.ok(sheets.indexOf("/shell/shell.css") > sheets.indexOf("/app.css"));
+  assert.ok(page.querySelector("main#main").classList.contains("notices"), "the column rule has a main to hold");
+  assert.ok(page.querySelectorAll("section.card h3").length >= 3, "the section headings the 12 px rule is for");
 });
