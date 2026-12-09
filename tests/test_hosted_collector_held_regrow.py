@@ -107,18 +107,61 @@ class HeldFileGrows(unittest.TestCase):
         rig = Rig(self)
         path = self.held(rig)
         real, calls = hosted_spool.read_asks, []
+        ids = ["7656119" + "%010d" % (900 + n) for n in range(10)]  # a different id for every append: what is dropped can be told
 
         def read_then_grow(p, now, start=0):
             found = real(p, now, start)
+            self.append_to(path, ids[len(calls)], rig.now)
             calls.append(start)
-            self.append_to(path, SID_B, rig.now)
             return found
 
         with mock.patch.object(hosted_spool, "read_asks", read_then_grow):
             rig.collector.ingest()
         self.assertEqual(len(calls), hosted_collector.SPOOL_REREADS)
         self.assertFalse(os.path.lexists(path))
-        self.assertEqual(queued(rig.collector), sorted([SID_A, SID_B]))
+        # the appends after the first reads were read again; the one after the last read is what a writer that never stops loses
+        self.assertEqual(queued(rig.collector), sorted([SID_A] + ids[:hosted_collector.SPOOL_REREADS - 1]))
+
+    def test_a_re_read_that_fails_keeps_the_file(self):
+        rig = Rig(self)
+        path = self.held(rig)
+        real, calls = hosted_spool.read_asks, []
+
+        def read(p, now, start=0):
+            calls.append(start)
+            if len(calls) == 1:
+                found = real(p, now, start)
+                self.append_to(path, SID_B, rig.now)  # grows after the first read ...
+                return found
+            raise PermissionError("not readable")  # ... and the second read fails
+
+        with mock.patch.object(hosted_spool, "read_asks", read):
+            rig.collector.ingest()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(os.path.lexists(path))  # not deleted: the ask appended after the first read is only in it
+        self.assertIn("event=spool err=Unreadable", rig.logbuf.getvalue())
+        self.assertEqual(queued(rig.collector), [SID_A])
+        kept, _ = rig.collector.ingest()  # the next pass reads it from byte N again and takes the ask in
+        self.assertEqual((kept, queued(rig.collector)), (1, sorted([SID_A, SID_B])))
+        self.assertFalse(os.path.lexists(path))
+
+    def test_a_bad_line_met_in_a_re_read_is_not_counted_twice(self):
+        rig = Rig(self)
+        path = self.held(rig)
+        real, calls = hosted_spool.read_asks, []
+
+        def read(p, now, start=0):
+            found = real(p, now, start)
+            calls.append(start)
+            if len(calls) == 1:
+                with open(path, "ab") as f:
+                    f.write(b"not a request" + bytes([10]))
+            return found
+
+        with mock.patch.object(hosted_spool, "read_asks", read):
+            kept, refused = rig.collector.ingest()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(refused, 0)  # the bad line is only met in the re-read, which does not count bad lines
 
     def test_a_save_that_fails_keeps_the_file_whatever_it_grew_by(self):
         rig = Rig(self)

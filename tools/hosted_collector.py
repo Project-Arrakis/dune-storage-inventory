@@ -757,7 +757,14 @@ class Collector:
 
         A file that cannot be read is not deleted with its asks (issue 327): it stays, and is tried again, for SPOOL_KEEP_PASSES passes in a
         row (the portal creates the file and then sets its mode, and a read can fail for a moment); after that it is set aside under one fixed
-        name (set_aside), where the operator can look at it, and the pass goes on. Each such failure is a failing pass (spool_event)."""
+        name (set_aside), where the operator can look at it, and the pass goes on. Each such failure is a failing pass (spool_event).
+
+        A file that grew while it was being read, or while the queue was being saved, is read again from where it stood before the last read
+        (issue 241); the files that grew are looked at again after each save, SPOOL_REREADS reads in all. A file is deleted right after a
+        save that no growth followed, so what is left is an append that lands between the last size check and the delete (from a portal
+        process that opened the file more than a whole pass earlier and stalled until then), and, for a writer that never stops, whatever
+        it writes after the last of the SPOOL_REREADS reads. A bad line first met in a re-read is not counted in `refused` (the overlap of
+        two reads could count one twice)."""
         try:
             with os.scandir(self.spool) as entries:
                 names = sorted(e.name for e in itertools.islice(entries, SPOOL_SCAN) if hosted_spool.held_offset(e.name) is not None)
@@ -767,17 +774,32 @@ class Collector:
             return 0, 0
         kept = refused = 0
         paths, unread = [os.path.join(self.spool, name) for name in names], []
-        for path in paths:
-            more, extra, lost = self.take_tail(path, now)
-            kept, refused = kept + more, refused + extra
-            if lost:
-                unread.append(path)
+        looked = {path: None for path in paths}  # the size each file had when it was last read from; None: not read yet (the first read starts at byte N)
         saved = True
-        try:
-            self.save_state()
-        except OSError:
-            self.spool_event("StateNotSaved")
-            saved = False
+        for rounds in range(SPOOL_REREADS):
+            new = False
+            for path in paths:
+                if path in unread:
+                    continue
+                size = self.spool_size(path)
+                if looked[path] is not None and (size is None or size <= looked[path]):
+                    continue  # nothing came after the last read
+                more, extra, lost = self.take_tail(path, now, looked[path])
+                kept, refused = kept + more, refused + extra
+                if lost:
+                    unread.append(path)  # a file that could not be read stays, whatever else happens
+                    continue
+                looked[path], new = size if size is not None else 0, True
+            if rounds and not new:
+                break  # nothing grew since the last save
+            try:
+                self.save_state()
+            except OSError:
+                self.spool_event("StateNotSaved")
+                saved = False
+                break
+            if not new:
+                break
         if not saved or unread:
             self.held_kept += 1
             if self.held_kept < SPOOL_KEEP_PASSES:
@@ -796,16 +818,19 @@ class Collector:
                 self.discard(path)
         return kept, refused
 
-    def take_tail(self, path, now):
-        """Read a held file from the byte its name says and put the asks into the queue (not saved here). Returns (added, refused, lost):
-        lost is True when a PLAIN file could not be read, so its asks are not in the queue and the file must not be deleted unread (a link, a
-        pipe or a folder in its place is not a file of ours and is never kept)."""
+    def take_tail(self, path, now, start=None):
+        """Read a held file from byte `start` (default: the byte its name says) and put the asks into the queue (not saved here). Returns
+        (added, refused, lost): lost is True when a PLAIN file could not be read, so its asks are not in the queue and the file must not be
+        deleted unread (a link, a pipe or a folder in its place is not a file of ours and is never kept). A read from `start` does not count
+        the bad lines it meets (see held_over)."""
         asks, refused, lost = [], 0, False
         try:
-            asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)))
+            asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)) if start is None else start)
         except OSError:
             self.spool_event("Unreadable")
             refused, lost = 1, self.spool_size(path) is not None
+        if start is not None:
+            refused = 0
         more, extra = self.take_in(asks, now)
         return more, refused + extra, lost
 
