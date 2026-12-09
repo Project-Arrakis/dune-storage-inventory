@@ -339,14 +339,16 @@ def atomic_write(path, data, mode=None, check=None):
 
 
 STALE_TMP = 3600  # seconds a temporary file may be old before it counts as left over by a write that was killed (a live write takes milliseconds)
+FUTURE_TMP = 86400  # seconds a temporary file may be dated ahead of now before it counts as left over: a clock stepped back by hours must not make a write that is under way look stale
 
 
 def sweep_leftovers(*folders, now=None):
     """Remove the temporary files (`.tmp-*`, the name atomic_write gives its file) that a killed write left in `folders`, and return how many went
     (issue 333). Such a file holds a whole dataset, link table or state file, so one left behind could outlive a player's deletion. Only a name
     that starts with `.tmp-`, that is not a folder and that is older than STALE_TMP is removed, so a write that is under way (a few milliseconds
-    old) and every other file are never touched; a link or a pipe with such a name is removed as a name (the target is not followed). A time in the
-    future counts as old: whoever can set it cannot keep a file by it. A folder or a file that cannot be read or removed is skipped, never fatal."""
+    old) and every other file are never touched; a link or a pipe with such a name is removed as a name (the target is not followed). A time more than
+    FUTURE_TMP (a day) in the future counts as old too: whoever can set it cannot keep a file by it, and a clock that was stepped back by hours cannot
+    make a live write look left over. A folder or a file that cannot be read or removed is skipped, never fatal."""
     now = time.time() if now is None else now
     gone = 0
     for folder in folders:
@@ -360,7 +362,7 @@ def sweep_leftovers(*folders, now=None):
             path = os.path.join(folder, name)
             try:
                 info = os.lstat(path)
-                if not stat.S_ISDIR(info.st_mode) and abs(now - info.st_mtime) > STALE_TMP:
+                if not stat.S_ISDIR(info.st_mode) and (now - info.st_mtime > STALE_TMP or info.st_mtime - now > FUTURE_TMP):
                     os.remove(path)
                     gone += 1
             except OSError:

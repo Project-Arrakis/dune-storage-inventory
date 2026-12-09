@@ -2653,16 +2653,17 @@ class ConsoleTrouble(unittest.TestCase):
         for round_ in (1, 2):  # a leftover that arrives between two passes is swept at the next one
             leftovers, keep = [], []
             for n, folder in enumerate(folders):
-                stale, future, live = (os.path.join(folder, ".tmp-%s%d%d" % (kind, round_, n)) for kind in ("stale", "future", "live"))
+                stale, future, live, ahead = (os.path.join(folder, ".tmp-%s%d%d" % (kind, round_, n)) for kind in ("stale", "future", "live", "ahead"))
                 other = os.path.join(folder, "other%d%d.json" % (round_, n))
-                for path in (stale, future, live, other):
+                for path in (stale, future, live, ahead, other):
                     with open(path, "wb") as f:
                         f.write(b'{"links": []}')
                 os.utime(stale, (old, old))
                 os.utime(other, (old, old))
-                os.utime(future, (rig.now + 30 * 86400,) * 2)  # a time set ahead does not keep a file
+                os.utime(future, (rig.now + 30 * 86400,) * 2)  # a time set far ahead (past a day) does not keep a file
+                os.utime(ahead, (rig.now + 2 * 3600,) * 2)  # two hours ahead is a clock stepped back, not a leftover: a write under way stays
                 leftovers += [stale, future]
-                keep += [live, other]
+                keep += [live, ahead, other]
             self.assertEqual(rig.run()["built"], 0)
             self.assertEqual([p for p in leftovers if os.path.lexists(p)], [])
             self.assertEqual([p for p in keep if not os.path.exists(p)], [])  # a fresh temporary file (a write under way) and every other name stay

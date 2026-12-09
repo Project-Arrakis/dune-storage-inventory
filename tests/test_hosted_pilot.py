@@ -3858,15 +3858,17 @@ class LeftoverTemporaryFiles(unittest.TestCase):
             stale = os.path.join(folder, ".tmp-stale%d" % n)
             future = os.path.join(folder, ".tmp-future%d" % n)
             live = os.path.join(folder, ".tmp-live%d" % n)
+            ahead = os.path.join(folder, ".tmp-ahead%d" % n)
             other = os.path.join(folder, "keep%d.json.old" % n)
-            for path in (stale, future, live, other):
+            for path in (stale, future, live, ahead, other):
                 with open(path, "wb") as f:
                     f.write(b'{"links": []}')
             os.utime(stale, (old, old))
             os.utime(other, (old, old))
-            os.utime(future, (env.clock() + 30 * 86400, env.clock() + 30 * 86400))  # a time set ahead does not keep a file
+            os.utime(future, (env.clock() + 30 * 86400, env.clock() + 30 * 86400))  # a time set far ahead (past a day) does not keep a file
+            os.utime(ahead, (env.clock() + 2 * 3600, env.clock() + 2 * 3600))  # two hours ahead is a clock stepped back, not a leftover: a write under way stays
             leftovers += [stale, future]
-            keep += [live, other]
+            keep += [live, ahead, other]
         return leftovers, keep
 
     def test_the_timer_sweeps_the_leftovers_in_every_shared_folder_and_touches_no_live_file(self):
