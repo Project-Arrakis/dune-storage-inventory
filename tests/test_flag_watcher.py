@@ -121,6 +121,80 @@ class Messages(unittest.TestCase):
         for line in ("collector:", "xcollector: abc", "collector: " + "x" * 400, "collector: bad\x00"):
             self.assertIsNone(flag_watcher.message_for(line), line)
 
+    def says(self, key, line, *words):
+        """The line gets exactly the collector text `key` (issue 366), which holds each of `words`."""
+        text = flag_watcher.message_for(collector_line(*line[:1], **line[1]))
+        self.assertEqual(text, flag_watcher.COLLECTOR_TEXTS[key], line)
+        for word in words:
+            self.assertIn(word, text)
+
+    def test_a_spool_file_the_collector_cannot_read_has_its_own_text(self):
+        self.says("spool-unreadable", ("spool", {"err": "Unreadable"}), "cannot read", "tries again")
+
+    def test_a_spool_file_the_collector_set_aside_has_its_own_text(self):
+        self.says("spool-set-aside", ("spool", {"err": "Unreadable", "why": "SetAside"}), "set it aside", "not taken in")
+
+    def test_a_spool_rename_that_failed_has_its_own_text(self):
+        self.says("spool-rename-failed", ("spool", {"err": "RenameFailed"}), "cannot move", "write access")
+
+    def test_a_spool_remove_that_failed_has_its_own_text(self):
+        self.says("spool-remove-failed", ("spool", {"err": "RemoveFailed"}), "cannot remove")
+
+    def test_a_pass_with_a_spool_failure_has_its_own_text(self):
+        self.says("spool-failed", ("run-stopped", {"err": "SpoolFailed"}), "request spool", "saved queue")
+
+    def test_a_player_set_aside_for_time_has_its_own_text(self):
+        self.says("player-set-aside", ("unbuildable", {"err": "TimeUp"}), "set a player aside", "does not fit")
+
+    def test_an_incomplete_player_list_has_its_own_text(self):
+        self.says("players-unavailable", ("run-stopped", {"err": "PlayersUnavailable"}), "player list", "stopped early")
+
+    def test_a_reset_state_file_has_its_own_text(self):
+        self.says("state-reset", ("state-reset", {"err": "Unreadable"}), "saved queue", "starts empty")
+
+    def test_the_new_collector_texts_are_fixed_distinct_and_hold_no_id_name_or_path(self):
+        keys = ("spool-unreadable", "spool-set-aside", "spool-rename-failed", "spool-remove-failed", "spool-failed", "player-set-aside",
+                "players-unavailable", "state-reset")
+        texts = [flag_watcher.COLLECTOR_TEXTS[k] for k in keys]
+        self.assertEqual(len(set(texts)), len(keys))
+        self.assertEqual(set(flag_watcher.COLLECTOR_FIXED.values()) | {"state-reset"}, set(keys))
+        for text in texts:
+            self.assertNotRegex(text, r"[0-9]{3}|[/\\]|=|event|err")  # no number, path, field or log word is carried
+            self.assertLess(len(text), 260)
+
+    def test_the_same_event_with_another_word_is_not_said(self):
+        """Only the words the collector writes get a text: a line that merely looks like one is ignored."""
+        for name, fields in (("spool", {"err": "StateNotSaved"}), ("spool", {"err": "StateNotSaved", "why": "Released"}),
+                             ("spool", {"err": "Other"}), ("spool", {"err": "RenameFailed", "why": "SetAside"}),
+                             ("unbuildable", {"err": "Unusable"}), ("unbuildable", {"err": "Unexpected"}),
+                             ("run-stopped", {"err": "ConsoleFailed"}), ("run-stopped", {"err": "StateNotSaved"}), ("spool", {}),
+                             ("refresh-skipped", {"why": "SetAside"})):
+            self.assertIsNone(flag_watcher.message_for(collector_line(name, **fields)), (name, fields))
+
+    def test_the_collectors_real_log_lines_for_these_events_have_the_shape_the_watcher_reads(self):
+        import hosted_collector
+        sink = io.StringIO()
+        log = hosted_collector.Log(sink, clock=lambda: 0)
+        log.emit("spool", err="Unreadable", why="SetAside")
+        log.emit("unbuildable", err="TimeUp")
+        log.emit("run-stopped", err="PlayersUnavailable")
+        log.emit("state-reset", err="Unreadable")
+        lines = sink.getvalue().splitlines()
+        self.assertEqual([flag_watcher.message_for(line) for line in lines],
+                         [flag_watcher.COLLECTOR_TEXTS[k] for k in ("spool-set-aside", "player-set-aside", "players-unavailable", "state-reset")])
+
+    def test_every_spool_word_the_collector_logs_is_said_or_known_to_be_covered_by_the_pass_text(self):
+        """The table must not drift from the collector: read its source for each word it gives spool_event and each event it emits whole."""
+        source = open(os.path.join(ROOT, "tools", "hosted_collector.py"), encoding="utf-8").read()
+        words = set(re.findall(r'spool_event\("([A-Za-z]+)"', source))
+        self.assertTrue({"Unreadable", "RenameFailed", "RemoveFailed", "StateNotSaved"} <= words, words)
+        for word in words - {"StateNotSaved"}:  # a queue that cannot be saved says itself through run-stopped err=SpoolFailed
+            self.assertIn(("spool", word), {k[:2] for k in flag_watcher.COLLECTOR_FIXED}, word)
+        self.assertIn('emit("run-stopped", err="SpoolFailed")', source)
+        self.assertIn('emit("unbuildable", err="TimeUp")', source)
+        self.assertIn('emit("state-reset", err="Unreadable")', source)
+        self.assertIn('raise Transient("PlayersUnavailable")', source)
+
     def test_the_backups_kept_line_is_exactly_its_shape(self):
         self.assertTrue(flag_watcher.BACKUP_KEPT.fullmatch("imperium-backup: kept 20261207T032015Z"))
         self.assertFalse(flag_watcher.BACKUP_KEPT.fullmatch("imperium-backup: kept 20261207T032015Z and more"))
@@ -475,6 +549,33 @@ class Watching(unittest.TestCase):
         w = flag_watcher.Watcher(lambda t: sent.append(t) or None, time.time, io.StringIO(), collector_silence=0.1)
         flag_watcher.run(lines(), w, tick=0.1)
         self.assertTrue(any("no pass" in t for t in sent))
+
+
+    def test_each_new_collector_text_is_said_at_once_and_not_again_within_the_hour(self):
+        lines = (collector_line("spool", err="Unreadable"), collector_line("spool", err="Unreadable", why="SetAside"),
+                 collector_line("spool", err="RenameFailed"), collector_line("spool", err="RemoveFailed"),
+                 collector_line("run-stopped", err="SpoolFailed"), collector_line("unbuildable", err="TimeUp"),
+                 collector_line("run-stopped", err="PlayersUnavailable"), collector_line("state-reset", err="Unreadable"))
+        w = self.watcher()
+        for line in lines:
+            w.handle(line)
+        self.assertEqual(len(self.sent), len(lines))
+        self.assertEqual(len(set(self.sent)), len(lines))
+        for _ in range(3):
+            self.clock.now += 600
+            for line in lines:
+                w.handle(line)
+        self.assertEqual(len(self.sent), len(lines))  # the hour is not over yet
+        self.clock.now += 3600
+        w.handle(lines[0])
+        self.assertEqual(self.sent[len(lines):], [self.sent[0]])  # and then it is said again
+
+    def test_a_spool_failure_still_counts_as_a_pass_that_stopped_early(self):
+        w = self.watcher()
+        for _ in range(flag_watcher.PASSES_IN_A_ROW):
+            w.handle(collector_line("run-stopped", err="SpoolFailed"))
+            w.handle(collector_line("run", built=0, waiting=2))
+        self.assertEqual(self.sent, [flag_watcher.COLLECTOR_TEXTS["spool-failed"], flag_watcher.COLLECTOR_TEXTS["passes-failing"]])
 
 
 class Hook(unittest.TestCase):

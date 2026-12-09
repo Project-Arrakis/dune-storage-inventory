@@ -78,6 +78,24 @@ COLLECTOR_TEXTS = {
     "passes-failing": "the collector's last passes all stopped early: players' data is going stale; read its log",
     "silent": "the collector has logged no pass for a long time: players' data is going stale",
     "cut-passes": "the collector's last passes were all cut short with nothing built or refreshed while players wait: players' data is going stale; read its log (the console may be slow or keep saying slow down)",
+    "spool-unreadable": "the collector cannot read a file of the portal's data requests: it keeps the file and tries again, so those requests wait; look at the spool folder's permissions",
+    "spool-set-aside": "the collector gave up reading a file of the portal's data requests and set it aside in the spool folder: the requests in it were not taken in (it is removed after a day); look at the folder's permissions",
+    "spool-rename-failed": "the collector cannot move a file in the spool folder: new data requests wait; give the collector's user write access to the spool folder",
+    "spool-remove-failed": "the collector cannot remove a file from the spool folder (or something else stands in the file's place): look at the folder and the collector's write access to it",
+    "spool-failed": "the collector had trouble with the request spool or its saved queue in its last pass: data requests may wait; read its log",
+    "player-set-aside": "the collector set a player aside because building that player's data does not fit in a pass's time: it is tried again later (the console may be slow); read its log",
+    "players-unavailable": "the collector could not read the console's full player list: its pass stopped early; read its log (the console may be refusing the list)",
+    "state-reset": "the collector's saved queue could not be read and starts empty: players who were waiting may have to ask again; look at its work folder",
+}
+# (event, err, why) of a collector log line -> the key of its text in COLLECTOR_TEXTS (an empty err or why: the line has none).
+COLLECTOR_FIXED = {
+    ("spool", "Unreadable", ""): "spool-unreadable",
+    ("spool", "Unreadable", "SetAside"): "spool-set-aside",
+    ("spool", "RenameFailed", ""): "spool-rename-failed",
+    ("spool", "RemoveFailed", ""): "spool-remove-failed",
+    ("unbuildable", "TimeUp", ""): "player-set-aside",
+    ("run-stopped", "PlayersUnavailable", ""): "players-unavailable",
+    ("run-stopped", "SpoolFailed", ""): "spool-failed",
 }
 BACKUP_SILENT = "no nightly backup copy has been kept for a day and a half: look at the backup timer and its log"
 # What the units' failure hooks post (--notify NAME); the name is checked against this table.
@@ -106,7 +124,11 @@ def message_for(line):
     if c:
         if c.group(1) == "stopped" and "err=KeyRefused" in c.group(2).split():
             return COLLECTOR_TEXTS["key-refused"]
-        return None
+        if c.group(1) == "state-reset":  # whatever its fields say: the queue was lost
+            return COLLECTOR_TEXTS["state-reset"]
+        fields = dict(f.split("=", 1) for f in c.group(2).split())
+        key = COLLECTOR_FIXED.get((c.group(1), fields.get("err", ""), fields.get("why", "")))
+        return COLLECTOR_TEXTS[key] if key else None
     if COLLECTOR_START_REFUSED.fullmatch(line):
         return COLLECTOR_TEXTS["start-refused"]
     m = EVENT.fullmatch(line)
