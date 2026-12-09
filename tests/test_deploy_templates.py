@@ -201,11 +201,34 @@ class Retention(unittest.TestCase):
     def test_the_journal_keeps_14_days_and_says_it_applies_to_the_whole_host(self):
         text = read(RETENTION)
         s = settings(RETENTION)
-        self.assertEqual(s["MaxRetentionSec"], ["14day"])  # the operator's answer (deployment page, section 5, item 8)
-        self.assertEqual(s["MaxFileSec"], ["1day"])  # an archived file is what is removed: the active one is archived daily
-        self.assertNotIn("SystemMaxUse", s)  # the size caps stay as the host has them
         self.assertIn("[Journal]", text)
         self.assertRegex(text, r"(?i)every service on the host")
+        self.assertRegex(text, r"(?m)^#MaxRetentionSec=14day$")  # the operator's answer (deployment page, section 5, item 8), kept as phase 2
+        self.assertNotIn("SystemMaxUse", s)  # the size caps stay as the host has them
+
+    def test_the_age_limit_is_not_active_until_the_second_phase(self):
+        """Issue 305: journald removes a whole file whose OLDEST entry is past the age. On a host with one long active journal an active
+        MaxRetentionSec deletes every older log at once. The template ships the file rotation only; the age is a commented second phase."""
+        s = settings(RETENTION)
+        self.assertEqual(s["MaxFileSec"], ["1day"])  # phase 1: the active file is closed daily, nothing is deleted by age
+        self.assertNotIn("MaxRetentionSec", s)  # phase 2 is a comment the operator enables by hand, later
+        text = read(RETENTION)
+        self.assertRegex(text, r"(?i)WHOLE journal file")
+        self.assertRegex(text, r"(?i)oldest entry")
+        self.assertRegex(text, r"(?i)head realtime")  # how to read a file's head time before changing anything
+        self.assertIn("journalctl --header --file=", text)
+        self.assertRegex(text, r"(?i)two phases")
+        self.assertIn("SystemMaxFiles", text)  # daily files multiply the file count; the oldest go first past the host's limit
+        self.assertIn('"systemctl restart systemd-journald"', text)  # a drop-in takes effect only after the restart
+
+    def test_the_two_phase_paragraph_is_below_the_template_table_not_inside_it(self):
+        lines = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md")).splitlines()
+        at = [i for i, l in enumerate(lines) if l.startswith("**Log retention in two phases")]
+        self.assertEqual(len(at), 1)
+        self.assertEqual(lines[at[0] - 1], "")
+        self.assertTrue(lines[at[0] - 2].startswith("| `imperium/imperium-verify-commit.sh`"), "the paragraph must follow the table's last row")
+        self.assertIn("SystemMaxFiles", lines[at[0]])
+        self.assertIn("systemctl restart systemd-journald", lines[at[0]])
 
 
 class PathsAndNames(unittest.TestCase):
