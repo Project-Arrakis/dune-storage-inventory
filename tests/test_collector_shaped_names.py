@@ -311,9 +311,9 @@ class SietchOverride(unittest.TestCase):
 
     def test_a_shaped_name_of_the_operator_is_said_in_a_warning_by_its_partition_only(self):
         self.assertEqual(self.sietches({"1": "Mine"}), ["Mine", "Sietch Sample"])
-        self.assertEqual(self.warnings, [])
+        self.assertFalse([w for w in self.warnings if "server.json" in w])  # a clean name says nothing (the stand-in's leftover base does)
         self.sietches({"1": "Mine " + SHAPED, "2": "Camp"})
-        (said,) = self.warnings
+        (said,) = [w for w in self.warnings if "server.json" in w]
         self.assertIn("partition 1", said)
         self.assertNotIn("7656119", said)
         self.assertNotIn("Mine", said)
