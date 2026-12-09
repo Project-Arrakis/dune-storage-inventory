@@ -108,7 +108,7 @@ begin
     select string_agg(distinct format('%I.%I', n.nspname, c.relname), ', ') into bad
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%' and n.nspname not like 'pg\_temp%'
-       and c.relkind = 'S' and has_sequence_privilege(who, c.oid, 'usage, select, update');
+       and case when c.relkind = 'S' then has_sequence_privilege(who, c.oid, 'usage, select, update') else false end;  -- (the planner may test in any order)
     if bad is not null then
       raise exception 'role % holds a privilege on sequence(s): %', who, left(bad, 300);
     end if;
@@ -129,7 +129,7 @@ begin
   select string_agg(distinct format('%I.%I', n.nspname, c.relname), ', ') into bad
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
    where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%' and n.nspname not like 'pg\_temp%'
-     and c.relkind in ('r', 'v', 'm', 'p', 'f') and has_any_column_privilege('portal_look_reader', c.oid, 'select, insert, update, references');
+     and case when c.relkind in ('r', 'v', 'm', 'p', 'f') then has_any_column_privilege('portal_look_reader', c.oid, 'select, insert, update, references') else false end;
   if bad is not null then
     raise exception 'portal_look_reader holds a column-level privilege on: %', left(bad, 300);
   end if;
