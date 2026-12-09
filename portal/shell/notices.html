@@ -8,7 +8,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Notices - Player Portal</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<!-- Notices page (/new/notices): static text, no data, no request of its own; the shell's design files in the same order, none of its scripts.
+<!-- Notices page (/new/notices): static text, no data, no request of its own; the shell's design files in the same order, then its style sheet (the text floor and the line length), none of its scripts.
      Wording held to the art notice and the hosted notice by portal/tests/notices-page.test.mjs. -->
 <link rel="stylesheet" href="/design/tokens-fremen.css">
 <link rel="stylesheet" href="/design/components-fremen.css">
@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="/design/motion.css">
 <link rel="stylesheet" href="/design/palettes.css">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/shell/shell.css">
 <script src="/look-boot.js"></script>
 </head>
 <body>
@@ -24,7 +25,7 @@
   <h1>Player Portal</h1><span class="mut d-pill">Read-only view</span>
   <a class="d-btn sm" id="back-link" href="/new/">Back to the portal</a>
 </header>
-<main id="main">
+<main id="main" class="notices">
   <h2>Notices</h2>
   <p>This site shows your own Dune: Awakening data, read only. It is an unofficial fan project and is not affiliated with or endorsed by Funcom. Dune: Awakening and its names belong to their owners.</p>
 
