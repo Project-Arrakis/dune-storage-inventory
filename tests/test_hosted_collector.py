@@ -3,7 +3,7 @@
 Everything runs against the fake console on a loopback port and a stand-in for the `age` program (tests/fake_age.py). Nothing
 reaches a real console. Every Steam id and every secret-shaped text is built from parts so no public-safety scan reads it as real.
 """
-import argparse, contextlib, io, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, time, unittest
+import argparse, contextlib, io, json, os, re, secrets, shutil, stat, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -2380,6 +2380,182 @@ class ConsoleTrouble(unittest.TestCase):
             with self.assertRaises(hosted_collector.Unsafe):
                 collector.portal_state()
             self.assertLess(time.time() - started, 20)
+
+    # -- one checked descriptor (#298): the file is opened once, never by a name that was checked a moment before --------------------
+
+    @staticmethod
+    def within(seconds, call, *pipes):
+        """call() in a thread, which must end within `seconds` (a lost O_NONBLOCK would block the open of a pipe for good: the test then
+        FAILS in `seconds` instead of stalling the run). The pipes are opened for writing at the end so that a blocked thread ends."""
+        box = {}
+
+        def run():
+            try:
+                box["value"] = call()
+            except BaseException as e:  # carried to the caller
+                box["error"] = e
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(seconds)
+        stuck = thread.is_alive()
+        for pipe in pipes:
+            try:
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+        if stuck:
+            raise AssertionError("blocked for more than %s seconds on a pipe" % seconds)
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    def test_read_plain_refuses_a_file_that_grew_past_the_cap_after_the_size_was_read_and_reads_a_file_of_exactly_the_cap(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "grown.json")
+        with open(path, "wb") as f:
+            f.write(b"x" * 11)
+        real = os.fstat
+
+        def small(fd):  # the size as it was before the file grew
+            info = real(fd)
+            return os.stat_result((info.st_mode, info.st_ino, info.st_dev, info.st_nlink, info.st_uid, info.st_gid, 0, int(info.st_atime), int(info.st_mtime), int(info.st_ctime)))
+
+        with mock.patch.object(os, "fstat", small):
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(path, 10)  # 11 bytes behind a size of 0: refused, not cut to 10
+            with open(path, "wb") as f:
+                f.write(b"y" * 10)
+            self.assertEqual(hosted_collector.read_plain(path, 10), b"y" * 10)  # exactly the cap reads back whole
+
+    def test_read_plain_refuses_a_file_with_more_than_one_name(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        path, other = os.path.join(folder, "one.json"), os.path.join(folder, "two.json")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        self.assertEqual(hosted_collector.read_plain(path, 10), b"{}")
+        os.link(path, other)
+        for name in (path, other):
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(name, 10)
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "needs links")
+    def test_read_plain_without_o_nofollow_still_refuses_a_link_and_a_name_swapped_after_it_was_looked_at(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        plain, decoy, link = (os.path.join(folder, n) for n in ("plain.json", "decoy.json", "link.json"))
+        for name in (plain, decoy):
+            with open(name, "wb") as f:
+                f.write(b"{}")
+        os.symlink(plain, link)
+        with mock.patch.object(hosted_collector, "NOFOLLOW", 0):  # the platform has no O_NOFOLLOW
+            self.assertEqual(hosted_collector.read_plain(plain, 10), b"{}")
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(link, 10)  # lstat shows a link
+            with self.pretend_checked(link, decoy), self.assertRaises(OSError):
+                hosted_collector.read_plain(link, 10)  # lstat showed a plain file; the open went to another one
+        with mock.patch.object(hosted_collector, "NOFOLLOW", 0), mock.patch.object(os, "open", side_effect=AssertionError("opened")):
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(link, 10)  # a link is refused before anything is opened
+
+    def test_read_plain_opens_one_descriptor_and_refuses_a_link_a_pipe_a_folder_and_a_file_over_the_cap(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        plain = os.path.join(folder, "plain.json")
+        with open(plain, "wb") as f:
+            f.write(b'{"a": 1}')
+        self.assertEqual(hosted_collector.read_plain(plain, 100), b'{"a": 1}')
+        self.assertEqual(hosted_collector.read_plain_json(plain, 100), {"a": 1})
+        with self.assertRaises(FileNotFoundError):
+            hosted_collector.read_plain(os.path.join(folder, "missing.json"), 100)
+        with self.assertRaises(OSError):
+            hosted_collector.read_plain(plain, 7)  # one byte over the cap
+        self.assertEqual(hosted_collector.read_plain(plain, 8), b'{"a": 1}')  # exactly the cap
+        os.mkdir(os.path.join(folder, "dir.json"))
+        with self.assertRaises(OSError):
+            hosted_collector.read_plain(os.path.join(folder, "dir.json"), 100)
+        if hasattr(os, "symlink") and os.name == "posix":
+            link = os.path.join(folder, "link.json")
+            os.symlink(plain, link)
+            with self.assertRaises(OSError):
+                hosted_collector.read_plain(link, 100)
+        if hasattr(os, "mkfifo"):
+            pipe = os.path.join(folder, "pipe.json")
+            os.mkfifo(pipe)
+            with self.assertRaises(OSError):
+                self.within(20, lambda: hosted_collector.read_plain(pipe, 100), pipe)  # opened without blocking, then refused by fstat
+
+    @staticmethod
+    def pretend_checked(target, decoy):
+        """lstat as it answered a moment BEFORE `target` was swapped for something else: for `target` it describes `decoy`, a plain file."""
+        real = os.lstat
+        return mock.patch.object(os, "lstat", lambda path, *a, **k: real(decoy if path == target else path, *a, **k))
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "needs links")
+    def test_a_link_swapped_in_after_a_name_was_checked_is_not_followed_by_the_link_table_the_poorer_check_or_the_scrub(self):
+        rig = Rig(self)
+        collector = rig.start()
+        outside = os.path.join(rig.work, "outside.json")
+        decoy = os.path.join(rig.work, "decoy.json")
+        with open(decoy, "w", encoding="utf-8") as f:
+            f.write("{}")
+        # the link table: a link to a well-formed table of another file
+        with open(outside, "w", encoding="utf-8") as f:
+            json.dump({"links": []}, f)
+        if os.path.lexists(rig.links):
+            os.remove(rig.links)
+        os.symlink(outside, rig.links)
+        with self.pretend_checked(rig.links, decoy), self.assertRaises(hosted_collector.Unsafe):
+            collector.link_table()
+        # the poorer check: a link to a file that shows everything, in place of the old dataset
+        old = os.path.join(rig.work, "old.json")
+        with open(outside, "w", encoding="utf-8") as f:
+            json.dump({"player": {"overview": {"characterName": "A"}}}, f)
+        os.symlink(outside, old)
+        same = json.dumps({"player": {"overview": {"characterName": "A"}}})
+        with self.pretend_checked(old, decoy):
+            self.assertFalse(collector.no_poorer(same, old))
+        copy = os.path.join(rig.work, "copy.json")  # the positive control: a plain copy of the same file is read and compared
+        shutil.copyfile(outside, copy)
+        self.assertTrue(collector.no_poorer(same, copy))
+        # the scrub: a dataset name that is a link to a file with a position in it is neither read nor rewritten
+        name = "0" * 32 + ".json"
+        path = os.path.join(rig.datasets, name)
+        with open(outside, "w", encoding="utf-8") as f:
+            json.dump({"person": None, "mapEnabled": True, "player": {"overview": {"characterName": "A", "x": 1000.5, "y": -2000}}}, f)
+        os.symlink(outside, path)
+        with self.pretend_checked(path, decoy):
+            self.assertEqual(collector.scrub_old_datasets(), 0)
+        self.assertTrue(os.path.islink(path))  # still the link: nothing was written in its place
+        with open(outside, encoding="utf-8") as f:
+            self.assertIn('"x"', f.read())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs pipes")
+    def test_a_pipe_in_place_of_the_link_table_the_old_dataset_or_a_dataset_blocks_nothing(self):
+        rig = Rig(self)
+        collector = rig.start()
+        if os.path.lexists(rig.links):
+            os.remove(rig.links)
+        os.mkfifo(rig.links)
+        old = os.path.join(rig.work, "old.json")
+        os.mkfifo(old)
+        piped = os.path.join(rig.datasets, "1" * 32 + ".json")
+        os.mkfifo(piped)
+        plain = os.path.join(rig.work, "plain.json")  # the positive control: the same text in a plain file is read and compared
+        with open(plain, "w", encoding="utf-8") as f:
+            f.write('{"player": {"overview": {"characterName": "A"}}}')
+        same = '{"player": {"overview": {"characterName": "A"}}}'
+
+        def calls():
+            with self.assertRaises(hosted_collector.Unsafe):
+                collector.link_table()
+            self.assertFalse(collector.no_poorer(same, old))
+            self.assertEqual(collector.scrub_old_datasets(), 0)
+            return collector.no_poorer(same, plain)
+
+        self.assertTrue(self.within(20, calls, rig.links, old, piped))
 
     def test_a_link_row_with_odd_types_does_not_crash_the_collector(self):
         rig = Rig(self)
