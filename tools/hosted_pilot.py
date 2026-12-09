@@ -379,7 +379,7 @@ class NotPlain(OSError, ValueError):
     or a name that changed while it was opened). An OSError for the callers that guard a read, a ValueError for the callers that guard a parse."""
 
 
-def open_plain(path, limit, nofollow=None):
+def open_plain(path, limit, nofollow=None, follow=False):
     """(the bytes, the open file's stat) of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there; NotPlain when it is
     there and is not what it should be). The way every read in a folder that another service user can write is done (issue 234), the pattern of
     the spool reader: the file is opened ONCE, without following a link (O_NOFOLLOW) and without blocking on a pipe (O_NONBLOCK), and the open
@@ -387,10 +387,12 @@ def open_plain(path, limit, nofollow=None):
     checked by name and opened by name afterwards, so whoever can write the folder cannot swap a link or a pipe in between, and a pipe or a
     huge file cannot stall the reader or fill its memory. Where the platform has no O_NOFOLLOW, the name is looked at first (a link is refused)
     and must be the very file that was opened (same inode and device, where the platform gives them). A file with more than one name (a hard
-    link) is refused: the files the two services write have exactly one. `nofollow` is for a test that pretends the platform has none."""
-    nofollow = NOFOLLOW if nofollow is None else nofollow
+    link) is refused: the files the two services write have exactly one. `nofollow` is for a test that pretends the platform has none.
+    `follow` is for the one read that must work for an erasure to work (the Steam id of a player who deletes their data, from the link table): it
+    follows a link and accepts a second name, but still never blocks on a pipe and still checks the open file and the limit."""
+    nofollow = 0 if follow else (NOFOLLOW if nofollow is None else nofollow)
     flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
-    named = None if nofollow else os.lstat(path)
+    named = None if nofollow or follow else os.lstat(path)
     if named is not None and not stat.S_ISREG(named.st_mode):
         raise NotPlain("not a plain file of a sane size")
     try:
@@ -401,7 +403,7 @@ def open_plain(path, limit, nofollow=None):
         raise
     with os.fdopen(fd, "rb") as f:  # takes the descriptor over and closes it
         info = os.fstat(f.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or info.st_nlink != 1:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or (info.st_nlink != 1 and not follow):
             raise NotPlain("not a plain file of a sane size")
         if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
             raise NotPlain("the name changed while it was opened")
@@ -411,9 +413,9 @@ def open_plain(path, limit, nofollow=None):
     return data, info
 
 
-def read_plain(path, limit, nofollow=None):
+def read_plain(path, limit, nofollow=None, follow=False):
     """The bytes of the plain file at `path` (see open_plain)."""
-    return open_plain(path, limit, nofollow)[0]
+    return open_plain(path, limit, nofollow, follow)[0]
 
 
 class LinksChanged(OSError):
@@ -1524,7 +1526,7 @@ class Pilot:
         """The 17-digit Steam id behind a player reference, read from the link table's own file for this one purpose (the
         server keeps only keyed hashes of ids in memory), or None when the file no longer says."""
         try:
-            rows = json.loads(read_plain(self.links_path, MAX_LINKS_FILE).decode("utf-8-sig")).get("links")
+            rows = json.loads(read_plain(self.links_path, MAX_LINKS_FILE, follow=True).decode("utf-8-sig")).get("links")  # follows a link, so a deletion still finds the id; never blocks on a pipe
         except Exception:
             return None
         for row in rows if isinstance(rows, list) else ():

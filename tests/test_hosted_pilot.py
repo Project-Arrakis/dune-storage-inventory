@@ -2824,14 +2824,16 @@ class StallProof(unittest.TestCase):
 
     @needs_pipe
     @needs_link
-    def test_a_pipe_or_a_link_in_place_of_the_link_table_gives_no_steam_id_to_the_unlink_lookup_and_no_rewrite(self):
+    def test_a_pipe_in_place_of_the_link_table_gives_no_steam_id_at_once_a_link_is_followed_for_the_unlink_lookup_only_and_no_rewrite_happens(self):
         for label in ("pipe", "link"):
             with self.subTest(planted=label):
                 env = Env(self)
                 player = env.app.player_for(STEAM_A)
                 self.assertEqual(env.app._steam_id_of(player), STEAM_A)  # the positive control
                 dict(self.planted(env, env.links_path))[label]()
-                self.assertIsNone(self.within(10, lambda: env.app._steam_id_of(player), env.links_path))
+                found = self.within(10, lambda: env.app._steam_id_of(player), env.links_path)
+                # a pipe gives nothing, at once; a link is followed for this one read (an erasure must find the id even then), and the rewrite refuses it
+                self.assertEqual(found, STEAM_A if label == "link" else None)
                 with self.assertRaises((ValueError, OSError)):
                     self.within(10, lambda: hosted_pilot.rewrite_links(env.links_path, lambda rows: (set(range(len(rows))), 0)), env.links_path)
 
