@@ -1,0 +1,121 @@
+name: release
+
+# meta Requirement 34. A tag vX.Y.Z[-beta.N|-rc.N] publishes a GitHub release: TAGGING IS PUBLISHING, so the maintainer tags only when the pre-tag check
+# (python3 -I tools/release_check.py check --tag TAG --pre-tag) passed and the candidate is ready. The same workflow can be run by hand for an
+# existing tag (Actions, release, Run workflow, the tag as input): it resumes the release (notes, assets, publishing) and never moves the tag, so a
+# failed attach does not burn the version. A tag with the stage alpha is checked and never published.
+#   verify  the tag check (shape, VERSION, CHANGELOG section, annotated, on main; a final = the commit of an -rc.N tag) and the check runs of the commit.
+#   release the release is made as a DRAFT, the notes come from the changelog section, a final promotes the candidate's assets (it never rebuilds;
+#           this repository has none today), then the draft is published: a candidate as a pre-release that is not Latest, a final as Latest.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing release tag (vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N) to verify and publish or resume"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify the tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      stage: ${{ steps.tag.outputs.stage }}
+    steps:
+      - name: the tag name
+        id: tag
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          tag="${INPUT_TAG:-$REF_NAME}"
+          if ! printf '%s' "$tag" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$'; then
+            echo "::error::'$tag' is not a release tag (vX.Y.Z, or vX.Y.Z-alpha|beta|rc.N)"
+            exit 1
+          fi
+          stage=final
+          case "$tag" in *-*) stage=${tag#*-}; stage=${stage%%.*} ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          fetch-depth: 0 # every branch and tag: the commit must be on main, and a final needs the -rc.N tags
+          persist-credentials: false
+
+      - name: the tag check
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          python3 -I tools/release_check.py check --tag "$TAG" --ref "refs/tags/$TAG"
+
+      - name: every check run of the commit finished and succeeded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          # --paginate prints one JSON object per page; the check reads them all
+          gh api "repos/$REPO/commits/$sha/check-runs?per_page=100" --paginate > "$RUNNER_TEMP/runs.json"
+          python3 -I tools/release_check.py checks --json "$RUNNER_TEMP/runs.json" --ignore "verify the tag" --ignore "publish the release" --require test
+
+  release:
+    name: publish the release
+    needs: verify
+    if: needs.verify.outputs.stage != 'alpha'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.verify.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: create or resume the release, then publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          STAGE: ${{ needs.verify.outputs.stage }}
+        run: |
+          set -euo pipefail
+          if existing=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$existing" = false ]; then
+              echo "The release $TAG is already published: nothing to do (an immutable release cannot be changed)."
+              exit 0
+            fi
+            echo "Resuming the draft release $TAG."
+          else
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "draft"
+          fi
+          python3 -I tools/release_check.py notes --tag "$TAG" --ref "refs/tags/$TAG" > "$RUNNER_TEMP/notes.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+          if [ "$STAGE" = final ]; then
+            # Promote, never rebuild: the assets of the accepted candidate (none today) are attached to the final unchanged.
+            rc=$(python3 -I tools/release_check.py rc-for --tag "$TAG") || { echo "::error::no -rc.N tag on this commit"; exit 1; }
+            mkdir -p "$RUNNER_TEMP/assets"
+            if [ -n "$(gh release view "$rc" --json assets --jq '.assets[].name')" ]; then
+              gh release download "$rc" --dir "$RUNNER_TEMP/assets"
+              gh release upload "$TAG" "$RUNNER_TEMP"/assets/* --clobber
+            else
+              echo "The candidate $rc has no assets: nothing to promote."
+            fi
+            gh release edit "$TAG" --draft=false --prerelease=false --latest
+          else
+            gh release edit "$TAG" --draft=false --prerelease --latest=false
+          fi
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url --jq '[.tagName, .isDraft, .isPrerelease, .url] | @tsv'

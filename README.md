@@ -248,6 +248,10 @@ Player Portal server ids (any UUID), console API keys, private IPv4 addresses (i
 100.64/10 range), IPv6 unique-local addresses, `*.ts.net` names and email addresses. It cannot
 recognise everything, a character or base name for instance.
 
+## Releases
+
+Versions, tags and releases follow meta Requirement 34: SemVer, annotated `vX.Y.Z` tags, candidates `-beta.N` and `-rc.N`, and a final that is the same commit as the last accepted `-rc.N`. The `VERSION` file holds the target version, `tools/release_check.py` checks a tag, and `.github/workflows/release.yml` publishes the release. Production runs a final tag only. See [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Tests
 
 ```sh
