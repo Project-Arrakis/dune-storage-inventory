@@ -810,14 +810,20 @@ def _unnamed_numbers(console, who, bases):
 
 
 def _partition_fallback(partition, taken, odd=()):
-    """The name of a Sietch the console gave none: "Partition N" for a short plain partition number, else "Partition (no number K)", K the
-    place of that partition among the odd ones in `odd` (a sorted list), so two of them never share a name; when a real name is already
-    that text, " (unnamed)" is added so the two cannot be mistaken for each other."""
+    """The name of a Sietch the console gave none: "Partition N" for a short plain partition number (1 to 6 digits, so never an id), else
+    "Partition (no number K)", K the place of that partition among the odd ones in `odd` (a sorted list), so two of them never share a name.
+    The partition's own text is never shown unless it is that short plain number. When a real name (any text in `taken`, lower case) already
+    reads the same, " (unnamed)" is added, and then " (unnamed 2)", " (unnamed 3)" and so on until no real name reads the same, so the
+    fallback is never mistaken for a name somebody gave."""
     if re.fullmatch(r"[0-9]{1,6}", partition):
-        name = "Partition %s" % partition
+        base = "Partition %s" % partition
     else:
-        name = "Partition (no number %d)" % (list(odd).index(partition) + 1 if partition in odd else 1)
-    return name + " (unnamed)" if name.casefold() in taken else name
+        base = "Partition (no number %d)" % (list(odd).index(partition) + 1 if partition in odd else 1)
+    name, n = base, 0
+    while name.casefold() in taken:
+        n += 1
+        name = "%s (unnamed%s)" % (base, "" if n == 1 else " %d" % n)
+    return name
 
 
 def _unshaped(value):
@@ -1619,8 +1625,9 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         sietch = override.get(partition) or _unshaped(names.get((b["partitionMap"], partition))) or _partition_fallback(partition, real_names, odd_partitions)
         name = numbered.get(base_id) or b.get("name")
         # a name shaped like a platform id would stop the whole hosted dataset: the field is left out here, at the source (issue 238)
+        # the partition number is carried only as a plain whole number: one in the range of platform ids (or no number) leaves the field out (issue 360)
         bases.append({"id": base_id, "name": _unshaped(name), "map": _unshaped(b.get("map")), "ownership": "Owned",
-                      "partitionId": b["partition_id"], "sietch": sietch})
+                      **({"partitionId": b["partition_id"]} if _whole(b["partition_id"]) is not None else {}), "sietch": sietch})
         boxes = console.read("/api/bases/%s/inventory" % base_id, "containers", need_supported=True)
         filled = sum(1 for c in boxes if c.get("items"))
         progress("  %s (%s): %d boxes%s" % (name, sietch, len(boxes),

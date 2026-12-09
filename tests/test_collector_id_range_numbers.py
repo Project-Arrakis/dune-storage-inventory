@@ -220,8 +220,9 @@ class Amounts(unittest.TestCase):
                 self.assertEqual((status["maxHealth"], status["unspentSkillPoints"], status["maxIntel"]), (260, 6, 2779))
 
     def test_a_dropped_items_total_does_not_remove_the_key_from_the_finished_dataset(self):
-        """The portal's market view always writes itemsTotal (the number of items it holds when the collector left the total out), so a
-        refresh whose total was dropped has the same key paths as the file it replaces and is never taken for a poorer one."""
+        """The portal's market view always writes the itemsTotal key (null, "not reported", when the collector left the total out of a list
+        cut at 250 items; issue 360), so a refresh whose total was dropped has the same key paths as the file it replaces and is never
+        taken for a poorer one."""
         import build_portal
         self.fake.override["/api/exchange/items"] = (200, {"capabilities": {"exchange": True}, "rows": ROWS(50), "totalItems": ID_TEXT,
                                                           "totalCount": ID_TEXT, "categories": []})
