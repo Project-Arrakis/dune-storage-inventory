@@ -4,7 +4,7 @@ The collector deleted a held spool file that could not be read, with every ask i
 count; a work folder that cannot be written ended the start with a traceback. These tests run the real collector against the real spool
 folder, and feed its log to the real watcher. Every Steam id is built from parts so that no public-safety scan reads it as real.
 """
-import os, stat, sys, unittest
+import errno, os, stat, sys, unittest
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -145,7 +145,72 @@ class UnreadableSpoolFile(unittest.TestCase):
         self.assertIn("event=run-stopped err=SpoolFailed", rig.logbuf.getvalue())
 
 
+class SetAsideFile(unittest.TestCase):
+    def test_the_set_aside_file_is_removed_once_it_is_older_than_a_request_may_be(self):
+        rig = Rig(self)
+        rig.start()
+        path = os.path.join(rig.spool, hosted_spool.UNREADABLE)
+        with open(path, "wb") as f:
+            f.write(line(SID_A, rig.now))
+        os.utime(path, (rig.now - hosted_spool.MAX_AGE + 600, rig.now - hosted_spool.MAX_AGE + 600))
+        rig.collector.ingest()
+        self.assertTrue(os.path.lexists(path))  # not yet 24 hours
+        os.utime(path, (rig.now - hosted_spool.MAX_AGE - 5, rig.now - hosted_spool.MAX_AGE - 5))
+        rig.collector.ingest()
+        self.assertFalse(os.path.lexists(path))
+
+    def test_a_link_or_a_folder_at_the_set_aside_name_is_removed(self):
+        rig = Rig(self)
+        rig.start()
+        path = os.path.join(rig.spool, hosted_spool.UNREADABLE)
+        os.symlink(os.path.join(rig.work, "nowhere"), path)
+        rig.collector.ingest()
+        self.assertFalse(os.path.lexists(path))
+        os.mkdir(path)
+        rig.collector.ingest()
+        self.assertFalse(os.path.lexists(path))
+
+    def test_an_unreadable_file_that_cannot_be_set_aside_is_not_overwritten_by_the_next_one(self):
+        rig = Rig(self)
+        rig.start()
+        rig.ask(SID_A)
+        size = os.path.getsize(os.path.join(rig.spool, hosted_spool.FILE))
+        held = os.path.join(rig.spool, hosted_spool.held_name(size))  # a held file under the very name the new work file would get
+        with open(held, "wb") as f:
+            f.write(line(SID_B, rig.now))
+        real_read, real_replace = hosted_spool.read_asks, os.replace
+
+        def read(path, *args):
+            if os.path.basename(path).startswith(hosted_spool.HELD):
+                raise PermissionError("not readable")
+            return real_read(path, *args)
+
+        def replace(src, dst, *args, **kwargs):
+            if os.path.basename(dst) == hosted_spool.UNREADABLE:
+                raise PermissionError("no")
+            return real_replace(src, dst, *args, **kwargs)
+
+        with mock.patch.object(hosted_spool, "read_asks", read), mock.patch.object(os, "replace", replace):
+            rig.collector.ingest()
+            with open(held, "rb") as f:
+                self.assertEqual(f.read(), line(SID_B, rig.now))  # not replaced unread
+            self.assertTrue(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))  # the work file waits
+            self.assertEqual(queued(rig.collector), [SID_A])  # its asks are in the queue
+            self.assertIn("event=spool err=RenameFailed", rig.logbuf.getvalue())
+            for _ in range(hosted_collector.SPOOL_KEEP_PASSES - 1):
+                rig.collector.ingest()
+        self.assertFalse(os.path.lexists(os.path.join(rig.spool, hosted_spool.WORK)))  # after a few passes it goes, so that new asks are taken in
+        self.assertTrue(os.path.lexists(held))  # and the unread file is still there
+
+
 class WorkFolderCannotBeWritten(unittest.TestCase):
+    def test_any_other_error_on_the_lock_file_has_its_own_plain_text(self):
+        rig = Rig(self)
+        with mock.patch.object(hosted_collector.Collector, "lock", side_effect=OSError(errno.EMFILE, "too many open files")):
+            with self.assertRaises(hosted_collector.StartError) as caught:
+                hosted_collector.build_collector(rig.args, log=hosted_collector.Log(rig.logbuf), find=lambda: AGE)
+        self.assertEqual(str(caught.exception), "the lock file in the work folder cannot be opened")
+
     def test_a_lock_file_that_cannot_be_made_is_a_plain_refusal(self):
         rig = Rig(self)
         with mock.patch.object(hosted_collector.Collector, "lock", side_effect=PermissionError("no")):
