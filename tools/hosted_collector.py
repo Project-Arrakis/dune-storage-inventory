@@ -30,7 +30,7 @@ link table. A 429 makes the console client wait as the console asks, but only fo
 that has used --max-seconds starts no new read, keeps its queue and ends (`run-cut err=TimeUp` or `err=SlowDown`), and the next one
 goes on, first-time players first (a pass cut inside the player list keeps the queries answered so far and the next one asks the next, issue 317); a console that keeps failing makes the whole run stop and the next one wait longer. The log holds event names and counts only: never an id, a name, a path or a key.
 """
-import argparse, collections, hashlib, hmac, itertools, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
+import argparse, collections, errno, hashlib, hmac, itertools, json, os, re, secrets, shutil, signal, stat, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -518,7 +518,9 @@ class Collector:
         self.cut_in_shared = False               # the TimeUp in flight came from the work every request shares (the player list, the profiles): see run_once
         self.work_taken = 0                      # the bytes of a kept spool work file that are already in the queue in memory (see ingest)
         self.work_id = None                      # (device, inode) of that kept work file: the offset is trusted only for the same file
-        self.held_kept = 0                       # passes in a row the held files stayed because the queue could not be saved
+        self.held_kept = 0                       # passes in a row a held file stayed because the queue could not be saved or the file could not be read
+        self.aside_failed = 0                    # passes in a row an unreadable held file could not be set aside (see ingest)
+        self.spool_failed = False                # the spool failed in a way the operator should know in this pass (see spool_event, run_once)
         self.work_kept = 0                       # passes in a row the work file was kept because the queue could not be saved
         self.lock_fd = None
         self.load_state()
@@ -693,6 +695,7 @@ class Collector:
         its mode), is therefore still taken in, unless the portal stalls for longer than a whole pass between its open and its write."""
         source, work = os.path.join(self.spool, hosted_spool.FILE), os.path.join(self.spool, hosted_spool.WORK)
         now = int(self.clock())
+        self.expire_set_aside(now)
         late, late_refused = self.held_over(now)
         try:
             if not os.path.lexists(work):
@@ -700,7 +703,7 @@ class Collector:
         except FileNotFoundError:
             pass
         except OSError:
-            self.log.emit("spool", err="RenameFailed")
+            self.spool_event("RenameFailed")
         kept = no_room = lines_refused = 0
         keep = False  # the work file stays when the queue could not be saved: the next pass reads what came after it, not all of it again
         released = False  # ... but not for ever: see SPOOL_KEEP_PASSES
@@ -716,7 +719,7 @@ class Collector:
                 try:
                     asks, bad = hosted_spool.read_asks(work, now, taken)
                 except OSError:
-                    self.log.emit("spool", err="Unreadable")
+                    self.spool_event("Unreadable")
                     asks, bad, readable = [], 1, False
             more, extra = self.take_in(asks, now)
             kept, no_room, lines_refused = kept + more, no_room + extra, lines_refused + bad
@@ -726,7 +729,7 @@ class Collector:
             try:
                 self.save_state()
             except OSError:
-                self.log.emit("spool", err="StateNotSaved")
+                self.spool_event("StateNotSaved")
                 keep = True
                 break
             saved = taken
@@ -736,7 +739,7 @@ class Collector:
         if keep:
             self.work_taken, self.work_kept, self.work_id = taken, self.work_kept + 1, self.spool_id(work)
             if self.work_kept >= SPOOL_KEEP_PASSES:  # the queue could not be saved for several passes: new asks must not wait for ever behind this file
-                self.log.emit("spool", err="StateNotSaved", why="Released")
+                self.spool_event("StateNotSaved", why="Released")
                 keep, released = False, True
         if not keep:
             self.work_taken = self.work_kept = 0
@@ -747,11 +750,25 @@ class Collector:
             else:
                 held = os.path.join(self.spool, hosted_spool.held_name(saved))
                 try:
+                    move = True
                     if os.path.lexists(held):  # a file of that name is never replaced unread (it is then in the queue, which is saved first)
-                        more, extra = self.take_tail(held, now)
+                        more, extra, lost = self.take_tail(held, now)
                         kept, lines_refused = kept + more, lines_refused + extra
                         self.save_state()
-                    os.rename(work, held)
+                        if lost and not self.set_aside(held):
+                            move = False  # the unread file could not be moved out of the way: it is not replaced
+                    if move:
+                        os.rename(work, held)
+                        self.aside_failed = 0
+                    else:
+                        # the work file stays (its asks are in the saved queue; the next pass reads only what is new in it); after a few
+                        # passes in a row it goes anyway, so that new asks are taken in again
+                        self.aside_failed += 1
+                        if self.aside_failed >= SPOOL_KEEP_PASSES:
+                            self.aside_failed = 0
+                            self.discard(work)
+                        else:
+                            self.work_taken, self.work_id = saved, self.spool_id(work)
                 except OSError:
                     self.discard(work)
         return kept + late, lines_refused + no_room + late_refused
@@ -761,7 +778,11 @@ class Collector:
         what was written after byte N of each into the queue, save the queue once, and only then delete the files. Returns (asks added,
         lines refused). When the queue cannot be saved the files stay and the next pass reads the same parts again (an ask already waiting is
         never added twice); after SPOOL_KEEP_PASSES such passes in a row they are let go, so that nothing piles up behind a state file that
-        cannot be written. A file that cannot be read is deleted, a pass later than it used to be."""
+        cannot be written.
+
+        A file that cannot be read is not deleted with its asks (issue 327): it stays, and is tried again, for SPOOL_KEEP_PASSES passes in a
+        row (the portal creates the file and then sets its mode, and a read can fail for a moment); after that it is set aside under one fixed
+        name (set_aside), where the operator can look at it, and the pass goes on. Each such failure is a failing pass (spool_event)."""
         try:
             with os.scandir(self.spool) as entries:
                 names = sorted(e.name for e in itertools.islice(entries, SPOOL_SCAN) if hosted_spool.held_offset(e.name) is not None)
@@ -770,32 +791,83 @@ class Collector:
         if not names:
             return 0, 0
         kept = refused = 0
-        for name in names:
-            more, extra = self.take_tail(os.path.join(self.spool, name), now)
+        paths, unread = [os.path.join(self.spool, name) for name in names], []
+        for path in paths:
+            more, extra, lost = self.take_tail(path, now)
             kept, refused = kept + more, refused + extra
+            if lost:
+                unread.append(path)
+        saved = True
         try:
             self.save_state()
         except OSError:
-            self.log.emit("spool", err="StateNotSaved")
+            self.spool_event("StateNotSaved")
+            saved = False
+        if not saved or unread:
             self.held_kept += 1
             if self.held_kept < SPOOL_KEEP_PASSES:
+                if saved:  # every ask of the readable files is in the saved queue: they go; the files that could not be read are tried again
+                    for path in paths:
+                        if path not in unread:
+                            self.discard(path)
                 return kept, refused
-            self.log.emit("spool", err="StateNotSaved", why="Released")  # their asks are in memory only, as for the work file
+            if not saved:
+                self.spool_event("StateNotSaved", why="Released")  # their asks are in memory only, as for the work file
         self.held_kept = 0
-        for name in names:
-            self.discard(os.path.join(self.spool, name))
+        for path in paths:
+            if path in unread:
+                self.set_aside(path)
+            else:
+                self.discard(path)
         return kept, refused
 
     def take_tail(self, path, now):
-        """Read a held file from the byte its name says and put the asks into the queue (not saved here). Returns (added, refused)."""
-        asks, refused = [], 0
+        """Read a held file from the byte its name says and put the asks into the queue (not saved here). Returns (added, refused, lost):
+        lost is True when a PLAIN file could not be read, so its asks are not in the queue and the file must not be deleted unread (a link, a
+        pipe or a folder in its place is not a file of ours and is never kept)."""
+        asks, refused, lost = [], 0, False
         try:
             asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)))
         except OSError:
-            self.log.emit("spool", err="Unreadable")
-            refused = 1
+            self.spool_event("Unreadable")
+            refused, lost = 1, self.spool_size(path) is not None
         more, extra = self.take_in(asks, now)
-        return more, refused + extra
+        return more, refused + extra, lost
+
+    def spool_event(self, err, **fields):
+        """One `spool` log line for something that went wrong with the spool. It also makes the pass a failing one: run_once says so once, as
+        `run-stopped err=SpoolFailed`, which the watcher counts like any other early stop (it speaks after several in a row)."""
+        self.spool_failed = True
+        self.log.emit("spool", err=err, **fields)
+
+    def set_aside(self, path):
+        """Keep a spool file that could not be read, under the one fixed name hosted_spool.UNREADABLE, so that the operator can look at it
+        and the file does not hold the pass back. Only the newest such file is kept: a newer one replaces an older one (with a lasting fault
+        and new asks in every pass, that is every pass), and expire_set_aside removes it when its newest line is older than a request may be.
+        Anything but a plain file (a link, a pipe, a folder put in the file's place) is deleted as before. Returns False when a plain file
+        could not be renamed: it stays where it is, and the pass says so."""
+        if self.spool_size(path) is None:
+            self.discard(path)
+            return True
+        try:
+            os.replace(path, os.path.join(self.spool, hosted_spool.UNREADABLE))
+        except OSError:
+            self.spool_event("RenameFailed")
+            return False
+        self.spool_event("Unreadable", why="SetAside")
+        return True
+
+    def expire_set_aside(self, now):
+        """Remove the set-aside file when it was last written more than hosted_spool.MAX_AGE ago (every ask in it is stale by then, and it
+        holds Steam ids, so it is kept no longer than the spool's own requests are worth), or when something that is not a plain file has
+        been put in its place."""
+        path = os.path.join(self.spool, hosted_spool.UNREADABLE)
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return
+        if not stat.S_ISREG(info.st_mode) or now - info.st_mtime > hosted_spool.MAX_AGE:
+            self.discard(path)
 
     def discard(self, path):
         """Delete a spool file of ours, or the folder put in its place (by anything that can write the spool folder)."""
@@ -805,7 +877,7 @@ class Collector:
             try:
                 os.rmdir(path)
             except OSError:
-                self.log.emit("spool", err="RemoveFailed")
+                self.spool_event("RemoveFailed")
 
     @staticmethod
     def spool_id(path):
@@ -1587,8 +1659,11 @@ class Collector:
         self.list_answered = 0
         now = self.clock()
         self.negative = {h: t for h, t in self.negative.items() if t > now}  # a remembered failure is forgotten when it expires
+        self.spool_failed = False
         kept, refused = self.ingest()
         counts["kept"], counts["refused"] = kept, refused
+        if self.spool_failed:  # a spool file that cannot be read, renamed or removed, or a queue that cannot be saved: a failing pass for the watcher, though the pass goes on (it does not wait longer: builds do not depend on the spool)
+            self.log.emit("run-stopped", err="SpoolFailed")
         reader = None
         try:
             if not self.scrubbed:  # first thing after a start: no console is needed, and the server refuses a dataset that still holds a position
@@ -1757,6 +1832,8 @@ def check_folders(a):
     for path, what in ((a.datasets, "the datasets folder"), (a.spool, "the spool folder"), (a.workdir, "the work folder")):
         if not os.path.isdir(path):
             raise StartError("%s does not exist" % what)
+    if not os.access(a.workdir, os.W_OK | os.X_OK):
+        raise StartError("the work folder cannot be written")
     if not os.path.isdir(os.path.dirname(os.path.abspath(a.links))):
         raise StartError("the folder of the link table does not exist")
     try:
@@ -1780,7 +1857,13 @@ def build_collector(a, log=None, find=find_age, **kw):
                           max_builds=a.max_builds, max_players=a.max_players, refresh=int(a.refresh_hours * 3600),
                           max_seconds=a.max_seconds, slow_seconds=a.max_slow_seconds,
                           interval=getattr(a, "interval", DEFAULT_INTERVAL), **kw)
-    if not collector.lock():
+    try:
+        locked = collector.lock()
+    except OSError as e:  # a work folder that cannot be written (a read-only mount, a full disk, the wrong owner): a plain refusal, never a traceback
+        if isinstance(e, PermissionError) or e.errno in (errno.EROFS, errno.ENOSPC):
+            raise StartError("the work folder cannot be written")
+        raise StartError("the lock file in the work folder cannot be opened")
+    if not locked:
         raise StartError("another collector is using the work folder")
     sweep_leftovers(collector.datasets, os.path.dirname(collector.links), collector.workdir, now=collector.clock())
     return collector

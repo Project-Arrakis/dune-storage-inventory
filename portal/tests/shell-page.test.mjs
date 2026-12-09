@@ -126,3 +126,12 @@ test("the header links to the Notices page, a file the server can give, and the 
   assert.equal(links[0].textContent.trim(), "Notices");
   assert.ok(!links[0].hasAttribute("target"), "the link opens in the same tab");
 });
+
+// Issue 336: what a player reads before the page has drawn anything, and with scripts off, is in the portal's words (no "save", no "editor") and holds no link or control of its own.
+test("the line shown while the page loads says nothing of a save or an editor, and a no-script sentence says the page needs scripts", { skip }, () => {
+  const main = doc().querySelector("main#main");
+  assert.equal(main.querySelector("#loading").textContent.trim(), "Loading your data...");
+  assert.match(html, /<noscript><p>This page needs JavaScript to show your data\. Turn it on for this site, then reload the page\.<\/p><\/noscript>/);
+  const words = html.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, " ");
+  assert.ok(!/\b(editor|save)\b/i.test(words), "a word the hosted player should not see");
+});
