@@ -338,6 +338,36 @@ def atomic_write(path, data, mode=None, check=None):
         os.close(dfd)
 
 
+STALE_TMP = 3600  # seconds a temporary file may be old before it counts as left over by a write that was killed (a live write takes milliseconds)
+
+
+def sweep_leftovers(*folders, now=None):
+    """Remove the temporary files (`.tmp-*`, the name atomic_write gives its file) that a killed write left in `folders`, and return how many went
+    (issue 333). Such a file holds a whole dataset, link table or state file, so one left behind could outlive a player's deletion. Only a name
+    that starts with `.tmp-`, that is not a folder and that is older than STALE_TMP is removed, so a write that is under way (a few milliseconds
+    old) and every other file are never touched; a link or a pipe with such a name is removed as a name (the target is not followed). A time in the
+    future counts as old: whoever can set it cannot keep a file by it. A folder or a file that cannot be read or removed is skipped, never fatal."""
+    now = time.time() if now is None else now
+    gone = 0
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if not name.startswith(".tmp-"):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+                if not stat.S_ISDIR(info.st_mode) and abs(now - info.st_mtime) > STALE_TMP:
+                    os.remove(path)
+                    gone += 1
+            except OSError:
+                pass
+    return gone
+
+
 def session_hash(sid):
     """What the server keeps of a session id: its SHA-256. The cookie holds the id; memory and the sessions file hold only this."""
     return hashlib.sha256(sid.encode("ascii")).hexdigest()
@@ -868,6 +898,15 @@ class Pilot:
                 continue
             self.log.emit("sweep", 200, "00000000")
 
+    def sweep_temporary_files(self):
+        """Remove the temporary files that a killed write left in every folder this server shares or writes: the datasets, the link table's folder, the
+        spool and the state folder (issue 333). The collector sweeps the same folders on every pass; the portal does it on its own timer, so a leftover
+        does not outlive a player's deletion even when the collector is stopped."""
+        folders = [self.datasets, os.path.dirname(os.path.abspath(self.links_path)), os.path.dirname(os.path.abspath(self.state_path))]
+        if self.spool is not None:
+            folders.append(self.spool)
+        return sweep_leftovers(*dict.fromkeys(folders), now=self.clock())
+
     def orphans(self):
         """How many token files in the datasets folder no link row names (and that are not revoked). Only counted while both
         files are readable: with a missing table every file would be one."""
@@ -884,6 +923,7 @@ class Pilot:
         does not), and say once, in one fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the
         operator decides."""
         try:
+            self.sweep_temporary_files()  # every tick, and outside the lock: a slow folder does not hold up a request
             with self.lock:
                 if not self.refresh():  # a refresh that read the files again has just swept
                     self.sweep()
