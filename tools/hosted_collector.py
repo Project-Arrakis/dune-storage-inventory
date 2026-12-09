@@ -1633,6 +1633,30 @@ class Collector:
                 return True
         return False
 
+    def scrub_allowed(self, name, path, raising=False):
+        """True when the scrub may write the dataset `name` at `path` NOW (issue 357): the portal's state and the link table are read again for
+        every write, never once for the whole loop, because the portal removes a dataset when a player deletes their data and an atomic write
+        puts back a file that is no longer there. The name must not be revoked, must still be in a link row whose Steam id has no tombstone, and
+        the file must still be a plain file. Anything else, and a file that cannot be looked at says no (a file that is not written is never a leak); a state file or link table that cannot be read raises Unsafe, as it always did here.
+        With raising, a no is a Refused (the check hook of the atomic write)."""
+        try:
+            state = self.portal_state()
+            _, rows = self.link_table()
+            row = next((r for r in rows if isinstance(r, dict) and r.get("dataset") == name), None)
+            sid = row.get("steam_id") if row else None
+            if (name in state[0] or not isinstance(sid, str) or STEAM_ID.fullmatch(sid) is None or self.tombstoned(sid, state)):
+                raise Refused("refused")
+            plain_file(path, MAX_DATASET)  # last, so a file removed after the state was read is seen
+        except Unsafe:
+            if raising:
+                raise Refused("refused")
+            raise  # as before: a state or table that cannot be read stops the scrub, and it is tried again in the next pass
+        except (OSError, Refused):
+            if raising:
+                raise Refused("refused")
+            return False
+        return True
+
     def scrub_old_datasets(self):
         """Take the positions out of the datasets an earlier version of this collector built (they carry x and y and `mapEnabled: true`), in
         place and without the console. The portal's server refuses a dataset that holds a position key (the lock behind the allow-list),
@@ -1640,7 +1664,7 @@ class Collector:
         start every dataset file is read once, cleaned with build_hosted.scrub_positions and written back atomically, under the same name
         and mode, and only if the cleaned file passes the whole forbidden-key check; any other file is left as it is. Returns how many were
         rewritten; one fixed log line says how many (never a name)."""
-        done, state = 0, None
+        done = 0
         try:
             names = sorted(os.listdir(self.datasets))
         except OSError:
@@ -1660,10 +1684,14 @@ class Collector:
                 text = json.dumps(clean, indent=1, allow_nan=False).encode("utf-8")
             except (ValueError, RecursionError):
                 continue
-            state = state or self.portal_state()  # read only when there is something to write: a file whose name is revoked is the portal's to delete, not ours to write
-            if len(text) <= MAX_DATASET and name not in state[0]:
-                hosted_pilot.atomic_write(path, text, FILE_MODE)
-                done += 1
+            if len(text) > MAX_DATASET or not self.scrub_allowed(name, path):
+                continue
+            try:
+                # checked again inside the write, just before the rename: the portal may delete the dataset while the temporary file is made
+                hosted_pilot.atomic_write(path, text, FILE_MODE, check=lambda: self.scrub_allowed(name, path, raising=True))
+            except (OSError, Refused):
+                continue  # gone, replaced or no longer ours to write: nothing was put in its place (atomic_write removes its temporary file)
+            done += 1
         if done:
             self.log.emit("scrubbed", count=done)
         return done
