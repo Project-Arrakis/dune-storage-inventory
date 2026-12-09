@@ -8,6 +8,7 @@ lines and builds that player's dataset. The portal never reads the spool and the
   <spool folder>/requests.work       what the collector renames it to before reading (so a new line goes to a new file; the collector keeps the asks in its saved queue before it moves this one on, and an ask read twice is one ask)
   <spool folder>/requests.held-<N>   the same file once its first N bytes are in the collector's saved queue. The collector keeps it for one more pass and reads
                                      what was written after byte N before it deletes it, so an append that was under way when the file was renamed is not lost
+  <spool folder>/requests.unreadable a held file that could not be read for several passes in a row, set aside by the collector for the operator to look at (one file; a newer one replaces it; removed once it was last written more than MAX_AGE ago); nothing reads it again
 
 A line holds only a Steam id of the 17-digit shape, a time and a version number: nothing in it is ever used as a path, a
 command or a name. The file is bounded (MAX_BYTES): when it is full the portal drops the request and the player asks again by
@@ -18,6 +19,7 @@ import json, os, re, stat
 FILE = "requests.jsonl"
 WORK = "requests.work"
 HELD = "requests.held-"      # + the number of bytes of the file that are already in the collector's saved queue
+UNREADABLE = "requests.unreadable"  # a held file the collector could not read for several passes: kept here for the operator, never read again
 HELD_NAME = re.compile(re.escape(HELD) + r"([0-9]{1,9})")
 STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id: the same shape every other tool checks
 MAX_BYTES = 64 * 1024        # the spool file never grows past this (about 1300 requests)
