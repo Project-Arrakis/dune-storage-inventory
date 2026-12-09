@@ -3050,7 +3050,7 @@ class SessionBudgets(unittest.TestCase):
 
     def test_a_players_in_flight_places_are_counted_by_their_own_64(self):
         env, a = self.fresh()
-        env.app.limiter.clock = lambda: 1.8e9 + 43200  # a clock that stands still at noon: the key holds the day, which must not change in the middle
+        env.app.limiter.clock = lambda: 1.8e9 + 43200  # a clock that stands still at 20:00 UTC (1.8e9 + 12 hours): the key holds the day, which must not change in the middle
         folded = ["2001:db8:ee:%x00::1" % n for n in range(hosted_pilot.NET48_SPREAD + 2)]
         for address in folded:
             self.at(env, "/nothing", address)
