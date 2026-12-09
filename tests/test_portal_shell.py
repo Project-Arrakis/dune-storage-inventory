@@ -504,8 +504,13 @@ class PortalShell(unittest.TestCase):
                      restShown: ps.length > 1 && ps[1].getBoundingClientRect().height > 0, restHidden: ps.length > 1 && ps[1].hidden, lead: ps[0].textContent, leadHeight: Math.round(ps[0].getBoundingClientRect().height),
                      hasStyle: !!n.querySelector('[style]') || n.hasAttribute('style'), ids: [...n.querySelectorAll('[id]')].length }; }""")
 
+    def one_character(self):
+        """The profile of one character: no switch in the bar. The tests of how much of a tab is on the first screen are about the tab's own note and table, not the switch, whose labels now wrap and
+        whose height depends on the characters' names (issue 259; the switch's own size is held by the bar tests below)."""
+        return [self.profile_route(lambda: self.sample_profile(files=("d1.json",)))]
+
     def test_on_a_phone_the_first_table_row_of_bases_vehicles_and_landsraad_is_on_the_first_screen(self):
-        page = self.open(viewport=self.PHONE)
+        page = self.open(viewport=self.PHONE, routes=self.one_character())
         height = self.PHONE["height"]
         leads = {}
         for key, ready, row in (("bases", 'button[data-bsopen]', "#pbody button[data-bsopen]"), ("vehicles", "#main tr.vrow", "#main tr.vrow")):
@@ -1433,7 +1438,7 @@ class PortalShell(unittest.TestCase):
 
     def test_the_landsraad_lead_and_its_more_button_share_one_row_and_the_button_is_a_finger_size_on_a_phone(self):
         for size in (self.PHONE, {"width": 1400, "height": 1000}):
-            page = self.open(viewport=size)
+            page = self.open(viewport=size, routes=self.one_character())
             self.open_landsraad(page)
             self.wait_note(page, "landsraad")
             row = page.evaluate("""() => { const n = document.querySelector('#portal-note'), p = n.querySelector('p').getBoundingClientRect(), b = n.querySelector('button').getBoundingClientRect(), plaque = document.querySelector('.lcc-plaque').getBoundingClientRect();
@@ -1684,7 +1689,7 @@ class PortalShell(unittest.TestCase):
         page = self.open()
         page.wait_for_selector('#chrome .d-seg a[data-pos="3"]')
         shown = page.eval_on_selector_all("#chrome .d-seg a", "bs => bs.map(b => [b.textContent, b.getAttribute('aria-current'), b.getAttribute('data-pos')])")
-        self.assertEqual(shown, [["Test Wanderer \u00b7 Example Sietch Server", "true", "1"], ["Test Scout \u00b7 Example Harko Server", "false", "2"], ["Test Alt \u00b7 Example Sietch Server", "false", "3"]])
+        self.assertEqual(shown, [["Test Wanderer \u00b7 Example Sietch Server", "true", "1"], ["Test Scout \u00b7 Example Harko Server", None, "2"], ["Test Alt \u00b7 Example Sietch Server", None, "3"]])
         self.assertEqual(page.get_attribute("#chrome .d-seg", "role"), "group")
         self.assertEqual(page.get_attribute("#chrome .d-seg", "aria-label"), "Character")
         self.assertEqual(page.inner_text("#sync"), "")  # no sync in the profile: no banner
