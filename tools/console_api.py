@@ -457,7 +457,9 @@ def slot_wear(slot):
 
 
 def stacks_by_grade(console, base_id, box_id, wear=None):
-    """{(item id, grade): [quantity, stacks]} for one box, or None if it no longer exists.
+    """{(item id, grade): [quantity, stacks]} for one box, or None if it no longer exists. A quantity (or a grade) that is no usable
+    number (see _whole: in the range of platform ids, negative, not whole) makes that item and grade's quantity None, "not reported", and
+    a grade that is none makes its grade None: nothing is guessed, and the box's other items are read as usual (issue 379).
 
     When wear is a dict it is filled with {(item id, grade): [lowest durability percent or None, augments]}: the worst
     stack of each kind and how many augments sit on all of them. Reading it needs no further request."""
@@ -470,9 +472,11 @@ def stacks_by_grade(console, base_id, box_id, wear=None):
     found = collections.defaultdict(lambda: [0, 0])
     for inventory in data["inventories"]:
         for slot in inventory["slots"]:
-            key = (str(slot["templateId"]), int(slot.get("qualityLevel") or 0))
+            grade = _whole(slot.get("qualityLevel") or 0)  # None: a grade that is no usable number (issue 379), the stack is carried as not reported
+            key = (str(slot["templateId"]), grade)
             entry = found[key]
-            entry[0] += int(slot["quantity"])
+            quantity = _whole(slot.get("quantity")) if grade is not None else None
+            entry[0] = None if quantity is None or entry[0] is None else entry[0] + quantity
             entry[1] += 1
             if wear is not None:
                 percent, augments = slot_wear(slot)
@@ -480,6 +484,9 @@ def stacks_by_grade(console, base_id, box_id, wear=None):
                 if percent is not None and (seen[0] is None or percent < seen[0]):
                     seen[0] = percent
                 seen[1] += augments
+    for entry in found.values():
+        if entry[0] is not None and _amount(entry[0]) is None:
+            entry[0] = None  # the sum of usable quantities can itself land in the range of platform ids
     return found
 
 
@@ -844,6 +851,13 @@ def _amount(value):
     if STEAM_LOW <= abs(n) <= STEAM_HIGH or (isinstance(n, int) and STEAM_TEXT.search(str(abs(n)))):
         return None
     return n
+
+
+def _whole(value):
+    """A stack's quantity or grade as a whole number of at least 0, else None: _amount (so none in the range of platform ids, and none
+    that holds the id shape), and neither negative nor a fraction. Used where the result is added up or carried as a count."""
+    n = _amount(value)
+    return int(n) if n is not None and n >= 0 and n == int(n) else None
 
 
 def _iso(text):
@@ -1299,6 +1313,10 @@ def _server_info(console):
     out = {"overall": _text(summary.get("overall"), 40), "region": _text(summary.get("region"), 40), "mode": _text(summary.get("mode"), 40),
            "playersOnline": _amount(population.get("current")), "capacity": _amount(population.get("capacity"))}
     state = {k: v for k, v in out.items() if v is not None and v != ""}
+    # the two server-wide figures keep their key when one was left out (not a usable number): a refresh that lost a key path would be held
+    # as "poorer" for two passes for every player (issue 379); the page reads null as "not reported"
+    for key in ("playersOnline", "capacity"):
+        state.setdefault(key, None)
     servers = inner.get("gameServers") if isinstance(inner.get("gameServers"), list) else []
     maps = [{k: v for k, v in {"name": _text(g.get("map"), 60), "status": _text(g.get("status"), 40), "uptime": _text(g.get("uptime"), 40)}.items() if v}
             for g in servers[:20] if isinstance(g, dict) and _text(g.get("map"), 60)]
@@ -1593,6 +1611,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                                               for b in live) if n}
     odd_partitions = sorted({str(b["partition_id"]) for b in live if not re.fullmatch(r"[0-9]{1,6}", str(b["partition_id"]))})
     bases, containers, rows = [], [], []
+    unread = 0  # item rows left out because their quantity (or grade) was no usable number
     for b in live:
         base_id, partition = str(b["base_id"]), str(b["partition_id"])
         # the Sietch name (the operator's own or the console's) is cleaned like every other name: one shaped like a platform id would stop
@@ -1620,18 +1639,25 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                     warnings.append("Box %s was removed while reading and is left out." % box_id)
                     continue
             else:
-                stacks = {(str(i["templateId"]), 0): [int(i["quantity"]), None] for i in items}
+                stacks = {(str(i["templateId"]), 0): [_whole(i.get("quantity")), None] for i in items}
             # a name shaped like a platform id is no name (issue 238): the box is called by its kind, or "Storage", like an unnamed one
             label = _unshaped(box.get("name")) or _unshaped(box.get("typeName")) or "Storage"
             container = {"id": box_id, "name": label, "map": _unshaped(b.get("map")), "baseId": base_id,
-                         "itemTypes": len(stacks), "totalQuantity": sum(q for q, _ in stacks.values())}
+                         "itemTypes": len(stacks)}
+            # a quantity that was left out makes the box's total "not reported" (a sum of what is left would understate it), issue 379
+            total = None if any(q is None for q, _ in stacks.values()) else _amount(sum(q for q, _ in stacks.values()))
+            if total is not None:
+                container["totalQuantity"] = total
             # the kind of building, its group (storage, refining, crafting, other) and its room, where the console says them
             for key, value in (("type", _label(box.get("typeName"), 80)), ("group", _tag(box.get("group"), 40)),
                                ("maxSlots", _amount(box.get("maxSlots")))):
                 if value is not None and not (key == "maxSlots" and value < 0):
                     container[key] = value
             containers.append(container)
-            for (template, grade), (quantity, count) in sorted(stacks.items()):
+            for (template, grade), (quantity, count) in sorted(stacks.items(), key=lambda kv: (kv[0][0], -1 if kv[0][1] is None else kv[0][1])):
+                if quantity is None:
+                    unread += 1  # no figure to show: the row is left out whole, never shown with a guess (issue 379)
+                    continue
                 row = {"containerId": box_id, "containerName": label, "map": _unshaped(b.get("map")),
                        "templateId": template, "qualityLevel": grade, "quantity": quantity,
                        "stackCount": count}
@@ -1641,6 +1667,8 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                 if augments:
                     row["augmentCount"] = augments
                 rows.append(row)
+    if unread:
+        warnings.append("%d item rows were left out because a quantity or a quality level in the console's answer was not a usable number." % unread)
     if not grades:
         warnings.append("Item grades were not read (grades is false in server.json).")
     title = server_title(console, progress)
