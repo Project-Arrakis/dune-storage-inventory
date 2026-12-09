@@ -807,13 +807,13 @@ class Check(unittest.TestCase):
         shaped = 7656119 * 10 ** 10 + 123
         low, high = build_hosted.STEAM_LOW, build_hosted.STEAM_HIGH
         self.assertEqual((low, high), (7656119 * 10 ** 10, 7656119 * 10 ** 10 + 9999999999))  # the bounds keep the value they had when they were written as literals
-        for value in (shaped, low, high, float(shaped)):
+        for value in (shaped, low, high, float(shaped), -shaped, int(str(shaped) + "0")):  # a negative or longer number holds the id too (issue 303)
             found = build_hosted.forbidden_keys({"a": {"count": value}})
             self.assertEqual(found, ["a.count (a number shaped like a Steam id)"], value)
             self.assertNotIn(str(shaped), " ".join(found))  # the path, never the number
         self.assertEqual(len(build_hosted.forbidden_keys({"a": [1, [shaped], {"n": shaped}]})), 2)  # nested in lists
         self.assertEqual(len(build_hosted.forbidden_keys([shaped])), 1)
-        for value in (low - 1, high + 1, 0, 1234567, -shaped, 1.5e12, True, False, None, float("nan"), float("inf"), float(low - 10 ** 4)):
+        for value in (low - 1, high + 1, 0, 1234567, 1.5e12, True, False, None, float("nan"), float("inf"), float(low - 10 ** 4)):
             self.assertEqual(build_hosted.forbidden_keys({"a": value}), [], value)
 
     def test_a_dataset_with_a_numeric_steam_id_is_not_written(self):
