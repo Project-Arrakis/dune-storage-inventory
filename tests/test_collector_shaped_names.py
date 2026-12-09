@@ -199,6 +199,39 @@ class ShapedNames(unittest.TestCase):
                 self.assertEqual([b["name"] for b in data["player"]["bases"]], shown)
                 self.assertEqual({b["name"]: [c["name"] for c in b["containers"]] for b in data["player"]["storage"]["bases"]}, stored)
 
+    def test_the_numbers_are_kept_per_player_not_per_character_name(self):
+        """Two players can have one character name in one pass: their bases are numbered on their own."""
+        class Reader:
+            pass
+
+        reader = Reader()
+        nameless = lambda base_id: {"base_id": base_id, "name": SHAPED}
+        first = console_api._unnamed_numbers(reader, console_api._numbering_key(101, "Same"), [nameless(5), nameless(9)])
+        second = console_api._unnamed_numbers(reader, console_api._numbering_key(102, "Same"), [nameless(7)])
+        self.assertEqual((first, second), ({"5": 1, "9": 2}, {"7": 1}))
+        again = console_api._unnamed_numbers(reader, console_api._numbering_key("0101", "Other name"), [nameless(9), nameless(5)])
+        self.assertEqual(again, {"9": 2, "5": 1})  # the same player's id, however it is written: the same numbers
+        by_name = lambda base_id: console_api._unnamed_numbers(reader, console_api._numbering_key(None, " Same "), [nameless(base_id)])
+        self.assertEqual((by_name(3), by_name(4)), ({"3": 1}, {"4": 2}))  # no id given: the name, trimmed and in any case
+
+    def test_a_placeholder_name_is_found_whatever_surrounds_it(self):
+        for name in ("", " ", "Totem_Patent", " Totem_Patent ", None, SHAPED, "Camp " + SHAPED):
+            self.assertTrue(console_api._nameless({"name": name}), repr(name))
+        for name in ("Camp", "Unnamed base 1", 0):
+            self.assertFalse(console_api._nameless({"name": name}), repr(name))
+
+    def test_a_real_name_met_only_on_the_second_list_is_a_known_residual(self):
+        """The two lists are read one after the other. When the storage view lacks a base really called "Unnamed base 1" and the tab lists
+        it, the dropped base already holds that number from the first list, so the tab shows two bases under one name. Stated in the
+        CHANGELOG; this pins what happens (the numbers of the first list are never changed behind it)."""
+        class Reader:
+            pass
+
+        reader, key = Reader(), "id:1"
+        dropped, real = {"base_id": 6, "name": SHAPED}, {"base_id": 5, "name": "Unnamed base 1"}
+        self.assertEqual(console_api._unnamed_numbers(reader, key, [dropped]), {"6": 1})  # the storage view: base 5 is not on it
+        self.assertEqual(console_api._unnamed_numbers(reader, key, [real, dropped]), {"6": 1})  # the tab: both are "Unnamed base 1"
+
     def test_a_dropped_name_and_a_console_placeholder_share_one_numbering(self):
         def plant(rig):
             self.two_bases(rig, "Camp " + SHAPED, "")
