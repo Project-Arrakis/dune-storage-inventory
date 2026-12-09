@@ -90,7 +90,9 @@ grant execute on function portal_look.look_of(bigint, bigint) to portal_look_rea
 --   revoke create on schema public from public;     -- already so on PostgreSQL 15 and later
 -- Anything else the checks name is the operator's to settle the same way. Before you run the file, look at what PUBLIC already holds in the game
 -- database (\dp public.*, \df+ public.*, \ddp): a view readable by PUBLIC (for example pg_stat_statements), a PUBLIC-executable definer function from
--- an extension, or a default privilege that names PUBLIC (every future table would reach the reader) make the file stop, safely, and are yours to settle.
+-- an extension, or a default privilege (pg_default_acl, for tables or sequences, in the game schema or in all schemas) that names PUBLIC, the reader or the
+-- owner make the file stop, safely, and are yours to settle. NOT checked: a default privilege for functions or types, and anything a later change
+-- of PUBLIC's grants does after the file has run: that is why it is run again after every update.
 
 -- 5. The checks. The file rolls back (nothing is kept) if any is true.
 do $$
@@ -128,6 +130,17 @@ begin
   end loop;
   if has_schema_privilege('portal_look_reader', 'dune', 'usage') then
     raise exception 'portal_look_reader can use the game schema: PUBLIC holds a grant on it';
+  end if;
+  -- a default privilege that would hand a table or sequence made LATER (a game update) to PUBLIC, the reader or the owner: in the game schema, or for
+  -- every schema (a default ACL names the role that creates the objects, so any creator counts)
+  select string_agg(distinct format('%s %s in %s', d.defaclobjtype, case a.grantee when 0 then 'PUBLIC' else a.grantee::regrole::text end,
+                                    case d.defaclnamespace when 0 then 'all schemas' else d.defaclnamespace::regnamespace::text end), ', ') into bad
+    from pg_default_acl d, aclexplode(d.defaclacl) a
+   where d.defaclobjtype in ('r', 'S')
+     and (d.defaclnamespace = 0 or d.defaclnamespace = 'dune'::regnamespace)
+     and a.grantee in (0, 'portal_look_reader'::regrole, 'portal_look_owner'::regrole);
+  if bad is not null then
+    raise exception 'a default privilege would give tables or sequences made later to PUBLIC, the reader or the owner: % (see pg_default_acl)', left(bad, 300);
   end if;
   -- the reader holds no column-level privilege either (the owner's, which the query needs, are the point of this file)
   select string_agg(distinct format('%I.%I', n.nspname, c.relname), ', ') into bad
@@ -180,7 +193,9 @@ commit;
 --   hostssl    dune    portal_look_reader  <collector address>/32   scram-sha-256
 --   host       all     portal_look_reader  all                      reject
 --   host       all     all                 <collector address>/32   reject
--- (the fifth: from the collector's host nobody else may try a login, the game's superuser one included, whatever broad line comes after it).
+-- (the fifth: from the collector's host nobody else may try a login, the game's superuser one included, whatever broad line comes after it.
+-- SKIP THE FIFTH if anything else connects to the database from the collector's address (the Console or a game server on the same host, or behind the same
+-- NAT address): their logins would be refused after the reload. Look first, as a superuser:  select distinct client_addr from pg_stat_activity;  )
 -- Before you reload: select * from pg_hba_file_rules where error is not null;   must return no row (a mistake is ignored by a reload, and stops
 -- the server at its next restart). Then reload, never restart.
 -- The server needs a TLS certificate the collector can verify (its CA file is the collector's sslrootcert). Not part of this file: the operator decides.

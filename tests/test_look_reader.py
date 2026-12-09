@@ -114,7 +114,7 @@ class Files(unittest.TestCase):
         role = sql("look-role.sql")
         for needle in ("holds a table-level privilege on", "can create temporary tables", "can use the game schema", "can create objects in schema",
                        "holds a privilege on sequence", "holds a column-level privilege on", "is a member of a role, or has a member that is not a superuser",
-                       "can run SECURITY DEFINER function(s)", "not exactly the reader", "maintain", "revoke temporary on database dune from public"):
+                       "can run SECURITY DEFINER function(s)", "not exactly the reader", "maintain", "a default privilege would give", "SKIP THE FIFTH", "revoke temporary on database dune from public"):
             self.assertIn(needle, role)
 
     def test_the_connection_lines_for_the_role_refuse_a_connection_without_tls_and_come_first(self):
@@ -258,6 +258,19 @@ class Config(Fixture, unittest.TestCase):
         with self.assertRaises(look_reader.LookError):
             look_reader.load_config(self.write(psql=link))
         self.assertEqual(look_reader.load_config(self.write())["psql"], self.psql)  # the config written afresh, as the first one was
+        # the other way round: the link is in a folder others can change and points at a good program (the link could be swapped afterwards)
+        open_folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, open_folder, True)
+        os.chmod(open_folder, 0o777)
+        swap = os.path.join(open_folder, "psql")
+        os.symlink(self.psql, swap)
+        with self.assertRaises(look_reader.LookError):
+            look_reader.load_config(self.write(psql=swap))
+        # a folder its group can change is named as such
+        os.chmod(open_folder, 0o775)
+        with self.assertRaises(look_reader.LookError) as why:
+            look_reader.load_config(self.write(psql=swap))
+        self.assertIn("group", str(why.exception))
 
     @unittest.skipIf(os.name == "nt", "file modes")
     def test_a_config_or_a_psql_that_others_may_change_or_that_cannot_run_is_refused(self):
@@ -747,7 +760,11 @@ class RoleOnPostgres(unittest.TestCase):
                 ("grant usage on schema dune to public;", "can use the game schema", "revoke usage on schema dune from public;"),
                 ("grant create on schema public to public;", "can create objects in schema", "revoke create on schema public from public;"),
                 ("grant select (secret) on dune.items to public;", "holds a column-level privilege on", "revoke select (secret) on dune.items from public;"),
-                ("create sequence dune.counter; grant usage on sequence dune.counter to public;", "holds a privilege on sequence", "drop sequence dune.counter;")):
+                ("create sequence dune.counter; grant usage on sequence dune.counter to public;", "holds a privilege on sequence", "drop sequence dune.counter;"),
+                ("alter default privileges in schema dune grant select on tables to public;", "a default privilege would give",
+                 "alter default privileges in schema dune revoke select on tables from public;"),
+                ("alter default privileges grant usage on sequences to portal_look_reader;", "a default privilege would give",
+                 "alter default privileges revoke usage on sequences from portal_look_reader;")):
             self.assertEqual(self.psql("postgres", fault)[0], 0, fault)
             self.assertIn(message, self.psql("postgres", role)[1], fault)
             self.assertEqual(self.psql("postgres", undo)[0], 0, undo)

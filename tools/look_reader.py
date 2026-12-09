@@ -36,7 +36,7 @@ PSQL_NO_CONNECTION = 2    # psql's exit status when it could not connect (1 is a
 BREAK_AFTER = 3           # failed reads in a row after which the reader stops asking ...
 BREAK_FOR = 300           # ... for this many seconds
 SLOW = 4                  # seconds: an odd answer that took this long counts as the database not being reachable (a lock makes every read time out)
-REFUSED = "the look database answers but refuses the read: run deploy/look-db/look-role.sql again (the look settings stay Not reported)"
+REFUSED = "the look database answers but refuses the read, or its answers are odd: if every player is affected, run deploy/look-db/look-role.sql again (the look settings stay Not reported)"
 PAUSED = "the look database is not answering: the look settings are skipped for a while (the tab says Not reported)"
 RESUMED = "the look database answers again"
 STEAM = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform id: a value that holds one is never kept (the hosted build refuses it)
@@ -121,7 +121,8 @@ def load_config(path):
     passfile = raw.get("passfile")
     if not isinstance(passfile, str) or not os.path.isfile(passfile):
         raise LookError("the look database password file does not exist")
-    if os.name != "nt" and (os.stat(passfile).st_mode & 0o077 or os.stat(passfile).st_uid != os.geteuid()):
+    held = os.stat(passfile)
+    if os.name != "nt" and (held.st_mode & 0o077 or held.st_uid != os.geteuid()):
         raise LookError("the look database password file must be owned by the collector's user and have mode 0600")
     sslmode = raw.get("sslmode", "verify-full")
     if sslmode not in ("verify-ca", "verify-full"):
@@ -141,12 +142,14 @@ def load_config(path):
 
 
 def _in_a_safe_place(path, what):
-    """The file's real path (symlinks followed) is in a folder that only this user or root can change (or a sticky one)."""
+    """The folder the path names, and the folder of the file it finally points at (the path may be a link), can be changed only by this user
+    or root (a sticky folder is fine). The path itself is kept, not its target: a program such as Debian's psql chooses what to run by its name."""
     if os.name == "nt":
         return
-    folder = os.stat(os.path.dirname(os.path.realpath(path)))
-    if folder.st_mode & 0o022 and not folder.st_mode & 0o1000 or folder.st_uid not in (0, os.geteuid()):
-        raise LookError("%s is in a folder that others can change" % what)
+    for where in {os.path.dirname(os.path.abspath(path)), os.path.dirname(os.path.realpath(path))}:
+        folder = os.stat(where)
+        if folder.st_mode & 0o022 and not folder.st_mode & 0o1000 or folder.st_uid not in (0, os.geteuid()):
+            raise LookError("%s is in a folder that others, or a group, can change, or that another user owns" % what)
 
 
 class Answer:
@@ -205,8 +208,9 @@ def _number(value):
 
 class Reader:
     """Callable: reader(account, actor) -> look dict or None. One child process per call, read only, a few seconds at most.
-    BREAK_AFTER reads in a row that could not reach the database make it stop asking for BREAK_FOR seconds (one fixed line to `log` when that starts and one when
-    it ends), so a database that is down costs a few seconds in total, not a few seconds per player."""
+    BREAK_AFTER reads in a row that could not reach the database, or that were refused and took SLOW seconds or more (a lock), make it stop asking for BREAK_FOR
+    seconds (one fixed line to `log` when that starts and one when it ends), so a database that is down costs a few seconds in total, not a few seconds per player.
+    BREAK_AFTER quick refusals or odd answers in a row never rest it: they are said once (REFUSED)."""
 
     def __init__(self, config, runner=None, log=None, clock=time.monotonic):
         self.config = config
