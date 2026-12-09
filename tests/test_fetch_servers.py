@@ -446,6 +446,20 @@ class CharacterTabs(Base):
         self.assertIn("2 guilds named like your guild", text)
         self.assertEqual(self.read(folder, "console-portal.json")["player"]["guild"], {"name": "Example Guild"})
 
+    def test_a_player_id_in_server_json_reads_that_player_and_never_a_namesake(self):
+        """Issue 299: the character name only searches; the numbers and the tabs come from the player the id names. Without the id the
+        shared name reads nothing (the test above); with it, the id's player is read and the other player is not touched."""
+        self.fake.players = [("999", "Tester"), ("101", "Tester")]  # two players with one name; 101 is the one that owns the fake's bases
+        self.fake.platforms = {"101": {}}  # the fake then says in the profile whose it is, as a real console does
+        folder = self.add("127.0.0.1", self.api(playerId="101"))
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertTrue(os.path.exists(os.path.join(folder, "console-player.json")), text)
+        self.assertTrue(os.path.exists(os.path.join(folder, "console-portal.json")), text + repr(self.fake.requests))
+        paths = [p.split("?")[0] for _, p in self.fake.requests]
+        self.assertTrue([p for p in paths if p.startswith("/api/players/101")], paths)
+        self.assertFalse([p for p in paths if p.startswith("/api/players/999")], paths)  # the namesake is never read
+
     def test_two_players_with_the_name_read_nothing(self):
         self.fake.players = [("501", "Tester"), ("502", "tester")]
         folder = self.add("127.0.0.1", self.api())

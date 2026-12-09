@@ -47,7 +47,8 @@ sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import build_hosted, console_api, fetch_feed, servers  # noqa: E402
 
 STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id (the same shape the hosted check refuses)
-LONG_NUMBER = re.compile(r"[0-9]{15,}")
+LONG_DIGITS = 15  # a player id this long is a Steam id (or nonsense), never a console number
+LONG_NUMBER = re.compile(r"[0-9]{%d,}" % LONG_DIGITS)
 HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 DEFAULT_OUT = os.path.join("data", "hosted-links.json")
 
@@ -135,7 +136,11 @@ def resolve(server, everyone):
     config, name = server["config"], server["name"]
     if config.get("playerId") is None:  # no name search, ever (issue 299): nothing is sent to the console for this folder
         return None, ('server.json has no "playerId": this tool never finds a Steam id by character name, so add the player id '
-                      '(digits, such as "playerId": "12") to that folder in server.json')
+                      '(digits, such as "playerId": "12") to that folder in server.json, then run tools/build_hosted.py again '
+                      "(the dataset is tied to the folder's player id, so a folder that gains one needs a new build before it can be linked)")
+    if len(str(config["playerId"]).strip()) >= LONG_DIGITS:  # a Steam id typed here would go into the request path and the console's access log
+        return None, ('"playerId" in server.json is too long to be a console player id (it looks like a Steam id): put the short '
+                      'player number of the console there; no request was made')
     why = servers.key_problem(server, everyone)
     if why:
         return None, why

@@ -108,7 +108,7 @@ class Links(Env):
         self.assertEqual(links.flags, [])
         self.assertEqual(len(links.active), 2)
 
-    def test_a_player_id_in_server_json_skips_the_name_search(self):
+    def test_a_player_id_in_server_json_is_the_only_way_to_find_the_player(self):
         self.add("127.0.0.1", "Tester", playerId="502")
         self.finish()
         self.assertEqual(self.run_tool()[0], 0)
@@ -124,6 +124,7 @@ class Links(Env):
         self.assertIn("127.0.0.1: no link made", err)
         self.assertIn('no "playerId"', err)
         self.assertIn("never finds a Steam id by character name", err)
+        self.assertIn("tools/build_hosted.py again", err)  # the dataset's fingerprint includes playerId, so a new build is needed
         self.assertEqual(self.fake.requests, [])  # not one request: no search, no profile read
         self.assertFalse(os.path.exists(os.path.join("data", "hosted-links.json")))
         for never in (SID_A, SID_B):
@@ -150,6 +151,24 @@ class Links(Env):
         code, _, err = self.run_tool()
         self.assertEqual(code, 1)
         self.assertEqual(self.fake.requests, [])
+
+    def test_a_steam_id_typed_as_the_player_id_is_refused_before_any_request(self):
+        """A Steam id in "playerId" passes the digits check of servers.py; it would go into the request path (the console's access log)
+        and come back as a 404 reported as a missing scope. It is refused first, with its own message that never repeats it."""
+        for value in (SID_A, int(SID_A), "9" * 15):
+            with self.subTest(value=str(value)[:4]):
+                self.fake.requests.clear()
+                shutil.rmtree(self.root)
+                os.makedirs(self.root)
+                self.rows.clear()
+                self.add("127.0.0.1", "Tester", playerId=value)
+                self.finish()
+                code, out, err = self.run_tool()
+                self.assertEqual(code, 1)
+                self.assertIn("looks like a Steam id", err)
+                self.assertNotIn("players:read", err)
+                self.assertEqual(self.fake.requests, [])  # nothing was sent, so the console's log never holds it
+                self.assertNotIn(str(value), out + err)
 
     def test_the_tool_never_searches_players_by_name(self):
         with open(make_links.__file__, encoding="utf-8") as f:
