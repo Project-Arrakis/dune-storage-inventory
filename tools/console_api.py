@@ -701,7 +701,7 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
                 continue
             # a balance in the range of platform ids is no amount (issue 303): the field is left out, the other rows are kept
             label, balance = str(row.get("label", "")).casefold(), _amount(row.get("balance"))
-            labels.append(_label(row.get("label"), 40) or "?")  # printed below: a label shaped like an id is not
+            labels.append((_label(row.get("label"), 40) or "?").casefold())  # printed below: a label shaped like an id is not
             first_solari = "house" not in label and "solari" in label and not solari_seen
             solari_seen = solari_seen or first_solari
             if balance is None:
