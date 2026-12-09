@@ -177,6 +177,90 @@ class Amounts(unittest.TestCase):
                 self.assertEqual(bot["buybackPriceBasis"], "lowest_price")
                 self.assertEqual(build_hosted.forbidden_keys(bot), [])
 
+    def test_no_plain_number_helper_call_is_left_in_the_collector_but_the_amount_helper_s_own(self):
+        """Issue 360: every number the collector copies goes through _amount, so one in the range of platform ids (or a negative or longer
+        one holding the id shape) leaves its field out and never stops the dataset. A new field read with _num would bring the gap back."""
+        with open(os.path.join(HERE, "..", "tools", "console_api.py"), encoding="utf-8") as f:
+            source = f.read()
+        calls = [line.strip() for line in source.splitlines() if "_num(" in line and not line.lstrip().startswith(("#", "def _num", '"""'))]
+        self.assertEqual(calls, ["n = _num(value)"])
+
+    def test_the_landsraad_goal_and_progress_and_the_other_server_figures_in_the_range_are_left_out(self):
+        board = copy.deepcopy(fake_console.LANDSRAAD)
+        for value, other in ((ID_NUMBER, -ID_NUMBER), (ID_TEXT, "-" + ID_TEXT), (ID_TEXT + "0", int(ID_TEXT + "0000"))):
+            board["tasks"][0].update(goal_amount=value, faction_progress=other, board_index=value)
+            board["tasks"][1].update(goal_amount=other, faction_progress=value)
+            board["rewards"][0].update(threshold=value, amount=other)
+            with self.subTest(value=value), mock.patch.object(fake_console, "LANDSRAAD", board):
+                data = console_api._landsraad(self.console())
+                # the board's own key names (task_id, template_id) are for the carried copy to scrub; what is checked here is the figures
+                self.assertEqual([f for f in build_hosted.forbidden_keys(data) if "shaped" in f], [])
+                self.assertNotIn(ID_TEXT, json.dumps(data))
+                first, second = data["tasks"]
+                self.assertEqual((first["display_name"], second["display_name"]), ("Lindaren", "Atrea"))  # the houses stay
+                for key in ("goal_amount", "faction_progress", "board_index"):
+                    self.assertIsNone(first[key], key)
+                self.assertEqual((second["goal_amount"], second["faction_progress"]), (None, None))
+                self.assertEqual((data["rewards"][0]["threshold"], data["rewards"][0]["amount"]), (None, None))
+                self.assertEqual((data["rewards"][1]["threshold"], data["rewards"][1]["amount"]), (250, 5))
+
+    def test_a_character_number_in_the_range_is_left_out_too(self):
+        baseline = self.wallet()
+        for value in (ID_TEXT, -ID_NUMBER, ID_TEXT + "0"):
+            with self.subTest(value=value):
+                status = self.wallet(progression=lambda a: a.update(xp=value, level=value),
+                                     vitals=lambda a: a.update(currentHealth=value, frostbiteThresholds=[value, 0.7]),
+                                     intel=lambda a: a.update(intel=value))
+                self.assertEqual(build_hosted.forbidden_keys(status), [])
+                for key in ("xp", "level", "health", "frostbiteThresholds", "intel"):
+                    self.assertNotIn(key, status)
+                    self.assertIn(key, baseline)
+                self.assertEqual((status["maxHealth"], status["unspentSkillPoints"], status["maxIntel"]), (260, 6, 2779))
+
+    def test_a_later_solari_row_is_not_taken_in_place_of_one_whose_balance_was_left_out(self):
+        """Issue 360: the first Solari row decides; the progress line says why it has no figure, not that no row was found."""
+        def edit(answer):
+            answer["rows"][0]["balance"] = ID_TEXT
+            answer["rows"].append({"label": "Solari Reserve", "balance": 42})
+        said = []
+        with mock.patch.dict(fake_console.PLAYER_ROUTES, {"currency": self.edited("currency", edit)}):
+            status = console_api.player_status(self.console(), "Tester", said.append)
+        self.assertNotIn("solarisWallet", status)
+        self.assertEqual([r["label"] for r in status["currencies"]], ["House Credit", "Scrip", "Solari Reserve"])  # the row is still listed
+        (line,) = [t for t in said if "Wallet" in t]
+        self.assertIn("left out", line)
+        self.assertNotIn("no Solari row found", line)
+
+    def test_the_progress_line_still_says_when_there_is_no_solari_row(self):
+        def edit(answer):
+            answer["rows"] = [r for r in answer["rows"] if "solari" not in r["label"].casefold()]
+        said = []
+        with mock.patch.dict(fake_console.PLAYER_ROUTES, {"currency": self.edited("currency", edit)}):
+            status = console_api.player_status(self.console(), "Tester", said.append)
+        self.assertNotIn("solarisWallet", status)
+        self.assertTrue([t for t in said if "no Solari row found" in t])
+
+    def edited(self, route, edit):
+        answer = copy.deepcopy(fake_console.PLAYER_ROUTES[route])
+        edit(answer)
+        return answer
+
+    def test_an_exchange_list_cut_at_250_items_with_a_dropped_total_reports_no_total(self):
+        """Issue 360: the number of items read (250) would understate the exchange, so the total is left out; a list read to its end keeps it."""
+        self.fake.exchange_items = 260
+        console = self.console()
+        items = console_api._exchange_items(console)
+        self.assertEqual((len(items["items"]), items["itemsTotal"]), (250, 260))  # the console's own total, as before
+        self.fake.override["/api/exchange/items"] = (200, {"capabilities": {"exchange": True}, "rows": ROWS(50), "totalItems": ID_TEXT,
+                                                          "totalCount": ID_TEXT, "categories": []})
+        items = console_api._exchange_items(self.console())
+        self.assertEqual(len(items["items"]), 250)
+        self.assertNotIn("itemsTotal", items)
+        self.assertNotIn(ID_TEXT, json.dumps(items))
+        self.fake.override["/api/exchange/items"] = (200, {"capabilities": {"exchange": True}, "rows": ROWS(7), "totalItems": ID_TEXT,
+                                                          "totalCount": ID_TEXT, "categories": []})
+        self.assertEqual(console_api._exchange_items(self.console())["itemsTotal"], 7)  # read to its end: the number read is the total
+
 
 class Collector(unittest.TestCase):
     """The real collector against the stand-in console: every such number at once is still a dataset, built from what is left."""
