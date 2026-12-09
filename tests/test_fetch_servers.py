@@ -151,6 +151,17 @@ class CharacterNumbers(Base):
         self.assertEqual(code, 0, text)
         self.assertIn("odd coin", text)
 
+    def test_a_wallet_label_shaped_like_an_id_is_not_printed_in_that_line(self):
+        shaped = "7656119" + "0123456789"  # a platform id's shape (made up, built from parts)
+        self.fake.players = [("501", "Tester")]
+        self.fake.override["/api/players/501/currency"] = (200, {"capabilities": {"currency": True}, "rows": [
+            {"currency_id": 9, "balance": 1, "label": "Odd Coin"}, {"currency_id": 10, "balance": 2, "label": "Coin " + shaped}]})
+        self.add("127.0.0.1", self.api())
+        code, text = self.run_all()
+        self.assertEqual(code, 0, text)
+        self.assertIn("odd coin", text)  # the clean label is still named
+        self.assertNotIn("7656119", text)  # the shaped one is not
+
 
 class CharacterTabs(Base):
     def setUp(self):

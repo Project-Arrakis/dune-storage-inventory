@@ -18,8 +18,8 @@
     },
     {
       "path": "notices.html",
-      "size": 7976,
-      "sha256": "2c8be76902c693f1ffeaa10df1359a26b488ed48625aedb97bdcfe75cbfc40ae"
+      "size": 8099,
+      "sha256": "3f1341db358408a20c3ac4d69d7045c1dc32dab48907770d8e8046a8b8997368"
     },
     {
       "path": "readonly.js",
@@ -28,8 +28,8 @@
     },
     {
       "path": "shell.css",
-      "size": 11869,
-      "sha256": "a420174b7748a4c660d7922835faca69168b495aaf2500a70c2ac7537fd9a51a"
+      "size": 12102,
+      "sha256": "1231decfc69bd3cb99eea4a442ef297b08ec1e3f87ec772fbbe990f83371320c"
     },
     {
       "path": "source.js",
