@@ -175,7 +175,7 @@ test("the data lines say what the notice of the hosted server says (read, who se
     assert.ok(pilot.includes(sentence.replace(/^Sign in and press "Unlink and delete my data"$/, "Unlink and delete my data")), `the hosted server's notice no longer says: ${sentence}`);
   }
   assert.match(decisions, /Logs 14 days/);
-  assert.match(decisions, /backups 30 days/);
+  assert.match(decisions, /backups at most 30 days/);
   assert.match(said, /logs are kept for 14 days/);
   assert.match(said, /kept for up to 30 days/);
   assert.ok(!/Cloudflare/i.test(said), "the page names no third-party service");
