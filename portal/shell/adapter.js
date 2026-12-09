@@ -224,16 +224,29 @@
   };
   const groupKnown = (c) => GROUPS.some(([g]) => g === str(c.group).toLowerCase()) || GROUP_OF.has(str(c.type).trim().toLowerCase());
 
-  // The character's own bases in the answer's order, each with the containers the storage section holds for it (matched by name, and by map where both give one). Every base and
-  // every container gets its position in the answer as its number: 1, 2, 3 ... across all bases for the containers.
+  // The character's own bases in the answer's order, each with the containers the storage section holds for it. Every base and every container gets its position in the answer as its number:
+  // 1, 2, 3 ... across all bases for the containers. A base and its stored row are the same base only when a number both rows carry (id) is the same, or, where one of them has none, when
+  // their name (and their map, where both give one) picks out one base on each side. Two bases of one name are never told apart by their place in the lists, which can differ (issue 304):
+  // each is left with no containers and the model says so (ambiguous), for the Bases note.
+  const baseKey = (r) => (typeof r.id === 'string' && r.id.trim() !== '' && r.id.length <= 40 ? r.id : num(r.id) !== null ? String(r.id) : null);
   function basesModel(player) {
-    const stored = list(obj(player.storage).bases), taken = new Set();
-    let box = 0;
-    return mine(player.bases).map((b, i) => {
-      const at = stored.findIndex((s, j) => !taken.has(j) && str(s.name) === str(b.name) && (!str(s.map) || !str(b.map) || s.map === b.map));
-      if (at >= 0) taken.add(at);
-      return { id: i + 1, src: b, stored: at >= 0, boxes: at >= 0 ? list(stored[at].containers).map((c) => ({ id: ++box, src: c })) : [] };
+    const owned = mine(player.bases), stored = list(obj(player.storage).bases), taken = new Set(), at = owned.map(() => -1);
+    owned.forEach((b, i) => { // by number, where both rows have one
+      const k = baseKey(b), j = k === null ? -1 : stored.findIndex((x, n) => !taken.has(n) && baseKey(x) === k);
+      if (j >= 0) { at[i] = j; taken.add(j); }
     });
+    // by name: the candidates of each side, counted before any is paired, so the order of the lists decides nothing. Rows that both carry a number, and not the same one, are not the same base.
+    const same = (b, x) => str(x.name) === str(b.name) && (!str(x.map) || !str(b.map) || x.map === b.map) && (baseKey(b) === null || baseKey(x) === null);
+    const open = owned.map((_, i) => i).filter((i) => at[i] < 0);
+    const pick = open.map((i) => stored.map((_, n) => n).filter((n) => !taken.has(n) && same(owned[i], stored[n])));
+    const back = stored.map((x, n) => (taken.has(n) ? [] : open.filter((i) => same(owned[i], x))));
+    const clash = new Set();
+    open.forEach((i, p) => {
+      if (pick[p].length === 1 && back[pick[p][0]].length === 1) at[i] = pick[p][0];
+      else if (pick[p].length > 0) clash.add(i);
+    });
+    let box = 0;
+    return owned.map((b, i) => ({ id: i + 1, src: b, stored: at[i] >= 0, ambiguous: clash.has(i), boxes: at[i] >= 0 ? list(stored[at[i]].containers).map((c) => ({ id: ++box, src: c })) : [] }));
   }
   function rowsOfItems(items, counter) {
     return list(items).filter((r) => typeof r.item === 'string' && r.item).map((r) => {
@@ -412,6 +425,7 @@
         'Power shows the totals the portal has (the generators and the fuel cells they hold' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) !== null) ? ', and the most they can hold where the data says; "at least" where a generator has no stated capacity' : '') + '), not the table by kind of building' + (hasGen.some((m) => num(m.src.fuelCells) === null) ? ', and a hyphen for what they hold where the fuel cells are not in the data.' : '.'),
         ...sayIf(hasGen.length > 0, 'In the Power table, the Empty column is the time until the first generator that holds fuel runs out' + (hasGen.some((m) => num(m.src.generatorFuelCapacity) === null) ? ', and the Full column is a hyphen where the data has no fuel capacity.' : '.')),
         'Water shows all the water containers of a base as one row; their kinds are not in the snapshot yet.',
+        ...sayIf(bases.some((m) => m.ambiguous), 'Bases that share a name cannot be told apart in the storage data, so the containers of those bases are not listed (they are not empty).'),
         ...(player.storage === undefined || player.storage === null ? ['The portal has no storage data, so no container is listed.'] : [
           ...sayIf(boxes.some((c) => !groupKnown(c)), 'A container whose kind the data does not give is listed under Storage.'),
           ...sayIf(boxes.some((c) => num(c.maxSlots) === null), 'Where the data has no capacity for a container, only the slots it uses are shown.'),

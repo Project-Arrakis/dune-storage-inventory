@@ -1084,6 +1084,21 @@ class Collector:
         mine = self.hash_of(steam_id)
         return [a for a in self.listing if self.profiles.get(a, (None,))[0] == mine][:hosted_pilot.MAX_PLAYER_DATASETS]
 
+    def fallback_number(self, actor):
+        """The N of "Character N", the name a character gets when its own was dropped for holding the shape of a platform id (the dataset
+        builder numbers it; it was always 1, so two such characters of one player shared a name). N is the place of this character among
+        the player's characters that were dropped the same way, by actor number (the same on every pass and in every order the
+        console lists them in), skipping a number that a name another of the player's characters really has already reads as. A character
+        whose player is not known is the only one: 1."""
+        who = self.profiles.get(actor, (None,))[0]
+        siblings = [a for a in self.listing if a == actor or (who is not None and who is not UNKNOWN and self.profiles.get(a, (None,))[0] == who)]
+        nameless = sorted((a for a in siblings if console_api.id_shaped(self.listing[a])), key=int)
+        taken = {self.listing[a].strip().casefold() for a in siblings if not console_api.id_shaped(self.listing[a])}
+        number = nameless.index(actor) + 1 if actor in nameless else 1
+        while ("character %d" % number) in taken:
+            number += 1
+        return number
+
     # -- building ----------------------------------------------------------------------------------------------
     def build_dataset(self, reader, actor, aliases=(), accept_degraded=False):
         """One character's hosted dataset (a dict) through the existing hosted allow-list, or raise Unbuildable. Every read is a
@@ -1140,7 +1155,7 @@ class Collector:
             if not feed["player"]["bases"]:
                 self.log.emit("built-without-bases")  # the dataset holds no storage: the console lists no base of this id
             feed = build_portal.with_console_parts(feed, tabs)
-            data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status,
+            data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, self.fallback_number(actor), "Server 1", status,
                                                storage=storage)
         except TimeUp:
             raise  # the pass is out of time: not "too large" and not the console's failure; the pass ends and the ask waits
