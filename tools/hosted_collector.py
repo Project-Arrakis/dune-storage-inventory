@@ -736,7 +736,12 @@ class Collector:
         what was written after byte N of each into the queue, save the queue once, and only then delete the files. Returns (asks added,
         lines refused). When the queue cannot be saved the files stay and the next pass reads the same parts again (an ask already waiting is
         never added twice); after SPOOL_KEEP_PASSES such passes in a row they are let go, so that nothing piles up behind a state file that
-        cannot be written. A file that cannot be read is deleted, a pass later than it used to be."""
+        cannot be written. A file that cannot be read is deleted, a pass later than it used to be.
+
+        A file that grew while it was being read, or while the queue was being saved, is read again from where the first read began
+        (SPOOL_REREADS times at most) before it is deleted (issue 241): the last check is the size, right before the delete. What remains is an
+        append that lands between that last check and the delete, from a portal process that opened the file more than a whole pass earlier
+        and stalled until now; a write that is one call after the open (hosted_spool.append) cannot wait that long."""
         try:
             with os.scandir(self.spool) as entries:
                 names = sorted(e.name for e in itertools.islice(entries, SPOOL_SCAN) if hosted_spool.held_offset(e.name) is not None)
@@ -745,27 +750,39 @@ class Collector:
         if not names:
             return 0, 0
         kept = refused = 0
-        for name in names:
-            more, extra = self.take_tail(os.path.join(self.spool, name), now)
-            kept, refused = kept + more, refused + extra
-        try:
-            self.save_state()
-        except OSError:
-            self.log.emit("spool", err="StateNotSaved")
-            self.held_kept += 1
-            if self.held_kept < SPOOL_KEEP_PASSES:
-                return kept, refused
-            self.log.emit("spool", err="StateNotSaved", why="Released")  # their asks are in memory only, as for the work file
+        looked = {name: None for name in names}  # the size each file had when it was last read from; None: not read yet (the first read starts at byte N)
+        for _ in range(SPOOL_REREADS):
+            again = False
+            for name in names:
+                path = os.path.join(self.spool, name)
+                size = self.spool_size(path)
+                if looked[name] is not None and (size is None or size <= looked[name]):
+                    continue  # nothing came after the last read
+                more, extra = self.take_tail(path, now, looked[name])
+                kept, refused = kept + more, refused + extra
+                looked[name], again = size if size is not None else 0, True
+            if not again:
+                break
+            try:
+                self.save_state()
+            except OSError:
+                self.log.emit("spool", err="StateNotSaved")
+                self.held_kept += 1
+                if self.held_kept < SPOOL_KEEP_PASSES:
+                    return kept, refused
+                self.log.emit("spool", err="StateNotSaved", why="Released")  # their asks are in memory only, as for the work file
+                break
         self.held_kept = 0
         for name in names:
             self.discard(os.path.join(self.spool, name))
         return kept, refused
 
-    def take_tail(self, path, now):
-        """Read a held file from the byte its name says and put the asks into the queue (not saved here). Returns (added, refused)."""
+    def take_tail(self, path, now, start=None):
+        """Read a held file from byte `start` (default: the byte its name says) and put the asks into the queue (not saved here).
+        Returns (added, refused)."""
         asks, refused = [], 0
         try:
-            asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)))
+            asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)) if start is None else start)
         except OSError:
             self.log.emit("spool", err="Unreadable")
             refused = 1
