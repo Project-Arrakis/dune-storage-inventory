@@ -203,6 +203,59 @@ class SetAsideFile(unittest.TestCase):
         self.assertTrue(os.path.lexists(held))  # and the unread file is still there
 
 
+class TheWatcherHearsIt(unittest.TestCase):
+    """The collector's real log lines for these failures reach the alert watcher as their fixed texts (issue 366)."""
+
+    @staticmethod
+    def heard(rig):
+        said = []
+        watcher = flag_watcher.Watcher(lambda text: said.append(text) or None, clock=lambda: 0)
+        for text in rig.logbuf.getvalue().splitlines():
+            watcher.handle(text)
+        return said
+
+    def test_an_unreadable_file_then_the_set_aside_are_said_once_each(self):
+        rig = Rig(self)
+        rig.start()
+        rig.ask(SID_A)
+
+        def read(*args):
+            raise PermissionError("not readable")
+
+        with mock.patch.object(hosted_spool, "read_asks", read):
+            for _ in range(hosted_collector.SPOOL_KEEP_PASSES + 2):
+                rig.run()
+        T = flag_watcher.COLLECTOR_TEXTS
+        self.assertEqual(self.heard(rig), [T["spool-unreadable"], T["spool-failed"], T["passes-failing"], T["spool-set-aside"]])
+
+    def test_a_rename_that_fails_is_said(self):
+        rig = Rig(self)
+        rig.start()
+        rig.ask(SID_A)
+        with mock.patch.object(os, "rename", side_effect=PermissionError("no")):
+            rig.run()
+        self.assertEqual(self.heard(rig), [flag_watcher.COLLECTOR_TEXTS["spool-rename-failed"], flag_watcher.COLLECTOR_TEXTS["spool-failed"]])
+
+    def test_a_remove_that_fails_is_said(self):
+        rig = Rig(self)
+        rig.start()
+        held = os.path.join(rig.spool, "requests.held-0")
+        os.mkdir(held)
+        with open(os.path.join(held, "x"), "wb") as f:
+            f.write(b"x")
+        self.addCleanup(lambda: os.path.isdir(held) and (os.remove(os.path.join(held, "x")), os.rmdir(held)))
+        rig.run()
+        self.assertEqual(self.heard(rig), [flag_watcher.COLLECTOR_TEXTS["spool-remove-failed"], flag_watcher.COLLECTOR_TEXTS["spool-failed"]])
+
+    def test_a_state_file_that_cannot_be_read_is_said_at_the_start(self):
+        rig = Rig(self)
+        with open(os.path.join(rig.workdir, hosted_collector.STATE_FILE), "w", encoding="utf-8") as f:
+            f.write("not json")
+        rig.start()
+        self.assertIn("event=state-reset err=Unreadable", rig.logbuf.getvalue())
+        self.assertEqual(self.heard(rig), [flag_watcher.COLLECTOR_TEXTS["state-reset"]])
+
+
 class WorkFolderCannotBeWritten(unittest.TestCase):
     def test_any_other_error_on_the_lock_file_has_its_own_plain_text(self):
         rig = Rig(self)
