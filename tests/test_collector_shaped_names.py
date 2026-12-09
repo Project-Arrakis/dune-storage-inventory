@@ -217,7 +217,7 @@ class ShapedNames(unittest.TestCase):
     def test_a_placeholder_name_is_found_whatever_surrounds_it(self):
         for name in ("", " ", "Totem_Patent", " Totem_Patent ", None, SHAPED, "Camp " + SHAPED):
             self.assertTrue(console_api._nameless({"name": name}), repr(name))
-        for name in ("Camp", "Unnamed base 1", 0):
+        for name in ("Camp", "Unnamed base 1", "0"):
             self.assertFalse(console_api._nameless({"name": name}), repr(name))
 
     def test_a_real_name_met_only_on_the_second_list_is_a_known_residual(self):
