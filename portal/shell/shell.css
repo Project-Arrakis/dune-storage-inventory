@@ -49,6 +49,9 @@ tr.boxrow-on > td:first-child { box-shadow: inset 3px 0 0 var(--acc); }
 .card h3, h2.d-head { font-size: var(--t-sm); }
 details > summary { padding-block: 4px; }
 
+/* Issue 337: the Notices page (portal/shell/notices.html) loads this sheet for the 12 px floor above; its text is one column of about 80 characters to a line, not the whole width of the window. */
+main.notices { max-width: 75ch; }
+
 /* The wide plaque (from a plaque 940 px wide) sizes its words by the plaque's width and had nothing below 11 px: they stop at 12 px, the nameplates are tighter so HOUSE HARKONNEN stays on its ribbon. */
 @container (min-width: 940px) {
   .lcc-plaque .lcc-pl-nameplate { font-size: clamp(12px, 1.1cqw, 24px); letter-spacing: 0; }

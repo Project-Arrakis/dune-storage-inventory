@@ -293,7 +293,7 @@ class ShellAnswers(unittest.TestCase):
             self.assertEqual(visitor.get("/new/", headers={"If-None-Match": "*"})[0], 403)
         self.assertEqual(len(set(pages)), 1)
         text = pages[0].decode()
-        own = re.sub(r"/assets/[a-z.]+", "", text)  # the look of every page of the server (the same files the sign-in home loads)
+        own = re.sub(r"/assets/[a-z.]+(\?v=[0-9a-f]{12})?", "", text)  # the look of every page of the server (the same files the sign-in home loads)
         for word in ("/shell/", "/portal/", "/classic/", "readonly.js", "adapter.js", "manifest", "switch", "vendor", "temporarily off", "app.js"):
             self.assertNotIn(word, own, word)
         # every other address is the plain 404 it was, with the switch on, off or missing: nothing about files is revealed
