@@ -346,8 +346,12 @@ class SietchOverride(unittest.TestCase):
         self.assertEqual(fallback("7", {"partition 7"}), "Partition 7 (unnamed)")
         for odd in (SHAPED, "-1", "", "12 34", "1234567", "Partition 1"):
             with self.subTest(odd):
-                self.assertEqual(fallback(odd, set()), "Partition (no number)")
+                self.assertEqual(fallback(odd, set()), "Partition (no number 1)")
                 self.assertNotIn("7656119", fallback(odd, set()))
+        # two odd ones are told apart by their place among the odd ones (never by the value, which may be an id)
+        odds = sorted([SHAPED, "1234567"])
+        self.assertEqual([fallback(o, set(), odds) for o in odds], ["Partition (no number 1)", "Partition (no number 2)"])
+        self.assertNotIn("7656119", " ".join(fallback(o, set(), odds) for o in odds))
 
 
 if __name__ == "__main__":

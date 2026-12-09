@@ -514,9 +514,10 @@ def vehicle_cargo(console, vehicle_id):
     for slot in data["slots"]:
         if not isinstance(slot, dict) or not TEMPLATE_ID.fullmatch(str(slot.get("templateId", ""))):
             return None
-        quantity, grade = _amount(slot.get("quantity")), _amount(slot.get("qualityLevel")) or 0
-        if quantity is None or quantity < 0:
-            return None
+        quantity, grade = _amount(slot.get("quantity")), _amount(slot.get("qualityLevel"))
+        if quantity is None or quantity < 0 or (grade is None and _num(slot.get("qualityLevel")) is not None):
+            return None  # a figure that was dropped makes the hold "not reported": never a stack under the wrong grade
+        grade = grade or 0
         key = (str(slot["templateId"]), int(grade))
         row = groups.setdefault(key, {"templateId": key[0], "qualityLevel": key[1], "quantity": 0, "stackCount": 0})
         row["quantity"] += int(quantity)
@@ -700,7 +701,7 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
                 continue
             # a balance in the range of platform ids is no amount (issue 303): the field is left out, the other rows are kept
             label, balance = str(row.get("label", "")).casefold(), _amount(row.get("balance"))
-            labels.append(label[:40])
+            labels.append(_label(row.get("label"), 40) or "?")  # printed below: a label shaped like an id is not
             first_solari = "house" not in label and "solari" in label and not solari_seen
             solari_seen = solari_seen or first_solari
             if balance is None:
@@ -747,10 +748,14 @@ def _text(value, limit=80):
     return text[:limit] if text is not None else None
 
 
-def _partition_fallback(partition, taken):
-    """The name of a Sietch the console gave none: "Partition N" for a short plain partition number, else "Partition (no number)"; when
-    a real name is already that text, " (unnamed)" is added so the two cannot be mistaken for each other."""
-    name = "Partition %s" % partition if re.fullmatch(r"[0-9]{1,6}", partition) else "Partition (no number)"
+def _partition_fallback(partition, taken, odd=()):
+    """The name of a Sietch the console gave none: "Partition N" for a short plain partition number, else "Partition (no number K)", K the
+    place of that partition among the odd ones in `odd` (a sorted list), so two of them never share a name; when a real name is already
+    that text, " (unnamed)" is added so the two cannot be mistaken for each other."""
+    if re.fullmatch(r"[0-9]{1,6}", partition):
+        name = "Partition %s" % partition
+    else:
+        name = "Partition (no number %d)" % (list(odd).index(partition) + 1 if partition in odd else 1)
     return name + " (unnamed)" if name.casefold() in taken else name
 
 
@@ -1534,12 +1539,13 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
     # the names that stand for a Sietch (the operator's or the console's), to keep the fallback for an unnamed one from matching any of them
     real_names = {str(n).casefold() for n in (override.get(str(b["partition_id"])) or _unshaped(names.get((b["partitionMap"], str(b["partition_id"]))))
                                               for b in live) if n}
+    odd_partitions = sorted({str(b["partition_id"]) for b in live if not re.fullmatch(r"[0-9]{1,6}", str(b["partition_id"]))})
     bases, containers, rows = [], [], []
     for b in live:
         base_id, partition = str(b["base_id"]), str(b["partition_id"])
         # the Sietch name (the operator's own or the console's) is cleaned like every other name: one shaped like a platform id would stop
         # the whole hosted dataset, so it is left out and the numbered name stands (issue 302). Not cut: its length is as it was.
-        sietch = override.get(partition) or _unshaped(names.get((b["partitionMap"], partition))) or _partition_fallback(partition, real_names)
+        sietch = override.get(partition) or _unshaped(names.get((b["partitionMap"], partition))) or _partition_fallback(partition, real_names, odd_partitions)
         name = numbered.get(base_id) or b.get("name")
         # a name shaped like a platform id would stop the whole hosted dataset: the field is left out here, at the source (issue 238)
         bases.append({"id": base_id, "name": _unshaped(name), "map": _unshaped(b.get("map")), "ownership": "Owned",

@@ -217,6 +217,35 @@ class Amounts(unittest.TestCase):
                     self.assertIn(key, baseline)
                 self.assertEqual((status["maxHealth"], status["unspentSkillPoints"], status["maxIntel"]), (260, 6, 2779))
 
+    def test_a_dropped_items_total_does_not_remove_the_key_from_the_finished_dataset(self):
+        """The portal's market view always writes itemsTotal (the number of items it holds when the collector left the total out), so a
+        refresh whose total was dropped has the same key paths as the file it replaces and is never taken for a poorer one."""
+        import build_portal
+        self.fake.override["/api/exchange/items"] = (200, {"capabilities": {"exchange": True}, "rows": ROWS(50), "totalItems": ID_TEXT,
+                                                          "totalCount": ID_TEXT, "categories": []})
+        self.fake.exchange_items = 250
+        overview = console_api._exchange_items(self.console())
+        self.assertNotIn("itemsTotal", overview)
+        view = build_portal.market_view({"exchangeOverview": overview})
+        self.assertIn("itemsTotal", view)
+
+    def test_a_hold_with_a_dropped_grade_is_not_reported_never_filed_under_grade_0(self):
+        """A figure that was dropped must not turn into another value: a quality level in the range of platform ids leaves the whole hold
+        out (like a dropped quantity), where it used to be read as grade 0 and added to the grade-0 stack."""
+        class Stub:
+            def __init__(self, slots):
+                self.slots = slots
+
+            def get(self, path, params=None):
+                return 200, {"supported": True, "found": True, "slots": self.slots, "maxSlots": 10}
+
+        slot = {"templateId": "Oil", "quantity": 2}
+        self.assertEqual(console_api.vehicle_cargo(Stub([dict(slot, qualityLevel=1)]), "7")["items"][0]["qualityLevel"], 1)
+        self.assertEqual(console_api.vehicle_cargo(Stub([dict(slot, qualityLevel="junk")]), "7")["items"][0]["qualityLevel"], 0)  # not a number: as before
+        for value in (ID_NUMBER, ID_TEXT, -ID_NUMBER):
+            with self.subTest(value=value):
+                self.assertIsNone(console_api.vehicle_cargo(Stub([dict(slot, qualityLevel=value)]), "7"))
+
     def test_a_later_solari_row_is_not_taken_in_place_of_one_whose_balance_was_left_out(self):
         """Issue 360: the first Solari row decides; the progress line says why it has no figure, not that no row was found."""
         def edit(answer):
