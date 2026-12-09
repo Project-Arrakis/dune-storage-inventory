@@ -35,6 +35,8 @@ TIMEOUT = 10              # seconds the child may run
 PSQL_NO_CONNECTION = 2    # psql's exit status when it could not connect (1 is a fatal error of its own, 3 an error in the statement)
 BREAK_AFTER = 3           # failed reads in a row after which the reader stops asking ...
 BREAK_FOR = 300           # ... for this many seconds
+SLOW = 4                  # seconds: an odd answer that took this long counts as the database not being reachable (a lock makes every read time out)
+REFUSED = "the look database answers but refuses the read: run deploy/look-db/look-role.sql again (the look settings stay Not reported)"
 PAUSED = "the look database is not answering: the look settings are skipped for a while (the tab says Not reported)"
 RESUMED = "the look database answers again"
 STEAM = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform id: a value that holds one is never kept (the hosted build refuses it)
@@ -119,8 +121,8 @@ def load_config(path):
     passfile = raw.get("passfile")
     if not isinstance(passfile, str) or not os.path.isfile(passfile):
         raise LookError("the look database password file does not exist")
-    if os.name != "nt" and os.stat(passfile).st_mode & 0o077:
-        raise LookError("the look database password file may be read by others: set its mode to 0600")
+    if os.name != "nt" and (os.stat(passfile).st_mode & 0o077 or os.stat(passfile).st_uid != os.geteuid()):
+        raise LookError("the look database password file must be owned by the collector's user and have mode 0600")
     sslmode = raw.get("sslmode", "verify-full")
     if sslmode not in ("verify-ca", "verify-full"):
         raise LookError("sslmode must be verify-full or verify-ca: a connection that does not verify the server lets anyone on the path forge a look")
@@ -128,12 +130,23 @@ def load_config(path):
     if not isinstance(root, str) or not os.path.isabs(root) or not os.path.isfile(root):
         raise LookError("sslrootcert must name, by its full path, the CA file that signed the database server's certificate (the collector cannot read a home folder)")
     _not_others(os.stat(root), "the CA file")
+    _in_a_safe_place(root, "the CA file")
     psql = raw.get("psql") or shutil.which("psql")
     if not psql or not os.path.isabs(psql) or not os.path.isfile(psql) or not os.access(psql, os.X_OK):
         raise LookError("the psql program was not found by its full path or cannot be run")
     _not_others(os.stat(psql), "the psql program")
+    _in_a_safe_place(psql, "the psql program")
     return {"host": host, "port": port, "dbname": db, "user": user, "passfile": os.path.abspath(passfile), "sslmode": sslmode,
             "sslrootcert": os.path.abspath(root), "psql": os.path.abspath(psql)}
+
+
+def _in_a_safe_place(path, what):
+    """The file's real path (symlinks followed) is in a folder that only this user or root can change (or a sticky one)."""
+    if os.name == "nt":
+        return
+    folder = os.stat(os.path.dirname(os.path.realpath(path)))
+    if folder.st_mode & 0o022 and not folder.st_mode & 0o1000 or folder.st_uid not in (0, os.geteuid()):
+        raise LookError("%s is in a folder that others can change" % what)
 
 
 class Answer:
@@ -205,6 +218,8 @@ class Reader:
         self.streak = 0       # failed reads in a row
         self.rest_until = None
         self.said_rest = False  # the PAUSED line was said and the RESUMED line has not been
+        self.odd_streak = 0     # reads in a row that were answered but refused or odd
+        self.said_odd = False   # the REFUSED line was said and no good read has followed
 
     def command(self, account, actor):
         c = self.config
@@ -236,9 +251,18 @@ class Reader:
             self.said_rest = False
             self.log(RESUMED)
 
-    def _odd(self):
+    def _odd(self, took):
+        """An answer that was refused or not usable. Quick, it is that character's own data (or the function is gone): never a reason to rest, but
+        BREAK_AFTER in a row are said once, because then every player shows Not reported. Slow (a lock, a timeout), it is the database not coping."""
+        if took >= SLOW:
+            self.odd_streak = 0
+            return self._unreachable()
         self.failures += 1
         self._answered()
+        self.odd_streak += 1
+        if self.odd_streak == BREAK_AFTER and not self.said_odd:
+            self.said_odd = True
+            self.log(REFUSED)
         return None
 
     def __call__(self, account, actor):
@@ -251,17 +275,22 @@ class Reader:
                 return None
             self.rest_until = None  # rested: one read is tried, and one more failure rests it again at once
             self.streak = BREAK_AFTER - 1
+        began = self.clock()
         try:
             done = self.runner(self.command(acct, act), input=QUERY.encode("utf-8"), timeout=TIMEOUT, env=self.environment(),
                                limit=MAX_ANSWER)
         except (OSError, subprocess.SubprocessError):
+            self.odd_streak = 0
             return self._unreachable()
+        took = self.clock() - began
         if done.returncode == PSQL_NO_CONNECTION:
+            self.odd_streak = 0
             return self._unreachable()
         if done.returncode != 0 or not isinstance(done.stdout, bytes) or len(done.stdout) > MAX_ANSWER:
-            return self._odd()
+            return self._odd(took)
         look = shape(done.stdout.decode("utf-8", "replace").strip())
         if look is None:
-            return self._odd()
+            return self._odd(took)
         self._answered()
+        self.odd_streak, self.said_odd = 0, False
         return look

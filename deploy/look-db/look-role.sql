@@ -88,20 +88,24 @@ grant execute on function portal_look.look_of(bigint, bigint) to portal_look_rea
 -- (uncomment, or run by hand) or accept that this file stops here:
 --   revoke temporary on database dune from public;
 --   revoke create on schema public from public;     -- already so on PostgreSQL 15 and later
--- Anything else the checks name is the operator's to settle the same way.
+-- Anything else the checks name is the operator's to settle the same way. Before you run the file, look at what PUBLIC already holds in the game
+-- database (\dp public.*, \df+ public.*, \ddp): a view readable by PUBLIC (for example pg_stat_statements), a PUBLIC-executable definer function from
+-- an extension, or a default privilege that names PUBLIC (every future table would reach the reader) make the file stop, safely, and are yours to settle.
 
 -- 5. The checks. The file rolls back (nothing is kept) if any is true.
 do $$
 declare
   who text;
   bad text;
+  privs text := 'select, insert, update, delete, truncate, references, trigger'
+                || case when current_setting('server_version_num')::int >= 170000 then ', maintain' else '' end;  -- MAINTAIN exists from PostgreSQL 17
 begin
   foreach who in array array['portal_look_reader', 'portal_look_owner'] loop
     select string_agg(distinct format('%I.%I', n.nspname, c.relname), ', ') into bad
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%' and n.nspname not like 'pg\_temp%'
        and c.relkind in ('r', 'v', 'm', 'p', 'f')
-       and has_table_privilege(who, c.oid, 'select, insert, update, delete, truncate, references, trigger');
+       and has_table_privilege(who, c.oid, privs);
     if bad is not null then
       raise exception 'role % holds a table-level privilege on: %', who, left(bad, 300);
     end if;
@@ -170,22 +174,29 @@ end $$;
 commit;
 
 -- 6. The server must accept the collector's host for this role only, and only over TLS. In pg_hba.conf, ABOVE any broader line such as
--- "host all all all scram-sha-256" (the first line that matches wins), exactly these four lines in this order:
+-- "host all all all scram-sha-256" (the first line that matches wins), exactly these five lines in this order:
 --   local      all     portal_look_reader                              reject
 --   hostnossl  all     portal_look_reader  all                      reject
 --   hostssl    dune    portal_look_reader  <collector address>/32   scram-sha-256
 --   host       all     portal_look_reader  all                      reject
+--   host       all     all                 <collector address>/32   reject
+-- (the fifth: from the collector's host nobody else may try a login, the game's superuser one included, whatever broad line comes after it).
+-- Before you reload: select * from pg_hba_file_rules where error is not null;   must return no row (a mistake is ignored by a reload, and stops
+-- the server at its next restart). Then reload, never restart.
 -- The server needs a TLS certificate the collector can verify (its CA file is the collector's sslrootcert). Not part of this file: the operator decides.
--- Firewall the database port to the collector's address as well: the pg_hba lines above cover only this role, and the port is also the way to
--- the game's own (superuser) login. If the server runs in a container whose network translates the client's address, the /32 never matches and
+-- Firewall: ADD the collector's address (/32) to what the database port already allows, and remove nothing: the game servers and the Console
+-- connect to it too. The pg_hba lines above cover only this role, and the port is also the way to the game's own (superuser) login. If the server runs in a container whose network translates the client's address, the /32 never matches and
 -- widening it to the container network's gateway lets every host behind it in: fix the path (publish the port on the collector's network only),
 -- do not widen the line. Turning ssl on with a key file the server cannot use stops PostgreSQL at its next START: use reload, then read the log.
 --
 -- THE CHECKS ABOVE RUN ONCE. Run this file again after every game update or restore (it is safe to repeat): a new grant, a new function in a
 -- schema the role can use, or a restored database without the two roles is only noticed that way.
--- BACKUPS: pg_dump of this database now carries objects owned by and granted to two roles that live outside the dump. Back up the roles too
--- (pg_dumpall --globals-only) or create both roles before a restore; a restore that stops at the first error (psql ON_ERROR_STOP, pg_restore
--- --exit-on-error or -1) onto a fresh server fails otherwise.
+-- BACKUPS: pg_dump of this database now carries objects owned by and granted to two roles that live outside the dump, and a restore that stops
+-- at the first error (psql ON_ERROR_STOP, pg_restore --exit-on-error or -1) onto a fresh server fails without them. The recipe: on the new server
+-- create the two roles first (create role portal_look_owner nologin; create role portal_look_reader login;), restore the dump, run this file
+-- again, set the password again with \password. A pg_dumpall --globals-only copy is an alternative with caveats: it holds every role's password
+-- hash, the superuser's included (keep it mode 0600 and treat it as a secret), and replaying it resets every role's password and attributes
+-- and stops at CREATE ROLE postgres under ON_ERROR_STOP.
 --
 -- 7. After applying, as portal_look_reader each of these must be REFUSED, and only the first must work:
 --   select portal_look.look_of(<account>, <actor>);        works

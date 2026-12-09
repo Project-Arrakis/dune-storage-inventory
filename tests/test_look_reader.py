@@ -114,17 +114,23 @@ class Files(unittest.TestCase):
         role = sql("look-role.sql")
         for needle in ("holds a table-level privilege on", "can create temporary tables", "can use the game schema", "can create objects in schema",
                        "holds a privilege on sequence", "holds a column-level privilege on", "is a member of a role, or has a member that is not a superuser",
-                       "can run SECURITY DEFINER function(s)", "not exactly the reader", "revoke temporary on database dune from public"):
+                       "can run SECURITY DEFINER function(s)", "not exactly the reader", "maintain", "revoke temporary on database dune from public"):
             self.assertIn(needle, role)
 
     def test_the_connection_lines_for_the_role_refuse_a_connection_without_tls_and_come_first(self):
         role = sql("look-role.sql")
-        self.assertIn("exactly these four lines in this order", role)
-        self.assertLess(role.index("local      all     portal_look_reader                              reject"), role.index("hostnossl  all"))
-        self.assertIn("hostnossl  all     portal_look_reader  all                      reject", role)
-        self.assertIn("hostssl    dune    portal_look_reader  <collector address>/32   scram-sha-256", role)
+        self.assertIn("exactly these five lines in this order", role)
+        lines = ["local      all     portal_look_reader                              reject",
+                 "hostnossl  all     portal_look_reader  all                      reject",
+                 "hostssl    dune    portal_look_reader  <collector address>/32   scram-sha-256",
+                 "host       all     portal_look_reader  all                      reject",
+                 "host       all     all                 <collector address>/32   reject"]
+        places = [role.index("--   " + line) for line in lines]
+        self.assertEqual(places, sorted(places))  # in this order
+        self.assertIn("pg_hba_file_rules where error is not null", role)
         self.assertIn("ABOVE any broader line", role)
-        for advice in ("Firewall the database port", "use reload", "Run this file again after every game update", "pg_dumpall --globals-only"):
+        for advice in ("ADD the collector's address (/32) to what the database port already allows, and remove nothing", "Then reload, never restart",
+                       "Run this file again after every game update", "create the two roles first", "treat it as a secret"):
             self.assertIn(advice, role)
 
     def test_the_query_names_no_name_id_position_or_backpack(self):
@@ -231,6 +237,27 @@ class Config(Fixture, unittest.TestCase):
         os.chmod(self.pw, 0o644)
         with self.assertRaises(look_reader.LookError):
             look_reader.load_config(self.write())
+
+    @unittest.skipIf(os.name == "nt", "file modes")
+    def test_a_psql_or_a_ca_file_in_a_folder_others_can_change_or_behind_a_link_to_one_is_refused(self):
+        path = self.write()
+        os.chmod(self.dir.name, 0o777)
+        try:
+            with self.assertRaises(look_reader.LookError):
+                look_reader.load_config(path)
+        finally:
+            os.chmod(self.dir.name, 0o700)
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        os.chmod(elsewhere, 0o777)
+        real = os.path.join(elsewhere, "psql")
+        shutil.copy(self.psql, real)
+        os.chmod(real, 0o755)
+        link = os.path.join(self.dir.name, "psql-link")
+        os.symlink(real, link)  # the link is in a safe folder, what it points at is not
+        with self.assertRaises(look_reader.LookError):
+            look_reader.load_config(self.write(psql=link))
+        self.assertEqual(look_reader.load_config(path)["psql"], self.psql)
 
     @unittest.skipIf(os.name == "nt", "file modes")
     def test_a_config_or_a_psql_that_others_may_change_or_that_cannot_run_is_refused(self):
@@ -375,7 +402,39 @@ class Run(Fixture, unittest.TestCase):
         r = self.reader(lambda c, **k: calls.append(1) or odd[len(calls) % 4], log=said.append)
         for _ in range(20):
             self.assertIsNone(r(1, 2))
-        self.assertEqual((len(calls), r.failures, r.skipped, said), (20, 20, 0, []))
+        self.assertEqual((len(calls), r.failures, r.skipped, said), (20, 20, 0, [look_reader.REFUSED]))  # said once, never a rest
+
+    def test_three_refused_reads_in_a_row_are_said_once_and_a_good_read_lets_it_be_said_again(self):
+        said, outcomes = [], [Done(b"", 3)] * 7 + [Done(ANSWER)] + [Done(b"", 3)] * 3
+        it = iter(outcomes)
+        r = self.reader(lambda c, **k: next(it), log=said.append)
+        for _ in range(7):
+            r(1, 2)
+        self.assertEqual(said, [look_reader.REFUSED])
+        self.assertIsNotNone(r(1, 2))
+        for _ in range(3):
+            r(1, 2)
+        self.assertEqual(said, [look_reader.REFUSED, look_reader.REFUSED])
+        self.assertRegex(look_reader.REFUSED, r"^[ -~]{1,200}$")
+        for private in ("db.example.test", self.dir.name, "portal_look_reader"):
+            self.assertNotIn(private, look_reader.REFUSED)
+
+    def test_a_refused_read_that_took_long_counts_as_the_database_not_coping(self):
+        clock, said, calls = [0.0], [], []
+
+        def slow(cmd, **kw):  # a lock on a table: every read runs into the 5 s statement limit and fails
+            calls.append(1)
+            clock[0] += 5.0
+            return Done(b"", 3)
+        r = self.reader(slow, log=said.append, clock=lambda: clock[0])
+        for _ in range(10):
+            self.assertIsNone(r(1, 2))
+        self.assertEqual(len(calls), look_reader.BREAK_AFTER)
+        self.assertEqual(said, [look_reader.PAUSED])
+        clock[0] += look_reader.BREAK_FOR + 1
+        fast = r.runner = lambda cmd, **kw: Done(ANSWER)
+        self.assertIsNotNone(r(1, 2))
+        self.assertEqual(said[-1], look_reader.RESUMED)
 
     def test_a_good_read_in_between_keeps_it_asking(self):
         outcomes = iter([Done(b"", 2), Done(b"", 2), Done(ANSWER), Done(b"", 2), Done(b"", 2), Done(ANSWER)])
