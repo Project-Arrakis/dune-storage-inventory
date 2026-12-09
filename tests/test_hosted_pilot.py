@@ -2862,6 +2862,35 @@ class StallProof(unittest.TestCase):
                     with self.assertRaises(OSError):
                         self.within(10, lambda: hosted_pilot.Pilot.read_state(env.links_path), env.links_path)
 
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc to count descriptors")
+    def test_a_folder_in_place_of_a_shared_file_is_refused_and_leaks_no_descriptor(self):
+        env = Env(self)
+        app = env.app
+        paths = {"links": env.links_path, "state": env.state_path, "dataset": os.path.join(env.datasets, env.tokens["Aaa"])}
+        for path in paths.values():
+            os.remove(path)
+            os.mkdir(path)
+
+        def attempts():
+            for n in range(40):
+                for path in paths.values():
+                    with self.assertRaises(OSError):
+                        hosted_pilot.read_plain(path, 1 << 20)
+                    with self.assertRaises(OSError):
+                        hosted_pilot.read_plain(path, 1 << 20, follow=True)
+                with self.assertRaises(OSError):
+                    hosted_pilot.Pilot.read_state(paths["state"])
+                with self.assertRaises((ValueError, OSError)):
+                    hosted_pilot.rewrite_links(paths["links"], lambda rows: (set(), 0))
+                self.assertIsNone(app._steam_id_of(app.player_for(STEAM_A)))
+                self.assertIsNone(app.dataset_bytes(env.tokens["Aaa"]))
+                app._reload(("folder", n))
+                self.assertFalse(app._healthy)  # refused: nobody is served
+        attempts()  # once to settle anything the first call opens for good (log, imports)
+        before = len(os.listdir("/proc/self/fd"))
+        attempts()
+        self.assertLessEqual(len(os.listdir("/proc/self/fd")) - before, 3)  # a leak would be 40 x 8 descriptors
+
     def test_read_plain_refuses_a_folder_a_second_name_a_file_past_the_limit_and_reads_a_file_of_exactly_the_limit(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, folder, True)

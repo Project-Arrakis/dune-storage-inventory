@@ -401,12 +401,17 @@ def open_plain(path, limit, nofollow=None, follow=False):
         if e.errno == errno.ELOOP:  # a link met by O_NOFOLLOW
             raise NotPlain("not a plain file of a sane size")
         raise
-    with os.fdopen(fd, "rb") as f:  # takes the descriptor over and closes it
-        info = os.fstat(f.fileno())
+    try:  # every check is made on the descriptor BEFORE it is handed to a file object (os.open of a folder succeeds on Linux, and fdopen then raises: the descriptor must not leak)
+        info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit or (info.st_nlink != 1 and not follow):
             raise NotPlain("not a plain file of a sane size")
         if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
             raise NotPlain("the name changed while it was opened")
+        f = os.fdopen(fd, "rb")  # from here the file object owns the descriptor
+    except BaseException:
+        os.close(fd)
+        raise
+    with f:
         data = f.read(limit + 1)  # one byte more than allowed: a file that grew after the fstat is refused, not cut
     if len(data) > limit:
         raise NotPlain("not a plain file of a sane size")
