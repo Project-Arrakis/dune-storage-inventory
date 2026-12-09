@@ -1716,8 +1716,7 @@ class PortalShell(unittest.TestCase):
         page.focus("#chrome .d-seg a >> nth=2")
         page.keyboard.press("Enter")  # a link is followed with Enter (a button's Space is not needed)
         page.wait_for_function("() => location.search === '?c=3'", timeout=10000)
-        page.wait_for_function("() => document.getElementById('sr').textContent.startsWith('Showing ')", timeout=10000)
-        self.assertEqual(page.evaluate("document.activeElement.id"), "main")
+        self.arrived(page, "Showing Test Alt · Example Sietch Server")  # the page that loads says it and has the focus on the work area
         self.assert_clean()
 
     def test_on_a_phone_a_long_character_label_wraps_in_its_link_and_no_label_sits_behind_a_fade(self):
