@@ -67,7 +67,11 @@ export const AT_EVERY_WIDTH = [
   "#chrome",
   "#chrome .d-alert",
   "#chrome .d-seg",
-  "#chrome .d-seg button",
+  "#chrome .d-seg a",
+  "#chrome .d-seg a:last-child",
+  "#chrome .d-seg a:hover",
+  "#chrome .d-seg a:focus-visible",
+  '#chrome .d-seg a[aria-current="true"]',
   "td > .boxpic",
   "tr:has(> td > .boxpic) > td",
   "tr.boxrow",
@@ -146,11 +150,11 @@ test("the shell style sheet holds the four things issue 190 asks for, and what i
   assert.match(phone, /--hit:\s*44px/, "a 44 px hit size");
   assert.doesNotMatch(phone, /span\.d-pill/, "the one Read-only pill is a rule at every width now, not a phone rule");
   assert.match(phone, /#sumcard \.grid\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*auto\)[^}]*overflow-x:\s*auto/, "the summary is two rows that scroll sideways");
-  assert.match(phone, /#nav, \.sub, \.scroll, #sumcard \.grid, #chrome \.d-seg\s*\{[^}]*mask-image:[^}]*var\(--fl\)[^}]*var\(--fr\)/, "a fade at the edge of every row and table that scrolls sideways");
+  assert.match(phone, /#nav, \.sub, \.scroll, #sumcard \.grid\s*\{[^}]*mask-image:[^}]*var\(--fl\)[^}]*var\(--fr\)/, "a fade at the edge of every row and table that scrolls sideways");
   assert.match(phone, /position:\s*sticky;\s*right:\s*0/, "the action column of a table stays at the right edge");
   assert.match(phone, /th\[aria-sort\]\s*\{[^}]*height:\s*var\(--hit\)/, "a sortable header is a finger size (issue 261)");
   assert.match(phone, /\.lcc-bd-layout button, \.lcc-k-tab\s*\{[^}]*min-width:\s*var\(--hit\)/, "so are the Landsraad's Grid, List and All");
-  assert.match(phone, /html\[data-motion="off"\] :is\(#nav, \.sub, \.scroll, #sumcard \.grid, #chrome \.d-seg\)\s*\{[^}]*animation:[^}]*shell-cue-l[^}]*!important/, "the scroll fade is kept when Motion is Off");
+  assert.match(phone, /html\[data-motion="off"\] :is\(#nav, \.sub, \.scroll, #sumcard \.grid\)\s*\{[^}]*animation:[^}]*shell-cue-l[^}]*!important/, "the scroll fade is kept when Motion is Off");
 });
 
 test("issue 199: the Open button of the pinned column keeps its word, and the Top contributors cards close when the point's picture is hidden, both inside the phone block", () => {
@@ -166,18 +170,27 @@ test("the player's chrome (issue 185) has the rules it needs and nothing that hi
   const rule = (sel) => (wide.find((s) => s.head === sel) ?? assert.fail(sel + " is not a rule at every width")).body;
   assert.match(rule("#synced[hidden]"), /display:\s*none/, "the pill's hidden attribute must win over the design module's display");
   assert.match(rule("#chrome .d-seg"), /flex-wrap:\s*wrap/, "a switch of several characters wraps instead of cutting a name");
-  assert.match(rule("#chrome .d-seg button"), /white-space:\s*normal/);
+  assert.match(rule("#chrome .d-seg a"), /white-space:\s*normal/, "a long character label wraps inside its link (issue 259)");
+  assert.match(rule("#chrome .d-seg a"), /overflow-wrap:\s*anywhere/, "and a word with no break is broken rather than pushed out of the bar");
+  assert.match(rule("#chrome .d-seg a"), /text-decoration:\s*none/, "a link in the switch has the look of the design module's segmented button, not an underlined link");
+  assert.match(rule("#chrome .d-seg a"), /font:\s*600 var\(--t-sm\)/, "its text is the design module's small size, 12 px (the text floor)");
+  assert.match(rule('#chrome .d-seg a[aria-current="true"]'), /box-shadow:\s*inset 0 -2px 0 var\(--c-spice\)/, "the character shown is marked, from aria-current, with the design module's own mark for a pressed segment");
+  assert.doesNotMatch(css, /#chrome \.d-seg button/, "the switch holds no button any more");
   const phone = statements(css).find((s) => /720px/.test(s.head)).body;
-  assert.match(phone, /#chrome \.d-btn, #chrome \.d-seg button\s*\{[^}]*min-height:\s*var\(--hit\)/, "the bar's buttons and links are 44 px on a phone (the editor's button.d-btn.sm rule is more specific than the page-wide one)");
+  assert.match(phone, /#chrome \.d-btn, #chrome \.d-seg a\s*\{[^}]*min-height:\s*var\(--hit\)/, "the bar's buttons and links are 44 px on a phone (the editor's button.d-btn.sm rule is more specific than the page-wide one)");
   assert.match(phone, /#portal-empty \.d-btn\s*\{[^}]*min-height:\s*var\(--hit\)/, "the two buttons of the message for a first read that failed are 44 px on a phone");
   assert.match(phone, /#home-link\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0/, "the link home shares the row with Hide names and wraps its words, so the bar is not a row taller (issue 262)");
   assert.match(phone, /#chrome\s*\{[^}]*padding/);
   assert.match(phone, /#chrome \.row\s*\{[^}]*margin/, "the bar's rows are close together on a phone");
-  assert.match(phone, /#chrome \.d-seg\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow-x:\s*auto/, "the switch is one row that scrolls sideways on a phone");
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(bare, /#chrome \.d-seg\s*\{[^}]*(nowrap|overflow-x)/, "the switch does not scroll sideways behind a fade on a phone: its labels wrap (issue 259)");
+  assert.doesNotMatch(bare, /#chrome \.d-seg a\s*\{[^}]*(flex:\s*none|nowrap)/, "and no link of it keeps its label on one line");
+  assert.match(phone, /#chrome \.d-seg a\s*\{[^}]*flex:\s*1 1 auto/, "each link takes the room its words need and a long one goes on to the next line");
+  assert.match(phone, /#chrome \.d-seg\s*\{[^}]*display:\s*flex[^}]*width:\s*100%/, "the switch is the width of the bar, and wraps (the rule at every width)");
 });
 
 test("the shell style sheet is small: it stays a few kilobytes and loads nothing", () => {
-  assert.ok(Buffer.byteLength(css) < 12500, `${Buffer.byteLength(css)} bytes`);
+  assert.ok(Buffer.byteLength(css) < 13500, `${Buffer.byteLength(css)} bytes`);
   assert.ok(!/@import|url\(/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")));
 });
 
