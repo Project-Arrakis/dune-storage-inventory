@@ -687,22 +687,23 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
             out.update(intel=_num(intel.get("intel")), maxIntel=_num(intel.get("maxIntel")))
         coin = _read_capable(console, base + "solaris-coin", "solarisCoin")
         if coin:
-            out["solarisBackpack"] = _num(coin.get("total"))
+            out["solarisBackpack"] = _amount(coin.get("total"))
         ice = _read_capable(console, base + "processed-ice", "processedIce")  # the new currency, "Ice in backpack" next to Solari
         if ice:
-            out["iceBackpack"] = _num(ice.get("total"))
+            out["iceBackpack"] = _amount(ice.get("total"))
         wallet = console.get(base + "currency")[1]
         rows = wallet.get("rows") if isinstance(wallet, dict) and isinstance(wallet.get("rows"), list) else []
         labels, wallet_rows = [], []
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            label, balance = str(row.get("label", "")).casefold(), _num(row.get("balance"))
+            # a balance in the range of platform ids is no amount (issue 303): the field is left out, the other rows are kept
+            label, balance = str(row.get("label", "")).casefold(), _amount(row.get("balance"))
             labels.append(label[:40])
             if balance is None:
                 continue
             # every currency the route lists, by its label and balance (the route's own currency key is not kept)
-            if _label(row.get("label"), 40) and _amount(balance) is not None and len(wallet_rows) < MAX_CURRENCIES:
+            if _label(row.get("label"), 40) and len(wallet_rows) < MAX_CURRENCIES:
                 wallet_rows.append({"label": _label(row.get("label"), 40), "balance": balance})
             if "house" in label:
                 out.setdefault("houseCredit", balance)
@@ -732,9 +733,12 @@ STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same s
 def _text(value, limit=80):
     """The console's text, trimmed and cut to `limit`, else None. A text shaped like a platform id is no text (issue 238): the hosted
     build refuses a whole dataset for one, so a name that holds one (a guild, a base, a vehicle, a character, a server) is dropped here,
-    at the source, and only that one field is lost. What is kept is what was checked: the check runs after the cut."""
-    text = value.strip()[:limit] if isinstance(value, str) else None
-    return None if text and STEAM_TEXT.search(text) else text
+    at the source, and only that one field is lost. The check runs on the whole trimmed text, before the cut (issue 302): an id that
+    straddles the limit would otherwise keep up to 16 of its 17 digits, so a text that holds one anywhere is dropped whole, never cut."""
+    text = value.strip() if isinstance(value, str) else None
+    if text and STEAM_TEXT.search(text):
+        return None
+    return text[:limit] if text is not None else None
 
 
 def _unshaped(value):
@@ -760,9 +764,14 @@ def _label(value, limit=80):
 
 
 def _amount(value):
-    """_num, but a number in the range of platform ids is no amount (the hosted build refuses the dataset that holds one)."""
+    """_num, but a number that is, or holds, a platform id is no amount (the hosted build refuses the dataset that holds one): one in the
+    range whatever its sign, and one longer or negative whose digits hold the id shape anywhere (build_hosted.steam_number says the same)."""
     n = _num(value)
-    return None if n is not None and STEAM_LOW <= n <= STEAM_HIGH else n
+    if n is None:
+        return None
+    if STEAM_LOW <= abs(n) <= STEAM_HIGH or (isinstance(n, int) and STEAM_TEXT.search(str(abs(n)))):
+        return None
+    return n
 
 
 def _iso(text):
@@ -1233,7 +1242,7 @@ def _exchange_stats(console):
     data = _read_capable(console, "/api/exchange/stats", "exchange")
     if not data:
         return None
-    out = {k: _num(data.get(k)) for k in ("totalListings", "playerListings", "botListings", "uniqueItems")}
+    out = {k: _amount(data.get(k)) for k in ("totalListings", "playerListings", "botListings", "uniqueItems")}
     return {k: v for k, v in out.items() if v is not None} or None
 
 
@@ -1251,12 +1260,13 @@ def _exchange_items(console):
         rows = data.get("rows") if data else None
         if not isinstance(rows, list):
             break
-        total = _num(data.get("totalItems", data.get("totalCount"))) if total is None else total
+        total = _amount(data.get("totalItems", data.get("totalCount"))) if total is None else total
         for r in rows:
             if isinstance(r, dict) and _text(r.get("display_name"), 120):
-                items.append({"displayName": _text(r.get("display_name"), 120), "qualityLevel": _num(r.get("quality_level")),
-                              "listingCount": _num(r.get("listing_count")), "totalUnits": _num(r.get("total_stock")),
-                              "lowestPrice": _num(r.get("lowest_price"))})
+                # the prices and stock are set by other players, server-wide: a figure in the range of platform ids is left out (issue 303)
+                items.append({"displayName": _text(r.get("display_name"), 120), "qualityLevel": _amount(r.get("quality_level")),
+                              "listingCount": _amount(r.get("listing_count")), "totalUnits": _amount(r.get("total_stock")),
+                              "lowestPrice": _amount(r.get("lowest_price"))})
         if len(rows) < 50:
             break
     if not items:
@@ -1271,8 +1281,8 @@ def _market_bot(console):
     buyback = data.get("buyback") if data else None
     if not isinstance(buyback, dict):
         return None
-    out = {"enabled": buyback.get("enabled") if isinstance(buyback.get("enabled"), bool) else None, "buybackPercent": _num(buyback.get("buybackPercent")),
-           "buybackPriceBasis": _text(buyback.get("buybackPriceBasis"), 60), "maxBuys": _num(buyback.get("maxBuys")),
+    out = {"enabled": buyback.get("enabled") if isinstance(buyback.get("enabled"), bool) else None, "buybackPercent": _amount(buyback.get("buybackPercent")),
+           "buybackPriceBasis": _text(buyback.get("buybackPriceBasis"), 60), "maxBuys": _amount(buyback.get("maxBuys")),
            "evaluatedAt": _iso(buyback.get("lastRunAt")), "lastRunStatus": _text(buyback.get("lastRunStatus"), 40)}
     return {k: v for k, v in out.items() if v is not None and v != ""}
 
@@ -1490,15 +1500,22 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                 gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
     unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
     numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
-    override = {str(k): str(v) for k, v in (sietch_override or {}).items()}
+    # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
+    # name is used for that partition (issue 302)
+    override = {str(k): str(v) for k, v in (sietch_override or {}).items() if _unshaped(str(v)) is not None}
+    for k, v in (sietch_override or {}).items():
+        if _unshaped(str(v)) is None:  # said by the partition number only, never the value
+            warnings.append("The Sietch name set for partition %s in server.json was left out (it is shaped like a platform id)." % (
+                str(k) if re.fullmatch(r"[0-9]{1,6}", str(k)) else "?"))
     wanted = {b["partitionMap"] for b in live if str(b["partition_id"]) not in override}
     names = sietch_names(console, wanted, warnings)
 
     bases, containers, rows = [], [], []
     for b in live:
         base_id, partition = str(b["base_id"]), str(b["partition_id"])
-        sietch = (override.get(partition) or names.get((b["partitionMap"], partition))
-                  or "Partition %s" % partition)
+        # the Sietch name (the operator's own or the console's) is cleaned like every other name: one shaped like a platform id would stop
+        # the whole hosted dataset, so it is left out and the numbered name stands (issue 302). Not cut: its length is as it was.
+        sietch = override.get(partition) or _unshaped(names.get((b["partitionMap"], partition))) or "Partition %s" % partition
         name = numbered.get(base_id) or b.get("name")
         # a name shaped like a platform id would stop the whole hosted dataset: the field is left out here, at the source (issue 238)
         bases.append({"id": base_id, "name": _unshaped(name), "map": _unshaped(b.get("map")), "ownership": "Owned",
