@@ -46,8 +46,13 @@ class Env(unittest.TestCase):
         self.players_file = os.path.join("data", "hosted-players.json")
 
     def add(self, name, character, key_env="TEST_DUNE_KEY", host="127.0.0.1", **extra):
-        """A server folder that points at the fake console, and its row in index.json (as build_hosted would write it)."""
-        config = dict({"source": "api", "url": self.fake.url.replace("127.0.0.1", host), "character": character, "keyEnv": key_env}, **extra)
+        """A server folder that points at the fake console, and its row in index.json (as build_hosted would write it).
+        The tool finds a player by "playerId" only (issue 299), so the folder gets the id of the first fake player of that character
+        name unless the test says otherwise; playerId=None leaves the key out."""
+        config = dict({"source": "api", "url": self.fake.url.replace("127.0.0.1", host), "character": character, "keyEnv": key_env,
+                       "playerId": next((a for a, n in self.fake.players if n == character), None)}, **extra)
+        if config["playerId"] is None:
+            del config["playerId"]
         folder = os.path.join(self.root, name)
         os.makedirs(folder)
         with open(os.path.join(folder, "server.json"), "w", encoding="utf-8") as f:
@@ -89,7 +94,7 @@ class Links(Env):
         self.assertTrue(hosted_pilot.STEAM_ID.fullmatch(rows[0]["steam_id"]) and hosted_pilot.TOKEN_FILE.fullmatch(rows[0]["dataset"]))
         self.assertEqual({m for m, _ in self.fake.requests}, {"GET"})
         paths = [p.split("?")[0] for _, p in self.fake.requests]
-        self.assertEqual(paths, ["/api/players/search", "/api/players/501"])  # find by exact name, then ONE profile read
+        self.assertEqual(paths, ["/api/players/501"])  # the player id from server.json, then ONE profile read: no name search
         self.assertIn("1 link row written", out)
 
     def test_the_pilot_reads_the_table_the_tool_wrote(self):
@@ -110,14 +115,52 @@ class Links(Env):
         self.assertEqual([p.split("?")[0] for _, p in self.fake.requests], ["/api/players/502"])
         self.assertEqual(self.table()[0]["steam_id"], SID_B)
 
-    def test_a_shared_character_name_is_refused(self):
-        self.fake.players.append(("510", "Tester"))
-        self.add("127.0.0.1", "Tester")
+    def test_a_folder_without_a_player_id_is_refused_and_the_console_is_not_asked(self):
+        """Issue 299: there is no name search to fall back to. A name alone is never a link."""
+        self.add("127.0.0.1", "Tester", playerId=None)
         self.finish()
         code, out, err = self.run_tool()
         self.assertEqual(code, 1)
         self.assertIn("127.0.0.1: no link made", err)
+        self.assertIn('no "playerId"', err)
+        self.assertIn("never finds a Steam id by character name", err)
+        self.assertEqual(self.fake.requests, [])  # not one request: no search, no profile read
         self.assertFalse(os.path.exists(os.path.join("data", "hosted-links.json")))
+        for never in (SID_A, SID_B):
+            self.assertNotIn(never, out + err)
+
+    def test_two_characters_with_one_name_are_told_apart_by_the_player_id_and_never_by_name(self):
+        self.fake.players.append(("510", "Tester"))  # a namesake of player 501
+        self.fake.platforms["510"] = {"platform_id": "7656119" + "0000000444", "platform_name": "Steam"}
+        self.add("127.0.0.1", "Tester", playerId="510")  # the id picks the namesake; the name would have matched two players
+        self.finish()
+        code, out, err = self.run_tool()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.table()[0]["steam_id"], "7656119" + "0000000444")
+        self.assertEqual([p.split("?")[0] for _, p in self.fake.requests], ["/api/players/510"])  # no /api/players/search
+        # the same folder without the id is refused, not matched by name (even though the two players share it)
+        os.remove(os.path.join("data", "hosted-links.json"))
+        self.fake.requests.clear()
+        path = os.path.join(self.root, "127.0.0.1", "server.json")
+        with open(path, encoding="utf-8") as f:
+            config = json.load(f)
+        del config["playerId"]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(config, f)
+        code, _, err = self.run_tool()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.fake.requests, [])
+
+    def test_the_tool_never_searches_players_by_name(self):
+        with open(make_links.__file__, encoding="utf-8") as f:
+            source = f.read()
+        self.assertNotIn("_find_player", source)
+        self.assertNotIn("players/search", source)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as done:
+            make_links.main(["--help"])
+        self.assertEqual(done.exception.code, 0)
+        self.assertRegex(" ".join(out.getvalue().split()), r"never by character name")  # the help text says so
 
     def test_a_profile_for_a_different_character_is_refused(self):
         self.fake.platforms["501"]["actor_id"] = "999"

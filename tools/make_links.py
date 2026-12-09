@@ -8,9 +8,12 @@
 FILE is the same players file tools/build_hosted.py reads: {"players": ["<server folder name>", ...]}, at most 10. Run
 tools/build_hosted.py first: its data/hosted/index.json says which dataset file belongs to which server folder.
 
-For each folder the tool finds the character by its exact name (a name shared by two players is refused, exactly as the other
-tools do; or it uses "playerId" from server.json), makes ONE GET on /api/players/<actor id> (the player profile, a players:read
-route) and reads `platform_name` and `platform_id` from the answer. Only the platform "Steam" with a 17-digit Steam id counts: a
+For each folder the tool takes the player id ("playerId" in the folder's server.json, the actor id), makes ONE GET on
+/api/players/<actor id> (the player profile, a players:read route) and reads `platform_name` and `platform_id` from the answer.
+It NEVER looks a player up by character name: the operator's rule is that a name alone is never a link (two players can share a
+name), so a folder whose server.json has no "playerId" is skipped with a message that names the folder, and the console is not
+contacted for it. (Issue 299: this tool used to fall back to a name search.)
+Only the platform "Steam" with a 17-digit Steam id counts: a
 missing, malformed or other-platform value skips that player, with a warning that names the folder and never the id. The
 result is the table tools/hosted_pilot.py reads:
 
@@ -130,22 +133,17 @@ def platform_of(console, actor_id):
 def resolve(server, everyone):
     """(Steam id, None), or (None, why), for one api server folder. Never raises for a console problem."""
     config, name = server["config"], server["name"]
+    if config.get("playerId") is None:  # no name search, ever (issue 299): nothing is sent to the console for this folder
+        return None, ('server.json has no "playerId": this tool never finds a Steam id by character name, so add the player id '
+                      '(digits, such as "playerId": "12") to that folder in server.json')
     why = servers.key_problem(server, everyone)
     if why:
         return None, why
-    notes = []
     try:
         key = console_api.load_key(os.path.join(server["folder"], "api.key"), config.get("keyEnv"))
         console = console_api.Console(config["url"], key, config.get("pin"), config.get("allowHttp", False))
         try:
-            if config.get("playerId") is not None:
-                actor = str(int(config["playerId"]))
-            else:
-                found = console_api._find_player(console, config["character"], notes.append, "Steam link")  # exact name, one player
-                if not found:
-                    return None, (notes[-1].strip() if notes else "the character was not found")
-                actor = found[0]
-            return platform_of(console, actor)
+            return platform_of(console, str(int(config["playerId"])))
         finally:
             console.close()
     except console_api.ConsoleError as e:
@@ -233,7 +231,10 @@ def inside_data(path):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(
+        description="Build the hosted pilot's link table (Steam id -> dataset file) from the console, read only. A player is found by the "
+                    "player id (\"playerId\" in the folder's server.json) and never by character name: a name alone is never a link, so a "
+                    "folder without a \"playerId\" is skipped and the console is not asked about it.")
     ap.add_argument("--players", required=True, help='JSON file: {"players": ["<server folder name>", ...]} (the file build_hosted reads)')
     ap.add_argument("--root", default=os.path.join("data", "servers"))
     ap.add_argument("--hosted", default=os.path.join("data", "hosted"), help="the folder build_hosted wrote (it holds index.json)")
