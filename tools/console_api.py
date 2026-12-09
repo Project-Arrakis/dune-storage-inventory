@@ -8,7 +8,7 @@ Bases are matched to you by character name, and by player ID where server.json g
 
 Returns the same shape as the Player Portal feed, so build_inventory.py handles both.
 """
-import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, sys, time
+import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, sys, time, unicodedata
 from urllib.parse import urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -737,15 +737,69 @@ STEAM_TEXT = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform
 STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same shape as a number
 
 
+# An id written to look like something else is still an id to a reader (issue 359): other digits (full-width, Arabic-Indic and the like), a
+# space, dash, dot, comma or any other mark between the digits, or a zero-width, combining or other invisible character inside the run. The
+# text is tested again as a normalised copy: NFKC, every digit as 0-9, marks and invisible characters taken out, and whatever is no letter
+# between two digits taken out.
+# console_api.id_shaped and build_hosted.id_shaped are the same function (tests/test_collector_shaped_names.py pins the two together).
+_BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[\W_\u115f\u1160\u3164\uffa0]+(?=[0-9])")  # anything but a letter or a digit (and the blank Hangul letters)
+
+
+def id_shaped(value):
+    """True when the text holds the shape of a platform id as written, or once it is written plainly (see above): NFKC, a digit of any
+    script (or style) as 0-9, marks and format and control characters taken out, then anything that is no letter between two digits taken
+    out. Not a text: False. Not covered: a reversed id (behind a right-to-left override) and letters written for digits (O, l)."""
+    if not isinstance(value, str):
+        return False
+    if STEAM_TEXT.search(value):
+        return True
+    text = unicodedata.normalize("NFKC", value)
+    if not text.isascii():
+        text = "".join("" if unicodedata.category(c) in ("Mn", "Me", "Cf", "Cc") else
+                       str(unicodedata.digit(c, "")) if c.isdigit() else c for c in text)
+    return bool(STEAM_TEXT.search(_BETWEEN_DIGITS.sub("", text)))
+
+
 def _text(value, limit=80):
     """The console's text, trimmed and cut to `limit`, else None. A text shaped like a platform id is no text (issue 238): the hosted
     build refuses a whole dataset for one, so a name that holds one (a guild, a base, a vehicle, a character, a server) is dropped here,
     at the source, and only that one field is lost. The check runs on the whole trimmed text, before the cut (issue 302): an id that
     straddles the limit would otherwise keep up to 16 of its 17 digits, so a text that holds one anywhere is dropped whole, never cut."""
     text = value.strip() if isinstance(value, str) else None
-    if text and STEAM_TEXT.search(text):
+    if text and id_shaped(text):
         return None
     return text[:limit] if text is not None else None
+
+
+def _nameless(base):
+    """True for a base the console gave no name (or the game's placeholder) and for one whose name was dropped because it holds the shape of
+    a platform id: each is called "Unnamed base N" (N by the base's number, the same on the Bases tab and in the storage view), so that no two of
+    one player's bases are told apart by nothing and the page cannot pair one with the other's containers (issue 304)."""
+    name = base.get("name")
+    return str(name or "").strip() in UNNAMED or (name is not None and _unshaped(name) is None)
+
+
+def _numbering_key(player_id, character):
+    """Whose numbers the reader keeps: the player's id when the caller has one (two players can have one character name), else the name."""
+    if player_id is not None and is_id(player_id):
+        return "id:" + str(int(str(player_id)))
+    return "name:" + str(character or "").strip().casefold()
+
+
+def _unnamed_numbers(console, who, bases):
+    """{base id: N} for the nameless bases of `bases` (see _nameless): the number each is called by ("Unnamed base N"). The numbers are kept
+    on the console reader per player (see _numbering_key, `who`), so the Bases tab and the storage view, which read their lists separately (and may list different
+    bases, or in another order), give one base one number; a base seen for the first time takes the lowest number that no other nameless
+    base holds and that no real name of a base in this list already says. Only a reader's own pass remembers them (nothing is written)."""
+    book = vars(console).setdefault("_unnamed_book", {}).setdefault(who, {})
+    real = {str(b.get("name")).strip().casefold() for b in bases if not _nameless(b) and b.get("name") is not None}
+    for b in sorted((b for b in bases if _nameless(b)), key=lambda b: int(b["base_id"])):
+        if str(b["base_id"]) not in book:
+            n = 1
+            while n in book.values() or ("unnamed base %d" % n) in real:
+                n += 1
+            book[str(b["base_id"])] = n
+    return {str(b["base_id"]): book[str(b["base_id"])] for b in bases if _nameless(b)}
 
 
 def _partition_fallback(partition, taken, odd=()):
@@ -762,7 +816,7 @@ def _partition_fallback(partition, taken, odd=()):
 def _unshaped(value):
     """`value` unchanged, or None when it is shaped like a platform id (any type, checked as its text): for the names that are carried
     whole and uncut, which _text would trim. A dropped name leaves its field out; the caller never invents one."""
-    return None if value is not None and STEAM_TEXT.search(str(value)) else value
+    return None if value is not None and id_shaped(str(value)) else value
 
 
 TAG = re.compile(r"[A-Za-z0-9_.:-]{1,100}")  # a game's own name for a thing (a skill tag, an augment, a part, a state): one word, no spaces
@@ -772,7 +826,7 @@ def _tag(value, limit=100):
     """A game tag (Skills.Ability.AssaultSeeker, T1_Augment_X, VehicleBackup) as text, else None. A text shaped like a platform id is
     never a tag: the hosted build would refuse the whole dataset for one, so it is left out here, at the source."""
     text = value.strip() if isinstance(value, str) else ""
-    return text if text and len(text) <= limit and TAG.fullmatch(text) and not STEAM_TEXT.search(text) else None
+    return text if text and len(text) <= limit and TAG.fullmatch(text) and not id_shaped(text) else None
 
 
 def _label(value, limit=80):
@@ -1086,7 +1140,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
             spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_amount(m.get("skill_points_spent")))
             for m in modules:
                 label = skill_label(m.get("module_id"))
-                if label and not STEAM_TEXT.search(str(m.get("module_id"))):
+                if label and not id_shaped(str(m.get("module_id"))):
                     # the console's key is module_id, which the hosted build refuses (a key that ends in "id"): carried as module
                     skills.append({"name": label[0], "type": label[1], "module": _tag(m.get("module_id")), "rank": _amount(m.get("level")),
                                    "maxRank": _amount(m.get("max_level")), "pointsSpent": spent_of(m)})
@@ -1161,8 +1215,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
         mine = _own(bases["rows"]) if bases and isinstance(bases.get("rows"), list) else None
         if mine is not None:
             live = [b for b in mine if in_game(b) and is_id(b.get("base_id"))]
-            unnamed = {str(b["base_id"]): n for n, b in enumerate(
-                sorted((b for b in live if (b.get("name") or "") in UNNAMED), key=lambda b: int(b["base_id"])), 1)}
+            unnamed = _unnamed_numbers(console, _numbering_key(actor_id, character), live)
             water, blind = {}, 0
             for b in live:  # one read per base; one that fails leaves only that base's water out
                 try:
@@ -1524,8 +1577,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         if gone:
             warnings.append("%d of %s the console lists under a deleted character." % (
                 gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
-    unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
-    numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
+    numbered = {base_id: "Unnamed base %d" % n for base_id, n in _unnamed_numbers(console, _numbering_key(player_id, character), live).items()}
     # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
     # name is used for that partition (issue 302)
     override = {str(k): str(v) for k, v in (sietch_override or {}).items() if _unshaped(str(v)) is not None}
