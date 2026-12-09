@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
 
 import hosted_collector  # noqa: E402
-from test_hosted_collector import SID_A, Rig, tab, vehicle_row, base_row  # noqa: E402
+from test_hosted_collector import AGE, SID_A, Rig, tab, vehicle_row, base_row  # noqa: E402
 
 
 def text(path):
@@ -120,6 +120,85 @@ class RefreshNeverPoorer(unittest.TestCase):
         self.assertEqual(rig.collector.shrunk, {})
 
 
+class AcrossRestarts(unittest.TestCase):
+    def new_process(self, rig):
+        """A collector as a new process makes one: the old one's lock is released, its state is read from the work folder."""
+        if rig.collector.lock_fd is not None:
+            os.close(rig.collector.lock_fd)
+            rig.collector.lock_fd = None
+        collector = hosted_collector.build_collector(rig.args, log=hosted_collector.Log(rig.logbuf), find=lambda: AGE,
+                                                     sleep=rig.sleeps.append, clock=lambda: rig.now)
+        rig.collector = collector  # the rig's own cleanup closes the lock of whichever collector is the last
+        return collector
+
+    def test_the_count_survives_a_restart_so_a_collector_that_is_restarted_often_still_takes_the_file_on_the_third_pass(self):
+        rig = Rig(self, refresh_hours=24)
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        complete = text(path)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.fake.override["/api/players/101/vitals"] = (403, {})
+        for n in range(hosted_collector.MAX_BLIPS - 1):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 0, rig.logbuf.getvalue())
+            rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+            self.assertEqual(text(path), complete)
+            with open(os.path.join(rig.workdir, hosted_collector.STATE_FILE), encoding="utf-8") as f:
+                self.assertEqual(list(json.load(f)["shrunk"].values()), [n + 1])
+            self.new_process(rig)  # a deploy
+            self.assertEqual([v[0] for v in rig.collector.shrunk.values()], [n + 1])
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
+        self.assertNotIn("coldLevel", text(path))
+        with open(os.path.join(rig.workdir, hosted_collector.STATE_FILE), encoding="utf-8") as f:
+            self.assertNotIn("shrunk", json.load(f))  # nothing left to count
+
+    def test_a_state_file_with_a_wrong_count_is_ignored_for_that_entry_only(self):
+        rig = Rig(self, refresh_hours=24)
+        rig.ask(SID_A)
+        rig.run()
+        token = next(iter(rig.collector.built))
+        state = os.path.join(rig.workdir, hosted_collector.STATE_FILE)
+        with open(state, encoding="utf-8") as f:
+            value = json.load(f)
+        for bad in ("x", -1, 0, 99, [1]):
+            value["shrunk"] = {token: bad, "0" * 32 + ".json": 1}
+            with open(state, "w", encoding="utf-8") as f:
+                json.dump(value, f)
+            self.assertEqual(self.new_process(rig).shrunk, {}, bad)
+            self.assertEqual(len(rig.collector.built), 1)
+
+
+class DegradedAndServerWide(unittest.TestCase):
+    def test_the_third_try_of_a_failing_optional_part_is_also_held_back_for_a_failed_server_wide_read(self):
+        """no_poorer, the degraded path's own check, does not see a market or Landsraad that is gone; shows_less does."""
+        rig = Rig(self, refresh_hours=24)
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        complete = text(path)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.fake.override["/api/exchange/items"] = (503, {})
+        real = hosted_collector.Collector.build_dataset
+
+        def degraded(self, *args, **kwargs):
+            result = real(self, *args, **kwargs)
+            self.degraded_taken = True  # as if the third try had left out an optional part that keeps failing
+            return result
+
+        hosted_collector.Collector.build_dataset = degraded
+        try:
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 0, rig.logbuf.getvalue())
+        finally:
+            hosted_collector.Collector.build_dataset = real
+        self.assertEqual(text(path), complete)
+        self.assertIn("why=Poorer", rig.logbuf.getvalue())
+
+
 class ShowsLess(unittest.TestCase):
     """The comparison itself, on small datasets."""
 
@@ -153,10 +232,15 @@ class ShowsLess(unittest.TestCase):
         self.assertFalse(self.compare(old, {"player": {"inventory": [], "market": {"items": [{"name": "b"}]}}}))  # an emptied bag
         self.assertTrue(self.compare(old, {"player": {"inventory": [{"name": "a"}], "market": {"items": []}}}))  # a market that read as empty
 
-    def test_a_row_key_that_one_of_several_rows_lost_is_not_less_outside_vehicles_and_bases(self):
+    def test_a_row_key_of_a_list_other_than_vehicles_and_bases_is_never_less(self):
         old = {"player": {"inventory": [{"name": "a", "quality": 1}, {"name": "b"}]}}
         self.assertFalse(self.compare(old, {"player": {"inventory": [{"name": "a"}, {"name": "b", "quality": 2}]}}))
-        self.assertTrue(self.compare(old, {"player": {"inventory": [{"name": "a"}, {"name": "b"}]}}))  # no row carries it any more
+        self.assertFalse(self.compare(old, {"player": {"inventory": [{"name": "a"}, {"name": "b"}]}}))  # the one item that carried it was swapped
+        self.assertTrue(self.compare(old, {"player": {}}))  # but the list itself gone is less
+
+    def test_only_the_parts_every_player_shares_are_strict_not_names_that_start_like_them(self):
+        old = {"player": {"marketplace": [{"a": 1}], "x": 1}, "serverInfo": [{"a": 1}]}
+        self.assertFalse(self.compare(old, {"player": {"marketplace": [], "x": 1}, "serverInfo": []}))
 
     def test_a_file_that_is_not_a_dataset_is_never_better_than_a_new_one(self):
         for old in ({}, {"player": 3}, [], "x"):

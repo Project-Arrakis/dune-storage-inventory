@@ -510,7 +510,7 @@ class Collector:
         self.unread = set()                      # actors whose profile the console could not answer in the last read_profiles
         self.profile_failed = {}                 # actor id -> the pass in which its profile read failed: not read again in that pass
         self.degraded_taken = False              # the last build_dataset left out an optional part that keeps failing (see accept_degraded)
-        self.shrunk = {}                         # dataset file name -> [passes in a row its new file showed less than the old one, the pass of the last] (see shows_less)
+        self.shrunk = {}                         # dataset file name -> [passes in a row its new file showed less than the old one, the pass of the last] (see shows_less); the counts are saved in workdir, so a restart does not start them again
         self.cut_key = None                      # the work in hand when the last pass ran out of time (see cut_short)
         self.sit_out = None                      # a request that was cut twice in a row: it misses the next pass, so the others and the refreshes run
         self.cuts = {}                           # hash of a Steam id -> passes in which its build, with the pass to itself, ran out of time
@@ -605,13 +605,18 @@ class Collector:
                 value = json.load(f)
             queue = value["queue"]
             built = value["built"]
-            if value.get("v") != 1 or set(value) != {"v", "queue", "built"} or not isinstance(queue, list) or not isinstance(built, dict):
+            if value.get("v") != 1 or set(value) - {"shrunk"} != {"v", "queue", "built"} or not isinstance(queue, list) or not isinstance(built, dict):
+                raise ValueError("shape")
+            shrunk = value.get("shrunk", {})  # absent in a file an earlier version wrote
+            if not isinstance(shrunk, dict):
                 raise ValueError("shape")
             self.queue = [{"s": q["s"], "t": q["t"]} for q in queue if isinstance(q, dict) and set(q) == {"s", "t"}
                           and isinstance(q["s"], str) and STEAM_ID.fullmatch(q["s"]) and type(q["t"]) is int][:MAX_QUEUE]
             self.built = {t: {"actor": b["actor"], "at": b["at"]} for t, b in built.items()
                           if build_hosted.TOKEN_FILE.fullmatch(t) and isinstance(b, dict) and set(b) == {"actor", "at"}
                           and isinstance(b["actor"], str) and console_api.is_id(b["actor"]) and type(b["at"]) is int}
+            # pass 0 is never a pass of this process (run_once counts from 1), so a saved count is always one more pass when it is met again
+            self.shrunk = {t: [n, 0] for t, n in shrunk.items() if t in self.built and type(n) is int and 0 < n < MAX_BLIPS}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
@@ -619,6 +624,8 @@ class Collector:
 
     def save_state(self):
         value = {"v": 1, "queue": self.queue[:MAX_QUEUE], "built": self.built}
+        if self.shrunk:
+            value["shrunk"] = {t: n[0] for t, n in self.shrunk.items() if t in self.built}
         hosted_pilot.atomic_write(os.path.join(self.workdir, STATE_FILE), json.dumps(value).encode("utf-8"), 0o600)
 
     # -- what the portal's files say ---------------------------------------------------------------------------
@@ -1403,7 +1410,7 @@ class Collector:
             # the third try of an optional part that keeps failing, but the old file shows something this one has not: it stays
             self.skipped("SetAside")
             return None
-        poorer = not self.degraded_taken and self.shows_less(text, path)
+        poorer = self.shows_less(text, path)  # also for the third try of a failing optional part: its own check (no_poorer) does not see a failed read that is the same for every player
         if poorer:
             # Every refresh is compared with the file it would replace (issue 328), not only after a counted console failure: an optional
             # read the console answers with a refusal or "not available", or a failed read that is the same for every player (the market, the
@@ -1499,9 +1506,11 @@ class Collector:
         except (OSError, ValueError, RecursionError):
             return False
         for lost in old_paths - new_paths:
-            if lost.startswith(SERVER_PARTS):
+            if any(lost == part or lost.startswith((part + "/", part + "[")) for part in SERVER_PARTS):
                 return True
             lists = [lost[:i] for i in range(len(lost)) if lost.startswith("[]", i)]  # the lists the key sits in (each is a path)
+            if lists and lists[0] not in ROW_LISTS:
+                continue  # a key that no row of some other list carries any more: rows differ from one refresh to the next (an item swapped), the list is not less
             if not any(new_rows[l] < old_rows[l] for l in lists):
                 return True
         for (section, key), count in old_keys.items():
