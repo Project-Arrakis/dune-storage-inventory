@@ -56,7 +56,7 @@ class ShapedNames(unittest.TestCase):
             rig.fake.actor_tabs["101"] = tab("101", "Aaa", [base_row(5, "Camp " + SHAPED)], [vehicle_row("VehAaa")], guild="Example Guild")
         data, _ = self.built(plant)
         (base,) = data["player"]["bases"]
-        self.assertNotIn("name", base)
+        self.assertEqual(base["name"], "Unnamed base 1")  # a dropped name is numbered, never left empty (issue 304)
         self.assertEqual(base["type"], "Fief")  # the rest of the row stays
         self.assertEqual(data["player"]["guild"]["name"], "Example Guild")
 
@@ -65,7 +65,7 @@ class ShapedNames(unittest.TestCase):
             rig.fake.bases[0]["name"] = "Camp " + SHAPED
         data, _ = self.built(plant)
         (base,) = data["player"]["storage"]["bases"]
-        self.assertEqual(base["name"], "")
+        self.assertEqual(base["name"], "Unnamed base 1")
         self.assertEqual([c["name"] for c in base["containers"]], ["BoxAaa"])  # its containers and their items stay
         self.assertEqual(base["containers"][0]["items"][0]["item"], "OilAaa")
         self.assertEqual([b["name"] for b in data["player"]["bases"]], ["BaseAaa"])
@@ -149,12 +149,33 @@ class ShapedNames(unittest.TestCase):
         data, _ = self.built(lambda rig: self.two_bases(rig, "Camp " + SHAPED, SHAPED + " Camp"))
         self.assertEqual(len(data["player"]["bases"]), 2)
         for base in data["player"]["bases"]:
-            self.assertNotIn("name", base)
             self.assertEqual(base["type"], "Fief")
+        # each dropped name is a distinct numbered one, the same on the Bases tab and in the storage view, so the page pairs them exactly (issue 304)
+        self.assertEqual([b["name"] for b in data["player"]["bases"]], ["Unnamed base 1", "Unnamed base 2"])
         stored = data["player"]["storage"]["bases"]
-        self.assertEqual([b["name"] for b in stored], ["", ""])
+        self.assertEqual([b["name"] for b in stored], ["Unnamed base 1", "Unnamed base 2"])
         self.assertEqual([c["name"] for b in stored for c in b["containers"]], ["BoxAaa", "BoxCcc"])  # the boxes and their items stay
         self.assertEqual([c["items"][0]["item"] for b in stored for c in b["containers"]], ["OilAaa", "OilCcc"])
+
+    def test_two_bases_whose_names_were_dropped_pair_with_their_own_boxes_in_whatever_order_the_tabs_list_them(self):
+        """Issue 304: the page pairs the Bases tab with the storage view by name. Two dropped names used to be two empty names, which pair by
+        position; the tab and the storage view can list bases in a different order, so the boxes could show under the other base."""
+        def plant(rig):
+            self.two_bases(rig, "Camp " + SHAPED, "Other " + SHAPED)
+            rig.fake.actor_tabs["101"]["bases"]["rows"].reverse()  # the tab lists base 6 first, the storage view base 5 first
+        data, _ = self.built(plant)
+        tab_names = [b["name"] for b in data["player"]["bases"]]
+        self.assertEqual(sorted(tab_names), ["Unnamed base 1", "Unnamed base 2"])
+        self.assertEqual(tab_names, ["Unnamed base 2", "Unnamed base 1"])  # the tab's own order is kept
+        by_name = {b["name"]: [c["name"] for c in b["containers"]] for b in data["player"]["storage"]["bases"]}
+        self.assertEqual(by_name, {"Unnamed base 1": ["BoxAaa"], "Unnamed base 2": ["BoxCcc"]})  # base 5's box under base 5's number, 6's under 6's
+
+    def test_a_dropped_name_and_a_console_placeholder_share_one_numbering(self):
+        def plant(rig):
+            self.two_bases(rig, "Camp " + SHAPED, "")
+        data, _ = self.built(plant)
+        self.assertEqual([b["name"] for b in data["player"]["bases"]], ["Unnamed base 1", "Unnamed base 2"])
+        self.assertEqual([b["name"] for b in data["player"]["storage"]["bases"]], ["Unnamed base 1", "Unnamed base 2"])
 
     def test_a_sietch_name_shaped_like_a_platform_id_gives_the_numbered_name_and_the_dataset_is_built(self):
         """Issue 302: the Sietch name reached the dataset unchecked, so one such name made every dataset of that server unusable."""
@@ -177,7 +198,7 @@ class ShapedNames(unittest.TestCase):
         def plant(rig):
             rig.fake.actor_tabs["101"] = tab("101", "Aaa", [base_row(5, "b" * 112 + SHAPED)], [vehicle_row("v" * 72 + SHAPED)], guild="Example Guild")
         data, _ = self.built(plant)
-        self.assertNotIn("name", data["player"]["bases"][0])
+        self.assertEqual(data["player"]["bases"][0]["name"], "Unnamed base 1")
         self.assertNotIn("b" * 100, json.dumps(data))  # the long name is gone whole, not kept without its tail
         self.assertNotIn("v" * 72, json.dumps(data))
         self.assertNotIn("7656119", json.dumps(data))  # not even the start of the id is left

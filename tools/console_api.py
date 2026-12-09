@@ -741,6 +741,14 @@ def _text(value, limit=80):
     return text[:limit] if text is not None else None
 
 
+def _nameless(base):
+    """True for a base the console gave no name (or the game's placeholder) and for one whose name was dropped because it holds the shape of
+    a platform id: each is called "Unnamed base N" (N by the base's number, the same on the Bases tab and in the storage view), so that no two of
+    one player's bases are told apart by nothing and the page cannot pair one with the other's containers (issue 304)."""
+    name = base.get("name")
+    return (name or "") in UNNAMED or (name is not None and _unshaped(name) is None)
+
+
 def _unshaped(value):
     """`value` unchanged, or None when it is shaped like a platform id (any type, checked as its text): for the names that are carried
     whole and uncut, which _text would trim. A dropped name leaves its field out; the caller never invents one."""
@@ -1144,7 +1152,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
         if mine is not None:
             live = [b for b in mine if in_game(b) and is_id(b.get("base_id"))]
             unnamed = {str(b["base_id"]): n for n, b in enumerate(
-                sorted((b for b in live if (b.get("name") or "") in UNNAMED), key=lambda b: int(b["base_id"])), 1)}
+                sorted((b for b in live if _nameless(b)), key=lambda b: int(b["base_id"])), 1)}
             water, blind = {}, 0
             for b in live:  # one read per base; one that fails leaves only that base's water out
                 try:
@@ -1498,7 +1506,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         if gone:
             warnings.append("%d of %s the console lists under a deleted character." % (
                 gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
-    unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
+    unnamed = sorted((str(b["base_id"]) for b in live if _nameless(b)), key=int)
     numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
     # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
     # name is used for that partition (issue 302)
