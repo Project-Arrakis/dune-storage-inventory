@@ -520,18 +520,18 @@ class Hosted(unittest.TestCase):
     def test_a_reader_with_two_characters_gets_a_switch_and_each_character_is_drawn_from_its_own_dataset(self):
         self.two_characters()
         page = self.open(self.reader(STEAM_A), data=data_routes(2))
-        page.wait_for_selector('#chrome .d-seg button[data-pos="2"]', timeout=10000)
-        labels = page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => [b.textContent, b.getAttribute('aria-pressed')])")
-        self.assertEqual([(t.split(" ")[0], p) for t, p in labels], [("CharAaa", "true"), ("CharBbb", "false")])
+        page.wait_for_selector('#chrome .d-seg a[data-pos="2"]', timeout=10000)
+        labels = page.eval_on_selector_all("#chrome .d-seg a", "bs => bs.map(b => [b.textContent, b.getAttribute('aria-current')])")
+        self.assertEqual([(t.split(" ")[0], p) for t, p in labels], [("CharAaa", "true"), ("CharBbb", None)])
         self.assertEqual(page.inner_text("#sync"), "")  # a current snapshot: no banner
         self.assertTrue(page.text_content("header #synced").strip())
         self.draws_inventory_and_reputation_of(page, "Aaa", 1)
-        page.click('#chrome .d-seg button[data-pos="2"]')
+        page.click('#chrome .d-seg a[data-pos="2"]')
         page.wait_for_function("() => location.search === '?c=2'", timeout=10000)
         page.wait_for_selector("#sumcard", timeout=10000)
-        page.wait_for_selector('#chrome .d-seg button[data-pos="2"]', timeout=10000)
+        page.wait_for_selector('#chrome .d-seg a[data-pos="2"]', timeout=10000)
         page.wait_for_load_state("networkidle")
-        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.getAttribute('aria-pressed'))"), ["false", "true"])
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg a", "bs => bs.map(b => b.getAttribute('aria-current'))"), [None, "true"])
         self.assertIn("charbbb", page.inner_text("#sumcard").lower())  # the second character, from its own dataset
         self.assertNotIn("charaaa", page.inner_text("#sumcard").lower())
         self.assertEqual(self.net.reads(), sorted(data_routes(2)))  # the profile and the reader's own two datasets, by position: nothing else

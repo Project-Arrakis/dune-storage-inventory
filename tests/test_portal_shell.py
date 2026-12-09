@@ -1682,23 +1682,58 @@ class PortalShell(unittest.TestCase):
 
     def test_with_three_characters_the_bar_has_a_switch_and_a_click_shows_that_character(self):
         page = self.open()
-        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]')
-        shown = page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('data-pos')])")
+        page.wait_for_selector('#chrome .d-seg a[data-pos="3"]')
+        shown = page.eval_on_selector_all("#chrome .d-seg a", "bs => bs.map(b => [b.textContent, b.getAttribute('aria-current'), b.getAttribute('data-pos')])")
         self.assertEqual(shown, [["Test Wanderer \u00b7 Example Sietch Server", "true", "1"], ["Test Scout \u00b7 Example Harko Server", "false", "2"], ["Test Alt \u00b7 Example Sietch Server", "false", "3"]])
         self.assertEqual(page.get_attribute("#chrome .d-seg", "role"), "group")
         self.assertEqual(page.get_attribute("#chrome .d-seg", "aria-label"), "Character")
         self.assertEqual(page.inner_text("#sync"), "")  # no sync in the profile: no banner
         self.assertEqual(self.character_name(page), "Test Wanderer")
         for pos, name in ((2, "Test Scout"), (3, "Test Alt"), (1, "Test Wanderer")):
-            page.click('#chrome .d-seg button[data-pos="%d"]' % pos)
+            page.click('#chrome .d-seg a[data-pos="%d"]' % pos)
             page.wait_for_function("p => new URLSearchParams(location.search).get('c') === (p === 1 ? null : String(p))", arg=pos, timeout=10000)
             page.wait_for_selector("#sumcard", timeout=10000)
-            page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+            page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
             page.wait_for_load_state("networkidle")
             self.assertEqual(self.character_name(page), name)
-            self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.getAttribute('aria-pressed'))"), ["true" if i + 1 == pos else "false" for i in range(3)])
+            self.assertEqual(page.eval_on_selector_all("#chrome .d-seg a", "bs => bs.map(b => b.getAttribute('aria-current'))"), ["true" if i + 1 == pos else None for i in range(3)])
         self.assertEqual(self.net.reads(), sorted(data_routes(3)))  # the profile and the three datasets: nothing else
         self.assertFalse([e for e in Handler.log if e[0] != "GET"])  # a switch is a GET of this page's own address
+        self.assert_clean()
+
+    def test_the_switch_is_links_that_are_real_addresses_and_the_one_shown_is_marked_with_aria_current(self):
+        """Issue 259: links, not buttons that navigate; each opens as itself (a new tab too), and the current one is said to be current."""
+        page = self.open(path="/?c=2")
+        page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
+        self.assertEqual(page.locator("#chrome .d-seg button, #chrome .d-seg [aria-pressed]").count(), 0)
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg a", "as => as.map(a => [a.getAttribute('href'), a.getAttribute('aria-current')])"), [["/#shown", None], ["/?c=2#shown", "true"], ["/?c=3#shown", None]])
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg a", "as => as.map(a => getComputedStyle(a).textDecorationLine)"), ["none", "none", "none"])  # the look of the design module's segmented control, not an underlined link
+        page.focus("#chrome .d-seg a >> nth=2")
+        page.keyboard.press("Enter")  # a link is followed with Enter (a button's Space is not needed)
+        page.wait_for_function("() => location.search === '?c=3'", timeout=10000)
+        page.wait_for_function("() => document.getElementById('sr').textContent.startsWith('Showing ')", timeout=10000)
+        self.assertEqual(page.evaluate("document.activeElement.id"), "main")
+        self.assert_clean()
+
+    def test_on_a_phone_a_long_character_label_wraps_in_its_link_and_no_label_sits_behind_a_fade(self):
+        """Issue 259: one long label no longer fills a row that scrolls with the others out of sight."""
+        long_one = "Test Wanderer With A Rather Long Character Name That Goes On"
+        dataset = read_json("sample", "d1.json")
+        dataset["player"]["overview"]["characterName"] = long_one
+        for size in (self.PHONE, {"width": 320, "height": 700}):
+            page = self.open(viewport=size, dataset=dataset)
+            page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
+            got = page.evaluate("""() => { const g = document.querySelector('#chrome .d-seg'), links = [...g.querySelectorAll('a')], w = document.documentElement.clientWidth;
+                return { across: g.scrollWidth - g.clientWidth, mask: getComputedStyle(g).maskImage, inside: links.every(a => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= w + 1; }),
+                    cut: links.filter(a => a.scrollWidth > a.clientWidth + 1).length, lines: (() => { const r = document.createRange(); r.selectNodeContents(links[0]); return r.getClientRects().length; })(), size: getComputedStyle(links[0]).fontSize,
+                    rows: new Set(links.map(a => Math.round(a.getBoundingClientRect().top))).size }; }""")
+            self.assertLessEqual(got["across"], 1, size)  # nothing to scroll sideways
+            self.assertEqual(got["mask"], "none", size)  # and no fade over the edge
+            self.assertTrue(got["inside"], size)
+            self.assertEqual(got["cut"], 0, size)  # every word is in its link
+            self.assertGreaterEqual(got["lines"], 2, size)  # the long label is on more than one line, whole
+            self.assertGreaterEqual(float(got["size"][:-2]), 12, size)  # the text floor
+            self.assertGreaterEqual(got["rows"], 2, size)
         self.assert_clean()
 
     def test_an_address_that_names_no_character_shows_the_first(self):
@@ -1744,24 +1779,24 @@ class PortalShell(unittest.TestCase):
         page.click("#hide-names")
         page.wait_for_function("() => new URLSearchParams(location.search).get('h') === '1'", timeout=10000)
         page.wait_for_selector("#sumcard", timeout=10000)
-        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+        page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
         page.wait_for_load_state("networkidle")
         self.assertEqual(page.get_attribute("#hide-names", "aria-pressed"), "true")
         text = self.hidden_text(page)
         self.assertEqual([n for n in self.SAMPLE_NAMES if n.lower() in text.lower()], [])
-        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.textContent)"), ["Character #1 \u00b7 Server #1", "Character #2 \u00b7 Server #2", "Character #3 \u00b7 Server #1"])
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg a", "bs => bs.map(b => b.textContent)"), ["Character #1 \u00b7 Server #1", "Character #2 \u00b7 Server #2", "Character #3 \u00b7 Server #1"])
         self.open_player_tab(page, "bases", 'button[data-bstab="power"]')  # a tab drawn after the switch is hidden too
         text = self.hidden_text(page)
         self.assertEqual([n for n in self.SAMPLE_NAMES if n.lower() in text.lower()], [])
         self.assertIn("Base #1", page.inner_text("#pbody"))
         self.assertEqual(self.character_name(page), "Test Wanderer")  # only what is shown is hidden: the data the page was given is the character's
-        page.click('#chrome .d-seg button[data-pos="2"]')  # the choice goes with the switch
+        page.click('#chrome .d-seg a[data-pos="2"]')  # the choice goes with the switch
         page.wait_for_function("() => location.search === '?c=2&h=1'", timeout=10000)
         page.wait_for_selector("#sumcard", timeout=10000)
-        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+        page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
         page.wait_for_load_state("networkidle")
         self.assertEqual([n for n in self.SAMPLE_NAMES if n.lower() in self.hidden_text(page).lower()], [])
-        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg button", "bs => bs.map(b => b.getAttribute('aria-pressed'))"), ["false", "true", "false"])
+        self.assertEqual(page.eval_on_selector_all("#chrome .d-seg a", "bs => bs.map(b => b.getAttribute('aria-current'))"), [None, "true", None])
         page.click("#hide-names")  # and off again: the page without the switch shows the names
         page.wait_for_function("() => location.search === '?c=2'", timeout=10000)
         page.wait_for_selector("#sumcard", timeout=10000)
@@ -1828,8 +1863,8 @@ class PortalShell(unittest.TestCase):
         for viewport in (None, self.PHONE):
             plain = self.open(viewport=viewport)
             self.assertEqual((plain.evaluate("document.activeElement.localName"), plain.evaluate("document.getElementById('sr').textContent"), plain.evaluate("location.hash")), ("body", "", ""))  # an ordinary load says nothing and moves nothing
-            plain.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
-            plain.click('#chrome .d-seg button[data-pos="2"]')
+            plain.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
+            plain.click('#chrome .d-seg a[data-pos="2"]')
             plain.wait_for_function("() => location.search === '?c=2'", timeout=10000)
             self.arrived(plain, "Showing Test Scout · Example Harko Server")
             plain.wait_for_selector("#hide-names", timeout=10000)
@@ -2020,12 +2055,12 @@ class PortalShell(unittest.TestCase):
     def test_on_a_phone_the_bar_and_the_header_fit_and_every_control_of_the_bar_is_44_px(self):
         for size in (self.PHONE, {"width": 320, "height": 700}):
             page = self.open(viewport=size, routes=[self.profile_route(lambda: self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))])
-            page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+            page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
             page.wait_for_selector("#sync .d-alert", timeout=10000)
             small = page.evaluate("""() => [...document.querySelectorAll('#chrome button, #chrome a')].filter(e => e.getBoundingClientRect().height < 43.5)
                 .map(e => (e.id || e.textContent.trim().slice(0, 20)) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height))""")
             self.assertEqual(small, [], size)
-            self.assertLessEqual(page.evaluate("document.querySelector('#chrome').getBoundingClientRect().height - document.querySelector('#sync').getBoundingClientRect().height"), 112, size)  # three characters: the switch row and the actions row
+            self.assertLessEqual(page.evaluate("document.querySelector('#chrome').getBoundingClientRect().height - document.querySelector('#sync').getBoundingClientRect().height"), 200, size)  # three characters: at most one row each (their labels wrap, issue 259) and the actions row
             self.assertTrue(page.evaluate("document.querySelector('#chrome').scrollWidth <= document.querySelector('#chrome').clientWidth + 1"), size)  # the bar holds its own width: nothing runs out of it
             rows = page.evaluate("""() => { const kids = [...document.querySelectorAll('header.d-bar > *')].filter(e => e.getBoundingClientRect().height > 0)
                 .map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top); const rows = [];
@@ -2039,7 +2074,7 @@ class PortalShell(unittest.TestCase):
 
     def test_above_720_px_the_bar_is_one_short_row_under_the_header(self):
         page = self.open()
-        page.wait_for_selector('#chrome .d-seg button[data-pos="3"]', timeout=10000)
+        page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
         box = page.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect(); return { bar: r('#chrome').height, header: r('header.d-bar').bottom, top: r('#chrome').top,
             hit: getComputedStyle(document.querySelector('#hide-names')).minHeight }; }""")
         self.assertLessEqual(box["bar"], 70)
