@@ -8,7 +8,7 @@ Bases are matched to you by character name, and by player ID where server.json g
 
 Returns the same shape as the Player Portal feed, so build_inventory.py handles both.
 """
-import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, sys, time
+import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, sys, time, unicodedata
 from urllib.parse import urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -730,13 +730,31 @@ STEAM_TEXT = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform
 STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same shape as a number
 
 
+# An id written to look like something else is still an id to a reader (issue 359): other digits (full-width, Arabic-Indic and the like), a
+# space, dash, dot or underscore between the digits, or a zero-width or other format character inside the run. The text is tested again
+# as a normalised copy: NFKC, every kind of digit as 0-9, format characters taken out, and the separators between digits taken out.
+# console_api.id_shaped and build_hosted.id_shaped are the same function (tests/test_collector_shaped_names.py pins the two together).
+_BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[\s._\-\u2010-\u2015\u2212]+(?=[0-9])")
+
+
+def id_shaped(value):
+    """True when the text holds the shape of a platform id as written, or once it is written plainly (see above). Not a text: False."""
+    if not isinstance(value, str) or len(value) < 17:  # the shape is 17 digits at least
+        return False
+    if STEAM_TEXT.search(value):
+        return True
+    plain = "".join("" if unicodedata.category(c) == "Cf" else str(unicodedata.decimal(c)) if unicodedata.category(c) == "Nd" else c
+                    for c in unicodedata.normalize("NFKC", value))
+    return bool(STEAM_TEXT.search(_BETWEEN_DIGITS.sub("", plain)))
+
+
 def _text(value, limit=80):
     """The console's text, trimmed and cut to `limit`, else None. A text shaped like a platform id is no text (issue 238): the hosted
     build refuses a whole dataset for one, so a name that holds one (a guild, a base, a vehicle, a character, a server) is dropped here,
     at the source, and only that one field is lost. The check runs on the whole trimmed text, before the cut (issue 302): an id that
     straddles the limit would otherwise keep up to 16 of its 17 digits, so a text that holds one anywhere is dropped whole, never cut."""
     text = value.strip() if isinstance(value, str) else None
-    if text and STEAM_TEXT.search(text):
+    if text and id_shaped(text):
         return None
     return text[:limit] if text is not None else None
 
@@ -744,7 +762,7 @@ def _text(value, limit=80):
 def _unshaped(value):
     """`value` unchanged, or None when it is shaped like a platform id (any type, checked as its text): for the names that are carried
     whole and uncut, which _text would trim. A dropped name leaves its field out; the caller never invents one."""
-    return None if value is not None and STEAM_TEXT.search(str(value)) else value
+    return None if value is not None and id_shaped(str(value)) else value
 
 
 TAG = re.compile(r"[A-Za-z0-9_.:-]{1,100}")  # a game's own name for a thing (a skill tag, an augment, a part, a state): one word, no spaces
@@ -754,7 +772,7 @@ def _tag(value, limit=100):
     """A game tag (Skills.Ability.AssaultSeeker, T1_Augment_X, VehicleBackup) as text, else None. A text shaped like a platform id is
     never a tag: the hosted build would refuse the whole dataset for one, so it is left out here, at the source."""
     text = value.strip() if isinstance(value, str) else ""
-    return text if text and len(text) <= limit and TAG.fullmatch(text) and not STEAM_TEXT.search(text) else None
+    return text if text and len(text) <= limit and TAG.fullmatch(text) and not id_shaped(text) else None
 
 
 def _label(value, limit=80):
@@ -1068,7 +1086,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
             spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_num(m.get("skill_points_spent")))
             for m in modules:
                 label = skill_label(m.get("module_id"))
-                if label and not STEAM_TEXT.search(str(m.get("module_id"))):
+                if label and not id_shaped(str(m.get("module_id"))):
                     # the console's key is module_id, which the hosted build refuses (a key that ends in "id"): carried as module
                     skills.append({"name": label[0], "type": label[1], "module": _tag(m.get("module_id")), "rank": _num(m.get("level")),
                                    "maxRank": _num(m.get("max_level")), "pointsSpent": spent_of(m)})
