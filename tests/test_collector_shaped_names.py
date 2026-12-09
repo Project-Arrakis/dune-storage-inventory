@@ -416,6 +416,26 @@ class SietchOverride(unittest.TestCase):
         with mock.patch.object(fake_console, "TABLE", "DIMENSION  DISPLAY NAME    PASSWORD\n0          Sietch " + SHAPED + "  (unset)\n1          Fine  (set)\n"):
             self.assertEqual(self.sietches({}), ["Partition 1", "Fine"])
 
+    def test_the_fallback_for_an_unnamed_sietch_is_never_the_text_of_a_real_name(self):
+        """Issue 360: an operator's name that reads "Partition 2" must not be mistaken for the fallback of partition 2."""
+        self.fake.override["/api/sietches/dimensions"] = (403, {"error": "missing scope"})
+        self.assertEqual(self.sietches({"1": "Partition 2"}), ["Partition 2", "Partition 2 (unnamed)"])
+        self.assertEqual(self.sietches({"1": "partition 2"}), ["partition 2", "Partition 2 (unnamed)"])
+        self.assertEqual(self.sietches({"1": "Camp"}), ["Camp", "Partition 2"])
+
+    def test_the_fallback_checks_the_partition_number(self):
+        fallback = console_api._partition_fallback
+        self.assertEqual(fallback("7", set()), "Partition 7")
+        self.assertEqual(fallback("7", {"partition 7"}), "Partition 7 (unnamed)")
+        for odd in (SHAPED, "-1", "", "12 34", "1234567", "Partition 1"):
+            with self.subTest(odd):
+                self.assertEqual(fallback(odd, set()), "Partition (no number 1)")
+                self.assertNotIn("7656119", fallback(odd, set()))
+        # two odd ones are told apart by their place among the odd ones (never by the value, which may be an id)
+        odds = sorted([SHAPED, "1234567"])
+        self.assertEqual([fallback(o, set(), odds) for o in odds], ["Partition (no number 1)", "Partition (no number 2)"])
+        self.assertNotIn("7656119", " ".join(fallback(o, set(), odds) for o in odds))
+
 
 if __name__ == "__main__":
     unittest.main()
