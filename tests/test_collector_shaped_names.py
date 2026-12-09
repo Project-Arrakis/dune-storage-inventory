@@ -18,6 +18,58 @@ from test_hosted_collector import SID_A, Rig, base_row, tab, vehicle_row  # noqa
 SHAPED = "7656119" + "0123456789"  # a platform id's shape (made up)
 
 
+def digits_in(base):
+    """SHAPED with each digit written in another script (the zero of that script is `base`)."""
+    return "".join(chr(base + int(c)) for c in SHAPED)
+
+
+def circled_negative(digit):
+    """A dingbat digit (U+2776 to U+277E for 1 to 9, U+24FF for 0): a digit that has no compatibility form, so NFKC leaves it as it is."""
+    return chr(0x2776 + digit - 1) if digit else chr(0x24FF)
+
+
+# The same made-up id written to look like something else (issue 359), every one built from parts: other digits, a separator between the
+# digits, a zero-width or other format character inside the run, and a mix. Each is an id to a reader and must be dropped like the plain one.
+LOOKALIKES = {
+    "full-width digits": digits_in(0xFF10),
+    "Arabic-Indic digits": digits_in(0x0660),
+    "Extended Arabic-Indic digits": digits_in(0x06F0),
+    "Devanagari digits": digits_in(0x0966),
+    "mathematical bold digits": digits_in(0x1D7CE),
+    "a space inside": SHAPED[:7] + " " + SHAPED[7:],
+    "a dash inside": SHAPED[:7] + "-" + SHAPED[7:],
+    "a dot inside": SHAPED[:7] + "." + SHAPED[7:],
+    "an underscore inside": SHAPED[:7] + "_" + SHAPED[7:],
+    "a no-break space inside": SHAPED[:7] + chr(0xA0) + SHAPED[7:],
+    "an en dash inside": SHAPED[:7] + chr(0x2013) + SHAPED[7:],
+    "several separators inside": SHAPED[:3] + " - " + SHAPED[3:6] + "._" + SHAPED[6:9] + "  " + SHAPED[9:],
+    "a space between every digit": " ".join(SHAPED),
+    "a zero-width space inside": SHAPED[:7] + chr(0x200B) + SHAPED[7:],
+    "a zero-width joiner between every digit": chr(0x200D).join(SHAPED),
+    "a byte order mark inside": SHAPED[:9] + chr(0xFEFF) + SHAPED[9:],
+    "a soft hyphen inside": SHAPED[:5] + chr(0xAD) + SHAPED[5:],
+    "full-width digits and a dash": digits_in(0xFF10)[:7] + "-" + digits_in(0xFF10)[7:],
+    "a mix of scripts and a space": digits_in(0x0660)[:5] + SHAPED[5:12] + " " + digits_in(0xFF10)[12:],
+    "dingbat digits": "".join(circled_negative(int(c)) for c in SHAPED),
+    "a circled number for two digits, 16 characters": SHAPED[:4] + chr(0x246A) + SHAPED[6:],  # NFKC makes it 17 digits
+    "a comma inside": SHAPED[:7] + "," + SHAPED[7:],
+    "a slash inside": SHAPED[:7] + "/" + SHAPED[7:],
+    "an apostrophe inside": SHAPED[:7] + "'" + SHAPED[7:],
+    "a colon inside": SHAPED[:7] + ":" + SHAPED[7:],
+    "a Hangul filler inside": SHAPED[:7] + chr(0x3164) + SHAPED[7:],
+    "a combining accent after a digit": SHAPED[:7] + chr(0x0301) + SHAPED[7:],
+    "a variation selector after a digit": SHAPED[:7] + chr(0xFE0F) + SHAPED[7:],
+    "a combining keycap after a digit": SHAPED[:7] + chr(0x20E3) + SHAPED[7:],
+    "a combining grapheme joiner inside": SHAPED[:7] + chr(0x034F) + SHAPED[7:],
+    "a control character inside": SHAPED[:7] + chr(1) + SHAPED[7:],
+    "a tab inside": SHAPED[:7] + chr(9) + SHAPED[7:],
+    "a symbol inside": SHAPED[:7] + chr(0x2022) + SHAPED[7:],
+}
+# texts that are not an id and must stay as they are: too few digits, another start, digits apart by a word, ordinary numbers
+KEPT = ("Camp 12 - 34", "Base 2026-12-08", "555 123 4567", "7656118" + "-0123456789", "7656119" + " 012345678", SHAPED[:16],
+        SHAPED[:7] + " north " + SHAPED[7:], "Level 7 - 6 - 5 - 6 - 1 - 1 - 9", "".join(chr(0xFF10 + int(c)) for c in SHAPED[:16]))
+
+
 class ShapedNames(unittest.TestCase):
     def built(self, plant):
         """One player's dataset (as text) from a collector whose console has one name planted by plant(rig). Fails when it is not built."""
@@ -265,6 +317,34 @@ class ShapedNames(unittest.TestCase):
         self.assertNotIn("v" * 72, json.dumps(data))
         self.assertNotIn("7656119", json.dumps(data))  # not even the start of the id is left
 
+    def test_a_name_written_with_lookalike_digits_or_separators_is_dropped_like_the_plain_one(self):
+        """Issue 359, planted the way the plain id is: a base, a container, a guild, a vehicle and the Sietch, each holding the look-alike."""
+        for what, text in LOOKALIKES.items():
+            def plant(rig):
+                rig.fake.actor_tabs["101"] = tab("101", "Aaa", [base_row(5, "Camp " + text)], [vehicle_row("Hopper " + text)], guild=text)
+                rig.fake.bases[0]["name"] = "Camp " + text
+                fake_console.BOXES[5][0]["name"] = "Crate " + text
+                guilds = [{"guild_id": "79", "guild_name": text, "member_count": 2}]
+                patch = mock.patch.object(fake_console, "GUILDS", guilds)
+                patch.start()
+                self.addCleanup(patch.stop)
+                self.table("Sietch " + text, text)
+            with self.subTest(what):
+                data, _ = self.built(plant)
+                shown = json.dumps(data, ensure_ascii=False)
+                self.assertNotIn(text, shown)
+                self.assertNotIn(text.replace(" ", ""), shown)
+                self.assertEqual(build_hosted.forbidden_keys(data), [])
+                (base,) = data["player"]["bases"]
+                self.assertEqual(base["name"], "Unnamed base 1")  # a dropped name is a nameless base (issue 304), never a field left out
+                self.assertNotIn("guild", data["player"])
+                self.assertEqual(data["player"]["vehicles"][0]["name"], "")
+                (stored,) = data["player"]["storage"]["bases"]
+                self.assertEqual(stored["name"], "Unnamed base 1")
+                self.assertEqual(stored["sietch"], "Partition 1")
+                self.assertEqual([c["name"] for c in stored["containers"]], ["Medium Storage"])
+                self.assertEqual(stored["containers"][0]["items"][0]["item"], "OilAaa")  # the rest of the dataset is there
+
     def test_every_carried_text_field_at_once_with_two_bases_and_the_sietch_still_builds_the_dataset(self):
         def plant(rig):
             self.two_bases(rig, "Camp " + SHAPED, SHAPED, base_type="Type " + SHAPED, map="Map" + SHAPED)
@@ -325,13 +405,56 @@ class Cleaner(unittest.TestCase):
         self.assertEqual(console_api._text("x" * 70 + "7656119" + "012345678", 80), "x" * 70 + "7656119012")  # nine digits: no id; cut as before
         self.assertEqual(console_api._text("x" * 79 + "yz", 80), "x" * 79 + "y")
 
-    def test_a_lookalike_of_the_shape_is_not_dropped_today(self):
-        """Documents what the check does not do (filed separately, not changed here): the shape is ASCII digits, in a row. The same digits in
-        another script, or with a space between them, are kept."""
-        fullwidth = "".join(chr(0xFF10 + int(c)) for c in SHAPED)
-        spaced = SHAPED[:7] + " " + SHAPED[7:]
-        self.assertEqual(console_api._text("Camp " + fullwidth), "Camp " + fullwidth)
-        self.assertEqual(console_api._text(spaced), spaced)
+    def test_an_id_written_with_lookalike_digits_or_separators_is_dropped_whole_like_the_plain_one(self):
+        """Issue 359: the same digits in another script, with a space, dash, dot or underscore between them, or with a zero-width character
+        inside the run, are an id to a reader. Every cleaner drops the whole text (never a cut of it), alone or inside a longer name."""
+        for what, text in LOOKALIKES.items():
+            for name in (text, "Camp " + text, text + " Camp", " x " + text + " y ", "x" * 75 + text):
+                with self.subTest(what, name=name[:12]):
+                    self.assertIsNone(console_api._text(name), what)
+                    self.assertIsNone(console_api._text(name, 400), what)
+                    self.assertIsNone(console_api._label(name), what)
+                    self.assertIsNone(console_api._unshaped(name), what)
+            self.assertIsNone(console_api._tag(text.replace(" ", "")), what)
+            self.assertTrue(console_api.id_shaped(text), what)
+            self.assertTrue(build_hosted.id_shaped(text), what)  # the last check says the same
+
+    def test_a_text_that_is_not_an_id_is_kept_as_written_by_both_checks(self):
+        for text in KEPT:
+            with self.subTest(text):
+                self.assertEqual(console_api._text(text), text.strip())
+                self.assertEqual(console_api._unshaped(text), text)
+                self.assertFalse(console_api.id_shaped(text))
+                self.assertFalse(build_hosted.id_shaped(text))
+        for value in (None, 5, 5.5, ["x"], {"a": 1}, b"bytes"):
+            self.assertFalse(console_api.id_shaped(value))
+            self.assertFalse(build_hosted.id_shaped(value))
+
+    def test_the_last_check_refuses_every_lookalike_wherever_it_hides_in_a_dataset(self):
+        for what, text in LOOKALIKES.items():
+            with self.subTest(what):
+                for data in ({"player": {"x": text}}, {"a": ["fine", {"b": "Camp " + text}]}):
+                    self.assertTrue([f for f in build_hosted.forbidden_keys(data) if "shaped" in f], data)
+        for text in KEPT:
+            self.assertEqual(build_hosted.forbidden_keys({"player": {"name": text}}), [], text)
+
+    def test_the_two_checks_agree_on_every_sample(self):
+        for text in list(LOOKALIKES.values()) + list(KEPT) + [SHAPED, "Camp " + SHAPED, "", " ", "x" * 300]:
+            self.assertEqual(console_api.id_shaped(text), build_hosted.id_shaped(text), text)
+        # the two copies are one function: the same source text but for the name of the shape each holds (so a change to one alone fails here)
+        import inspect
+        same = lambda module, shape: inspect.getsource(module.id_shaped).replace(shape, "SHAPE")
+        self.assertEqual(same(console_api, "STEAM_TEXT"), same(build_hosted, "STEAM_ID"))
+        self.assertEqual(console_api._BETWEEN_DIGITS.pattern, build_hosted._BETWEEN_DIGITS.pattern)
+
+    def test_the_tools_that_only_accept_an_id_take_none_of_the_lookalikes(self):
+        """hosted_pilot, hosted_spool and make_links match a whole id with fullmatch before they use it (a sign-in, a link, a queue entry): a
+        lookalike is no id there, so they need no change, and this keeps it so."""
+        import hosted_pilot, hosted_spool, make_links  # noqa: E402
+        for name, shape in (("hosted_pilot", hosted_pilot.STEAM_ID), ("hosted_spool", hosted_spool.STEAM_ID), ("make_links", make_links.STEAM_ID)):
+            self.assertIsNotNone(shape.fullmatch(SHAPED), name)
+            for what, text in LOOKALIKES.items():
+                self.assertIsNone(shape.fullmatch(text), (name, what))
 
     def test_the_id_shape_is_the_same_in_every_tool_that_checks_for_it(self):
         """Issue 302: the shape lives in several files and nothing tied them together. A change to one without the others would let a text
