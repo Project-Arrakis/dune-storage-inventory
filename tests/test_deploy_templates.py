@@ -571,8 +571,7 @@ class VerifyCommit(unittest.TestCase):
         self.assertIn("git fetch origin", out)
 
     def test_odd_tag_names_and_options_are_usage_errors(self):
-        for bad in ("v1.0", "v01.0.0", "v1.0.0-rc1", "v1.0.0-rc.0", "v1.0.0-gamma.1", "v1.0.0-alpha.1", "1.0.0", "v1.0.0+x", "v1.0.0
-v1.0.1"):
+        for bad in ("v1.0", "v01.0.0", "v1.0.0-rc1", "v1.0.0-rc.0", "v1.0.0-gamma.1", "v1.0.0-alpha.1", "1.0.0", "v1.0.0+x", "v1.0.0\nv1.0.1"):
             self.assertEqual(self.run_test(bad, self.dir)[0], 2, bad)
         self.assertEqual(self.run_check("--target", "staging", "v1.0.0", self.dir)[0], 2)
         self.assertEqual(self.run_check("--bogus", "v1.0.0", self.dir)[0], 2)

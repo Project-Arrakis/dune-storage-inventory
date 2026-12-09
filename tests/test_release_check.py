@@ -60,8 +60,7 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual(release_check.parse_tag("v0.1.0"), ("0.1.0", None, None))
         self.assertEqual(release_check.parse_tag("v12.0.3-rc.10"), ("12.0.3", "rc", 10))
         self.assertEqual(release_check.parse_tag("v1.0.0-beta.1"), ("1.0.0", "beta", 1))
-        for bad in ("v1.0.0
-", "1.0.0", "v1.0", "v01.0.0", "v1.0.0-rc1", "v1.0.0-rc.0", "v1.0.0-rc.01", "v1.0.0-final.1", "v1.0.0+build", "design/v1.0.0", ""):
+        for bad in ("v1.0.0\n", "1.0.0", "v1.0", "v01.0.0", "v1.0.0-rc1", "v1.0.0-rc.0", "v1.0.0-rc.01", "v1.0.0-final.1", "v1.0.0+build", "design/v1.0.0", ""):
             self.assertIsNone(release_check.parse_tag(bad), bad)
 
     def test_a_candidate_tag_on_a_good_commit_passes_before_and_after_tagging(self):
@@ -138,16 +137,7 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual(self.problems("v0.1.0-beta.2", pre_tag=True), [])
 
     def test_an_empty_changelog_section_is_refused(self):
-        self.write("CHANGELOG.md", "# Changelog
-
-## Unreleased
-
-## [0.1.0] - 2026-12-10
-
-## [0.0.9] - 2026-12-01
-
-- older
-")
+        self.write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n## [0.1.0] - 2026-12-10\n\n## [0.0.9] - 2026-12-01\n\n- older\n")
         self.commit("empty section")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertTrue(any("is empty" in p for p in self.problems("v0.1.0-beta.1", pre_tag=True)))
