@@ -41,7 +41,7 @@ class SyncBanner(unittest.TestCase):
 
     def open(self, readings, width=1280):
         """Opens the sample with a profile that answers `readings` in order (the last one repeats): each is a `sync` object, None for none,
-        or the word "fail" for a request that cannot be answered."""
+        the word "fail" for a request that cannot be answered, or a status number for a plain error answer."""
         page = self.browser.new_page(viewport={"width": width, "height": 900})
         self.addCleanup(page.close)
         self.problems, self.profile_requests, self.methods, self.other = [], [], [], []
@@ -54,6 +54,8 @@ class SyncBanner(unittest.TestCase):
         def profile(route):
             reading = readings[min(count["n"], len(readings) - 1)]
             count["n"] += 1
+            if isinstance(reading, int):  # the server answered with this status (a session that ended is a 404)
+                return route.fulfill(status=reading, content_type="text/plain", body="Nothing to show")
             if reading == "fail":
                 return route.abort()
             body = dict(PROFILE)
@@ -146,12 +148,31 @@ class SyncBanner(unittest.TestCase):
         self.assertEqual(self.banner(page), "")  # nothing newer came: no "Updated", no button
         self.assertEqual(page.locator("#sync-banner button").count(), 0)
 
-    def test_a_poll_that_fails_changes_nothing_and_the_next_one_tries_again(self):
+    def test_a_poll_that_fails_keeps_the_banner_waits_twice_as_long_and_the_next_one_tries_again(self):
         page = self.open([{"state": "updating", "snapshotAt": SNAP}, "fail", {"state": "current", "snapshotAt": NEWER}])
         self.tick(page)
         self.assertIn("Updating your data", self.banner(page))  # still there after the failed read
-        self.tick(page)
+        self.assertEqual(len(self.profile_requests), 2)
+        self.tick(page, 25000, wait=False)  # the wait after a failure is twice as long: 40 seconds, not 20
+        self.assertEqual(len(self.profile_requests), 2)
+        self.tick(page, 20000)
         self.assertIn("Updated", self.banner(page))
+
+    def test_a_session_that_ended_stops_the_polling_and_says_signed_out(self):
+        """Issue 338: three failed polls in a row, the answer being 404 (what a request with no session gets), say so; eight stop; the waits double up to five minutes."""
+        page = self.open([{"state": "updating", "snapshotAt": SNAP}, 404])
+        for wait in (20000, 40000, 80000):
+            self.tick(page, wait)
+        self.assertIn("signed out", self.banner(page).lower())  # the chip is drawn in capitals by the style sheet
+        self.assertIn("You were signed out", page.inner_text("#live"))
+        self.assertEqual(page.locator("#sync-banner button").count(), 0)
+        for wait in (160000, 300000, 300000, 300000, 300000):
+            self.tick(page, wait)
+        self.assertEqual(len(self.profile_requests), 9)  # the page's own read, then eight polls
+        self.tick(page, 900000, wait=False)
+        self.assertEqual(len(self.profile_requests), 9)  # no ninth
+        self.assertIn("signed out", self.banner(page).lower())  # the chip is drawn in capitals by the style sheet
+        self.assertEqual([m for m in self.methods if m != "GET"], [])
 
     def test_a_time_that_is_not_a_date_is_not_made_up(self):
         page = self.open([{"state": "updating", "snapshotAt": "not a time"}])

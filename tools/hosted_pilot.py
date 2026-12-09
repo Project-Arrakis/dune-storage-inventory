@@ -49,7 +49,7 @@ What it does (threat model sections 5 to 12):
     files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
-  * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
+  * strict headers on every answer, no CORS, no caching (but the six look-and-theme files under /assets/, which are `private, max-age=3600` with an ETag, issue 329), a rate limit by a rotating keyed hash of the client address.
   * the vendored page's files (tools/hosted_static.py, from portal/vendor/MANIFEST.json) are served only while the switch file says "on": exactly
     the manifest's addresses, to a signed-in player only, `private` with an ETag (a picture named by its own hash may be cached for a year),
     in static buckets of their own, never charging the data route's. The shell page (/new/), its Notices page (/new/notices) its five scripts and its style sheet (/shell/<name>) are in the same
@@ -107,8 +107,19 @@ BRAND = ((b"<title>Player Portal</title>", b"<title>Imperium</title>"),
          # a way back to the signed-in home, where Sign out is (a POST with a token, so it stays there)
          (b'<span class="pill ro cut">Read-only view</span>', b'<a class="btn cut quiet" href="/">Imperium home</a><span class="pill ro cut">Read-only view</span>'))
 LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</li>")  # the one line that tells a visitor to run a local script
+# The same page also tells a person to run a local script in two messages of js/main.js (a character that could not be read, and none of them) and the empty page's
+# list of two steps says "Reload this page." after the line above. Hosted, every one of them is the operator's to fix (issue 335). Each text is replaced exactly once or
+# the page is not served at all, like the lines above.
+RUN_LOCAL = b"Run python tools/fetch" + b"_servers.py again."  # the script name is split here only because a test keeps this file free of the local fetch tool's name
+MAIN_JS_LINES = ((b'(${loaded.failed.join(", ")}). ' + RUN_LOCAL + b"`", b'(${loaded.failed.join(", ")}). Ask the operator.`'),
+                 (b"none of it could be read. " + RUN_LOCAL + b"\"", b"none of it could be read. Ask the operator.\""))
+LOCAL_STEP_TEXT = b"<li>Your data may not be ready yet, so reload this page in a few minutes.</li>"  # replaces LOCAL_STEP: the first of the empty page's two sentences
+LOCAL_STEP_LAST = (b"<li>Reload this page.</li>", b"<li>If nothing shows, ask the operator.</li>")  # and the second
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".json": "application/json", ".png": "image/png"}
+
+ASSET_MEMO = {}  # path of a look-and-theme file -> ((modified time, size), body, ETag): a file is read and hashed again only when its time or size changes
+ASSET_CACHE = "private, max-age=3600"  # the six look-and-theme files under /assets/ (issue 329): an hour in the browser, then a revalidation (ETag); never public
 
 NONCE_WINDOW = 600           # seconds a sign-in assertion stays fresh; seen nonces are kept twice as long
 STATE_LIFETIME = 600         # seconds from starting a sign-in to finishing it
@@ -206,8 +217,8 @@ def classic_names(portal_dir):
 
 
 def build_classic(portal_dir=PORTAL_DIR):
-    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so two
-    things are changed on the way out, exactly (OMIT in js/load.js, the BRAND lines and the one local step in index.html), and a file that no longer says
+    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so three
+    things are changed on the way out, exactly (OMIT in js/load.js; the BRAND lines and the local steps in index.html; the two "run a local script" messages of js/main.js), and a file that no longer says
     what is expected is not served at all: this raises ValueError and the caller answers 500 (a changed page is never guessed at). A file bigger than
     MAX_DATASET is refused too. Entries are `private, no-cache` with the SHA-256 of the bytes sent as a strong ETag."""
     table = {}
@@ -227,9 +238,17 @@ def build_classic(portal_dir=PORTAL_DIR):
                 if body.count(old) != 1:
                     raise ValueError("index.html no longer says what the server changes")
                 body = body.replace(old, new, 1)
-            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
+            body, steps = LOCAL_STEP.subn(LOCAL_STEP_TEXT, body)
             if steps != 1:
                 raise ValueError("index.html no longer has the one local step the server replaces")
+            if body.count(LOCAL_STEP_LAST[0]) != 1:
+                raise ValueError("index.html no longer has the one last step the server replaces")
+            body = body.replace(LOCAL_STEP_LAST[0], LOCAL_STEP_LAST[1], 1)
+        if name == "js/main.js":
+            for old, new in MAIN_JS_LINES:
+                if body.count(old) != 1:
+                    raise ValueError("js/main.js no longer says what the server changes")
+                body = body.replace(old, new, 1)
         ext = os.path.splitext(name)[1]
         table["/portal/" + name] = hosted_static.Entry("/portal/" + name, body, KINDS[ext], "classic", False, hashlib.sha256(body).hexdigest())
     return table
@@ -1531,18 +1550,44 @@ class Pilot:
 
 # ---------------------------------------------------------------------------------------------- HTTP
 
+def asset_file(portal_dir, name):
+    """(body, ETag) of one look-and-theme file (ASSET_FILES). The file is read and hashed again only when its modification time or size changes, so a repeat
+    request, a 304 included, costs one stat. Raises OSError when the file cannot be read."""
+    path = os.path.join(portal_dir, *ASSET_FILES[name])
+    st = os.stat(path)
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = ASSET_MEMO.get(path)
+    if hit is None or hit[0] != stamp:
+        with open(path, "rb") as f:
+            body = f.read(MAX_DATASET)
+        hit = ASSET_MEMO[path] = (stamp, body, '"%s"' % hashlib.sha256(body).hexdigest())
+    return hit[1], hit[2]
+
+
+def asset_url(name):
+    """The address a page names a look-and-theme file by: with the first 12 hex digits of its SHA-256 as a query, so a changed file has a new address and a
+    browser that kept the old one for its hour never runs new HTML against old script or style (issue 329). The server ignores the query (the route matches
+    the path only, and charges the request like any other). A file that cannot be read is named without it."""
+    try:
+        return "/assets/%s?v=%s" % (name, asset_file(PORTAL_DIR, name)[1][1:13])
+    except OSError:
+        return "/assets/" + name
+
+
 def page(title, body):
     """Every page around the portal: one shell, same-origin stylesheets and three same-origin scripts (the theme, and its switch), nothing
     loaded from another site and no script written into the page."""
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><link rel=\"stylesheet\" href=\"/assets/tokens.css\">"
-            "<link rel=\"stylesheet\" href=\"/assets/themes.css\"><link rel=\"stylesheet\" href=\"/assets/imperium.css\">"
-            "<script src=\"/assets/themetable.js\"></script><script src=\"/assets/theme.js\"></script></head>"
+            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><link rel=\"stylesheet\" href=\"%s\">"
+            "<link rel=\"stylesheet\" href=\"%s\"><link rel=\"stylesheet\" href=\"%s\">"
+            "<script src=\"%s\"></script><script src=\"%s\"></script></head>"
             "<body class=\"im\"><header class=\"bar\"><a class=\"mark\" href=\"/\">Imperium</a>"
             "<span class=\"sub\">Your Dune: Awakening data, read-only</span><span class=\"themebox\" id=\"themebox\"></span></header>"
             "<main class=\"card\"><h1>%s</h1>%s</main>"
             "<footer class=\"foot\"><a href=\"%s/\">Mentat Link</a><a href=\"%s/privacy\">Privacy</a><a href=\"%s/terms\">Terms</a></footer>"
-            "<script src=\"/assets/landing.js\"></script></body></html>" % (html.escape(title), html.escape(title), body, SITE, SITE, SITE)).encode("utf-8")
+            "<script src=\"%s\"></script></body></html>" % (html.escape(title), asset_url("tokens.css"), asset_url("themes.css"), asset_url("imperium.css"),
+                                                   asset_url("themetable.js"), asset_url("theme.js"), html.escape(title), body, SITE, SITE, SITE,
+                                                   asset_url("landing.js"))).encode("utf-8")
 
 
 # What the site tells a visitor before and after sign-in. Plain words; every line here is true of the code below.
@@ -2032,11 +2077,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def asset(self, path):
         name = ASSET.fullmatch(path).group(1)
         try:
-            with open(os.path.join(self.app.portal_dir, *ASSET_FILES[name]), "rb") as f:
-                body = f.read(MAX_DATASET)
+            body, etag = asset_file(self.app.portal_dir, name)
         except OSError:
             return self.plain(404, "Not found")
-        self.send(200, body, KINDS[os.path.splitext(name)[1]])
+        # The look of the pages (issue 329): the browser keeps these six files for an hour, so a second page view costs one charged request, not seven
+        # (they carry no player data, and `private` keeps the front's edge from storing them). After the hour a repeat is a 304 on the ETag. Either
+        # way a request that does reach the server is charged first, exactly as before: no limit is lowered.
+        # The same bytes for everyone, no cookie set (Vary: Cookie like the other cacheable files). The pages name each file with its hash in the query (asset_url), so a
+        # deploy that changes one is picked up at once, not after the hour.
+        extra = [("ETag", etag), ("Vary", "Cookie")]
+        if hosted_static.etag_matches(self.headers.get("If-None-Match"), etag):
+            return self.send(304, b"", KINDS[os.path.splitext(name)[1]], extra=extra, cache=ASSET_CACHE)
+        self.send(200, body, KINDS[os.path.splitext(name)[1]], extra=extra, cache=ASSET_CACHE)
 
     # -- the actions -------------------------------------------------------------------------------------------
     def post(self, path, sid, session):

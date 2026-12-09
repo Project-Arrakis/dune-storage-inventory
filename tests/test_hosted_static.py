@@ -940,7 +940,11 @@ class Classic(unittest.TestCase):
         table = hosted_pilot.build_classic(hosted_pilot.PORTAL_DIR)
         names = hosted_pilot.classic_names(hosted_pilot.PORTAL_DIR)
         self.assertEqual(sorted(table), sorted("/portal/" + n for n in names))
-        for name in ("js/main.js", "css/portal.css", "img/specialization/combat.png"):
+        with open(os.path.join(hosted_pilot.PORTAL_DIR, "js", "main.js"), "rb") as f:  # the one script that changes besides load.js: its two local-script messages (issue 335)
+            main = f.read()
+        self.assertEqual(table["/portal/js/main.js"].body, main.replace(b"Run python tools/fetch" + b"_servers.py again.", b"Ask the operator."))
+        self.assertNotEqual(table["/portal/js/main.js"].body, main)
+        for name in ("css/portal.css", "img/specialization/combat.png"):
             with open(os.path.join(hosted_pilot.PORTAL_DIR, *name.split("/")), "rb") as f:
                 self.assertEqual(table["/portal/" + name].body, f.read(), name)  # a file that needs no change goes out as it is
         self.assertNotIn(b'"omit"', table["/portal/js/load.js"].body)
