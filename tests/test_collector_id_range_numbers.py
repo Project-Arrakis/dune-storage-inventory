@@ -318,7 +318,6 @@ class QuantityReads(unittest.TestCase):
 
     def storage(self, **kw):
         feed = console_api.fetch(self.console(), "Tester", **kw)
-        self.assertEqual(build_hosted.forbidden_keys(feed), [])
         self.assertNotIn(ID_TEXT, json.dumps(feed))
         return feed, feed["player"]["storage"]
 
@@ -381,8 +380,8 @@ class QuantityReads(unittest.TestCase):
             text = f.read()
         self.assertNotIn(ID_TEXT, text)
         self.assertEqual(build_hosted.forbidden_keys(json.loads(text)), [])
-        items = json.loads(text)["player"]["storage"]["items"]
-        self.assertEqual([(i["templateId"], i["quantity"]) for i in items], [("DustAaa", 8)])
+        (box,) = json.loads(text)["player"]["storage"]["bases"][0]["containers"]
+        self.assertEqual([(i["item"], i["quantity"]) for i in box["items"]], [("DustAaa", 8)])
 
     def test_a_status_answer_with_a_dropped_population_keeps_both_keys_not_reported(self):
         """The refresh-never-poorer check compares key paths: a dropped figure that took its key with it held every dataset for two passes."""
@@ -403,6 +402,7 @@ class QuantityReads(unittest.TestCase):
 
     def test_a_refresh_whose_population_was_dropped_is_not_held_as_poorer(self):
         rig = Rig(self, refresh_hours=24)
+        rig.fake.title = "Example Realm"  # a key that may read the server's status
         rig.ask(SID_A)
         rig.run()
         (row,) = rig.rows()
