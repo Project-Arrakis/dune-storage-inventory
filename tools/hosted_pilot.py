@@ -60,7 +60,7 @@ What it does (threat model sections 5 to 12):
     signed-in player only, in the same `static` buckets as the new page's files (never the data route's `read` and `all`), and not behind the switch.
     The server itself does not compress; the front is expected to (docs/HOSTED-PORTAL-DEPLOYMENT.md). The data routes stay `no-store`.
 """
-import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
+import argparse, calendar, collections, errno, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
 import signal, socket, ssl, stat, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -402,6 +402,59 @@ def tombstone(pepper, steam_id):
     return hashlib.sha256((pepper + ":" + steam_id).encode()).hexdigest()
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # 0 where the platform has none (Windows): open_plain then compares the name with what it opened
+STATE_READ_LIMIT = 16 << 20  # the most the portal (and the tools that read the state file as it does) read of the state file
+
+
+class NotPlain(OSError, ValueError):
+    """A file in a shared folder that is not a plain file of a sane size (a link, a pipe, a folder, a file with a second name, one past its limit,
+    or a name that changed while it was opened). An OSError for the callers that guard a read, a ValueError for the callers that guard a parse."""
+
+
+def open_plain(path, limit, nofollow=None, follow=False):
+    """(the bytes, the open file's stat) of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there; NotPlain when it is
+    there and is not what it should be). The way every read in a folder that another service user can write is done (issue 234), the pattern of
+    the spool reader: the file is opened ONCE, without following a link (O_NOFOLLOW) and without blocking on a pipe (O_NONBLOCK), and the open
+    descriptor itself is then checked (fstat: a regular file with one name, of at most `limit` bytes) and read, at most `limit` bytes. Nothing is
+    checked by name and opened by name afterwards, so whoever can write the folder cannot swap a link or a pipe in between, and a pipe or a
+    huge file cannot stall the reader or fill its memory. Where the platform has no O_NOFOLLOW, the name is looked at first (a link is refused)
+    and must be the very file that was opened (same inode and device, where the platform gives them). A file with more than one name (a hard
+    link) is refused: the files the two services write have exactly one. `nofollow` is for a test that pretends the platform has none.
+    `follow` is for the one read that must work for an erasure to work (the Steam id of a player who deletes their data, from the link table): it
+    follows a link and accepts a second name, but still never blocks on a pipe and still checks the open file and the limit."""
+    nofollow = 0 if follow else (NOFOLLOW if nofollow is None else nofollow)
+    flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    named = None if nofollow or follow else os.lstat(path)
+    if named is not None and not stat.S_ISREG(named.st_mode):
+        raise NotPlain("not a plain file of a sane size")
+    try:
+        fd = os.open(path, flags)
+    except OSError as e:
+        if e.errno == errno.ELOOP:  # a link met by O_NOFOLLOW
+            raise NotPlain("not a plain file of a sane size")
+        raise
+    try:  # every check is made on the descriptor BEFORE it is handed to a file object (os.open of a folder succeeds on Linux, and fdopen then raises: the descriptor must not leak)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or (info.st_nlink != 1 and not follow):
+            raise NotPlain("not a plain file of a sane size")
+        if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
+            raise NotPlain("the name changed while it was opened")
+        f = os.fdopen(fd, "rb")  # from here the file object owns the descriptor
+    except BaseException:
+        os.close(fd)
+        raise
+    with f:
+        data = f.read(limit + 1)  # one byte more than allowed: a file that grew after the fstat is refused, not cut
+    if len(data) > limit:
+        raise NotPlain("not a plain file of a sane size")
+    return data, info
+
+
+def read_plain(path, limit, nofollow=None, follow=False):
+    """The bytes of the plain file at `path` (see open_plain)."""
+    return open_plain(path, limit, nofollow, follow)[0]
+
+
 class LinksChanged(OSError):
     """The link table was replaced or written by someone else while it was being rewritten."""
 
@@ -411,16 +464,7 @@ REWRITE_TRIES = 4    # how often a rewrite starts over when the link table chang
 
 def _read_links_file(path):
     """(the parsed table, its stat) read through one descriptor, refusing a link, a folder, a pipe and a file past MAX_LINKS_FILE. Never follows a symbolic link."""
-    if not stat.S_ISREG(os.lstat(path).st_mode):  # a symbolic link is not a regular file here: the rename would replace the link, not the file it points at
-        raise ValueError("the link table is not a plain file")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LINKS_FILE:
-            raise ValueError("the link table is not a plain file of a sane size")
-        data = f.read(MAX_LINKS_FILE + 1)
-    if len(data) > MAX_LINKS_FILE:
-        raise ValueError("the link table is too big")
+    data, st = open_plain(path, MAX_LINKS_FILE)  # a symbolic link is refused: the rename would replace the link, not the file it points at (NotPlain is a ValueError too)
     return json.loads(data.decode("utf-8-sig")), st
 
 
@@ -962,13 +1006,12 @@ class Pilot:
             self.refresh()
 
     @staticmethod
-    def read_state(path):
+    def read_state(path, limit=STATE_READ_LIMIT):
         """(revoked token names, pepper or None, tombstones) from the state file, or raise. Strict: anything that is not exactly
         the documented shape is an error (the caller then serves nobody), because a file that merely LOOKS empty is how a deleted
         player would be served again. "revoked" must be a list of token file names; "pepper", if there, 64 hex digits; "tombstones",
         if there, a list of 64 hex digits each and only with a pepper; no other key."""
-        with open(path, encoding="utf-8-sig") as f:
-            value = json.load(f)
+        value = json.loads(read_plain(path, limit).decode("utf-8-sig"))  # opened the stall-proof way: a pipe or a link in its place is refused at once
         if not isinstance(value, dict) or set(value) - {"revoked", "pepper", "tombstones"}:
             raise ValueError("state shape")
         names = value.get("revoked")
@@ -992,8 +1035,7 @@ class Pilot:
             self._links, self._healthy = Links([], self.key), False  # until both files are read, nobody is served
             rows, ok = [], True
             try:
-                with open(self.links_path, encoding="utf-8-sig") as f:
-                    value = json.load(f)
+                value = json.loads(read_plain(self.links_path, MAX_LINKS_FILE).decode("utf-8-sig"))  # under the global lock: never a blocking open
                 rows = value.get("links") if isinstance(value, dict) else None
                 if not isinstance(rows, list):
                     raise ValueError("no links list")
@@ -1051,11 +1093,11 @@ class Pilot:
     def dataset_bytes(self, token):
         """One dataset file as compact JSON, or None (missing, too big, not JSON, or not clean). The token comes only from the
         link table, never from a request."""
-        path = os.path.realpath(os.path.join(self.datasets, token))
-        if os.path.dirname(path) != self.datasets:
+        if os.path.dirname(os.path.realpath(os.path.join(self.datasets, token))) != self.datasets:
             return None
+        path = os.path.join(self.datasets, token)  # the name itself, never what it resolves to: _read_dataset opens it without following a link
         try:
-            st = os.stat(path)
+            st = os.lstat(path)
         except OSError:
             return None
         signature = (st.st_mtime_ns, st.st_size)
@@ -1073,8 +1115,7 @@ class Pilot:
         if st.st_size > MAX_DATASET:
             return None
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+            data = json.loads(read_plain(path, MAX_DATASET).decode("utf-8"))  # one stall-proof open: a pipe, a link or a file past the limit is refused
         except (OSError, ValueError, RecursionError):
             return None
         # defence in depth: whatever the file holds now must still pass the check it passed when it was cut
@@ -1532,8 +1573,7 @@ class Pilot:
         """The 17-digit Steam id behind a player reference, read from the link table's own file for this one purpose (the
         server keeps only keyed hashes of ids in memory), or None when the file no longer says."""
         try:
-            with open(self.links_path, encoding="utf-8-sig") as f:
-                rows = json.load(f).get("links")
+            rows = json.loads(read_plain(self.links_path, MAX_LINKS_FILE, follow=True).decode("utf-8-sig")).get("links")  # follows a link, so a deletion still finds the id; never blocks on a pipe
         except Exception:
             return None
         for row in rows if isinstance(rows, list) else ():

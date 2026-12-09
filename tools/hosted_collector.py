@@ -401,40 +401,14 @@ def plain_file(path, limit):
         raise OSError("not a plain file of a sane size")
 
 
-NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # 0 where the platform has none (Windows): read_plain then compares the name with what it opened
+NOFOLLOW = hosted_pilot.NOFOLLOW  # 0 where the platform has none (Windows): read_plain then compares the name with what it opened
 
 
 def read_plain(path, limit):
-    """The bytes of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there). The file is opened ONCE, without
-    following a link (O_NOFOLLOW) and without blocking on a pipe (O_NONBLOCK), and the descriptor itself is then checked (fstat: a regular
-    file with one name, of at most `limit` bytes) and read, at most `limit` bytes. Nothing is checked by name and opened by name afterwards,
-    so whoever can write the folder cannot swap a link or a pipe in between: the check and the read are about the same open file. Where the
-    platform has no O_NOFOLLOW, the name is looked at first (a link is refused) and must be the very file that was opened (same inode and
-    device, where the platform gives them). A file with more than one name (a hard link) is refused: the files the collector itself writes
-    have exactly one."""
-    flags = os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
-    named = None if NOFOLLOW else os.lstat(path)
-    if named is not None and not stat.S_ISREG(named.st_mode):
-        raise OSError("not a plain file of a sane size")
-    fd = os.open(path, flags)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or info.st_nlink != 1:
-            raise OSError("not a plain file of a sane size")
-        if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
-            raise OSError("the name changed while it was opened")
-        chunks, room = [], limit + 1  # one byte more than allowed: a file that grew after the fstat is refused, not cut
-        while room > 0:
-            chunk = os.read(fd, min(room, 1 << 20))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            room -= len(chunk)
-        if room <= 0:
-            raise OSError("not a plain file of a sane size")
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
+    """The bytes of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there). The one stall-proof open that the
+    portal uses too (hosted_pilot.open_plain, issue 234): once, without following a link or blocking on a pipe, then the open descriptor is
+    checked (one name, a regular file, at most `limit` bytes) and read. The module's NOFOLLOW is passed in, so a test can pretend the platform has none."""
+    return hosted_pilot.read_plain(path, limit, NOFOLLOW)
 
 
 def read_plain_json(path, limit, encoding="utf-8"):
@@ -635,8 +609,7 @@ class Collector:
         """(revoked token names, pepper, tombstones) from the portal's own state file, read as strictly as the portal reads it.
         Raises Unsafe when it cannot be read: without it a deleted player could be built again."""
         try:
-            plain_file(self.state_path, MAX_STATE_FILE)
-            return hosted_pilot.Pilot.read_state(self.state_path)
+            return hosted_pilot.Pilot.read_state(self.state_path, MAX_STATE_FILE)  # one stall-proof open, at most MAX_STATE_FILE bytes (issue 234)
         except Exception:
             raise Unsafe("StateUnreadable")
 
