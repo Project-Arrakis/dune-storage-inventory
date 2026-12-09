@@ -748,6 +748,37 @@ def _text(value, limit=80):
     return text[:limit] if text is not None else None
 
 
+def _nameless(base):
+    """True for a base the console gave no name (or the game's placeholder) and for one whose name was dropped because it holds the shape of
+    a platform id: each is called "Unnamed base N" (N by the base's number, the same on the Bases tab and in the storage view), so that no two of
+    one player's bases are told apart by nothing and the page cannot pair one with the other's containers (issue 304)."""
+    name = base.get("name")
+    return str(name or "").strip() in UNNAMED or (name is not None and _unshaped(name) is None)
+
+
+def _numbering_key(player_id, character):
+    """Whose numbers the reader keeps: the player's id when the caller has one (two players can have one character name), else the name."""
+    if player_id is not None and is_id(player_id):
+        return "id:" + str(int(str(player_id)))
+    return "name:" + str(character or "").strip().casefold()
+
+
+def _unnamed_numbers(console, who, bases):
+    """{base id: N} for the nameless bases of `bases` (see _nameless): the number each is called by ("Unnamed base N"). The numbers are kept
+    on the console reader per player (see _numbering_key, `who`), so the Bases tab and the storage view, which read their lists separately (and may list different
+    bases, or in another order), give one base one number; a base seen for the first time takes the lowest number that no other nameless
+    base holds and that no real name of a base in this list already says. Only a reader's own pass remembers them (nothing is written)."""
+    book = vars(console).setdefault("_unnamed_book", {}).setdefault(who, {})
+    real = {str(b.get("name")).strip().casefold() for b in bases if not _nameless(b) and b.get("name") is not None}
+    for b in sorted((b for b in bases if _nameless(b)), key=lambda b: int(b["base_id"])):
+        if str(b["base_id"]) not in book:
+            n = 1
+            while n in book.values() or ("unnamed base %d" % n) in real:
+                n += 1
+            book[str(b["base_id"])] = n
+    return {str(b["base_id"]): book[str(b["base_id"])] for b in bases if _nameless(b)}
+
+
 def _partition_fallback(partition, taken, odd=()):
     """The name of a Sietch the console gave none: "Partition N" for a short plain partition number, else "Partition (no number K)", K the
     place of that partition among the odd ones in `odd` (a sorted list), so two of them never share a name; when a real name is already
@@ -1161,8 +1192,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
         mine = _own(bases["rows"]) if bases and isinstance(bases.get("rows"), list) else None
         if mine is not None:
             live = [b for b in mine if in_game(b) and is_id(b.get("base_id"))]
-            unnamed = {str(b["base_id"]): n for n, b in enumerate(
-                sorted((b for b in live if (b.get("name") or "") in UNNAMED), key=lambda b: int(b["base_id"])), 1)}
+            unnamed = _unnamed_numbers(console, _numbering_key(actor_id, character), live)
             water, blind = {}, 0
             for b in live:  # one read per base; one that fails leaves only that base's water out
                 try:
@@ -1524,8 +1554,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         if gone:
             warnings.append("%d of %s the console lists under a deleted character." % (
                 gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
-    unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
-    numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
+    numbered = {base_id: "Unnamed base %d" % n for base_id, n in _unnamed_numbers(console, _numbering_key(player_id, character), live).items()}
     # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
     # name is used for that partition (issue 302)
     override = {str(k): str(v) for k, v in (sietch_override or {}).items() if _unshaped(str(v)) is not None}
