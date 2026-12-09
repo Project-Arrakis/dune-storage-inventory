@@ -60,7 +60,7 @@ What it does (threat model sections 5 to 12):
     signed-in player only, in the same `static` buckets as the new page's files (never the data route's `read` and `all`), and not behind the switch.
     The server itself does not compress; the front is expected to (docs/HOSTED-PORTAL-DEPLOYMENT.md). The data routes stay `no-store`.
 """
-import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
+import argparse, calendar, collections, errno, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
 import signal, socket, ssl, stat, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -393,25 +393,22 @@ def open_plain(path, limit, nofollow=None):
     named = None if nofollow else os.lstat(path)
     if named is not None and not stat.S_ISREG(named.st_mode):
         raise NotPlain("not a plain file of a sane size")
-    fd = os.open(path, flags)
     try:
-        info = os.fstat(fd)
+        fd = os.open(path, flags)
+    except OSError as e:
+        if e.errno == errno.ELOOP:  # a link met by O_NOFOLLOW
+            raise NotPlain("not a plain file of a sane size")
+        raise
+    with os.fdopen(fd, "rb") as f:  # takes the descriptor over and closes it
+        info = os.fstat(f.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit or info.st_nlink != 1:
             raise NotPlain("not a plain file of a sane size")
         if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
             raise NotPlain("the name changed while it was opened")
-        chunks, room = [], limit + 1  # one byte more than allowed: a file that grew after the fstat is refused, not cut
-        while room > 0:
-            chunk = os.read(fd, min(room, 1 << 20))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            room -= len(chunk)
-        if room <= 0:
-            raise NotPlain("not a plain file of a sane size")
-        return b"".join(chunks), info
-    finally:
-        os.close(fd)
+        data = f.read(limit + 1)  # one byte more than allowed: a file that grew after the fstat is refused, not cut
+    if len(data) > limit:
+        raise NotPlain("not a plain file of a sane size")
+    return data, info
 
 
 def read_plain(path, limit, nofollow=None):
