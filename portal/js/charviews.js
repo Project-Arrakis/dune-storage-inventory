@@ -4,7 +4,7 @@ import { h, replace } from "./dom.js";
 import { number, runtime, stamp, ago, dated, coordinates, statusTone, NOT_REPORTED } from "./format.js";
 import { table, tile, missing } from "./views.js";
 import { bases, vehicles, tracks, kind, TOP_LEVEL } from "./character.js";
-import { market } from "./market.js";
+import { market, itemListWords } from "./market.js";
 import { server } from "./server.js";
 import { activity } from "./activity.js";
 import { livemap, frame, ZOOMS, FIT } from "./livemap.js";
@@ -207,7 +207,7 @@ export function renderMarket(feed) {
   const listings = x ? (x.listings !== null ? x.listings : m.items.length === m.itemsTotal ? total(m.items, "listings") : null) : null;
   const glance = [tile("Listings on the exchange", count(listings)), tile("Different items listed", count(x ? x.items : null)),
     tile("From players", count(x ? x.player : null)), tile("From the market bot", count(x ? x.bot : null))];
-  const shown = m.items.length;
+  const shown = m.items.length, words = itemListWords(shown, m.itemsTotal, number);
   return h("div", { class: "stack" },
     h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Exchange, at a glance"),
@@ -230,8 +230,8 @@ export function renderMarket(feed) {
     m.yours && m.yours.history.length ? h("section", { class: "panel cut" },
       h("h2", { class: "eyebrow" }, "Recent results"), listingCards("Recent results", m.yours.history, true)) : null,
     shown ? h("details", { class: "panel cut disclosure" },
-      h("summary", null, shown < m.itemsTotal ? `Items on the exchange: showing ${number(shown)} of ${number(m.itemsTotal)}` : `Items on the exchange: ${number(shown)}`),
-      shown < m.itemsTotal ? h("p", { class: "note" }, `Not the full list: the first ${number(shown)} items in the console's order, out of ${number(m.itemsTotal)}. Some items have stock but no live listing.`) : null,
+      h("summary", null, words.summary),
+      words.note ? h("p", { class: "note" }, words.note) : null,
       table("Items on the exchange", [["Item"], ["Listings", true], ["Units", true], ["Lowest price", true]],
         m.items.map((i) => [[i.name + quality(i.quality)], [count(i.listings), true], [count(i.units), true], [price(i.lowest), true]]))) : null);
 }

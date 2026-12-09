@@ -379,3 +379,15 @@ test("a dataset that is not what it should be builds nothing wrong: rows that ar
   assert.equal(routes["/api/vehicles"].vehicles[0].condition, null);
   assert.equal(routes["/api/vehicles"].vehicles[0].cargo, null);
 });
+
+test("bases: a row with no partition number (the collector leaves the key out when it is not a plain number) lists, pairs and answers as one with a number, and no answer carries one (issue 360)", () => {
+  const withKey = { bases: [{ name: "Camp", map: "Hagga Basin", ownership: "Owned", partitionId: 3, sietch: "Partition 3" }], storage: { bases: [{ name: "Camp", map: "Hagga Basin", sietch: "Partition 3", containers: [{ name: "Box", items: [] }] }] } };
+  const without = clone(withKey);
+  delete without.bases[0].partitionId;
+  without.bases[0].sietch = "Partition (no number 1)";
+  without.storage.bases[0].sietch = "Partition (no number 1)";
+  const a = build(withPlayer(withKey)), b = build(withPlayer(without));
+  assert.deepEqual(b, a);
+  assert.equal(b["/api/bases/inventory?base=1"].containers.length, 1);
+  assert.ok(!/partition/i.test(JSON.stringify(b)));
+});
