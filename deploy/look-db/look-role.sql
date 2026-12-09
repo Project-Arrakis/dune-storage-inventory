@@ -43,9 +43,9 @@ select case
   else (
 select jsonb_build_object(
   'helmetShown', (select (a.properties::jsonb->'BP_DunePlayerCharacter_C'->>'m_bShowHelmet')::boolean
-                  from dune.actors a where a.id = actor and a.owner_account_id = acct and a.class like '%.BP_DunePlayerCharacter_C' limit 1),
+                  from dune.actors a where a.id = look_of.actor and a.owner_account_id = look_of.acct and a.class like '%.BP_DunePlayerCharacter_C' limit 1),
   'eyesOfIbad',  (select (a.properties::jsonb->'BP_DunePlayerCharacter_C'->>'m_bEyesOfIbadVisible')::boolean
-                  from dune.actors a where a.id = actor and a.owner_account_id = acct and a.class like '%.BP_DunePlayerCharacter_C' limit 1),
+                  from dune.actors a where a.id = look_of.actor and a.owner_account_id = look_of.acct and a.class like '%.BP_DunePlayerCharacter_C' limit 1),
   'items', coalesce((
       select jsonb_agg(jsonb_build_object(
                'item', t.template_id,
@@ -57,7 +57,7 @@ select jsonb_build_object(
       from dune.items t
       join dune.inventories i on i.id = t.inventory_id
       join dune.actors a on a.id = i.actor_id
-      where a.id = actor and a.owner_account_id = acct and a.class like '%.BP_DunePlayerCharacter_C' and i.inventory_type in (1, 15)), '[]'::jsonb)
+      where a.id = look_of.actor and a.owner_account_id = look_of.acct and a.class like '%.BP_DunePlayerCharacter_C' and i.inventory_type in (1, 15)), '[]'::jsonb)
 )
   ) end
 $fn$;
@@ -79,6 +79,7 @@ alter role portal_look_reader set default_transaction_read_only = on;
 alter role portal_look_reader set statement_timeout = '5s';
 alter role portal_look_reader set idle_in_transaction_session_timeout = '5s';
 alter role portal_look_reader set search_path = pg_catalog;
+alter role portal_look_reader set temp_file_limit = '16MB';
 grant usage on schema portal_look to portal_look_reader;
 grant execute on function portal_look.look_of(bigint, bigint) to portal_look_reader;
 
@@ -96,9 +97,6 @@ declare
   bad text;
 begin
   foreach who in array array['portal_look_reader', 'portal_look_owner'] loop
-    if exists (select 1 from pg_roles where rolname = who and (rolsuper or rolcreaterole or rolcreatedb or rolreplication or rolbypassrls)) then
-      raise exception 'role % has a privileged attribute', who;
-    end if;
     select string_agg(distinct format('%I.%I', n.nspname, c.relname), ', ') into bad
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
      where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%' and n.nspname not like 'pg\_temp%'
@@ -106,6 +104,13 @@ begin
        and has_table_privilege(who, c.oid, 'select, insert, update, delete, truncate, references, trigger');
     if bad is not null then
       raise exception 'role % holds a table-level privilege on: %', who, left(bad, 300);
+    end if;
+    select string_agg(distinct format('%I.%I', n.nspname, c.relname), ', ') into bad
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+     where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%' and n.nspname not like 'pg\_temp%'
+       and c.relkind = 'S' and has_sequence_privilege(who, c.oid, 'usage, select, update');
+    if bad is not null then
+      raise exception 'role % holds a privilege on sequence(s): %', who, left(bad, 300);
     end if;
     if has_database_privilege(who, current_database(), 'temporary') then
       raise exception 'role % can create temporary tables (PUBLIC holds TEMP): see step 4', who;
@@ -120,6 +125,23 @@ begin
   if has_schema_privilege('portal_look_reader', 'dune', 'usage') then
     raise exception 'portal_look_reader can use the game schema: PUBLIC holds a grant on it';
   end if;
+  -- the reader holds no column-level privilege either (the owner's, which the query needs, are the point of this file)
+  select string_agg(distinct format('%I.%I', n.nspname, c.relname), ', ') into bad
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%' and n.nspname not like 'pg\_temp%'
+     and c.relkind in ('r', 'v', 'm', 'p', 'f') and has_any_column_privilege('portal_look_reader', c.oid, 'select, insert, update, references');
+  if bad is not null then
+    raise exception 'portal_look_reader holds a column-level privilege on: %', left(bad, 300);
+  end if;
+  -- Role MEMBERSHIP is not an inherited right (both roles are NOINHERIT), so the checks above cannot see it: a member can SET ROLE to
+  -- any role it belongs to (pg_read_all_data, pg_read_server_files, pg_execute_server_program ...), and whoever belongs to the owner
+  -- can use its column reads. Neither role belongs to any role, and no login that is not a superuser belongs to either of them.
+  if exists (select 1 from pg_auth_members m
+              where m.member in ('portal_look_reader'::regrole, 'portal_look_owner'::regrole)
+                 or (m.roleid in ('portal_look_reader'::regrole, 'portal_look_owner'::regrole)
+                     and not exists (select 1 from pg_roles r where r.oid = m.member and r.rolsuper))) then
+    raise exception 'portal_look_reader or portal_look_owner is a member of a role, or has a member that is not a superuser: see pg_auth_members';
+  end if;
   if not exists (select 1 from pg_proc p where p.pronamespace = 'portal_look'::regnamespace and p.proname = 'look_of'
                     and p.prosecdef and p.proowner = 'portal_look_owner'::regrole) then
     raise exception 'portal_look.look_of is missing, not security definer, or not owned by portal_look_owner';
@@ -127,6 +149,14 @@ begin
   if not has_function_privilege('portal_look_reader', 'portal_look.look_of(bigint, bigint)', 'execute')
      or has_function_privilege('public', 'portal_look.look_of(bigint, bigint)', 'execute') then
     raise exception 'EXECUTE on portal_look.look_of is not exactly the reader''s';
+  end if;
+  -- a SECURITY DEFINER function the reader can run runs with its owner's rights (often a superuser's): never acceptable
+  select string_agg(distinct format('%I.%I', n.nspname, p.proname), ', ') into bad
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname not in ('pg_catalog', 'information_schema', 'portal_look') and n.nspname not like 'pg\_toast%' and p.prosecdef
+     and has_schema_privilege('portal_look_reader', n.oid, 'usage') and has_function_privilege('portal_look_reader', p.oid, 'execute');
+  if bad is not null then
+    raise exception 'portal_look_reader can run SECURITY DEFINER function(s): % (granted to PUBLIC)', left(bad, 300);
   end if;
   select string_agg(distinct format('%I.%I', n.nspname, p.proname), ', ') into bad
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
@@ -140,11 +170,22 @@ end $$;
 commit;
 
 -- 6. The server must accept the collector's host for this role only, and only over TLS. In pg_hba.conf, ABOVE any broader line such as
--- "host all all all scram-sha-256" (the first line that matches wins), exactly these three lines in this order:
+-- "host all all all scram-sha-256" (the first line that matches wins), exactly these four lines in this order:
+--   local      all     portal_look_reader                              reject
 --   hostnossl  all     portal_look_reader  all                      reject
 --   hostssl    dune    portal_look_reader  <collector address>/32   scram-sha-256
 --   host       all     portal_look_reader  all                      reject
 -- The server needs a TLS certificate the collector can verify (its CA file is the collector's sslrootcert). Not part of this file: the operator decides.
+-- Firewall the database port to the collector's address as well: the pg_hba lines above cover only this role, and the port is also the way to
+-- the game's own (superuser) login. If the server runs in a container whose network translates the client's address, the /32 never matches and
+-- widening it to the container network's gateway lets every host behind it in: fix the path (publish the port on the collector's network only),
+-- do not widen the line. Turning ssl on with a key file the server cannot use stops PostgreSQL at its next START: use reload, then read the log.
+--
+-- THE CHECKS ABOVE RUN ONCE. Run this file again after every game update or restore (it is safe to repeat): a new grant, a new function in a
+-- schema the role can use, or a restored database without the two roles is only noticed that way.
+-- BACKUPS: pg_dump of this database now carries objects owned by and granted to two roles that live outside the dump. Back up the roles too
+-- (pg_dumpall --globals-only) or create both roles before a restore; a restore that stops at the first error (psql ON_ERROR_STOP, pg_restore
+-- --exit-on-error or -1) onto a fresh server fails otherwise.
 --
 -- 7. After applying, as portal_look_reader each of these must be REFUSED, and only the first must work:
 --   select portal_look.look_of(<account>, <actor>);        works
@@ -152,6 +193,9 @@ commit;
 --   create temp table t(x int);                             permission denied to create temporary tables
 --   select 1 from public.<any table>;                       permission denied (or no such table)
 --   connect to another database, and connect without TLS    refused by the server
+--   show temp_file_limit;                                   16MB
+-- and, as a superuser:  select * from pg_auth_members where member in ('portal_look_reader'::regrole, 'portal_look_owner'::regrole)
+--                          or roleid in ('portal_look_reader'::regrole, 'portal_look_owner'::regrole);   (no row except a superuser's)
 --
 -- To remove it all (in this order):
 --   drop function portal_look.look_of(bigint, bigint); drop schema portal_look;

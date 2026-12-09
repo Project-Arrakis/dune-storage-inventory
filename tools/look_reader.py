@@ -32,6 +32,7 @@ QUERY = "select portal_look.look_of(:acct, :actor)::text;\n"
 MAX_ITEMS = 40            # a character wears about ten things and holds seven; more is not a character
 MAX_ANSWER = 32 << 10     # bytes of answer read from the child (no more than this is ever held)
 TIMEOUT = 10              # seconds the child may run
+PSQL_NO_CONNECTION = 2    # psql's exit status when it could not connect (1 is a fatal error of its own, 3 an error in the statement)
 BREAK_AFTER = 3           # failed reads in a row after which the reader stops asking ...
 BREAK_FOR = 300           # ... for this many seconds
 PAUSED = "the look database is not answering: the look settings are skipped for a while (the tab says Not reported)"
@@ -86,11 +87,10 @@ def shape(answer):
     return {"helmetShown": _flag(data.get("helmetShown")), "eyesOfIbad": _flag(data.get("eyesOfIbad")), "items": items}
 
 
-def _not_others(path, what):
-    """On a system with file modes: the file is owned by this user or by root and cannot be changed by its group or by others."""
+def _not_others(info, what):
+    """On a system with file modes: the file (its os.stat result) is owned by this user or by root and cannot be changed by its group or by others."""
     if os.name == "nt":
         return
-    info = os.stat(path)
     if info.st_mode & 0o022 or info.st_uid not in (0, os.geteuid()):
         raise LookError("%s must be owned by the collector's user (or root) and not writable by anyone else" % what)
 
@@ -101,9 +101,10 @@ def load_config(path):
     try:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
+            info = os.fstat(f.fileno())  # the file that was read, not whatever the path names a moment later
     except (OSError, ValueError):
         raise LookError("the look database config cannot be read as JSON")
-    _not_others(path, "the look database config")
+    _not_others(info, "the look database config")
     if not isinstance(raw, dict) or set(raw) - CONFIG_KEYS:
         raise LookError("the look database config has a key that is not allowed")
     host, port, db, user = raw.get("host"), raw.get("port", 5432), raw.get("dbname"), raw.get("user")
@@ -124,13 +125,13 @@ def load_config(path):
     if sslmode not in ("verify-ca", "verify-full"):
         raise LookError("sslmode must be verify-full or verify-ca: a connection that does not verify the server lets anyone on the path forge a look")
     root = raw.get("sslrootcert")
-    if not isinstance(root, str) or not os.path.isfile(root):
-        raise LookError("sslrootcert must name the CA file that signed the database server's certificate (the collector cannot read a home folder)")
+    if not isinstance(root, str) or not os.path.isabs(root) or not os.path.isfile(root):
+        raise LookError("sslrootcert must name, by its full path, the CA file that signed the database server's certificate (the collector cannot read a home folder)")
+    _not_others(os.stat(root), "the CA file")
     psql = raw.get("psql") or shutil.which("psql")
-    if not psql or not os.path.isfile(psql) or not os.access(psql, os.X_OK):
-        raise LookError("the psql program was not found or cannot be run")
-    if os.name != "nt" and os.stat(psql).st_mode & 0o022:
-        raise LookError("the psql program can be changed by others")
+    if not psql or not os.path.isabs(psql) or not os.path.isfile(psql) or not os.access(psql, os.X_OK):
+        raise LookError("the psql program was not found by its full path or cannot be run")
+    _not_others(os.stat(psql), "the psql program")
     return {"host": host, "port": port, "dbname": db, "user": user, "passfile": os.path.abspath(passfile), "sslmode": sslmode,
             "sslrootcert": os.path.abspath(root), "psql": os.path.abspath(psql)}
 
@@ -191,7 +192,7 @@ def _number(value):
 
 class Reader:
     """Callable: reader(account, actor) -> look dict or None. One child process per call, read only, a few seconds at most.
-    BREAK_AFTER failed reads in a row make it stop asking for BREAK_FOR seconds (one fixed line to `log` when that starts and one when
+    BREAK_AFTER reads in a row that could not reach the database make it stop asking for BREAK_FOR seconds (one fixed line to `log` when that starts and one when
     it ends), so a database that is down costs a few seconds in total, not a few seconds per player."""
 
     def __init__(self, config, runner=None, log=None, clock=time.monotonic):
@@ -217,13 +218,27 @@ class Reader:
                     PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000 -c idle_in_transaction_session_timeout=5000")
         return keep
 
-    def _failed(self):
+    def _unreachable(self):
+        """A read that could not reach the database (psql could not connect, ran out of time or could not be started): these, and only these,
+        count toward resting. A character whose own data is odd (a bad value, too many rows) is not the database being down."""
         self.failures += 1
         self.streak += 1
         if self.streak == BREAK_AFTER:
             self.rest_until = self.clock() + BREAK_FOR
             self.said_rest = True
             self.log(PAUSED)
+        return None
+
+    def _answered(self):
+        """The database answered (well or not): it is up."""
+        self.streak = 0
+        if self.said_rest:
+            self.said_rest = False
+            self.log(RESUMED)
+
+    def _odd(self):
+        self.failures += 1
+        self._answered()
         return None
 
     def __call__(self, account, actor):
@@ -240,14 +255,13 @@ class Reader:
             done = self.runner(self.command(acct, act), input=QUERY.encode("utf-8"), timeout=TIMEOUT, env=self.environment(),
                                limit=MAX_ANSWER)
         except (OSError, subprocess.SubprocessError):
-            return self._failed()
+            return self._unreachable()
+        if done.returncode == PSQL_NO_CONNECTION:
+            return self._unreachable()
         if done.returncode != 0 or not isinstance(done.stdout, bytes) or len(done.stdout) > MAX_ANSWER:
-            return self._failed()
+            return self._odd()
         look = shape(done.stdout.decode("utf-8", "replace").strip())
         if look is None:
-            return self._failed()
-        if self.said_rest:
-            self.said_rest = False
-            self.log(RESUMED)
-        self.streak = 0
+            return self._odd()
+        self._answered()
         return look

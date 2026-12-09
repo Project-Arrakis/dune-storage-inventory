@@ -52,7 +52,7 @@ class Files(unittest.TestCase):
 
     def test_the_function_the_operator_applies_holds_the_tested_query_word_for_word(self):
         plain = re.sub(r"^--.*\n", "", sql("look_of.sql"), flags=re.M).strip().rstrip(";").replace("::text", "")
-        plain = plain.replace(":acct", "acct").replace(":actor", "actor")
+        plain = plain.replace(":acct", "look_of.acct").replace(":actor", "look_of.actor")
         self.assertEqual(squash(plain), query_body(sql("look-role.sql")))
 
     def test_the_file_is_marked_not_applied_and_sets_no_password(self):
@@ -81,7 +81,7 @@ class Files(unittest.TestCase):
         role = sql("look-role.sql")
         for needle in ("login nosuperuser nocreatedb nocreaterole noinherit noreplication nobypassrls connection limit 2",
                        "set default_transaction_read_only = on", "set statement_timeout = '5s'", "set idle_in_transaction_session_timeout = '5s'",
-                       "set search_path = pg_catalog", "grant usage on schema portal_look to portal_look_reader",
+                       "set search_path = pg_catalog", "set temp_file_limit = '16MB'", "grant usage on schema portal_look to portal_look_reader",
                        "grant execute on function portal_look.look_of(bigint, bigint) to portal_look_reader"):
             self.assertIn(needle, role)
 
@@ -108,19 +108,24 @@ class Files(unittest.TestCase):
 
     def test_the_query_takes_the_actor_and_the_account_so_a_second_pawn_never_adds_to_it(self):
         self.assertEqual(sql("look_of.sql").count("a.id = :actor and a.owner_account_id = :acct"), 3)  # the two flags and the items
-        self.assertEqual(query_body(sql("look-role.sql")).count("a.id = actor and a.owner_account_id = acct"), 3)
+        self.assertEqual(query_body(sql("look-role.sql")).count("a.id = look_of.actor and a.owner_account_id = look_of.acct"), 3)  # named through the function
 
     def test_the_file_refuses_to_finish_on_a_role_that_holds_more_and_tells_the_operator_what_to_do_first(self):
         role = sql("look-role.sql")
         for needle in ("holds a table-level privilege on", "can create temporary tables", "can use the game schema", "can create objects in schema",
-                       "has a privileged attribute", "not exactly the reader", "revoke temporary on database dune from public"):
+                       "holds a privilege on sequence", "holds a column-level privilege on", "is a member of a role, or has a member that is not a superuser",
+                       "can run SECURITY DEFINER function(s)", "not exactly the reader", "revoke temporary on database dune from public"):
             self.assertIn(needle, role)
 
     def test_the_connection_lines_for_the_role_refuse_a_connection_without_tls_and_come_first(self):
         role = sql("look-role.sql")
+        self.assertIn("exactly these four lines in this order", role)
+        self.assertLess(role.index("local      all     portal_look_reader                              reject"), role.index("hostnossl  all"))
         self.assertIn("hostnossl  all     portal_look_reader  all                      reject", role)
         self.assertIn("hostssl    dune    portal_look_reader  <collector address>/32   scram-sha-256", role)
         self.assertIn("ABOVE any broader line", role)
+        for advice in ("Firewall the database port", "use reload", "Run this file again after every game update", "pg_dumpall --globals-only"):
+            self.assertIn(advice, role)
 
     def test_the_query_names_no_name_id_position_or_backpack(self):
         text = sql("look_of.sql").lower()
@@ -216,7 +221,8 @@ class Config(Fixture, unittest.TestCase):
                 look_reader.load_config(self.write(**over))
 
     def test_a_connection_that_verifies_nothing_is_refused_and_so_is_a_missing_certificate_file(self):
-        for over in ({"sslmode": "require"}, {"sslrootcert": os.path.join(self.dir.name, "none.pem")}, {"sslrootcert": None}, {"sslrootcert": "system"}):
+        for over in ({"sslmode": "require"}, {"sslrootcert": os.path.join(self.dir.name, "none.pem")}, {"sslrootcert": None}, {"sslrootcert": "system"},
+                     {"sslrootcert": "ca.pem"}, {"psql": "psql"}):
             with self.assertRaises(look_reader.LookError, msg=str(over)):
                 look_reader.load_config(self.write(**over))
 
@@ -240,6 +246,10 @@ class Config(Fixture, unittest.TestCase):
         with self.assertRaises(look_reader.LookError):
             look_reader.load_config(path)
         os.chmod(self.psql, 0o755)
+        os.chmod(self.root, 0o666)  # the CA file too
+        with self.assertRaises(look_reader.LookError):
+            look_reader.load_config(path)
+        os.chmod(self.root, 0o644)
         self.assertEqual(look_reader.load_config(path)["psql"], self.psql)
 
     def test_the_collector_refuses_to_start_on_a_bad_look_config(self):
@@ -358,6 +368,14 @@ class Run(Fixture, unittest.TestCase):
         self.assertEqual(said.count(look_reader.RESUMED), 1)
         for line in (look_reader.PAUSED, look_reader.RESUMED):
             self.assertRegex(line, r"^[ -~]{1,200}$")
+
+    def test_a_character_whose_own_data_is_odd_never_makes_the_reader_rest(self):
+        said, calls = [], []
+        odd = [Done(b"", 3), Done(b"nonsense"), Done(b"x" * (look_reader.MAX_ANSWER + 1)), Done(b"\n")]  # a bad value, junk, too much, a refused caller
+        r = self.reader(lambda c, **k: calls.append(1) or odd[len(calls) % 4], log=said.append)
+        for _ in range(20):
+            self.assertIsNone(r(1, 2))
+        self.assertEqual((len(calls), r.failures, r.skipped, said), (20, 20, 0, []))
 
     def test_a_good_read_in_between_keeps_it_asking(self):
         outcomes = iter([Done(b"", 2), Done(b"", 2), Done(ANSWER), Done(b"", 2), Done(b"", 2), Done(ANSWER)])
@@ -657,6 +675,38 @@ class RoleOnPostgres(unittest.TestCase):
         self.psql("postgres", "alter role portal_look_reader createrole;")
         self.assertNotIn("ERROR", self.psql("postgres", role)[1])
         self.assertEqual(self.psql("postgres", "select rolcreaterole from pg_roles where rolname = 'portal_look_reader';")[1].strip(), "f")
+
+        # 8. things the checks must stop on, each undone afterwards: membership (not an inherited right, so a privilege check cannot see it),
+        # a superuser's definer function PUBLIC can run, and a grant on the game schema, a column, a sequence or the public schema
+        self.psql("postgres", "create role somebody login;")
+        for fault, message, undo in (
+                ("grant pg_read_server_files to portal_look_reader;", "is a member of a role", "revoke pg_read_server_files from portal_look_reader;"),
+                ("grant pg_execute_server_program to portal_look_reader;", "is a member of a role", "revoke pg_execute_server_program from portal_look_reader;"),
+                ("grant portal_look_owner to somebody;", "has a member that is not a superuser", "revoke portal_look_owner from somebody;"),
+                ("grant portal_look_reader to somebody;", "has a member that is not a superuser", "revoke portal_look_reader from somebody;"),
+                ("create function public.escalate() returns int language sql security definer as 'select 1';", "SECURITY DEFINER", "drop function public.escalate();"),
+                ("grant usage on schema dune to public;", "can use the game schema", "revoke usage on schema dune from public;"),
+                ("grant create on schema public to public;", "can create objects in schema", "revoke create on schema public from public;"),
+                ("grant select (secret) on dune.items to public;", "holds a column-level privilege on", "revoke select (secret) on dune.items from public;"),
+                ("create sequence dune.counter; grant usage on sequence dune.counter to public;", "holds a privilege on sequence", "drop sequence dune.counter;")):
+            self.assertEqual(self.psql("postgres", fault)[0], 0, fault)
+            self.assertIn(message, self.psql("postgres", role)[1], fault)
+            self.assertEqual(self.psql("postgres", undo)[0], 0, undo)
+            self.assertNotIn("ERROR", self.psql("postgres", role)[1], fault)  # undone, it passes again
+        # a function PUBLIC can run that is not a definer is a warning only
+        self.psql("postgres", "create function public.harmless() returns int language sql as 'select 1';")
+        out = self.psql("postgres", role)[1]
+        self.assertIn("can still run these functions", out)
+        self.assertNotIn("ERROR", out)
+        self.psql("postgres", "drop function public.harmless();")
+        # a superuser who is a member of the reader is not a fault (a superuser can become any role anyway)
+        self.psql("postgres", "grant portal_look_reader to postgres;")
+        self.assertNotIn("ERROR", self.psql("postgres", role)[1])
+        self.psql("postgres", "revoke portal_look_reader from postgres;")
+        # the reader's own limits were set by the file
+        self.assertEqual(self.psql("portal_look_reader", "show temp_file_limit;")[1].strip(), "16MB")
+        # not exercised here: pg_hba.conf order and TLS refusal (this server listens on no address), and a PostgreSQL before 15, where PUBLIC may
+        # create in the public schema (the CREATE case above stands in for it)
 
 
 if __name__ == "__main__":
