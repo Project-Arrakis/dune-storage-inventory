@@ -844,7 +844,7 @@ class PortalPage(unittest.TestCase):
         page.wait_for_selector("#viewer:not([hidden])")
         page.click("#switch button[data-pick=d3]")
         page.click("#tab-market")
-        return page.inner_text("#panel-market")
+        return page.text_content("#panel-market")  # the note sits inside the closed list, which inner_text leaves out
 
     def test_an_item_total_that_is_not_reported_is_not_shown_as_the_number_of_items_held(self):
         text = self.open_market_with_total(None)
