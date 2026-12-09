@@ -615,6 +615,16 @@ class Collector:
         value = {"v": 1, "queue": self.queue[:MAX_QUEUE], "built": self.built}
         hosted_pilot.atomic_write(os.path.join(self.workdir, STATE_FILE), json.dumps(value).encode("utf-8"), 0o600)
 
+    def save_built(self):
+        """Save the state right after a dataset was published (issue 326). The files are served from the moment the link table names them;
+        if the process were killed before the pass ends, they would be served and unknown to the collector, and a player with several
+        characters is never adopted again. A save that fails here is not the end of the pass: the end of the pass saves again and says so
+        (run-stopped err=StateNotSaved) if that fails too."""
+        try:
+            self.save_state()
+        except OSError:
+            pass
+
     # -- what the portal's files say ---------------------------------------------------------------------------
     def portal_state(self):
         """(revoked token names, pepper, tombstones) from the portal's own state file, read as strictly as the portal reads it.
@@ -1200,6 +1210,7 @@ class Collector:
         self.blips.pop(("s", self.hash_of(sid)), None)
         for token in tokens:
             self.built[token] = {"actor": next(a for t, _, a in items if t == token), "at": int(now)}
+        self.save_built()  # the files are served from here on: a stop or a kill before the pass ends must not leave them unknown (issue 326)
         for _ in range(degraded):  # said only now: the file is written, every check passed
             self.log.emit("built-degraded")
         return "built"
@@ -1293,6 +1304,7 @@ class Collector:
             actors = self.actors_for(sid)
             if len(actors) != 1:
                 self.adopt_skip[self.hash_of(sid)] = wait  # no or several characters: not looked at again for a while
+                self.log.emit("adopt-skipped", why="NoCharacter" if not actors else "SeveralCharacters")  # said again at most once per wait: this dataset is not refreshed
                 continue
             try:
                 at = min(int(os.stat(os.path.join(self.datasets, token)).st_mtime), int(now))
@@ -1602,15 +1614,17 @@ class Collector:
             self.log.emit("run-stopped", err="Unexpected")
             self.fail_streak += 1
         finally:
-            if reader is not None:
-                try:
-                    reader.close()
-                except Exception:
-                    pass
             try:
-                self.save_state()
-            except OSError:  # the queue is then only in memory; the pass still ends cleanly
-                self.log.emit("run-stopped", err="StateNotSaved")
+                if reader is not None:
+                    try:
+                        reader.close()
+                    except Exception:
+                        pass
+            finally:  # also when closing the reader is itself interrupted (a stop signal arrives as KeyboardInterrupt): the state is saved
+                try:
+                    self.save_state()
+                except OSError:  # the queue is then only in memory; the pass still ends cleanly
+                    self.log.emit("run-stopped", err="StateNotSaved")
         counts["waiting"] = len(self.queue)
         counts["listed"] = self.list_answered if self.list_walk is not None and not self.walk_restarted else 0  # list queries answered by a pass that left the list unfinished (the watcher counts them as progress)
         self.log.emit("run", **counts)
