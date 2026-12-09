@@ -1912,12 +1912,13 @@ class PortalShell(unittest.TestCase):
             page = self.open_unread(viewport=size)
             main = page.text_content("#main")  # the heading is drawn in capitals by the design module; the words are as written
             self.assertIn("Your data is not here yet", main)
-            self.assertIn("The first snapshot can take a few minutes after you link your account. Try again, or come back later.", main)
+            self.assertIn("There is no data to show for you right now. Your account may not be linked yet, your link may be on hold, or the first snapshot may still be on its way (it can take a few minutes after you link). Go to the home page to check your link, or try again later.", main)
             self.assertEqual(page.locator("#portal-empty").count(), 1)
             self.assertEqual(self.profile_reads(), 1, size)  # every call of the page at the start shares one read
             home = page.locator("#empty-home")
             self.assertEqual(home.get_attribute("href"), "/")
             self.assertTrue(home.is_visible() and page.locator("#empty-retry").is_visible())
+            self.assertTrue(page.evaluate("!!(document.getElementById('empty-home').compareDocumentPosition(document.getElementById('empty-retry')) & Node.DOCUMENT_POSITION_FOLLOWING)"), "the link home comes before Try again")  # issue 336
             if size:  # a finger-size target on a phone, and nothing runs out of the window
                 for sel in ("#empty-home", "#empty-retry"):
                     box = page.locator(sel).bounding_box()
@@ -1929,7 +1930,7 @@ class PortalShell(unittest.TestCase):
             self.assertEqual(self.profile_reads(), 5, size)
             # nothing the page says names the editor or claims a contact that was never there
             text = page.evaluate("document.body.innerText")
-            for word in ("did not answer", "Lost contact", "editor", "Tabr Tau"):
+            for word in ("did not answer", "Lost contact", "editor", "Tabr Tau", "the save", "just linked"):
                 self.assertNotIn(word.lower(), text.lower(), (size, word))
             self.assertNotEqual(page.get_attribute("#gamewarn", "class"), "warn")
             self.assertFalse(page.locator("#gamewarn").is_visible())

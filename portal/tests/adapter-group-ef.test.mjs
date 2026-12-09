@@ -130,3 +130,13 @@ test("the routes: Help is in the answer, the page's header and start-up routes a
   assert.equal(routes["/api/about"].label, "Read-only");
   assert.equal(build({})["/api/about"].channel, "hosted");
 });
+
+// Issue 336: a hosted player reads the notes above the tabs and the Help page; they never speak of the editor or of a save (the portal reads a snapshot).
+test("the notes and the Help page say nothing of an editor or a save", () => {
+  const IDS = Object.keys(picMap.skills).slice(0, 50);
+  for (const extras of [undefined, { skillIds: IDS }]) {
+    const routes = build(sample, extras);
+    const said = JSON.stringify([routes["/api/portal/notes"], routes[HELP]]);
+    assert.ok(!/\b(editor|saves?)\b|the editor's/i.test(said), `a word a hosted player should not see: ${said.match(/.{30}\b(editor|saves?)\b.{30}/i)}`);
+  }
+});

@@ -304,12 +304,12 @@
   function showEmpty(e) {
     const main = win.document.getElementById('main'), warn = win.document.getElementById('gamewarn');
     if (!main || main.querySelector('#portal-empty')) return;
-    const none = [404, 401, 403].includes(e && e.status), retry = el('button', { type: 'button', class: 'd-btn primary', id: 'empty-retry' }, 'Try again');
+    const none = [404, 401, 403].includes(e && e.status), retry = el('button', { type: 'button', class: 'd-btn', id: 'empty-retry' }, 'Try again');
     retry.addEventListener('click', () => reload());
     main.replaceChildren(el('section', { id: 'portal-empty', class: 'card d-panel', role: 'status' },
       el('h2', { class: 'd-head' }, none ? 'Your data is not here yet' : 'Your data could not be read'),
-      el('p', null, none ? 'The first snapshot can take a few minutes after you link your account. Try again, or come back later.' : 'Something went wrong while it was read. Try again in a moment, or come back later.'),
-      el('div', { class: 'row mt12' }, retry, el('a', { class: 'd-btn', id: 'empty-home', href: HOME }, 'Back to the home page'))));
+      el('p', null, none ? 'There is no data to show for you right now. Your account may not be linked yet, your link may be on hold, or the first snapshot may still be on its way (it can take a few minutes after you link). Go to the home page to check your link, or try again later.' : 'Something went wrong while it was read. Try again in a moment, or come back later.'),
+      el('div', { class: 'row mt12' }, el('a', { class: 'd-btn primary', id: 'empty-home', href: HOME }, 'Back to the home page'), retry)));
     if (warn) new win.MutationObserver(() => { if (!state && warn.className !== 'hide') warn.className = 'hide'; }).observe(warn, { attributes: true, attributeFilter: ['class'] });
   }
   win.PortalStandin.install({
