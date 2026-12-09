@@ -699,9 +699,18 @@ class ConsoleBlips(unittest.TestCase):
     def test_a_5xx_on_routes_that_are_the_same_for_every_player_does_not_stop_a_refresh(self):
         rig, path, complete = self.refreshed_rig()
         self.break_server_wide(rig)
+        # The failures are not the player's (no Degraded, nothing stopped), but the new file shows less than the old one (issue 328): it is kept
+        # out for two passes, which go on to the end, and taken on the third.
+        for _ in range(hosted_collector.MAX_BLIPS - 1):
+            rig.ask(SID_A)
+            self.assertEqual(rig.run()["refreshed"], 0, rig.logbuf.getvalue())
+            rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        self.assertEqual(self.text(rig), complete)
         rig.ask(SID_A)
         self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())
-        self.assertNotIn("refresh-skipped", rig.logbuf.getvalue())
+        self.assertEqual([t.split("why=")[1] for t in rig.logbuf.getvalue().splitlines() if "refresh-skipped" in t],
+                         ["Poorer"] * (hosted_collector.MAX_BLIPS - 1))
+        self.assertNotIn("run-stopped", rig.logbuf.getvalue())
         self.assertIn("VehAaa", self.text(rig))
 
     def test_the_two_kinds_of_route_are_told_apart(self):
