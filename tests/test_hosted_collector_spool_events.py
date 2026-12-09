@@ -100,12 +100,12 @@ class UnreadableSpoolFile(unittest.TestCase):
             said = []
             watcher = flag_watcher.Watcher(said.append, clock=lambda: 0)
             texts = [t for text in rig.logbuf.getvalue().splitlines() for t in watcher.texts_for(text)]
-            self.assertEqual(texts, [])  # two failing passes are not yet said
+            self.assertNotIn(flag_watcher.COLLECTOR_TEXTS["passes-failing"], texts)  # two failing passes are not yet said (the events have their own texts)
             rig.logbuf.truncate(0)
             rig.logbuf.seek(0)
             rig.run()
         texts = [t for text in rig.logbuf.getvalue().splitlines() for t in watcher.texts_for(text)]
-        self.assertEqual(texts, [flag_watcher.COLLECTOR_TEXTS["passes-failing"]])
+        self.assertEqual([t for t in texts if t == flag_watcher.COLLECTOR_TEXTS["passes-failing"]], [flag_watcher.COLLECTOR_TEXTS["passes-failing"]])
 
     def test_a_clean_pass_says_nothing_about_the_spool(self):
         rig = Rig(self)
