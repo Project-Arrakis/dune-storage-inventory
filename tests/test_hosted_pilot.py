@@ -3845,6 +3845,95 @@ class Capacity(unittest.TestCase):
         self.assertEqual((env.server.in_flight, env.server.in_flight_players), ({}, {}))  # and no client or player keeps a place either
 
 
+class LeftoverTemporaryFiles(unittest.TestCase):
+    """Issue 333: a write that was killed midway leaves a `.tmp-*` file that holds a whole dataset, link table or state file. The portal sweeps them on its
+    timer in every folder it shares or writes, and never touches a live file."""
+
+    def plant(self, env, spool):
+        """Leftovers of every kind in every folder, and files that must stay. Returns (the leftovers, the files that must stay)."""
+        folders = {env.datasets, os.path.dirname(env.links_path), os.path.dirname(env.state_path), spool}
+        old = env.clock() - hosted_pilot.STALE_TMP - 60
+        leftovers, keep = [], []
+        for n, folder in enumerate(sorted(folders)):
+            stale = os.path.join(folder, ".tmp-stale%d" % n)
+            future = os.path.join(folder, ".tmp-future%d" % n)
+            live = os.path.join(folder, ".tmp-live%d" % n)
+            ahead = os.path.join(folder, ".tmp-ahead%d" % n)
+            other = os.path.join(folder, "keep%d.json.old" % n)
+            for path in (stale, future, live, ahead, other):
+                with open(path, "wb") as f:
+                    f.write(b'{"links": []}')
+            os.utime(stale, (old, old))
+            os.utime(other, (old, old))
+            os.utime(future, (env.clock() + 30 * 86400, env.clock() + 30 * 86400))  # a time set far ahead (past a day) does not keep a file
+            os.utime(ahead, (env.clock() + 2 * 3600, env.clock() + 2 * 3600))  # two hours ahead is a clock stepped back, not a leftover: a write under way stays
+            leftovers += [stale, future]
+            keep += [live, ahead, other]
+        return leftovers, keep
+
+    def test_the_timer_sweeps_the_leftovers_in_every_shared_folder_and_touches_no_live_file(self):
+        spool = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, spool, True)
+        env = Env(self, app_kw=dict(sweep_interval=0, spool=spool))  # no timer of its own: the tick is the test's
+        leftovers, keep = self.plant(env, spool)
+        served = [os.path.join(env.datasets, t) for t in env.tokens.values()]
+        for path in leftovers + keep + served:
+            self.assertTrue(os.path.exists(path), path)
+        env.app.maintain()
+        self.assertEqual([p for p in leftovers if os.path.lexists(p)], [])
+        self.assertEqual([p for p in keep + served if not os.path.exists(p)], [])  # a fresh temporary file (a live write), another name, a dataset: all stay
+        for path in leftovers:  # and again, as the timer does: a file that arrives later is swept at the next tick
+            with open(path, "wb") as f:
+                f.write(b"x")
+            os.utime(path, (env.clock() - hosted_pilot.STALE_TMP - 60,) * 2)
+        env.app.maintain()
+        self.assertEqual([p for p in leftovers if os.path.lexists(p)], [])
+
+    def test_the_sweeper_thread_removes_a_leftover_without_any_request(self):
+        env = Env(self, app_kw=dict(sweep_interval=0.1))
+        path = os.path.join(env.datasets, ".tmp-killed")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        old = time.time() - hosted_pilot.STALE_TMP - 60
+        os.utime(path, (old, old))
+        for _ in range(100):
+            if not os.path.exists(path):
+                break
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(path))
+
+    @unittest.skipUnless(hasattr(os, "symlink") and hasattr(os, "mkfifo") and os.name == "posix", "needs links and pipes")
+    def test_a_link_or_a_pipe_named_like_a_temporary_file_goes_as_a_name_and_a_folder_with_that_name_stays(self):
+        env = Env(self, app_kw=dict(sweep_interval=0))
+        target = os.path.join(env.work, "precious.json")
+        with open(target, "wb") as f:
+            f.write(b"{}")
+        link, pipe, folder = (os.path.join(env.datasets, n) for n in (".tmp-link", ".tmp-pipe", ".tmp-folder"))
+        os.symlink(target, link)
+        os.mkfifo(pipe)
+        os.mkdir(folder)
+        old = env.clock() - hosted_pilot.STALE_TMP - 60
+        for path in (link, pipe, folder):
+            os.utime(path, (old, old), follow_symlinks=False)
+        env.app.maintain()
+        self.assertFalse(os.path.lexists(link))
+        self.assertFalse(os.path.lexists(pipe))
+        self.assertTrue(os.path.isdir(folder))
+        self.assertTrue(os.path.exists(target))  # the link was removed, not followed
+
+    def test_a_folder_that_cannot_be_read_does_not_stop_the_sweep_of_the_others(self):
+        spool = tempfile.mkdtemp()
+        env = Env(self, app_kw=dict(sweep_interval=0, spool=spool))
+        shutil.rmtree(spool)  # the folder is gone after the start (a mount that failed, a cleanup): the tick goes on with the others
+        path = os.path.join(env.datasets, ".tmp-killed")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        old = env.clock() - hosted_pilot.STALE_TMP - 60
+        os.utime(path, (old, old))
+        env.app.maintain()
+        self.assertFalse(os.path.exists(path))
+
+
 class Sweeper(unittest.TestCase):
     """Finding 7: the sweep runs by itself, and orphans are flagged (and kept)."""
 

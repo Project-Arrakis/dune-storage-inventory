@@ -129,7 +129,7 @@ UNKNOWN = object()           # in `profiles`: the console failed on this profile
 MAX_STATE_FILE = 1 << 20     # the portal's state file is never read past this
 MAX_LINK_FILE = 8 << 20
 SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
-STALE_TMP = 3600             # seconds before a leftover temporary file of a killed process is removed
+STALE_TMP = hosted_pilot.STALE_TMP  # seconds before a leftover temporary file of a killed process is removed
 MAX_QUEUE = 200              # requests kept waiting
 PASS_SECONDS = 300           # wall-clock seconds one pass may take before it stops (a read already under way is not held to it; see Reader.get)
 SLOW_DOWN_SECONDS = 180      # seconds one pass may spend waiting after the console's "slow down" answers, all reads together
@@ -443,21 +443,9 @@ def read_plain_json(path, limit, encoding="utf-8"):
 
 
 def sweep_leftovers(*folders, now=None):
-    """Remove `.tmp-*` files that a killed process left (they hold a complete or half written dataset or table)."""
-    now = time.time() if now is None else now
-    for folder in folders:
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            continue
-        for name in names:
-            path = os.path.join(folder, name)
-            try:
-                info = os.lstat(path)
-                if name.startswith(".tmp-") and stat.S_ISREG(info.st_mode) and now - info.st_mtime > STALE_TMP:
-                    os.remove(path)
-            except OSError:
-                pass
+    """Remove `.tmp-*` files that a killed process left (they hold a complete or half written dataset or table): the portal's function, so the
+    two services sweep by one rule (issue 333). Returns how many went."""
+    return hosted_pilot.sweep_leftovers(*folders, now=now)
 
 
 # ---------------------------------------------------------------------------------------------- the collector
@@ -1696,6 +1684,12 @@ class Collector:
             self.log.emit("scrubbed", count=done)
         return done
 
+    def sweep_temporary_files(self):
+        """Remove the temporary files that a killed write left in every folder the collector shares or writes (issue 333): the datasets, the link
+        table's folder, the spool, the portal's state folder (where the collector can only read: a file it cannot remove is skipped) and its own work
+        folder. At the start and at the start of every pass; the portal does the same on its timer. Returns how many went."""
+        return sweep_leftovers(self.datasets, os.path.dirname(self.links), self.spool, os.path.dirname(self.state_path), self.workdir, now=self.clock())
+
     # -- a run -------------------------------------------------------------------------------------------------
     def make_reader(self):
         if self.console_factory is not None:
@@ -1708,6 +1702,7 @@ class Collector:
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
         counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0, "listed": 0}
+        self.sweep_temporary_files()  # first, every pass (issue 333): a leftover of a killed write must not outlive a player's deletion, whatever the rest of the pass does
         self.pass_no += 1
         self.list_answered = 0
         now = self.clock()
@@ -1918,7 +1913,7 @@ def build_collector(a, log=None, find=find_age, **kw):
         raise StartError("the lock file in the work folder cannot be opened")
     if not locked:
         raise StartError("another collector is using the work folder")
-    sweep_leftovers(collector.datasets, os.path.dirname(collector.links), collector.workdir, now=collector.clock())
+    collector.sweep_temporary_files()
     return collector
 
 
