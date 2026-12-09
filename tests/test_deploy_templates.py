@@ -218,6 +218,17 @@ class Retention(unittest.TestCase):
         self.assertRegex(text, r"(?i)head realtime")  # how to read a file's head time before changing anything
         self.assertIn("journalctl --header --file=", text)
         self.assertRegex(text, r"(?i)two phases")
+        self.assertIn("SystemMaxFiles", text)  # daily files multiply the file count; the oldest go first past the host's limit
+        self.assertIn('"systemctl restart systemd-journald"', text)  # a drop-in takes effect only after the restart
+
+    def test_the_two_phase_paragraph_is_below_the_template_table_not_inside_it(self):
+        lines = read(os.path.join(ROOT, "docs", "HOSTED-PORTAL-DEPLOYMENT.md")).splitlines()
+        at = [i for i, l in enumerate(lines) if l.startswith("**Log retention in two phases")]
+        self.assertEqual(len(at), 1)
+        self.assertEqual(lines[at[0] - 1], "")
+        self.assertTrue(lines[at[0] - 2].startswith("| `imperium/imperium-verify-commit.sh`"), "the paragraph must follow the table's last row")
+        self.assertIn("SystemMaxFiles", lines[at[0]])
+        self.assertIn("systemctl restart systemd-journald", lines[at[0]])
 
 
 class PathsAndNames(unittest.TestCase):
