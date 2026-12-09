@@ -23,6 +23,11 @@ def digits_in(base):
     return "".join(chr(base + int(c)) for c in SHAPED)
 
 
+def circled_negative(digit):
+    """A dingbat digit (U+2776 to U+277E for 1 to 9, U+24FF for 0): a digit that has no compatibility form, so NFKC leaves it as it is."""
+    return chr(0x2776 + digit - 1) if digit else chr(0x24FF)
+
+
 # The same made-up id written to look like something else (issue 359), every one built from parts: other digits, a separator between the
 # digits, a zero-width or other format character inside the run, and a mix. Each is an id to a reader and must be dropped like the plain one.
 LOOKALIKES = {
@@ -45,6 +50,20 @@ LOOKALIKES = {
     "a soft hyphen inside": SHAPED[:5] + chr(0xAD) + SHAPED[5:],
     "full-width digits and a dash": digits_in(0xFF10)[:7] + "-" + digits_in(0xFF10)[7:],
     "a mix of scripts and a space": digits_in(0x0660)[:5] + SHAPED[5:12] + " " + digits_in(0xFF10)[12:],
+    "dingbat digits": "".join(circled_negative(int(c)) for c in SHAPED),
+    "a circled number for two digits, 16 characters": SHAPED[:4] + chr(0x246A) + SHAPED[6:],  # NFKC makes it 17 digits
+    "a comma inside": SHAPED[:7] + "," + SHAPED[7:],
+    "a slash inside": SHAPED[:7] + "/" + SHAPED[7:],
+    "an apostrophe inside": SHAPED[:7] + "'" + SHAPED[7:],
+    "a colon inside": SHAPED[:7] + ":" + SHAPED[7:],
+    "a Hangul filler inside": SHAPED[:7] + chr(0x3164) + SHAPED[7:],
+    "a combining accent after a digit": SHAPED[:7] + chr(0x0301) + SHAPED[7:],
+    "a variation selector after a digit": SHAPED[:7] + chr(0xFE0F) + SHAPED[7:],
+    "a combining keycap after a digit": SHAPED[:7] + chr(0x20E3) + SHAPED[7:],
+    "a combining grapheme joiner inside": SHAPED[:7] + chr(0x034F) + SHAPED[7:],
+    "a control character inside": SHAPED[:7] + chr(1) + SHAPED[7:],
+    "a tab inside": SHAPED[:7] + chr(9) + SHAPED[7:],
+    "a symbol inside": SHAPED[:7] + chr(0x2022) + SHAPED[7:],
 }
 # texts that are not an id and must stay as they are: too few digits, another start, digits apart by a word, ordinary numbers
 KEPT = ("Camp 12 - 34", "Base 2026-12-08", "555 123 4567", "7656118" + "-0123456789", "7656119" + " 012345678", SHAPED[:16],
@@ -307,7 +326,7 @@ class Cleaner(unittest.TestCase):
         """Issue 359: the same digits in another script, with a space, dash, dot or underscore between them, or with a zero-width character
         inside the run, are an id to a reader. Every cleaner drops the whole text (never a cut of it), alone or inside a longer name."""
         for what, text in LOOKALIKES.items():
-            for name in (text, "Camp " + text, text + " Camp", "  " + text + "  ", "x" * 75 + text):
+            for name in (text, "Camp " + text, text + " Camp", " x " + text + " y ", "x" * 75 + text):
                 with self.subTest(what, name=name[:12]):
                     self.assertIsNone(console_api._text(name), what)
                     self.assertIsNone(console_api._text(name, 400), what)
@@ -339,6 +358,10 @@ class Cleaner(unittest.TestCase):
     def test_the_two_checks_agree_on_every_sample(self):
         for text in list(LOOKALIKES.values()) + list(KEPT) + [SHAPED, "Camp " + SHAPED, "", " ", "x" * 300]:
             self.assertEqual(console_api.id_shaped(text), build_hosted.id_shaped(text), text)
+        # the two copies are one function: the same source text but for the name of the shape each holds (so a change to one alone fails here)
+        import inspect
+        same = lambda module, shape: inspect.getsource(module.id_shaped).replace(shape, "SHAPE")
+        self.assertEqual(same(console_api, "STEAM_TEXT"), same(build_hosted, "STEAM_ID"))
         self.assertEqual(console_api._BETWEEN_DIGITS.pattern, build_hosted._BETWEEN_DIGITS.pattern)
 
     def test_the_tools_that_only_accept_an_id_take_none_of_the_lookalikes(self):

@@ -63,21 +63,26 @@ STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same s
 
 
 # An id written to look like something else is still an id to a reader (issue 359): other digits (full-width, Arabic-Indic and the like), a
-# space, dash, dot or underscore between the digits, or a zero-width or other format character inside the run. The text is tested again
-# as a normalised copy: NFKC, every kind of digit as 0-9, format characters taken out, and the separators between digits taken out.
+# space, dash, dot, comma or any other mark between the digits, or a zero-width, combining or other invisible character inside the run. The
+# text is tested again as a normalised copy: NFKC, every digit as 0-9, marks and invisible characters taken out, and whatever is no letter
+# between two digits taken out.
 # console_api.id_shaped and build_hosted.id_shaped are the same function (tests/test_collector_shaped_names.py pins the two together).
-_BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[\s._\-\u2010-\u2015\u2212]+(?=[0-9])")
+_BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[\W_\u115f\u1160\u3164\uffa0]+(?=[0-9])")  # anything but a letter or a digit (and the blank Hangul letters)
 
 
 def id_shaped(value):
-    """True when the text holds the shape of a platform id as written, or once it is written plainly (see above). Not a text: False."""
-    if not isinstance(value, str) or len(value) < 17:  # the shape is 17 digits at least
+    """True when the text holds the shape of a platform id as written, or once it is written plainly (see above): NFKC, a digit of any
+    script (or style) as 0-9, marks and format and control characters taken out, then anything that is no letter between two digits taken
+    out. Not a text: False. Not covered: a reversed id (behind a right-to-left override) and letters written for digits (O, l)."""
+    if not isinstance(value, str):
         return False
     if STEAM_ID.search(value):
         return True
-    plain = "".join("" if unicodedata.category(c) == "Cf" else str(unicodedata.decimal(c)) if unicodedata.category(c) == "Nd" else c
-                    for c in unicodedata.normalize("NFKC", value))
-    return bool(STEAM_ID.search(_BETWEEN_DIGITS.sub("", plain)))
+    text = unicodedata.normalize("NFKC", value)
+    if not text.isascii():
+        text = "".join("" if unicodedata.category(c) in ("Mn", "Me", "Cf", "Cc") else
+                       str(unicodedata.digit(c, "")) if c.isdigit() else c for c in text)
+    return bool(STEAM_ID.search(_BETWEEN_DIGITS.sub("", text)))
 
 
 def _norm(key):
