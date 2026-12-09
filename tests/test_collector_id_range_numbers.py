@@ -183,7 +183,9 @@ class Amounts(unittest.TestCase):
         with open(os.path.join(HERE, "..", "tools", "console_api.py"), encoding="utf-8") as f:
             source = f.read()
         calls = [line.strip() for line in source.splitlines() if "_num(" in line and not line.lstrip().startswith(("#", "def _num", '"""'))]
-        self.assertEqual(calls, ["n = _num(value)"])
+        # the amount helper's own call, and the one place that asks whether a figure existed before it was dropped (a cargo stack's grade)
+        self.assertEqual(calls, ['if quantity is None or quantity < 0 or (grade is None and _num(slot.get("qualityLevel")) is not None):',
+                                 "n = _num(value)"])
 
     def test_the_landsraad_goal_and_progress_and_the_other_server_figures_in_the_range_are_left_out(self):
         board = copy.deepcopy(fake_console.LANDSRAAD)
