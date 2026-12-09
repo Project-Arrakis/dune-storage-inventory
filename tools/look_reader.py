@@ -21,6 +21,8 @@ or backpack row is read or kept.
 """
 import json, os, re, shutil, subprocess, threading, time
 
+import console_api
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 QUERY_FILE = os.path.join(os.path.dirname(HERE), "deploy", "look-db", "look_of.sql")
 
@@ -39,7 +41,7 @@ SLOW = 4                  # seconds: an odd answer that took this long counts as
 REFUSED = "the look database answers but refuses the read, or its answers are odd: if every player is affected, run deploy/look-db/look-role.sql again (the look settings stay Not reported)"
 PAUSED = "the look database is not answering: the look settings are skipped for a while (the tab says Not reported)"
 RESUMED = "the look database answers again"
-STEAM = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform id: a value that holds one is never kept (the hosted build refuses it)
+STEAM = console_api.STEAM_TEXT  # the shape of a 17-digit platform id, the one every tool shares: a value that holds one is never kept
 KEY = re.compile(r"[A-Za-z0-9_]{1,120}")
 SWATCH = re.compile(r"[A-Za-z0-9_ .\-]{1,80}")
 KINDS = ("worn", "hotbar")
