@@ -174,11 +174,15 @@ SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns 
 #   a request without a session is charged one small bucket of its client ("anon") and then "anon_all";
 #   "login_all" is the shared budget of starting a sign-in; "callback_all" is the shared budget of the way back from Steam, and a request draws
 #   on it only by using up a state: the one in the browser's cookie, made here, fresh and unused (Pilot.claim_state).
+#   "malformed" and "malformed_all" are the buckets of the library's own error answers (a bad request line, a target or header that is too
+#   long, a method it does not know: 400, 414, 431, 501), counted by the connecting address because the headers may not be read yet; no
+#   other answer draws on them (Handler.send_error, issue 315);
 #   A bucket is empty only for the class it serves.
 DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0),
                   "static": (400, 40.0), "static_all": (1200, 200.0), "anon": (30, 0.5), "player": (150, 5.0), "player_static": (400, 40.0),
                   "player_none": (120, 2.0), "none_all": (200, 20.0),
-                  "anon_all": (400, 40.0), "login_all": (400, 40.0), "callback_all": (100, 10.0)}
+                  "anon_all": (400, 40.0), "login_all": (400, 40.0), "callback_all": (100, 10.0),
+                  "malformed": (30, 0.5), "malformed_all": (400, 40.0)}
 # IPv6 clients. One household holds a whole /64, but one rented host holds a /56 or a /48, which would look like 256 or 65,536 clients. When at least
 # NET56_SPREAD different /64 networks of one /56 have been seen in the last NET_WINDOW seconds they are counted as one client (the /56); when at least
 # NET48_SPREAD different /64 networks of one /48 have, as one client (the /48). Only networks that sent a request are counted; nothing is kept but
@@ -1777,11 +1781,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
     log_error = log_request = log_message
 
     def send_error(self, code, message=None, explain=None):
-        """The library's own error pages (a bad request line, 414, 431, 501) would carry no security headers and no log line."""
+        """The library's own error pages (a bad request line, 414, 431, 501) would carry no security headers and no log line.
+        Charged too (issue 315). The headers may not be read yet, so the client is not known: the CONNECTING address is what is counted, in
+        buckets of their own ("malformed", "malformed_all") that nothing but these answers draws on. A direct client is therefore limited as
+        itself, and when the connecting address is the front door's (--trusted-proxy), a flood of malformed requests passed on by the front can
+        only empty a bucket that no real request uses, so no visitor or signed-in player is ever refused because of it; the one effect is that
+        the answer to a malformed request is then a 429 in place of the 400/414/431/501. Before the headers are complete the header deadline
+        (10 seconds) still cuts a connection that sends them slowly."""
         self.started, self.rid, self.logged = time.monotonic(), secrets.token_hex(4), False
         self.event, self.ref, self.err = "error", None, None
         self.close_connection = True
         self.request_version = "HTTP/1.0"  # an HTTP/0.9 request would otherwise get no status line and no headers at all
+        limiter = self.app.limiter
+        wait = limiter.allow("malformed", limiter.who(self.client_address[0]))
+        if wait is None:
+            wait = limiter.allow("malformed_all", "*")
+        if wait is not None:
+            return self.too_many(wait, None)
         try:
             phrase = http.HTTPStatus(code).phrase
         except ValueError:

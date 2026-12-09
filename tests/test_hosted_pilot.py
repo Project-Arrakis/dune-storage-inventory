@@ -1846,6 +1846,60 @@ class Hardening(unittest.TestCase):
         for line in env.logbuf.getvalue().strip().splitlines():
             self.assertRegex(line, hosted_pilot.Log.LINE)
 
+    def answer_of(self, env, data):
+        head, _, body = self.raw(env, data).partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        headers = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+        return int(lines[0].split(" ", 2)[1]), headers, body
+
+    def test_the_library_error_answers_are_charged_by_the_connecting_address_and_cannot_lock_anyone_out(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, malformed=(3, 0.0001), malformed_all=(10**6, 1e3)))
+        env.app.forwarded_header = "X-Real"  # this computer is the front door here: the connecting address is the front's, not a client's
+        player = Browser(env)
+        env.sign_in(player, STEAM_A)
+        host = b"Host: " + env.host.encode() + b"\r\n"
+        flood = [b"GARBAGE\r\n\r\n", b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n" + host + b"\r\n",
+                 b"GET / HTTP/1.1\r\n" + host + b"X: " + b"a" * 70000 + b"\r\n\r\n", b"FOO / HTTP/1.1\r\n" + host + b"\r\n", b"GARBAGE\r\n\r\n"]
+        codes, last = [], None
+        for data in flood:
+            status, headers, body = self.answer_of(env, data)
+            codes.append(status)
+            last = (status, headers, body)
+            self.assertNotIn(b"Error response", body)
+            self.assertNotIn("set-cookie", headers)
+            self.assertEqual(headers["cache-control"], "no-store")
+            for name, value in PINNED_HEADERS.items():
+                self.assertEqual(headers.get(name), value, name)
+            self.assertIn("default-src 'none'", headers["content-security-policy"])
+        self.assertEqual(codes, [400, 414, 431, 429, 429])  # the small limit of one connecting address, then the fixed 429
+        self.assertTrue(int(last[1]["retry-after"]) >= 1)
+        self.assertIn(hosted_pilot.ERROR_SENTENCES[429].encode(), last[2])
+        # nothing else draws on these buckets: a visitor, a signed-in player's page and data, and a sign-in start are served as before
+        self.assertEqual(Browser(env).get("/")[0], 200)
+        self.assertEqual(player.get("/portal/data/d1.json")[0], 200)
+        self.assertEqual(Browser(env).get("/login")[0], 302)
+        text = env.logbuf.getvalue()
+        self.assertTrue(self.wait_for(env, "event=limited status=429", 2), text)
+        for line in text.strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+        for word in ("127.0.0.1", "GARBAGE", "X-Real", "Traceback"):
+            self.assertNotIn(word, text)
+
+    def test_one_address_malformed_requests_do_not_use_up_the_limit_of_another_and_the_shared_one_is_counted(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, malformed=(2, 0.0001), malformed_all=(5, 0.0001)))
+
+        def library_answer(address):
+            handler = hosted_pilot.Handler.__new__(hosted_pilot.Handler)
+            handler.server, handler.client_address, handler.wfile = env.server, (address, 1), io.BytesIO()
+            handler.command, handler.requestline, handler.request_version = None, "", "HTTP/1.0"
+            handler.send_error(400)
+            return int(handler.wfile.getvalue().split(b" ", 2)[1])
+        self.assertEqual([library_answer("198.51.100.1") for _ in range(4)], [400, 400, 429, 429])
+        self.assertEqual([library_answer("198.51.100.2") for _ in range(2)], [400, 400])  # another address is not touched
+        self.assertEqual(library_answer("198.51.100.3"), 400)  # the shared one: 4 charged so far (an answer refused by its own address is not charged to it)
+        self.assertEqual(library_answer("198.51.100.4"), 429)  # the shared budget of everyone is empty
+        self.assertEqual(Browser(env).get("/")[0], 200)
+
     def test_a_forwarded_header_takes_the_last_line_and_last_value_over_a_real_socket(self):
         env = Env(self)
         browser = Browser(env)
