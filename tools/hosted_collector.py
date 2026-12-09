@@ -148,6 +148,11 @@ OPEN_REFRESH_MIN = 300         # a dataset the portal asks to have refreshed (th
 NEGATIVE = {"missing": 15 * 60, "unbuildable": 60 * 60, "refused": 24 * 3600, "retry": 15 * 60}  # seconds a failed Steam id is not tried again
 MAX_BLIPS = 3                # times one player's build (or one dataset's refresh) may end the whole pass on a console failure before it is set aside
 MAX_BLIP_KEYS = 2000         # blip counters kept at most
+# What shows_less looks at (issue 328): the parts of a dataset that come from reads that are the same for every player (the market, the
+# Landsraad, the server): there an empty list is a failed read, not something the player lost; and the lists whose rows carry keys that a
+# failed read leaves out (a vehicle's cargo, a base's water), compared row by row.
+SERVER_PARTS = ("/player/market", "/player/landsraad", "/server")
+ROW_LISTS = ("/player/vehicles", "/player/bases")
 DATA_SIDE = ("TooLarge", "Unusable")  # why a build was refused for the player's own data; the hour's wait is for these alone, not for the console's answers
 
 
@@ -183,7 +188,7 @@ class TimeUp(Budget):
 
 # The one word of a skipped refresh (issue 89): the log line `refresh-skipped why=<word>` names exactly one of these and nothing else.
 SKIP_REASONS = ("NotListed", "ReadsRanOut", "NameMoved", "TooLarge", "ConsoleAnswer", "Unusable", "Forgotten", "Degraded", "ConsoleFailed",
-                "SetAside", "TimeUp", "SlowDown")
+                "SetAside", "TimeUp", "SlowDown", "Poorer")
 
 
 class Unbuildable(Exception):
@@ -505,6 +510,7 @@ class Collector:
         self.unread = set()                      # actors whose profile the console could not answer in the last read_profiles
         self.profile_failed = {}                 # actor id -> the pass in which its profile read failed: not read again in that pass
         self.degraded_taken = False              # the last build_dataset left out an optional part that keeps failing (see accept_degraded)
+        self.shrunk = {}                         # dataset file name -> [passes in a row its new file showed less than the old one, the pass of the last] (see shows_less); the counts are saved in workdir, so a restart does not start them again
         self.cut_key = None                      # the work in hand when the last pass ran out of time (see cut_short)
         self.sit_out = None                      # a request that was cut twice in a row: it misses the next pass, so the others and the refreshes run
         self.cuts = {}                           # hash of a Steam id -> passes in which its build, with the pass to itself, ran out of time
@@ -601,13 +607,18 @@ class Collector:
                 value = json.load(f)
             queue = value["queue"]
             built = value["built"]
-            if value.get("v") != 1 or set(value) != {"v", "queue", "built"} or not isinstance(queue, list) or not isinstance(built, dict):
+            if value.get("v") != 1 or set(value) - {"shrunk"} != {"v", "queue", "built"} or not isinstance(queue, list) or not isinstance(built, dict):
+                raise ValueError("shape")
+            shrunk = value.get("shrunk", {})  # absent in a file an earlier version wrote
+            if not isinstance(shrunk, dict):
                 raise ValueError("shape")
             self.queue = [{"s": q["s"], "t": q["t"]} for q in queue if isinstance(q, dict) and set(q) == {"s", "t"}
                           and isinstance(q["s"], str) and STEAM_ID.fullmatch(q["s"]) and type(q["t"]) is int][:MAX_QUEUE]
             self.built = {t: {"actor": b["actor"], "at": b["at"]} for t, b in built.items()
                           if build_hosted.TOKEN_FILE.fullmatch(t) and isinstance(b, dict) and set(b) == {"actor", "at"}
                           and isinstance(b["actor"], str) and console_api.is_id(b["actor"]) and type(b["at"]) is int}
+            # pass 0 is never a pass of this process (run_once counts from 1), so a saved count is always one more pass when it is met again
+            self.shrunk = {t: [n, 0] for t, n in shrunk.items() if t in self.built and type(n) is int and 0 < n < MAX_BLIPS}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
@@ -615,6 +626,8 @@ class Collector:
 
     def save_state(self):
         value = {"v": 1, "queue": self.queue[:MAX_QUEUE], "built": self.built}
+        if self.shrunk:
+            value["shrunk"] = {t: n[0] for t, n in self.shrunk.items() if t in self.built}
         hosted_pilot.atomic_write(os.path.join(self.workdir, STATE_FILE), json.dumps(value).encode("utf-8"), 0o600)
 
     def save_built(self):
@@ -769,7 +782,14 @@ class Collector:
 
         A file that cannot be read is not deleted with its asks (issue 327): it stays, and is tried again, for SPOOL_KEEP_PASSES passes in a
         row (the portal creates the file and then sets its mode, and a read can fail for a moment); after that it is set aside under one fixed
-        name (set_aside), where the operator can look at it, and the pass goes on. Each such failure is a failing pass (spool_event)."""
+        name (set_aside), where the operator can look at it, and the pass goes on. Each such failure is a failing pass (spool_event).
+
+        A file that grew while it was being read, or while the queue was being saved, is read again from where it stood before the last read
+        (issue 241); the files that grew are looked at again after each save, SPOOL_REREADS reads in all. A file is deleted right after a
+        save that no growth followed, so what is left is an append that lands between the last size check and the delete (from a portal
+        process that opened the file more than a whole pass earlier and stalled until then), and, for a writer that never stops, whatever
+        it writes after the last of the SPOOL_REREADS reads. A bad line first met in a re-read is not counted in `refused` (the overlap of
+        two reads could count one twice)."""
         try:
             with os.scandir(self.spool) as entries:
                 names = sorted(e.name for e in itertools.islice(entries, SPOOL_SCAN) if hosted_spool.held_offset(e.name) is not None)
@@ -779,17 +799,32 @@ class Collector:
             return 0, 0
         kept = refused = 0
         paths, unread = [os.path.join(self.spool, name) for name in names], []
-        for path in paths:
-            more, extra, lost = self.take_tail(path, now)
-            kept, refused = kept + more, refused + extra
-            if lost:
-                unread.append(path)
+        looked = {path: None for path in paths}  # the size each file had when it was last read from; None: not read yet (the first read starts at byte N)
         saved = True
-        try:
-            self.save_state()
-        except OSError:
-            self.spool_event("StateNotSaved")
-            saved = False
+        for rounds in range(SPOOL_REREADS):
+            new = False
+            for path in paths:
+                if path in unread:
+                    continue
+                size = self.spool_size(path)
+                if looked[path] is not None and (size is None or size <= looked[path]):
+                    continue  # nothing came after the last read
+                more, extra, lost = self.take_tail(path, now, looked[path])
+                kept, refused = kept + more, refused + extra
+                if lost:
+                    unread.append(path)  # a file that could not be read stays, whatever else happens
+                    continue
+                looked[path], new = size if size is not None else 0, True
+            if rounds and not new:
+                break  # nothing grew since the last save
+            try:
+                self.save_state()
+            except OSError:
+                self.spool_event("StateNotSaved")
+                saved = False
+                break
+            if not new:
+                break
         if not saved or unread:
             self.held_kept += 1
             if self.held_kept < SPOOL_KEEP_PASSES:
@@ -808,16 +843,19 @@ class Collector:
                 self.discard(path)
         return kept, refused
 
-    def take_tail(self, path, now):
-        """Read a held file from the byte its name says and put the asks into the queue (not saved here). Returns (added, refused, lost):
-        lost is True when a PLAIN file could not be read, so its asks are not in the queue and the file must not be deleted unread (a link, a
-        pipe or a folder in its place is not a file of ours and is never kept)."""
+    def take_tail(self, path, now, start=None):
+        """Read a held file from byte `start` (default: the byte its name says) and put the asks into the queue (not saved here). Returns
+        (added, refused, lost): lost is True when a PLAIN file could not be read, so its asks are not in the queue and the file must not be
+        deleted unread (a link, a pipe or a folder in its place is not a file of ours and is never kept). A read from `start` does not count
+        the bad lines it meets (see held_over)."""
         asks, refused, lost = [], 0, False
         try:
-            asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)))
+            asks, refused = hosted_spool.read_asks(path, now, hosted_spool.held_offset(os.path.basename(path)) if start is None else start)
         except OSError:
             self.spool_event("Unreadable")
             refused, lost = 1, self.spool_size(path) is not None
+        if start is not None:
+            refused = 0
         more, extra = self.take_in(asks, now)
         return more, refused + extra, lost
 
@@ -1400,6 +1438,7 @@ class Collector:
         """Drop a dataset from the refresh list for good (until a restart): the portal's files no longer support it."""
         self.skipped("Forgotten")
         self.blips.pop(("t", token), None)
+        self.shrunk.pop(token, None)
         self.built.pop(token, None)
         self.dropped.add(token)
 
@@ -1486,14 +1525,31 @@ class Collector:
             # the third try of an optional part that keeps failing, but the old file shows something this one has not: it stays
             self.skipped("SetAside")
             return None
+        poorer = self.shows_less(text, path)  # also for the third try of a failing optional part: its own check (no_poorer) does not see a failed read that is the same for every player
+        if poorer:
+            # Every refresh is compared with the file it would replace (issue 328), not only after a counted console failure: an optional
+            # read the console answers with a refusal or "not available", or a failed read that is the same for every player (the market, the
+            # Landsraad), leaves a part out without any failure being counted. The old file stays and the pass goes on; after MAX_BLIPS passes
+            # in a row the new file is taken, as the degraded path does (the part may really be gone).
+            seen = self.shrunk.get(token)
+            count = (seen[0] if seen else 0) + (0 if seen and seen[1] == self.pass_no else 1)
+            self.shrunk[token] = [count, self.pass_no]
+            if count < MAX_BLIPS:
+                self.skipped("Poorer")  # the old, complete file stays
+                return None
+        else:
+            self.shrunk.pop(token, None)
         state = self.portal_state()  # again, just before the file is replaced
         _, rows = self.link_table()  # and the link table: the build may have taken a long time
         if token in state[0] or self.tombstoned(sid, state) or not self.sound_row(rows, token, sid) or not os.path.isfile(path):
             return False
         taken = self.degraded_taken
         hosted_pilot.atomic_write(path, text, FILE_MODE)
+        self.shrunk.pop(token, None)
         if taken:
             self.log.emit("built-degraded")  # said once the file is written
+        if poorer:
+            self.log.emit("built-poorer")  # likewise: the third pass in a row, the file is replaced by one that shows less
         return True
 
     @staticmethod
@@ -1524,6 +1580,58 @@ class Collector:
         except (OSError, ValueError, RecursionError):
             return False
         return old is not None and new is not None and old <= new
+
+    @staticmethod
+    def outline(data):
+        """(paths, rows, row_keys) of a dataset, for shows_less. paths: every key path in it, as "/player/overview/guild", with "[]" for a
+        list's rows ("/player/vehicles[]/fuel_percent"; a list that has rows adds its own "[]" path). rows: for every list path, how many rows
+        there are in all (the rows of a list inside a list are added up). row_keys: for the lists of ROW_LISTS, how many rows carry each key."""
+        paths, rows, row_keys = set(), collections.Counter(), collections.Counter()
+
+        def walk(value, path):
+            if isinstance(value, dict):
+                for key, inner in value.items():
+                    paths.add(path + "/" + key)
+                    walk(inner, path + "/" + key)
+            elif isinstance(value, list):
+                rows[path] += len(value)
+                if value:
+                    paths.add(path + "[]")
+                for row in value:
+                    if path in ROW_LISTS and isinstance(row, dict):
+                        row_keys.update((path, key) for key in row)
+                    walk(row, path + "[]")
+
+        walk(data, "")
+        return paths, rows, row_keys
+
+    def shows_less(self, text, path):
+        """True when the dataset `text` shows less than the dataset file at `path`, which it is about to replace: a key path the file has and
+        the text has not, or fewer rows of a vehicle or a base that carry a key. Not counted: what a list that has fewer rows than before
+        no longer holds (a vehicle sold, an item used up, are the player's own changes), except in the parts that come from reads that are
+        the same for every player (SERVER_PARTS), where an empty list is a failed read. False for a file that cannot be read as a dataset: a
+        placeholder or a damaged file is replaced at once."""
+        try:
+            old = read_plain_json(path, MAX_DATASET)
+            new = json.loads(text)
+            if not isinstance(old, dict) or not isinstance(old.get("player"), dict):
+                return False
+            old_paths, old_rows, old_keys = self.outline(old)
+            new_paths, new_rows, new_keys = self.outline(new)
+        except (OSError, ValueError, RecursionError):
+            return False
+        for lost in old_paths - new_paths:
+            if any(lost == part or lost.startswith((part + "/", part + "[")) for part in SERVER_PARTS):
+                return True
+            lists = [lost[:i] for i in range(len(lost)) if lost.startswith("[]", i)]  # the lists the key sits in (each is a path)
+            if lists and lists[0] not in ROW_LISTS:
+                continue  # a key that no row of some other list carries any more: rows differ from one refresh to the next (an item swapped), the list is not less
+            if not any(new_rows[l] < old_rows[l] for l in lists):
+                return True
+        for (section, key), count in old_keys.items():
+            if new_keys[(section, key)] < count - max(0, old_rows[section] - new_rows[section]):
+                return True
+        return False
 
     def scrub_old_datasets(self):
         """Take the positions out of the datasets an earlier version of this collector built (they carry x and y and `mapEnabled: true`), in

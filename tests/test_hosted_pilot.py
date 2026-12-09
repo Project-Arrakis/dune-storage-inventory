@@ -3032,6 +3032,12 @@ class SessionBudgets(unittest.TestCase):
         self.assertLess(self.level(env, name), 1, "the shared bucket is empty")
         self.assertGreater(seen[429], 0)
 
+    def drained(self, env):
+        """Waits until the server has given back every in-flight place. A place is given back when the exchange is over (the handler's finish),
+        which is after the answer was written, so a client that has just read an answer can run ahead of it (issue 356)."""
+        self.assertTrue(wait_until(lambda: not (env.server.in_flight or env.server.in_flight_players or env.server.in_flight_static)),
+                        (env.server.in_flight, env.server.in_flight_players, env.server.in_flight_static))
+
     def player_is_unharmed(self, env, a):
         self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
         self.assertEqual(a.get("/portal/data/profile.json")[0], 200)
@@ -3199,9 +3205,11 @@ class SessionBudgets(unittest.TestCase):
 
     def test_a_players_in_flight_places_are_counted_by_their_own_64(self):
         env, a = self.fresh()
+        env.app.limiter.clock = lambda: 1.8e9 + 43200  # a clock that stands still at 20:00 UTC (1.8e9 + 12 hours): the key holds the day, which must not change in the middle
         folded = ["2001:db8:ee:%x00::1" % n for n in range(hosted_pilot.NET48_SPREAD + 2)]
         for address in folded:
             self.at(env, "/nothing", address)
+        self.drained(env)  # the last answers are read, but their places are given back a moment later: count from none held (issue 356)
         key = env.app.limiter.who(folded[-1])  # the key visitors of the /48 hold their places under
         for _ in range(env.server.per_client):
             self.assertTrue(env.server.enter_client(key))
