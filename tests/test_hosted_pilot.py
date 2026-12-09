@@ -1309,6 +1309,50 @@ class PageFiles(unittest.TestCase):
         self.assertEqual(a.get("/portal/js/load.js")[0], 500)
         self.assertIn("err=PageChanged", env.logbuf.getvalue())
 
+    def test_no_message_of_the_hosted_classic_page_tells_a_player_to_run_a_local_script(self):
+        """Issue 335: the two messages of js/main.js and the empty page's list of steps said to run a local fetch script, which a hosted player does not have."""
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        with open(os.path.join(ROOT, "portal", "js", "main.js"), "rb") as f:
+            source = f.read()
+        self.assertEqual(source.count(b"Run python tools/fetch_servers.py again."), 2)  # if the page changes these messages, this test says so before a deployment does
+        status, headers, body = a.get("/portal/js/main.js")
+        self.assertEqual(status, 200)
+        text = body.decode()
+        self.assertNotIn("fetch_servers", text)
+        self.assertNotIn("python", text.lower())
+        self.assertIn('characters could not be read (${loaded.failed.join(", ")}). Ask the operator.`', text)
+        self.assertIn('empty("Your data was found but none of it could be read. Ask the operator.", true)', text)
+        self.assertEqual(body, source.replace(b"Run python tools/fetch_servers.py again.", b"Ask the operator."))  # and nothing else changed
+        status, headers, body = a.get("/portal/")
+        page = body.decode()
+        steps = re.findall(r'<ol class="steps">(.*?)</ol>', page, re.S)
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(re.findall(r"<li>(.*?)</li>", steps[0], re.S),
+                         ["Your data may not be ready yet, so reload this page in a few minutes.", "If nothing shows, ask the operator."])  # two plain sentences
+        self.assertNotRegex(page, r"(?i)python tools|fetch_servers|Run <code>")
+
+    def test_a_main_script_that_no_longer_says_what_the_server_changes_is_not_served(self):
+        line_a = b'(${loaded.failed.join(", ")}). Run python tools/fetch_servers.py again.`'
+        line_b = b"none of it could be read. Run python tools/fetch_servers.py again.\""
+        for why, text, status in (("both messages", line_a + b"\n" + line_b, 200), ("one missing", line_a + b"\n", 500), ("none", b"x\n", 500),
+                                  ("one twice", line_a + b"\n" + line_b + b"\n" + line_b, 500)):
+            env = Env(self)
+            folder = os.path.join(env.work, "portal", "js")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "main.js"), "wb") as f:
+                f.write(text)
+            env.app.portal_dir = os.path.join(env.work, "portal")
+            a = Browser(env)
+            env.sign_in(a, STEAM_A)
+            got, _, body = a.get("/portal/js/main.js")
+            self.assertEqual(got, status, why)
+            if status == 200:
+                self.assertNotIn(b"fetch_servers", body, why)
+            else:
+                self.assertIn("err=PageChanged", env.logbuf.getvalue(), why)
+
     def test_a_client_over_its_own_limit_does_not_spend_the_shared_one(self):
         env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(1, 0.0001), login_all=(10, 0.0001)))
         b = Browser(env)

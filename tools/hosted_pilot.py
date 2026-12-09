@@ -107,6 +107,13 @@ BRAND = ((b"<title>Player Portal</title>", b"<title>Imperium</title>"),
          # a way back to the signed-in home, where Sign out is (a POST with a token, so it stays there)
          (b'<span class="pill ro cut">Read-only view</span>', b'<a class="btn cut quiet" href="/">Imperium home</a><span class="pill ro cut">Read-only view</span>'))
 LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</li>")  # the one line that tells a visitor to run a local script
+# The same page also tells a person to run a local script in two messages of js/main.js (a character that could not be read, and none of them) and the empty page's
+# list of two steps says "Reload this page." after the line above. Hosted, every one of them is the operator's to fix (issue 335). Each text is replaced exactly once or
+# the page is not served at all, like the lines above.
+MAIN_JS_LINES = ((b'(${loaded.failed.join(", ")}). Run python tools/fetch_servers.py again.`', b'(${loaded.failed.join(", ")}). Ask the operator.`'),
+                 (b"none of it could be read. Run python tools/fetch_servers.py again.\"", b"none of it could be read. Ask the operator.\""))
+LOCAL_STEP_TEXT = b"<li>Your data may not be ready yet, so reload this page in a few minutes.</li>"  # replaces LOCAL_STEP: the first of the empty page's two sentences
+LOCAL_STEP_LAST = (b"<li>Reload this page.</li>", b"<li>If nothing shows, ask the operator.</li>")  # and the second
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".json": "application/json", ".png": "image/png"}
 
@@ -206,8 +213,8 @@ def classic_names(portal_dir):
 
 
 def build_classic(portal_dir=PORTAL_DIR):
-    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so two
-    things are changed on the way out, exactly (OMIT in js/load.js, the BRAND lines and the one local step in index.html), and a file that no longer says
+    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so three
+    things are changed on the way out, exactly (OMIT in js/load.js; the BRAND lines and the local steps in index.html; the two "run a local script" messages of js/main.js), and a file that no longer says
     what is expected is not served at all: this raises ValueError and the caller answers 500 (a changed page is never guessed at). A file bigger than
     MAX_DATASET is refused too. Entries are `private, no-cache` with the SHA-256 of the bytes sent as a strong ETag."""
     table = {}
@@ -227,9 +234,17 @@ def build_classic(portal_dir=PORTAL_DIR):
                 if body.count(old) != 1:
                     raise ValueError("index.html no longer says what the server changes")
                 body = body.replace(old, new, 1)
-            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
+            body, steps = LOCAL_STEP.subn(LOCAL_STEP_TEXT, body)
             if steps != 1:
                 raise ValueError("index.html no longer has the one local step the server replaces")
+            if body.count(LOCAL_STEP_LAST[0]) != 1:
+                raise ValueError("index.html no longer has the one last step the server replaces")
+            body = body.replace(LOCAL_STEP_LAST[0], LOCAL_STEP_LAST[1], 1)
+        if name == "js/main.js":
+            for old, new in MAIN_JS_LINES:
+                if body.count(old) != 1:
+                    raise ValueError("js/main.js no longer says what the server changes")
+                body = body.replace(old, new, 1)
         ext = os.path.splitext(name)[1]
         table["/portal/" + name] = hosted_static.Entry("/portal/" + name, body, KINDS[ext], "classic", False, hashlib.sha256(body).hexdigest())
     return table
