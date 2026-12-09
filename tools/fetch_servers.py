@@ -60,8 +60,9 @@ def fetch_console_player_part(server):
         key = console_api.load_key(os.path.join(folder, "api.key"), config.get("keyEnv"))
         console = console_api.Console(config["url"], key, config.get("pin"), config.get("allowHttp", False))
         try:
-            data = console_api.player_status(console, config["character"], progress=notes.append)
-            tabs = (console_api.portal_player(console, config["character"], progress=notes.append)
+            actor = config.get("playerId")  # the id names the player; the name is only a search term (a namesake is never read, issue 299)
+            data = console_api.player_status(console, config["character"], progress=notes.append, actor_id=actor)
+            tabs = (console_api.portal_player(console, config["character"], progress=notes.append, actor_id=actor)
                     if servers.console_portal_path(server) else None)
         finally:
             console.close()
