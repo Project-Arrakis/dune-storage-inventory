@@ -96,6 +96,7 @@ class SavedAfterPublish(unittest.TestCase):
             hosted_collector.Collector.save_state = real
         self.assertEqual(counts["built"], 1, rig.logbuf.getvalue())
         self.assertNotIn("run-stopped", rig.logbuf.getvalue())  # the end of the pass saved it
+        self.assertIn("event=state-not-saved why=AfterPublish", rig.logbuf.getvalue())  # and the failed one was said
         self.assertEqual(set(self.new_process(rig).built), {r["dataset"] for r in rig.rows()})
 
     def test_the_state_is_saved_when_closing_the_reader_is_interrupted(self):
@@ -134,6 +135,24 @@ class SavedAfterPublish(unittest.TestCase):
         self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
         self.assertTrue(lines[0].endswith("event=adopt-skipped why=SeveralCharacters"), lines[0])
         self.assertNotIn(row["dataset"], rig.logbuf.getvalue())
+        for _ in range(2):  # inside the wait: not said again on every pass
+            rig.now += rig.collector.list_ttl + 1
+            rig.run()
+        self.assertEqual(rig.logbuf.getvalue().count("event=adopt-skipped"), 1)
+
+    def test_a_player_with_several_characters_and_several_rows_is_not_adopted_and_the_collector_says_so(self):
+        """The issue's own case: a state that is lost with two rows in the link table (two characters) means no adoption, and one line says so."""
+        rig = Rig(self, refresh_hours=1)
+        two_characters(rig)
+        rig.ask(SID_A)
+        rig.run()
+        self.assertEqual(len(rig.rows()), 2)
+        rig.collector.built.clear()  # as if the state had been lost before it was saved
+        rig.run()
+        lines = [t for t in rig.logbuf.getvalue().splitlines() if "event=adopt-skipped" in t]
+        self.assertEqual(len(lines), 1, rig.logbuf.getvalue())
+        self.assertTrue(lines[0].endswith("event=adopt-skipped why=SeveralRows"), lines[0])
+        self.assertEqual(rig.collector.built, {})
         for _ in range(2):  # inside the wait: not said again on every pass
             rig.now += rig.collector.list_ttl + 1
             rig.run()

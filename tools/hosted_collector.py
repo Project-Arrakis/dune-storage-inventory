@@ -618,12 +618,14 @@ class Collector:
     def save_built(self):
         """Save the state right after a dataset was published (issue 326). The files are served from the moment the link table names them;
         if the process were killed before the pass ends, they would be served and unknown to the collector, and a player with several
-        characters is never adopted again. A save that fails here is not the end of the pass: the end of the pass saves again and says so
-        (run-stopped err=StateNotSaved) if that fails too."""
+        characters is never adopted again (a player with one is). What is left is the window between the link table's write (inside publish)
+        and this save: a kill in it still leaves served files unknown. A save that fails here is not the end of the pass: it says so in one
+        line (state-not-saved why=AfterPublish) and the end of the pass saves again, and says so too (run-stopped err=StateNotSaved) if that
+        fails."""
         try:
             self.save_state()
         except OSError:
-            pass
+            self.log.emit("state-not-saved", why="AfterPublish")
 
     # -- what the portal's files say ---------------------------------------------------------------------------
     def portal_state(self):
@@ -1289,8 +1291,12 @@ class Collector:
             if not (isinstance(sid, str) and STEAM_ID.fullmatch(sid) and isinstance(token, str) and build_hosted.TOKEN_FILE.fullmatch(token)):
                 continue
             if (token in self.built or token in self.dropped or token in state[0] or self.tombstoned(sid, state)
-                    or self.hash_of(sid) in self.adopt_skip or not self.sound_row(rows, token, sid, single=True)
-                    or not os.path.isfile(os.path.join(self.datasets, token))):
+                    or self.hash_of(sid) in self.adopt_skip or not os.path.isfile(os.path.join(self.datasets, token))):
+                continue
+            if not self.sound_row(rows, token, sid, single=True):
+                if self.sound_row(rows, token, sid):  # sound, but the Steam id has several rows (a player with several characters): which dataset is which cannot be told
+                    self.adopt_skip[self.hash_of(sid)] = now + max(self.refresh, 3600)
+                    self.log.emit("adopt-skipped", why="SeveralRows")  # at most once per wait: these datasets are not refreshed until the collector builds them again
                 continue
             todo[sid] = token
         if not todo:
