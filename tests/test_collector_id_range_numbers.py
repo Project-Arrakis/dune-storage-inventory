@@ -12,7 +12,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..", "tools"), os.path.join(HERE, "..")]
 
-import build_hosted, console_api, fake_console  # noqa: E402
+import build_hosted, console_api, fake_console, hosted_collector  # noqa: E402
 from test_hosted_collector import SID_A, Rig  # noqa: E402
 
 ID_NUMBER = int("76561190" + "123456789")  # inside the range of platform ids (made up)
@@ -291,6 +291,137 @@ class Amounts(unittest.TestCase):
         self.fake.override["/api/exchange/items"] = (200, {"capabilities": {"exchange": True}, "rows": ROWS(7), "totalItems": ID_TEXT,
                                                           "totalCount": ID_TEXT, "categories": []})
         self.assertEqual(console_api._exchange_items(self.console())["itemsTotal"], 7)  # read to its end: the number read is the total
+
+
+class QuantityReads(unittest.TestCase):
+    """Issue 379: a stack's quantity (and grade) read from a box goes through the amount helper, like every other number. One in the range
+    of platform ids leaves that item's row out and the box's total "not reported"; the other items, the other boxes and the dataset stay."""
+
+    def setUp(self):
+        self.fake = fake_console.FakeConsole()
+        self.addCleanup(self.fake.close)
+        self.fake.tabs = True
+
+    def console(self):
+        console = console_api.Console(self.fake.url, fake_console.KEY, sleep=lambda seconds: None)
+        self.addCleanup(console.close)
+        return console
+
+    def patch_box(self, slots, items=None):
+        """Box 987601 holds `slots` (the box's own answer) and lists `items` (the base's inventory answer)."""
+        for target, value in ((fake_console.SLOTS, {"987601": slots, "987603": fake_console.SLOTS["987603"]}),
+                              (fake_console.BOXES, {5: [dict(fake_console.BOXES[5][0], items=items if items is not None else slots)] + fake_console.BOXES[5][1:],
+                                                    6: fake_console.BOXES[6]})):
+            patch = mock.patch.dict(target, value, clear=True)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def storage(self, **kw):
+        feed = console_api.fetch(self.console(), "Tester", **kw)
+        self.assertNotIn(ID_TEXT, json.dumps(feed))
+        return feed, feed["player"]["storage"]
+
+    def test_the_reader_leaves_an_item_whose_quantity_is_in_the_range_unreported_and_reads_the_rest(self):
+        class Stub:
+            def __init__(self, slots):
+                self.slots = slots
+
+            def get(self, path, params=None):
+                return 200, {"supported": True, "found": True, "inventories": [{"slots": self.slots}]}
+
+        low = console_api.STEAM_LOW - 10
+        slots = [{"templateId": "Oil", "quantity": ID_NUMBER}, {"templateId": "Oil", "quantity": 4},
+                 {"templateId": "Blade", "quantity": 5, "qualityLevel": 2}, {"templateId": "Blade", "quantity": "6", "qualityLevel": "2"},
+                 {"templateId": "Rope", "quantity": ID_TEXT}, {"templateId": "Sand", "quantity": -3}, {"templateId": "Salt", "quantity": 1.5},
+                 {"templateId": "Ore", "quantity": low}, {"templateId": "Ore", "quantity": 20},  # usable one by one, the sum is in the range
+                 {"templateId": "Gem", "quantity": 1, "qualityLevel": ID_TEXT}]
+        found = console_api.stacks_by_grade(Stub(slots), "5", "1")
+        self.assertEqual(found[("Oil", 0)], [None, 2])
+        self.assertEqual(found[("Blade", 2)], [11, 2])
+        self.assertEqual([found[(t, 0)] for t in ("Rope", "Sand", "Salt", "Ore")], [[None, 1], [None, 1], [None, 1], [None, 2]])
+        self.assertEqual(found[("Gem", None)], [None, 1])  # a grade that is no number: not filed under grade 0, not shown with the number
+        self.assertNotIn(ID_TEXT, repr(found))
+
+    def test_a_box_with_one_such_quantity_loses_that_row_and_its_total_only(self):
+        for grades in (True, False):
+            with self.subTest(grades=grades):
+                rows = [{"templateId": "Oil", "quantity": ID_TEXT, "qualityLevel": 0}, {"templateId": "Dust", "quantity": 8, "qualityLevel": 0}]
+                self.patch_box(rows)
+                feed, storage = self.storage(grades=grades)
+                self.assertEqual([r["templateId"] for r in storage["items"]], ["Dust", "Blade"])  # the box's other item and the other base's box stay
+                self.assertEqual(storage["items"][0]["quantity"], 8)
+                first, empty, third = storage["containers"]
+                self.assertEqual((first["itemTypes"], "totalQuantity" in first), (2, False))  # the total is "not reported", never a sum of what is left
+                self.assertEqual((third["totalQuantity"], empty["totalQuantity"]), (1, 0))
+                self.assertEqual([w for w in feed["warnings"] if "left out because" in w],
+                                 ["1 item rows were left out because a quantity or a quality level in the console's answer was not a usable number."])
+
+    def test_a_box_with_a_usable_quantity_is_read_as_before(self):
+        feed, storage = self.storage()
+        self.assertEqual([(r["templateId"], r["quantity"]) for r in storage["items"]], [("Oil", 12), ("Blade", 1)])
+        self.assertEqual([c["totalQuantity"] for c in storage["containers"]], [12, 0, 1])
+        self.assertEqual([w for w in feed["warnings"] if "left out because" in w], [])
+
+    def test_the_collector_builds_the_dataset_with_such_a_quantity_in_both_box_readers(self):
+        rig = Rig(self)
+        patch = mock.patch.dict(fake_console.SLOTS, {"987601": [{"templateId": "OilAaa", "quantity": ID_TEXT, "qualityLevel": 0},
+                                                              {"templateId": "DustAaa", "quantity": 8, "qualityLevel": 0}]})
+        patch.start()
+        self.addCleanup(patch.stop)
+        patch = mock.patch.dict(fake_console.BOXES, {5: [{"placeableId": "987601", "name": "BoxAaa", "typeName": "Medium Storage",
+                                                         "items": [{"templateId": "OilAaa", "quantity": ID_NUMBER}]}]})
+        patch.start()
+        self.addCleanup(patch.stop)
+        rig.ask(SID_A)
+        counts = rig.run()
+        self.assertEqual((counts["built"], counts["dropped"]), (1, 0), rig.logbuf.getvalue())
+        (row,) = rig.rows()
+        with open(os.path.join(rig.datasets, row["dataset"]), encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn(ID_TEXT, text)
+        self.assertEqual(build_hosted.forbidden_keys(json.loads(text)), [])
+        (box,) = json.loads(text)["player"]["storage"]["bases"][0]["containers"]
+        self.assertEqual([(i["item"], i["quantity"]) for i in box["items"]], [("DustAaa", 8)])
+
+    def test_a_status_answer_with_a_dropped_population_keeps_both_keys_not_reported(self):
+        """The refresh-never-poorer check compares key paths: a dropped figure that took its key with it held every dataset for two passes."""
+        def info(population):
+            self.fake.override["/api/server/status"] = (200, {"data": {"summary": {"title": "T", "overall": "Ready", "population": population}}})
+            return console_api._server_info(self.console())
+
+        self.assertEqual(info({"current": 3, "capacity": 40})["status"]["playersOnline"], 3)
+        for population in ({"current": ID_NUMBER, "capacity": 40}, {"current": 3, "capacity": ID_TEXT}, {"current": -ID_NUMBER, "capacity": ID_NUMBER},
+                           {}):
+            with self.subTest(population=population):
+                status = info(population)["status"]
+                self.assertIn("playersOnline", status)
+                self.assertIn("capacity", status)
+                self.assertNotIn(ID_TEXT, json.dumps(status))
+        status = info({"current": ID_NUMBER, "capacity": 40})["status"]
+        self.assertEqual((status["playersOnline"], status["capacity"], status["overall"]), (None, 40, "Ready"))
+
+    def test_a_refresh_whose_population_was_dropped_is_not_held_as_poorer(self):
+        rig = Rig(self, refresh_hours=24)
+        rig.fake.title = "Example Realm"  # a key that may read the server's status
+        rig.ask(SID_A)
+        rig.run()
+        (row,) = rig.rows()
+        path = os.path.join(rig.datasets, row["dataset"])
+        with open(path, encoding="utf-8") as f:
+            complete = f.read()
+        self.assertIn('"playersOnline": 3', complete)
+        rig.now += hosted_collector.OPEN_REFRESH_MIN + 1
+        rig.fake.override["/api/server/status"] = (200, {"data": {"summary": {"title": "T", "overall": "Ready", "region": "Europe", "mode": "Survival",
+                                                                          "population": {"current": ID_NUMBER, "capacity": ID_TEXT},
+                                                                          "serverIp": "x"},
+                                                           "gameServers": [{"map": "Survival_1", "status": "Ready", "uptime": "2d 4h"}]}})
+        rig.ask(SID_A)
+        self.assertEqual(rig.run()["refreshed"], 1, rig.logbuf.getvalue())  # taken at once: nothing was lost but the two figures' values
+        self.assertNotIn("refresh-skipped", rig.logbuf.getvalue())
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('"playersOnline": null', text)
+        self.assertNotIn(ID_TEXT, text)
 
 
 class Collector(unittest.TestCase):

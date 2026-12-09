@@ -2678,6 +2678,44 @@ class ConsoleTrouble(unittest.TestCase):
         hosted_collector.sweep_leftovers(folder)
         self.assertEqual(sorted(os.listdir(folder)), [".tmp-new", "keep.json"])
 
+    def test_every_pass_sweeps_the_leftover_temporary_files_of_every_shared_folder_and_touches_no_live_file(self):
+        rig = Rig(self)
+        rig.start()  # the sweep at the start has run: what is planted now is for the pass to find
+        folders = [rig.datasets, os.path.dirname(rig.links), rig.spool, os.path.dirname(rig.state), rig.workdir]
+        old = rig.now - hosted_collector.STALE_TMP - 60
+        for round_ in (1, 2):  # a leftover that arrives between two passes is swept at the next one
+            leftovers, keep = [], []
+            for n, folder in enumerate(folders):
+                stale, future, live, ahead = (os.path.join(folder, ".tmp-%s%d%d" % (kind, round_, n)) for kind in ("stale", "future", "live", "ahead"))
+                other = os.path.join(folder, "other%d%d.json" % (round_, n))
+                for path in (stale, future, live, ahead, other):
+                    with open(path, "wb") as f:
+                        f.write(b'{"links": []}')
+                os.utime(stale, (old, old))
+                os.utime(other, (old, old))
+                os.utime(future, (rig.now + 30 * 86400,) * 2)  # a time set far ahead (past a day) does not keep a file
+                os.utime(ahead, (rig.now + 2 * 3600,) * 2)  # two hours ahead is a clock stepped back, not a leftover: a write under way stays
+                leftovers += [stale, future]
+                keep += [live, ahead, other]
+            self.assertEqual(rig.run()["built"], 0)
+            self.assertEqual([p for p in leftovers if os.path.lexists(p)], [])
+            self.assertEqual([p for p in keep if not os.path.exists(p)], [])  # a fresh temporary file (a write under way) and every other name stay
+
+    def test_a_pass_that_cannot_use_the_console_still_sweeps_first(self):
+        rig = Rig(self)
+        collector = rig.start()
+        path = os.path.join(rig.datasets, ".tmp-killed")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        old = rig.now - hosted_collector.STALE_TMP - 60
+        os.utime(path, (old, old))
+        collector.make_reader = lambda: (_ for _ in ()).throw(OSError("no console"))
+        try:
+            collector.run_once()
+        except Exception:
+            pass
+        self.assertFalse(os.path.exists(path))
+
     @unittest.skipUnless(hasattr(os, "fchmod"), "needs file modes")
     def test_a_file_is_made_group_readable_only_when_it_is_complete(self):
         folder = tempfile.mkdtemp()
