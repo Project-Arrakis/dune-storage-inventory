@@ -1,6 +1,6 @@
 # Releasing
 
-This repository follows meta Requirement 34 (one release scheme for every repository of the organization). This page is the portal's side of it: what the files are, what the maintainer runs, and what the host checks. The words *operator* (decides and approves), *maintainer* (runs the tag and release commands) and *Admin* (the GitHub role) are the requirement's.
+This repository follows the organization's release requirement, Requirement 34: one release scheme for every repository. This page is the portal's side of it: what the files are, what the maintainer runs, and what the host checks. The words *operator* (decides and approves), *maintainer* (runs the tag and release commands) and *Admin* (the GitHub role) are the requirement's.
 
 ## The scheme in short
 
@@ -34,9 +34,11 @@ Nothing below is run by this repository's automation except the workflow after t
    git fetch origin --tags
    python3 -I tools/release_check.py check --tag vX.Y.Z-beta.1 --ref <FULL_SHA> --pre-tag
    python3 -I tools/release_check.py notes --tag vX.Y.Z-beta.1 --ref <FULL_SHA>
+   gh api "repos/<OWNER>/<REPO>/commits/<FULL_SHA>/check-runs?per_page=100" --paginate > runs.json
+   python3 -I tools/release_check.py checks --json runs.json --require test
    ```
 
-   It must print `ok`. Tag creation is the last step: do it only when this passes and the candidate is ready to publish.
+   Each must print `ok` (or the notes). The pre-tag check also fails when the tag name is already taken: a tag is never moved, take the next number. The last command is the same check-run gate the workflow runs after the tag exists; a red or unfinished check there would leave a tag that cannot be released, so it is run here first. Tag creation is the last step: do it only when all of this passes and the candidate is ready to publish.
 3. **Tag the candidate** (Admin only, once the tag ruleset is on):
 
    ```
@@ -45,7 +47,7 @@ Nothing below is run by this repository's automation except the workflow after t
    ```
 
    The workflow creates a draft, writes the notes from the changelog section, and publishes a pre-release that is not Latest. If a step fails (an attach, the notes), fix the cause and run the workflow again from the Actions tab with the tag as input: it resumes the same draft and never moves the tag. A release that is already published is left alone.
-4. **Run the candidate on the test target** ([HOSTED-PORTAL-DEPLOYMENT.md](HOSTED-PORTAL-DEPLOYMENT.md), 7a, `--target test`), record the evidence, and the operator's acceptance in the release evidence file. A fix goes in as an ordinary PR that adds its line under the same `## [X.Y.Z]` section, and the next candidate (`-rc.N` after `-beta.N`) is tagged.
+4. **Run the candidate on the test target** ([HOSTED-PORTAL-DEPLOYMENT.md](HOSTED-PORTAL-DEPLOYMENT.md), 7a, `--target test`), record the evidence, and the operator's acceptance in the release evidence file. A fix goes in as an ordinary PR that adds its line under the same `## [X.Y.Z]` section, and the next candidate is tagged. A beta that is accepted is **not** promoted: its commit gets `-rc.1` (a second run on the test target, nothing changed), and a final is only ever cut from an `-rc.N`.
 5. **Promote**: the final is the same commit as the last accepted `-rc.N`.
 
    ```
@@ -54,14 +56,14 @@ Nothing below is run by this repository's automation except the workflow after t
    git push origin refs/tags/vX.Y.Z
    ```
 
-   The check refuses a final whose commit is not the commit of an existing `-rc.N` of the same version. The workflow attaches the candidate's assets to the final unchanged (it never rebuilds; the portal has no assets today), writes the same notes, and publishes it as Latest.
+   The check refuses a final whose commit is not the commit of an existing annotated `-rc.N` tag of the same version. The portal publishes no files today, so there is nothing to promote; the workflow stops instead of copying if a candidate ever has assets, because the checksum check of the promotion is not written yet. It writes the same notes and publishes the final as Latest.
 
 A production emergency may shorten only the time a candidate spends on the test target. It never skips the `-rc.N`, the same-commit rule or the evidence, and the shortening, its reason and the operator's approval are recorded in the evidence.
 
 ## Deploying (the operator)
 
-Production takes a final tag only; a test target also takes a candidate tag or a full commit id of `main`. On the host: `git fetch origin --tags`, `git checkout --detach <tag>`, then `sh deploy/imperium/imperium-verify-commit.sh <tag>` (production) or `... --target test <tag or id>`. The script prints the tag, the full commit id, whether it is on `origin/main` and the stage; it refuses a lightweight tag, a commit that is not on `origin/main`, a bare commit id or a candidate tag on production, and a checkout that is not exactly that commit. Rollback is the previous tag, written down at the last deploy. State outside git (the state file, the link table, the datasets, environment and key files) is not covered by a tag: back it up first, as section 9 of the deployment page says.
+Production takes a final tag only; a test target also takes a candidate tag or a full commit id of `main`. On the host: `git fetch origin --tags`, `git checkout --detach <tag>`, then `sh deploy/imperium/imperium-verify-commit.sh <tag>` (production) or `... --target test <tag or id>`. The script prints the tag, the full commit id, whether it is on `origin/main` and the stage; it refuses a lightweight tag, a commit that is not on `origin/main`, a bare commit id or a candidate tag on production, and a checkout that is not exactly that commit. The script resolves the tag twice and refuses it if the two answers differ. Rollback is the previous tag, written down at the last deploy; the script does not know it. The first tagged deploy has no previous tag: its rollback target is the bare commit id recorded before it (see the deployment page, step 0 and step 16), a one-time exception that ends with that deploy. State outside git (the state file, the link table, the datasets, environment and key files) is not covered by a tag: back it up first, as section 9 of the deployment page says.
 
 ## Not yet in place
 
-Signed tags, build-provenance attestations and an SBOM are on the security roadmap and not required yet; a tag gives traceability, not authenticity. The tag rulesets and "Immutable releases" are repository settings that the operator owns; the maintainer applies them once the first release has worked (the JSON is in meta pull request 137, Requirement 34). Until then the rule "never moved or deleted" is kept by hand.
+Signed tags, build-provenance attestations and an SBOM are on the security roadmap and not required yet; a tag gives traceability, not authenticity. The tag rulesets and "Immutable releases" are repository settings that the operator owns; the maintainer applies them once the first release has worked (the JSON is in the adoption pull request). Until then the rule "never moved or deleted" is kept by hand.

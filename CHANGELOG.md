@@ -2,13 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no version numbers or tags yet (releases will follow meta Requirement 34 and [docs/RELEASING.md](docs/RELEASING.md); the first release PR adds a `## [0.1.0] - date` section): each section is the day its changes were merged to `main` (the newest first), and `[Unreleased]` holds what is not merged yet. An entry that was overtaken by a later one says so at its end.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no version numbers or tags yet (releases will follow the organization's release requirement (Requirement 34) and [docs/RELEASING.md](docs/RELEASING.md); the first release PR adds a `## [0.1.0] - date` section): each section is the day its changes were merged to `main` (the newest first), and `[Unreleased]` holds what is not merged yet. An entry that was overtaken by a later one says so at its end.
 
 ## [Unreleased]
 
 ### Added
 
-- Release management (meta Requirement 34, issue 391), as code, tests and docs only; no tag or release is made by it: a `VERSION` file (the target version, never a stage); `tools/release_check.py` (the tag check, the pre-tag check, the release notes from the changelog, the check-run gate, the candidate behind a final); `.github/workflows/release.yml` (verify, then create or resume a draft release, notes from the changelog section, a final promotes the candidate's assets and never rebuilds, then publish; run by hand for an existing tag; alpha is never published); `docs/RELEASING.md`.
+- Release management (Requirement 34, issue 391), as code, tests and docs only; no tag or release is made by it: a `VERSION` file (the target version, never a stage); `tools/release_check.py` (the tag check, the pre-tag check, the release notes from the changelog, the check-run gate, the candidate behind a final); `.github/workflows/release.yml` (verify, then create or resume a draft release, notes from the changelog section, a final promotes the candidate's assets and never rebuilds, then publish; run by hand for an existing tag; alpha is never published); `docs/RELEASING.md`.
 
 ### Changed
 

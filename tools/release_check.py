@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The release checks of meta Requirement 34, for this repository. Standard library only; it reads git and files and changes nothing.
+"""The release checks of the organization's release requirement (Requirement 34), for this repository. Standard library only; it reads git and files and changes nothing.
 
   python3 -I tools/release_check.py check --tag vX.Y.Z[-stage.N] [--ref REF] [--pre-tag] [--default-branch origin/main]
   python3 -I tools/release_check.py notes --tag vX.Y.Z[-stage.N] [--ref REF]
@@ -29,7 +29,7 @@ OK_CONCLUSIONS = {"success", "skipped", "neutral"}
 
 def parse_tag(tag):
     """(core, stage, number) for a tag like v0.1.0-rc.2: ('0.1.0', 'rc', 2); a final gives ('0.1.0', None, None). None when the shape is wrong."""
-    m = TAG.match(tag or "")
+    m = TAG.fullmatch(tag or "")
     if not m:
         return None
     return "%s.%s.%s" % m.group(1, 2, 3), m.group(4), int(m.group(5)) if m.group(5) else None
@@ -69,7 +69,7 @@ def rc_tags(repo, core):
     found = {}
     for name in out.splitlines():
         parsed = parse_tag(name)
-        if parsed and parsed[0] == core and parsed[1] == "rc":
+        if parsed and parsed[0] == core and parsed[1] == "rc" and git(repo, "cat-file", "-t", "refs/tags/" + name)[1] == "tag":
             sha = commit_of(repo, "refs/tags/" + name)
             if sha:
                 found[name] = sha
@@ -86,7 +86,11 @@ def check(repo, tag, ref, pre_tag, default_branch):
     sha = commit_of(repo, ref or "HEAD") if pre_tag else commit_of(repo, "refs/tags/" + tag)
     if not sha:
         return ["cannot resolve %s" % ((ref or "HEAD") if pre_tag else "refs/tags/" + tag)]
-    if not pre_tag:
+    if pre_tag:
+        # a tag is never moved: if the name is taken, locally or on the remote (after git fetch --tags), the version is gone
+        if git(repo, "rev-parse", "--verify", "--quiet", "refs/tags/" + tag)[0] == 0:
+            problems.append("the tag %s already exists: a tag is never moved, use the next number" % tag)
+    else:
         code, kind, _ = git(repo, "cat-file", "-t", "refs/tags/" + tag)
         if code != 0:
             problems.append("the tag %s does not exist" % tag)
@@ -100,13 +104,16 @@ def check(repo, tag, ref, pre_tag, default_branch):
     version = version.strip()
     if code != 0:
         problems.append("the commit has no VERSION file")
-    elif not VERSION_LINE.match(version):
+    elif not VERSION_LINE.fullmatch(version):
         problems.append("VERSION holds %r: it must be exactly X.Y.Z, never a stage" % version)
     elif version != core:
         problems.append("VERSION is %s but the tag is for %s" % (version, core))
     code, text, _ = git(repo, "show", "%s:CHANGELOG.md" % sha)
-    if code != 0 or changelog_section(text, core) is None:
+    section = changelog_section(text, core) if code == 0 else None
+    if section is None:
         problems.append("CHANGELOG.md has no '## [%s] - YYYY-MM-DD' section at the commit" % core)
+    elif not section.strip():
+        problems.append("the CHANGELOG.md section for %s is empty" % core)
     code, _, _ = git(repo, "merge-base", "--is-ancestor", sha, default_branch)
     if code != 0:
         problems.append("the commit %s is not on %s" % (sha, default_branch))
@@ -129,6 +136,8 @@ def notes(repo, tag, ref):
     section = changelog_section(text, core) if code == 0 else None
     if section is None:
         raise SystemExit("CHANGELOG.md has no '## [%s] - YYYY-MM-DD' section" % core)
+    if not section.strip():
+        raise SystemExit("the CHANGELOG.md section for %s is empty" % core)
     head = "Version %s." % core if stage is None else "%s %d of %s." % ({"alpha": "Alpha", "beta": "Beta", "rc": "Release candidate"}[stage], number, core)
     return head + "\n\n" + section + "\n"
 

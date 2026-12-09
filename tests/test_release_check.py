@@ -1,4 +1,6 @@
-"""tools/release_check.py: the release checks of meta Requirement 34 (issue 391). Each test builds a small git repository in a scratch folder."""
+"""tools/release_check.py: the release checks of the organization's release requirement (Requirement 34). Each test builds a small git repository in a scratch folder."""
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -58,7 +60,8 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual(release_check.parse_tag("v0.1.0"), ("0.1.0", None, None))
         self.assertEqual(release_check.parse_tag("v12.0.3-rc.10"), ("12.0.3", "rc", 10))
         self.assertEqual(release_check.parse_tag("v1.0.0-beta.1"), ("1.0.0", "beta", 1))
-        for bad in ("1.0.0", "v1.0", "v01.0.0", "v1.0.0-rc1", "v1.0.0-rc.0", "v1.0.0-rc.01", "v1.0.0-final.1", "v1.0.0+build", "design/v1.0.0", ""):
+        for bad in ("v1.0.0
+", "1.0.0", "v1.0", "v01.0.0", "v1.0.0-rc1", "v1.0.0-rc.0", "v1.0.0-rc.01", "v1.0.0-final.1", "v1.0.0+build", "design/v1.0.0", ""):
             self.assertIsNone(release_check.parse_tag(bad), bad)
 
     def test_a_candidate_tag_on_a_good_commit_passes_before_and_after_tagging(self):
@@ -123,7 +126,37 @@ class ReleaseCheck(unittest.TestCase):
     def test_rc_for_names_the_newest_candidate_on_the_commit(self):
         self.tag("v0.1.0-rc.1")
         self.tag("v0.1.0-rc.2")
-        self.assertEqual(release_check.main(["rc-for", "--tag", "v0.1.0", "--ref", self.sha, "--repo", self.dir]), 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = release_check.main(["rc-for", "--tag", "v0.1.0", "--ref", self.sha, "--repo", self.dir])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue().strip(), "v0.1.0-rc.2")
+
+    def test_the_pre_tag_check_refuses_a_name_that_is_already_taken(self):
+        self.tag("v0.1.0-beta.1")
+        self.assertTrue(any("already exists" in p for p in self.problems("v0.1.0-beta.1", pre_tag=True)))
+        self.assertEqual(self.problems("v0.1.0-beta.2", pre_tag=True), [])
+
+    def test_an_empty_changelog_section_is_refused(self):
+        self.write("CHANGELOG.md", "# Changelog
+
+## Unreleased
+
+## [0.1.0] - 2026-12-10
+
+## [0.0.9] - 2026-12-01
+
+- older
+")
+        self.commit("empty section")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertTrue(any("is empty" in p for p in self.problems("v0.1.0-beta.1", pre_tag=True)))
+        with self.assertRaises(SystemExit):
+            release_check.notes(self.dir, "v0.1.0-beta.1", "HEAD")
+
+    def test_a_lightweight_candidate_tag_does_not_make_a_final_possible(self):
+        self.tag("v0.1.0-rc.1", annotated=False)
+        self.assertTrue(any("existing v0.1.0-rc.N tag" in p for p in self.problems("v0.1.0", pre_tag=True)))
 
     def test_notes_are_the_changelog_section_with_a_first_line_for_the_candidate(self):
         text = release_check.notes(self.dir, "v0.1.0-rc.2", self.sha)
