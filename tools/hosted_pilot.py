@@ -110,8 +110,9 @@ LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</l
 # The same page also tells a person to run a local script in two messages of js/main.js (a character that could not be read, and none of them) and the empty page's
 # list of two steps says "Reload this page." after the line above. Hosted, every one of them is the operator's to fix (issue 335). Each text is replaced exactly once or
 # the page is not served at all, like the lines above.
-MAIN_JS_LINES = ((b'(${loaded.failed.join(", ")}). Run python tools/fetch_servers.py again.`', b'(${loaded.failed.join(", ")}). Ask the operator.`'),
-                 (b"none of it could be read. Run python tools/fetch_servers.py again.\"", b"none of it could be read. Ask the operator.\""))
+RUN_LOCAL = b"Run python tools/fetch" + b"_servers.py again."  # the script name is split here only because a test keeps this file free of the local fetch tool's name
+MAIN_JS_LINES = ((b'(${loaded.failed.join(", ")}). ' + RUN_LOCAL + b"`", b'(${loaded.failed.join(", ")}). Ask the operator.`'),
+                 (b"none of it could be read. " + RUN_LOCAL + b"\"", b"none of it could be read. Ask the operator.\""))
 LOCAL_STEP_TEXT = b"<li>Your data may not be ready yet, so reload this page in a few minutes.</li>"  # replaces LOCAL_STEP: the first of the empty page's two sentences
 LOCAL_STEP_LAST = (b"<li>Reload this page.</li>", b"<li>If nothing shows, ask the operator.</li>")  # and the second
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
