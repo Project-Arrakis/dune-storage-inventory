@@ -45,7 +45,7 @@ What it does (threat model sections 5 to 12):
   * the state file {"revoked": [...], "pepper": "<64 hex>", "tombstones": ["<sha256 hex>", ...]} is read strictly: any other
     shape serves nobody. A link row that cannot be understood freezes its dataset (and its Steam id) instead of vanishing.
   * a connection lives at most REQUEST_DEADLINE seconds (HEADER_DEADLINE of them for the request line and headers), at most MAX_CONNECTIONS
-    are served at once and one client has at most MAX_PER_CLIENT in flight (and one signed-in player at most MAX_PER_PLAYER) once its headers are read; a timer sweeps revoked
+    are served at once and one client has at most MAX_PER_CLIENT in flight (and one signed-in player at most MAX_PER_PLAYER, not counting the static files, which have their own limits: MAX_PER_PLAYER_STATIC of them at once per player) once its headers are read. A 405, 421 or refused-path answer to a signed-in player takes no place of the player's (it is immediate and charged to the limiter first); a timer sweeps revoked
     files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
@@ -148,7 +148,8 @@ TLS_HANDSHAKE_TIMEOUT = 5    # seconds a client gets to finish the TLS handshake
 REQUEST_DEADLINE = 30        # seconds from accept (from the end of the TLS handshake, when there is one) to the end of the answer: a client that drips bytes is cut off, not waited for
 HEADER_DEADLINE = 10         # of those, seconds a client gets to finish the request line and headers: no address is known before that, so a slow start must not hold a place for the whole 30
 MAX_PER_CLIENT = 96          # connections one client (the limiter's key: an address, so possibly several players behind it) may have in flight once its headers are read; a page boot is at most 38 requests (portal/tests/fixtures/shell-budgets.json), so two players sharing an address can both boot at once
-MAX_PER_PLAYER = 48          # connections one signed-in player may have in flight, from any number of addresses: one page boot and room for a second tab's first requests
+MAX_PER_PLAYER_STATIC = 64   # static files one signed-in player may be sending at one moment, from any number of addresses (apart from MAX_PER_PLAYER, which does not count them): one account cannot take the STATIC_MAX_ACTIVE places that every player shares
+MAX_PER_PLAYER = 48          # connections one signed-in player may have in flight, from any number of addresses (the static files of the pages are not counted: they have their own limits); room for a second tab's data and page requests
 ROWS_RETRY_EVERY = 3600      # seconds between the portal's own tries to remove the link rows of a player who deleted their data
 SWEEP_INTERVAL = 60          # seconds between the background sweeps (revoked files, files no link row names)
 NEW_ENTRY = "/new/"          # the new page's one entry address: the only address that explains itself to a visitor with no session or while the switch is off
@@ -1830,12 +1831,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
             else:
                 self.client_key = key
-                if self.sess is not None and method != "POST" and not self.server.enter_player(self.sess["player"]):  # one account may not hold more than a player may, from any number of addresses; a POST (sign out everywhere) always gets through
-                    self.event, self.err = "limited", "Busy"
-                    self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
-                else:
-                    self.player_key = self.sess["player"] if self.sess is not None and method != "POST" else None
-                    self.route(method)
+                self.route(method)
         except Exception as e:  # nothing about the failure reaches the browser or the log but its class
             self.err = re.sub(r"[^A-Za-z]", "", type(e).__name__)[:40] or "Unknown"
             try:
@@ -1848,22 +1844,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """A request target this site never serves (too long, two slashes, a backslash, a NUL, one the parser refuses): a plain 404, but not a
         free one. It is charged like any other request that finds nothing (the client's bucket, then the player's, then the shared one), so a
         flood of them is limited like a flood of any other request."""
-        self.event = "path"
+        return self.refuse("path", 404, "Not found")
+
+    def refuse(self, event, status, text, extra=()):
+        """A fixed answer to a request that is not served (a host name that is not ours, a method this site does not take, a target it never
+        serves): charged first, like a request that finds nothing, so a flood of them is limited and costs the sender something (issue 315)."""
+        self.event = event
         session = self.sess
+        self.ref = session["ref"] if session else None
         linked = session is not None and self.app.is_linked(session["player"])
         wait = self.charge("anon" if session is None else "read", self.client_key, session, self.shared_bucket("", session, linked, None), linked)
         if wait is not None:
             return self.too_many(wait, session)
-        return self.plain(404, "Not found")
+        return self.plain(status, text, extra=list(extra))
 
     def route(self, method):
         app = self.app
         if method == "OTHER":
-            self.event = "method"
-            return self.plain(405, "Only GET and POST", extra=[("Allow", "GET, HEAD, POST")])
+            return self.refuse("method", 405, "Only GET and POST", [("Allow", "GET, HEAD, POST")])
         if (self.headers.get("Host") or "").strip().lower() != app.host:  # a name that points here but is not ours (rebinding)
-            self.event = "host"
-            return self.plain(421, "Misdirected request")
+            return self.refuse("host", 421, "Misdirected request")
         raw = self.path
         if len(raw) > MAX_QUERY or not raw.startswith("/") or raw.startswith("//") or "\\" in raw or "\x00" in raw:
             return self.refuse_path()
@@ -1882,6 +1882,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         key = classic_key(path) if method == "GET" else None
         if key is not None:  # a file of the classic page: the static buckets, an ETag, no link table (it carries no player data)
             return self.classic(key, path)
+        if self.sess is not None and method != "POST":  # one account may not hold more than a player may, from any number of addresses. Taken here, after the static files (they have their own limits, so a second tab's page start cannot starve the first one's scripts, issue 341); a POST (sign out everywhere) always gets through
+            if not self.server.enter_player(self.sess["player"]):
+                self.event, self.err = "limited", "Busy"
+                return self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
+            self.player_key = self.sess["player"]
         app.refresh()  # the link table and the revoked list, when either file changed (a revoked file that has come back is the timer's, issue 237)
         sid, session = self.sid, self.sess  # looked up before anything is charged: a valid session decides what a request draws on
         self.ref = session["ref"] if session else None
@@ -2006,25 +2011,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.too_many(wait, session)
         if session is None:
             return signed_out() if signed_out else self.plain(404, "Not found")
-        if not app.static_enter():
+        player = session["player"]
+        if not self.server.enter_static(player):  # one account may not take the places every player shares, from any number of addresses
             self.err = "Busy"
             return self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
         try:
+            if not app.static_enter():
+                self.err = "Busy"
+                return self.plain(503, "Busy, try again", extra=[("Retry-After", "1")])
             try:
-                entry = find()
-            except (ValueError, OSError):
-                self.err = "PageChanged"
-                return self.plain(500, "Not available")
-            if entry is None:
-                return switch_off() if switch_off else self.plain(404, "Not found")
-            extra = [("ETag", entry.etag), ("Vary", "Cookie")]
-            body = entry.body
-            status = 200
-            if hosted_static.etag_matches(self.headers.get("If-None-Match"), entry.etag):
-                status, body = 304, b""
-            self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=policy)
+                try:
+                    entry = find()
+                except (ValueError, OSError):
+                    self.err = "PageChanged"
+                    return self.plain(500, "Not available")
+                if entry is None:
+                    return switch_off() if switch_off else self.plain(404, "Not found")
+                extra = [("ETag", entry.etag), ("Vary", "Cookie")]
+                body = entry.body
+                status = 200
+                if hosted_static.etag_matches(self.headers.get("If-None-Match"), entry.etag):
+                    status, body = 304, b""
+                self.send(status, body, entry.content_type, extra=extra, cache=entry.cache, policy=policy)
+            finally:
+                app.static_leave()
         finally:
-            app.static_leave()
+            self.server.leave_static(player)
 
     def entry_signed_out(self):
         """The new page's entry address with no session (never signed in, signed out, or a session that ran out): a small page with the sign-in link. It names
@@ -2117,7 +2129,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.connection.settimeout(self.timeout)
             return self.plain(408, "Request timeout")
         self.connection.settimeout(self.timeout)
-        form = dict(parse_qsl(raw_body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=10))
+        try:
+            form = dict(parse_qsl(raw_body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=10))
+        except ValueError:  # more fields than the parser allows: the sender's mistake, a plain 400 (not a failure here)
+            return self.plain(400, "Bad request")
         origin_ok = self.headers.get("Origin") == app.origin
         fetch_ok = self.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
         token_ok = session is not None and hmac.compare_digest(str(form.get("csrf", "")).encode(), session["csrf"].encode())
@@ -2155,6 +2170,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.header_deadline = header_deadline  # seconds from accept until the request line and headers are complete
         self.in_flight_players = {}  # in-flight connections by player (a keyed hash): a cap of its own, whatever the number of addresses
         self.per_player = per_player
+        self.in_flight_static, self.per_player_static = {}, MAX_PER_PLAYER_STATIC  # static files being sent, by player: a cap of its own, whatever the number of addresses
         self.per_client, self.in_flight, self.peak_client = per_client, {}, 0  # in-flight connections by limiter key; the most one client had at once
         self.slots = threading.BoundedSemaphore(max_connections)
         self.active, self.refused, self.slot_lock, self.last_busy, self.last_tls = 0, 0, threading.Lock(), None, None
@@ -2237,6 +2253,23 @@ class Server(http.server.ThreadingHTTPServer):
                 return False
             self.in_flight_players[player] = n + 1
             return True
+
+    def enter_static(self, player):
+        """Take one place for a static file a signed-in player is being sent (at most per_player_static of them, from any number of addresses). False when they hold that many."""
+        with self.slot_lock:
+            n = self.in_flight_static.get(player, 0)
+            if n >= self.per_player_static:
+                return False
+            self.in_flight_static[player] = n + 1
+            return True
+
+    def leave_static(self, player):
+        with self.slot_lock:
+            n = self.in_flight_static.get(player, 0) - 1
+            if n > 0:
+                self.in_flight_static[player] = n
+            else:
+                self.in_flight_static.pop(player, None)
 
     def leave_player(self, player):
         with self.slot_lock:
