@@ -2038,7 +2038,7 @@ class RefreshWhenOpened(unittest.TestCase):
             "Degraded": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("Degraded"))],
             "ConsoleFailed": [mock.patch.object(collector, "build_dataset", side_effect=hosted_collector.Transient("ConsoleFailed"))],
         }
-        self.assertEqual(set(cases) | {"Forgotten", "SetAside", "TimeUp", "SlowDown"}, set(hosted_collector.SKIP_REASONS))  # these have tests of their own
+        self.assertEqual(set(cases) | {"Forgotten", "SetAside", "TimeUp", "SlowDown", "Poorer"}, set(hosted_collector.SKIP_REASONS))  # these have tests of their own
         for why, patches in cases.items():
             with self.subTest(why):
                 rig, path, lines = self.gave_up(*patches)
