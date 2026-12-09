@@ -2743,6 +2743,148 @@ class StrictState(unittest.TestCase):
         self.assertEqual(a.get("/portal/data/d1.json")[0], 200)  # not stuck: the signature was not recorded
 
 
+class StallProof(unittest.TestCase):
+    """Issue 234: every read of a file in a folder the other service user can write is opened the stall-proof way (once, without following a link,
+    without blocking on a pipe, the open descriptor checked, a size limit). A pipe and a link are planted in place of each file: the read returns at
+    once and the file is refused. A test that needs a pipe or a link is skipped where the platform has none (Windows); it runs on Linux."""
+
+    @staticmethod
+    def within(seconds, call, *pipes):
+        """call() in a thread that must end within `seconds`: a lost O_NONBLOCK blocks the open of a pipe for good, and the test then FAILS in
+        `seconds` instead of stalling the run. The pipes are opened for writing at the end so that a blocked thread ends."""
+        box = {}
+
+        def run():
+            try:
+                box["value"] = call()
+            except BaseException as e:  # carried to the caller
+                box["error"] = e
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(seconds)
+        stuck = thread.is_alive()
+        for pipe in pipes:
+            try:
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+        if stuck:
+            raise AssertionError("blocked for more than %s seconds on a pipe" % seconds)
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    @staticmethod
+    def put_pipe(path):
+        os.remove(path)
+        os.mkfifo(path)
+
+    @staticmethod
+    def put_link(path, target):
+        os.rename(path, target)  # the real file moves aside; the name now leads to it
+        os.symlink(target, path)
+
+    def planted(self, env, path):
+        """The two replacements to try for one file: (label, function that puts it there)."""
+        aside = os.path.join(env.work, "aside-" + os.path.basename(path))
+        return (("pipe", lambda: self.put_pipe(path)), ("link", lambda: self.put_link(path, aside)))
+
+    needs_pipe = unittest.skipUnless(hasattr(os, "mkfifo"), "needs pipes")
+    needs_link = unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "needs links")
+
+    @needs_pipe
+    @needs_link
+    def test_a_pipe_or_a_link_in_place_of_the_link_table_or_the_state_file_is_refused_at_once_and_nobody_is_served(self):
+        for which in ("links_path", "state_path"):
+            for label in ("pipe", "link"):
+                with self.subTest(file=which, planted=label):
+                    env = Env(self)
+                    app, path = env.app, getattr(env, which)
+                    self.assertTrue(app._healthy)
+                    dict(self.planted(env, path))[label]()
+                    self.within(10, lambda: app._reload(("planted", label)), path)
+                    self.assertFalse(app._healthy)  # fails closed: nobody is served from a table or a state the portal could not read
+                    self.assertEqual(app._links.datasets_for(app.player_for(STEAM_A)), [])
+
+    @needs_pipe
+    @needs_link
+    def test_a_pipe_or_a_link_in_place_of_a_dataset_is_refused_and_a_link_to_another_dataset_is_not_followed(self):
+        for label in ("pipe", "link"):
+            with self.subTest(planted=label):
+                env = Env(self)
+                path = os.path.join(env.datasets, env.tokens["Aaa"])
+                self.assertIsNotNone(env.app.dataset_bytes(env.tokens["Aaa"]))  # the positive control: the plain file is read
+                if label == "pipe":
+                    self.put_pipe(path)
+                else:
+                    os.remove(path)
+                    os.symlink(os.path.join(env.datasets, env.tokens["Bbb"]), path)  # to another player's file in the same folder
+                self.assertIsNone(self.within(10, lambda: env.app.dataset_bytes(env.tokens["Aaa"]), path))
+                self.assertIsNotNone(env.app.dataset_bytes(env.tokens["Bbb"]))  # the other file itself is still served to its own player
+
+    @needs_pipe
+    @needs_link
+    def test_a_pipe_or_a_link_in_place_of_the_link_table_gives_no_steam_id_to_the_unlink_lookup_and_no_rewrite(self):
+        for label in ("pipe", "link"):
+            with self.subTest(planted=label):
+                env = Env(self)
+                player = env.app.player_for(STEAM_A)
+                self.assertEqual(env.app._steam_id_of(player), STEAM_A)  # the positive control
+                dict(self.planted(env, env.links_path))[label]()
+                self.assertIsNone(self.within(10, lambda: env.app._steam_id_of(player), env.links_path))
+                with self.assertRaises((ValueError, OSError)):
+                    self.within(10, lambda: hosted_pilot.rewrite_links(env.links_path, lambda rows: (set(range(len(rows))), 0)), env.links_path)
+
+    @needs_pipe
+    @needs_link
+    def test_a_name_that_turns_into_a_pipe_or_a_link_after_it_was_looked_at_is_refused_by_the_open_not_by_the_look(self):
+        """The check and the read are about the same open file: the look at the name (lstat) is made to say 'plain file' while the name is
+        really a pipe or a link, as if it had been swapped a moment after the look. The read still refuses at once."""
+        env = Env(self)
+        decoy = os.path.join(env.work, "decoy.json")
+        shutil.copyfile(env.links_path, decoy)
+        real = os.lstat
+        for label in ("pipe", "link"):
+            with self.subTest(planted=label):
+                if os.path.lexists(env.links_path):
+                    os.remove(env.links_path)
+                if label == "pipe":
+                    os.mkfifo(env.links_path)
+                else:
+                    os.symlink(decoy, env.links_path)
+                with mock.patch.object(os, "lstat", lambda p, *a, **k: real(decoy if p == env.links_path else p, *a, **k)):
+                    with self.assertRaises((ValueError, OSError)):
+                        self.within(10, lambda: hosted_pilot.rewrite_links(env.links_path, lambda rows: (set(range(len(rows))), 0)), env.links_path)
+                    with self.assertRaises(OSError):
+                        self.within(10, lambda: hosted_pilot.read_plain(env.links_path, 1 << 20), env.links_path)
+                    with self.assertRaises(OSError):
+                        self.within(10, lambda: hosted_pilot.Pilot.read_state(env.links_path), env.links_path)
+
+    def test_read_plain_refuses_a_folder_a_second_name_a_file_past_the_limit_and_reads_a_file_of_exactly_the_limit(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        plain = os.path.join(folder, "plain.json")
+        with open(plain, "wb") as f:
+            f.write(b'{"a": 1}')
+        self.assertEqual(hosted_pilot.read_plain(plain, 8), b'{"a": 1}')
+        with self.assertRaises(OSError):
+            hosted_pilot.read_plain(plain, 7)
+        os.mkdir(os.path.join(folder, "dir.json"))
+        with self.assertRaises(OSError):
+            hosted_pilot.read_plain(os.path.join(folder, "dir.json"), 100)
+        with self.assertRaises(FileNotFoundError):
+            hosted_pilot.read_plain(os.path.join(folder, "missing.json"), 100)
+        if hasattr(os, "link"):
+            try:
+                os.link(plain, os.path.join(folder, "second.json"))
+            except OSError:
+                return
+            with self.assertRaises(OSError):
+                hosted_pilot.read_plain(plain, 100)
+            with self.assertRaises(ValueError):  # the same refusal is a ValueError to a caller that guards a parse
+                hosted_pilot.read_plain(plain, 100)
+
+
 class MalformedRows(unittest.TestCase):
     """Finding 3: a row that cannot be understood must freeze, not vanish and leave a single claimant."""
 

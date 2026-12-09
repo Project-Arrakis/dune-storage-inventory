@@ -2566,6 +2566,39 @@ class ConsoleTrouble(unittest.TestCase):
 
         self.assertTrue(self.within(20, calls, rig.links, old, piped))
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs pipes")
+    def test_a_pipe_in_place_of_the_portal_state_blocks_nothing_and_stops_the_build_instead(self):
+        rig = Rig(self)
+        collector = rig.start()
+        os.remove(rig.state)
+        os.mkfifo(rig.state)
+        with self.assertRaises(hosted_collector.Unsafe):
+            self.within(20, collector.portal_state, rig.state)  # opened without blocking, then refused: nothing is built without the state
+
+    @unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "needs links")
+    def test_a_link_in_place_of_the_portal_state_is_not_followed_even_when_the_name_looked_plain_a_moment_before(self):
+        rig = Rig(self)
+        collector = rig.start()
+        collector.portal_state()  # the positive control: the plain file is read
+        outside = os.path.join(rig.work, "outside.json")
+        shutil.move(rig.state, outside)
+        os.symlink(outside, rig.state)
+        with self.assertRaises(hosted_collector.Unsafe):
+            collector.portal_state()
+        with self.pretend_checked(rig.state, outside), self.assertRaises(hosted_collector.Unsafe):
+            collector.portal_state()  # the name was looked at, and said 'plain file', before it became a link: the open itself refuses
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs pipes")
+    def test_a_pipe_that_looked_like_a_plain_file_a_moment_before_blocks_nothing_in_the_portal_state_read(self):
+        rig = Rig(self)
+        collector = rig.start()
+        decoy = os.path.join(rig.work, "decoy.json")
+        shutil.copyfile(rig.state, decoy)
+        os.remove(rig.state)
+        os.mkfifo(rig.state)
+        with self.pretend_checked(rig.state, decoy), self.assertRaises(hosted_collector.Unsafe):
+            self.within(20, collector.portal_state, rig.state)
+
     def test_a_link_row_with_odd_types_does_not_crash_the_collector(self):
         rig = Rig(self)
         with open(rig.links, "w", encoding="utf-8") as f:
