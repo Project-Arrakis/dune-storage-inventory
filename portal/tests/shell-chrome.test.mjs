@@ -285,7 +285,7 @@ test("a load that follows a switch, Hide names or the new-data button puts the f
   const cases = [["#shown", "?c=2", "Showing Test Scout \u00b7 Example Harko Server"], ["#names", "?c=2", "Names shown"], ["#new", "?c=2", "Showing the new data"]];
   for (const [hash, search, said] of cases) {
     const { document, focused, replaced, tick } = await loaded({ search, hash });
-    assert.deepEqual(focused, [{ preventScroll: true }], hash + ": focus on #main, without scrolling the page");
+    assert.deepEqual(plain(focused), [{ preventScroll: true }], hash + ": focus on #main, without scrolling the page");
     assert.deepEqual(replaced, ["/new/" + search], hash + ": the mark is taken out of the address");
     tick(100);
     assert.equal(document.getElementById("sr").textContent, said, hash);
