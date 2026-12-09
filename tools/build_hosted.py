@@ -40,7 +40,7 @@ is gone, and a fresh start would write a deleted player again. --ignore-missing-
 
 It reads only files already on this computer. It starts no server, calls neither Steam nor the console, and holds no key.
 """
-import argparse, copy, datetime, hashlib, json, os, re, secrets, sys
+import argparse, copy, datetime, hashlib, json, os, re, secrets, sys, unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
@@ -60,6 +60,29 @@ POSITION_KEYS = {"x", "y", "z", "pos", "posx", "posy", "posz", "position", "posi
 FORBIDDEN = {"members", "onlinemembers", "person", "permissions", "sharedwith", "lastseenby"} | POSITION_KEYS
 STEAM_ID = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit Steam id, wherever it hides in a text
 STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same shape as a number
+
+
+# An id written to look like something else is still an id to a reader (issue 359): other digits (full-width, Arabic-Indic and the like), a
+# space, dash, dot, comma or any other mark between the digits, or a zero-width, combining or other invisible character inside the run. The
+# text is tested again as a normalised copy: NFKC, every digit as 0-9, marks and invisible characters taken out, and whatever is no letter
+# between two digits taken out.
+# console_api.id_shaped and build_hosted.id_shaped are the same function (tests/test_collector_shaped_names.py pins the two together).
+_BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[\W_\u115f\u1160\u3164\uffa0]+(?=[0-9])")  # anything but a letter or a digit (and the blank Hangul letters)
+
+
+def id_shaped(value):
+    """True when the text holds the shape of a platform id as written, or once it is written plainly (see above): NFKC, a digit of any
+    script (or style) as 0-9, marks and format and control characters taken out, then anything that is no letter between two digits taken
+    out. Not a text: False. Not covered: a reversed id (behind a right-to-left override) and letters written for digits (O, l)."""
+    if not isinstance(value, str):
+        return False
+    if STEAM_ID.search(value):
+        return True
+    text = unicodedata.normalize("NFKC", value)
+    if not text.isascii():
+        text = "".join("" if unicodedata.category(c) in ("Mn", "Me", "Cf", "Cc") else
+                       str(unicodedata.digit(c, "")) if c.isdigit() else c for c in text)
+    return bool(STEAM_ID.search(_BETWEEN_DIGITS.sub("", text)))
 
 
 def _norm(key):
@@ -155,7 +178,7 @@ def forbidden_keys(value, path="", found=None):
     elif isinstance(value, list):
         for n, inner in enumerate(value):
             forbidden_keys(inner, "%s[%d]" % (path, n), found)
-    elif isinstance(value, str) and STEAM_ID.search(value):
+    elif isinstance(value, str) and id_shaped(value):
         found.append(path + " (a text shaped like a Steam id)")
     elif steam_number(value):
         found.append(path + " (a number shaped like a Steam id)")
