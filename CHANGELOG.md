@@ -2,9 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). There are no version numbers or tags yet (releases will follow the organization's release requirement (Requirement 34) and [docs/RELEASING.md](docs/RELEASING.md); the first release PR adds a `## [0.1.0] - date` section): each section is the day its changes were merged to `main` (the newest first), and `[Unreleased]` holds what is not merged yet. An entry that was overtaken by a later one says so at its end.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Releases follow the organization's release requirement (Requirement 34) and [docs/RELEASING.md](docs/RELEASING.md): a `## [X.Y.Z] - date` section is a release. Older sections are the day their changes were merged to `main` (the newest first), and `[Unreleased]` holds what is not merged yet. An entry that was overtaken by a later one says so at its end.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-09
+
+The first release: everything merged to `main` since the last dated section below; the dated sections below are the earlier history. Release evidence: [docs/release-evidence/0.1.0.md](docs/release-evidence/0.1.0.md).
 
 ### Added
 
