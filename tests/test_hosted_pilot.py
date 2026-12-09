@@ -1847,11 +1847,8 @@ class Hardening(unittest.TestCase):
             self.assertRegex(line, hosted_pilot.Log.LINE)
 
     def answer_of(self, env, data):
-        head, _, body = self.raw(env, data).partition(b"
-
-")
-        lines = head.decode("latin-1").split("
-")
+        head, _, body = self.raw(env, data).partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
         headers = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
         return int(lines[0].split(" ", 2)[1]), headers, body
 
@@ -1860,21 +1857,9 @@ class Hardening(unittest.TestCase):
         env.app.forwarded_header = "X-Real"  # this computer is the front door here: the connecting address is the front's, not a client's
         player = Browser(env)
         env.sign_in(player, STEAM_A)
-        host = b"Host: " + env.host.encode() + b"
-"
-        flood = [b"GARBAGE
-
-", b"GET /" + b"a" * 70000 + b" HTTP/1.1
-" + host + b"
-",
-                 b"GET / HTTP/1.1
-" + host + b"X: " + b"a" * 70000 + b"
-
-", b"FOO / HTTP/1.1
-" + host + b"
-", b"GARBAGE
-
-"]
+        host = b"Host: " + env.host.encode() + b"\r\n"
+        flood = [b"GARBAGE\r\n\r\n", b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n" + host + b"\r\n",
+                 b"GET / HTTP/1.1\r\n" + host + b"X: " + b"a" * 70000 + b"\r\n\r\n", b"FOO / HTTP/1.1\r\n" + host + b"\r\n", b"GARBAGE\r\n\r\n"]
         codes, last = [], None
         for data in flood:
             status, headers, body = self.answer_of(env, data)
