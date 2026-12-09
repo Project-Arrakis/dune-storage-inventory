@@ -106,7 +106,7 @@ const SHOWN = [
 ];
 const HELD = [
   ["categories/", "categories/", /category pictures of the Research and Crafting lists/],
-  ["lcc/art/items/", "lcc/art/items/", /editor's own Landsraad reward picture files/],
+  ["lcc/art/items/", "lcc/art/items/", /separate Landsraad reward picture files/],
   ["lcc/art/standards/", "lcc/art/standards/", /cloth-standard pictures/],
   ["maps/", "maps/hagga-basin.png", /Hagga Basin and Deep Desert map pictures/],
   ["maps/", "maps/deep-desert.png", /Hagga Basin and Deep Desert map pictures/],

@@ -601,7 +601,7 @@
         'The houses, goals, tiers and decrees as of the last sync.',
         ...(known ? [] : ['Your own progress is not in the snapshot for this server, so every house shows none of it.']),
       ], [
-        'The places of the houses are shown too; the places are fixed game facts and not read from the save.',
+        'The places of the houses are shown too; the places are fixed game facts and not part of your data.',
         ...(known ? [] : ['The filters that depend on it (What is left, Not started, In progress, Top tier) do not tell you anything.']),
         ...landsraadGaps(L),
         'Ends in is the time left as of the data, not from now.',
@@ -714,7 +714,7 @@
         ...sayIf(m.noSchool > 0, m.noSchool + (m.noSchool === 1 ? ' skill has' : ' skills have') + ' no school in the data and ' + (m.noSchool === 1 ? 'is' : 'are') + ' listed under "School not reported".'),
         ...sayIf(m.noTag > 0, (m.noTag === 1 ? 'A skill has' : m.noTag + ' skills have') + ' no picture: the portal could not tell which of the game\'s skills ' + (m.noTag === 1 ? 'it is' : 'they are') + ' from the name and type in its data.'),
         ...sayIf(m.noRank > 0, m.noRank + (m.noRank === 1 ? ' skill has' : ' skills have') + ' no rank or highest rank in the data and show "Rank unknown"; the words "Not in the catalog" on such a row mean the portal lacks the rank, not that the game does not know the skill.'),
-        ...sayIf(m.keys + m.hidden > 0, (m.keys + m.hidden) + ' of the game\'s key rows and hidden skills are left out, as the editor hides them.'),
+        ...sayIf(m.keys + m.hidden > 0, (m.keys + m.hidden) + ' of the game\'s key rows and hidden skills are left out on purpose.'),
         ...sayIf(num(spec.spentSkillPoints) === null || num(c.totalSkillPoints) === null || (num(spec.unspentSkillPoints) === null && num(c.unspentSkillPoints) === null),
           'A point total that is blank is not in the data' + (num(spec.spentSkillPoints) === null && n ? ' (the points spent are given only when every skill gives its own)' : '') + '.'),
       ].join(' '),
@@ -737,7 +737,7 @@
     const HELP_BODY = [
       '# The Player Portal',
       '',
-      'This is a **read-only** view of one character, drawn from a snapshot the server\'s portal keeps. It never changes the game or the save, and it has no buttons that do.',
+      'This is a **read-only** view of one character, drawn from a snapshot the server\'s portal keeps. It never changes the game or your character, and it has no buttons that do.',
       '',
       '## What it shows',
       '',
