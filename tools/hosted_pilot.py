@@ -49,7 +49,7 @@ What it does (threat model sections 5 to 12):
     files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
-  * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
+  * strict headers on every answer, no CORS, no caching (but the six look-and-theme files under /assets/, which are `private, max-age=3600` with an ETag, issue 329), a rate limit by a rotating keyed hash of the client address.
   * the vendored page's files (tools/hosted_static.py, from portal/vendor/MANIFEST.json) are served only while the switch file says "on": exactly
     the manifest's addresses, to a signed-in player only, `private` with an ETag (a picture named by its own hash may be cached for a year),
     in static buckets of their own, never charging the data route's. The shell page (/new/), its Notices page (/new/notices) its five scripts and its style sheet (/shell/<name>) are in the same
@@ -110,7 +110,9 @@ LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</l
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".json": "application/json", ".png": "image/png"}
 
-NONCE_WINDOW = 600           # seconds a sign-in assertion stays fresh; seen nonces are kept twice as long
+ASSET_CACHE = "private, max-age=3600"  # the six look-and-theme files under /assets/ (issue 329): an hour in the browser, then a revalidation (ETag); never public
+
+NONCE_WINDOW = 600         # seconds a sign-in assertion stays fresh; seen nonces are kept twice as long
 STATE_LIFETIME = 600         # seconds from starting a sign-in to finishing it
 IDLE_EXPIRY = 12 * 3600
 ABSOLUTE_EXPIRY = 7 * 24 * 3600
@@ -2036,7 +2038,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body = f.read(MAX_DATASET)
         except OSError:
             return self.plain(404, "Not found")
-        self.send(200, body, KINDS[os.path.splitext(name)[1]])
+        # The look of the pages (issue 329): the browser keeps these six files for an hour, so a second page view costs one charged request, not seven
+        # (they carry no player data, and `private` keeps the front's edge from storing them). After the hour a repeat is a 304 on the ETag. Either
+        # way a request that does reach the server is charged first, exactly as before: no limit is lowered.
+        etag = '"%s"' % hashlib.sha256(body).hexdigest()
+        if hosted_static.etag_matches(self.headers.get("If-None-Match"), etag):
+            return self.send(304, b"", KINDS[os.path.splitext(name)[1]], extra=[("ETag", etag)], cache=ASSET_CACHE)
+        self.send(200, body, KINDS[os.path.splitext(name)[1]], extra=[("ETag", etag)], cache=ASSET_CACHE)
 
     # -- the actions -------------------------------------------------------------------------------------------
     def post(self, path, sid, session):

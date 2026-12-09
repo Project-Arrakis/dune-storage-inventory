@@ -30,6 +30,7 @@ PINNED_HEADERS = {"x-content-type-options": "nosniff", "referrer-policy": "no-re
                   "cross-origin-opener-policy": "same-origin", "x-frame-options": "DENY",
                   "permissions-policy": "geolocation=(), microphone=(), camera=(), payment=()"}
 HSTS = "max-age=31536000"
+ASSET_CACHE = "private, max-age=3600"  # the look-and-theme files under /assets/ (issue 329), pinned by value like the headers above
 
 
 class Clock:
@@ -1021,7 +1022,8 @@ class Surface(unittest.TestCase):
             self.assertEqual(status, 200, asset)
             self.assertTrue(headers["content-type"].startswith(kind), asset)
             self.assertIn(marker, body, asset)
-            self.check_headers(headers, False)
+            self.check_headers(headers, False, cache=ASSET_CACHE)
+            self.assertEqual(headers["etag"], '"%s"' % hashlib.sha256(body).hexdigest(), asset)
         # ... and nothing else of the portal is: every other file still answers 404 without a session
         for path in ("/portal/css/portal.css", "/portal/js/main.js", "/portal/index.html", "/assets/other.css", "/assets/imperium.css/x",
                      "/assets/imperium.css/", "/assets/IMPERIUM.css", "/assets/%2e%2e/portal/index.html", "/assets/../portal/index.html",
@@ -1156,7 +1158,7 @@ class Surface(unittest.TestCase):
         for path, form in results:
             for who in (a, Browser(env)):
                 status, headers, _ = who.get(path)
-                self.check_headers(headers, https, form=(path == "/" and who is a))
+                self.check_headers(headers, https, form=(path == "/" and who is a), cache=ASSET_CACHE if path.startswith("/assets/") else "no-store")
         # the classic page and its files: the same policy and header values, and their own cache class (private, no-cache with an ETag; the visitor with no session is sent home)
         for path in ("/portal/", "/classic/", "/portal/index.html", "/portal/js/main.js", "/portal/css/portal.css"):
             status, headers, _ = a.get(path)
@@ -1282,6 +1284,95 @@ class Surface(unittest.TestCase):
         self.assertEqual(today, lim.who("203.0.113.9"))
         env.clock.now += 86400
         self.assertNotEqual(today, lim.who("203.0.113.9"))
+
+class CachingBrowser(Browser):
+    """A browser that keeps a file for the max-age it was sent with (by the test's clock) and asks again with its ETag when that is over; `sent` counts what reached the server."""
+
+    def __init__(self, env):
+        super().__init__(env)
+        self.kept, self.sent = {}, []
+
+    def view(self, path):
+        """Open a page: the page itself, then each look-and-theme file it names that is not already kept fresh. Returns the (status, path) of every request sent."""
+        sent = []
+        status, headers, body = self.get(path)
+        sent.append((status, path))
+        for asset in re.findall(rb'(?:href|src)="(/assets/[a-z.]+)"', body):
+            asset = asset.decode()
+            kept = self.kept.get(asset)
+            if kept is not None and self.env.clock() < kept[0]:
+                continue  # fresh in the cache: no request at all
+            extra = {"If-None-Match": kept[1]} if kept is not None else None
+            status, headers, _ = self.get(asset, headers=extra)
+            sent.append((status, asset))
+            maxage = re.search(r"max-age=(\d+)", headers.get("cache-control", ""))
+            if status in (200, 304) and maxage:
+                self.kept[asset] = (self.env.clock() + int(maxage.group(1)), headers["etag"])
+        self.sent += sent
+        return sent
+
+
+class AssetCaching(unittest.TestCase):
+    """Issue 329: the six look-and-theme files are kept by the browser for an hour, so a page view costs one charged request on a second visit; a request
+    that does reach the server is charged exactly as before (a 304 too), and no bucket is changed."""
+
+    def limits(self, **over):
+        return dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0), **over)
+
+    def test_the_second_view_of_a_page_costs_one_charged_request(self):
+        env = Env(self, limits=self.limits(anon=(8, 1e-6)))  # a visitor's whole budget: eight requests (it was seven for the first view alone)
+        b = CachingBrowser(env)
+        first = b.view("/")
+        self.assertEqual([s for s, _ in first], [200] * 7)  # the page and its six files
+        self.assertEqual(len({p for _, p in first}), 7)
+        second = b.view("/")
+        self.assertEqual(second, [(200, "/")])  # one request: the six files are kept
+        status, headers, _ = b.get("/")
+        self.assertEqual((status, headers["cache-control"]), (429, "no-store"))  # the eighth request was the last of the budget: nothing was added to it
+
+    def test_after_the_hour_a_file_is_asked_for_again_and_a_repeat_is_a_304_that_is_charged(self):
+        env = Env(self, limits=self.limits(anon=(15, 1e-6)))
+        b = CachingBrowser(env)
+        self.assertEqual([s for s, _ in b.view("/")], [200] * 7)
+        env.clock.now += 3599
+        self.assertEqual(b.view("/"), [(200, "/")])  # still fresh a second before the hour is over
+        env.clock.now += 2
+        again = b.view("/")
+        self.assertEqual([s for s, _ in again], [200] + [304] * 6)  # asked again with the ETag: nothing changed, nothing is sent
+        self.assertEqual(b.get("/")[0], 429)  # the 304s were charged like any request: 7 + 1 + 7 spent the whole budget of 15
+
+    def test_an_old_or_foreign_etag_gets_the_file_and_an_error_answer_is_never_cached(self):
+        env = Env(self, limits=self.limits(anon=(3, 1e-6)))
+        out = Browser(env)
+        status, headers, body = out.get("/assets/imperium.css", headers={"If-None-Match": '"0000"'})
+        self.assertEqual((status, headers["cache-control"]), (200, ASSET_CACHE))
+        self.assertGreater(len(body), 100)
+        status, headers, body = out.get("/assets/imperium.css", headers={"If-None-Match": headers["etag"]})
+        self.assertEqual((status, body, headers["cache-control"]), (304, b"", ASSET_CACHE))
+        self.assertEqual(out.get("/assets/imperium.css")[0], 200)
+        status, headers, _ = out.get("/assets/imperium.css")  # the visitor's budget is spent
+        self.assertEqual((status, headers["cache-control"]), (429, "no-store"))
+        self.assertNotIn("etag", headers)
+
+    def test_a_signed_in_player_is_charged_the_same_for_a_file_and_for_its_304(self):
+        env = Env(self, limits=self.limits(read=(2, 1e-6)))
+        a = Browser(env)
+        (status, _, _), _, _ = env.sign_in(a, STEAM_A)
+        self.assertEqual(status, 303)
+        status, headers, _ = a.get("/assets/theme.js")
+        self.assertEqual((status, headers["cache-control"]), (200, ASSET_CACHE))
+        status, headers, _ = a.get("/assets/theme.js", headers={"If-None-Match": headers["etag"]})
+        self.assertEqual(status, 304)
+        self.assertEqual(a.get("/assets/theme.js")[0], 429)  # two reads were the player's whole client budget
+
+    def test_no_other_answer_became_cacheable(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        for who in (a, Browser(env)):
+            for path in ("/", "/login", "/nothing", "/portal/data/profile.json", "/portal/data/d1.json", "/assets/other.css", "/assets/imperium.css/x"):
+                headers = who.get(path)[1]
+                self.assertEqual(headers["cache-control"], "no-store", path)
 
 class PageFiles(unittest.TestCase):
     def test_the_page_script_is_served_with_the_session_cookie_allowed_and_only_that_changed(self):
