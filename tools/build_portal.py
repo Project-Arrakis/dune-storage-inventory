@@ -148,7 +148,9 @@ def market_view(player):
     exchange = {"listings": _count(stats.get("totalListings")), "playerListings": _count(stats.get("playerListings")),
                 "botListings": _count(stats.get("botListings")), "uniqueItems": _count(stats.get("uniqueItems"))}
     total = _count(over.get("itemsTotal"))
-    total = len(items) if total is None else max(total, len(items))
+    # no total: the number of items held is the total only when the list is shorter than the most a feed carries (so it was read to its end);
+    # a list cut at that number has an unknown total, which is "not reported" (None), never the number held (issue 360)
+    total = (len(items) if len(items) < MAX_ITEMS else None) if total is None else max(total, len(items))
     if all(v is None for v in exchange.values()) and items and len(items) == total:
         # a feed has the item list only: add it up, but only when the list is the whole exchange
         exchange["listings"] = sum(i["listings"] for i in items) if all(i["listings"] is not None for i in items) else None
