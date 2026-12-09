@@ -989,7 +989,7 @@ class SlotsOwnershipCache(unittest.TestCase):
         self.assertEqual((len(app.cache), app.cache_bytes), (0, 0))
 
 
-class Surface(unittest.TestCase):
+class HeaderChecks:
     def check_headers(self, headers, secure, form=False, cache="no-store"):
         for name in ("cache-control", "content-security-policy", "strict-transport-security") if secure else ("cache-control", "content-security-policy"):
             self.assertIn(name, headers)
@@ -1000,6 +1000,8 @@ class Surface(unittest.TestCase):
         self.assertFalse([h for h in headers if h.startswith("access-control-")])
         self.assertEqual(headers.get("strict-transport-security"), HSTS if secure else None)
 
+
+class Surface(HeaderChecks, unittest.TestCase):
     def test_the_pages_are_styled_named_imperium_and_stay_strict(self):
         env = Env(self)
         out = Browser(env)
@@ -1010,9 +1012,9 @@ class Surface(unittest.TestCase):
         self.assertNotIn("Player Portal pilot", text)
         self.assertIn("Sign in with Steam", text)
         for asset in ("tokens.css", "themes.css", "imperium.css"):
-            self.assertIn('href="/assets/%s"' % asset, text)
+            self.assertRegex(text, r'href="/assets/%s[?]v=[0-9a-f]{12}"' % re.escape(asset))  # named with its hash, so a deploy is picked up at once (issue 329)
         for asset in ("themetable.js", "theme.js", "landing.js"):
-            self.assertIn('<script src="/assets/%s"></script>' % asset, text)
+            self.assertRegex(text, r'<script src="/assets/%s[?]v=[0-9a-f]{12}"></script>' % re.escape(asset))
         self.assertIn('id="themebox"', text)  # where the theme switch goes
         # the look and the theme are the only files a signed-out visitor may read, served with the strict headers and their own type
         for asset, kind, marker in (("imperium.css", "text/css", b"--spice"), ("tokens.css", "text/css", b"--c-ground"),
@@ -1035,8 +1037,8 @@ class Surface(unittest.TestCase):
         env.sign_in(a, STEAM_A)
         for page_text in (text, a.get("/")[2].decode(), out.get("/auth/callback")[2].decode()):
             self.assertNotRegex(page_text, r"(?i)<style|\sstyle=|\son[a-z]+=|javascript:")
-            self.assertEqual(re.findall(r"(?i)<script[^>]*>", page_text),
-                             ['<script src="/assets/%s">' % n for n in ("themetable.js", "theme.js", "landing.js")])
+            self.assertEqual(re.sub(r"[?]v=[0-9a-f]{12}", "", "".join(re.findall(r"(?i)<script[^>]*>", page_text))),
+                             "".join('<script src="/assets/%s">' % n for n in ("themetable.js", "theme.js", "landing.js")))
             self.assertNotRegex(page_text, r"(?i)<script[^>]*>\s*[^<\s]")  # no script text in the page
             for url in re.findall(r'(?:href|src|action)="(https?://[^"]+)"', page_text):
                 self.assertTrue(url.startswith("https://mentat-link.darkdante.org/"), url)
@@ -1297,7 +1299,7 @@ class CachingBrowser(Browser):
         sent = []
         status, headers, body = self.get(path)
         sent.append((status, path))
-        for asset in re.findall(rb'(?:href|src)="(/assets/[a-z.]+)"', body):
+        for asset in re.findall(rb'(?:href|src)="(/assets/[a-z.]+(?:[?]v=[0-9a-f]{12})?)"', body):
             asset = asset.decode()
             kept = self.kept.get(asset)
             if kept is not None and self.env.clock() < kept[0]:
@@ -1312,7 +1314,7 @@ class CachingBrowser(Browser):
         return sent
 
 
-class AssetCaching(unittest.TestCase):
+class AssetCaching(HeaderChecks, unittest.TestCase):
     """Issue 329: the six look-and-theme files are kept by the browser for an hour, so a page view costs one charged request on a second visit; a request
     that does reach the server is charged exactly as before (a 304 too), and no bucket is changed."""
 
@@ -1364,6 +1366,68 @@ class AssetCaching(unittest.TestCase):
         status, headers, _ = a.get("/assets/theme.js", headers={"If-None-Match": headers["etag"]})
         self.assertEqual(status, 304)
         self.assertEqual(a.get("/assets/theme.js")[0], 429)  # two reads were the player's whole client budget
+
+    def test_the_pages_name_each_file_by_its_hash_so_a_deploy_is_picked_up_at_once(self):
+        """Review of 368: the page is no-store but its files are kept for an hour, so a changed file must have a new address, or a returning browser would run new HTML against old script or style."""
+        portal = os.path.join(self.tmp(), "portal")
+        for name, (folder, file) in hosted_pilot.ASSET_FILES.items():
+            os.makedirs(os.path.join(portal, folder), exist_ok=True)
+            shutil.copyfile(os.path.join(ROOT, "portal", folder, file), os.path.join(portal, folder, file))
+        with mock.patch.object(hosted_pilot, "PORTAL_DIR", portal):
+            env = Env(self, app_kw=dict(portal_dir=portal))
+            b = CachingBrowser(env)
+            first = b.view("/")
+            self.assertEqual(len(first), 7)
+            page = b.get("/")[2].decode()
+            versions = dict(re.findall(r"/assets/([a-z.]+)[?]v=([0-9a-f]{12})", page))
+            self.assertEqual(sorted(versions), sorted(hosted_pilot.ASSET_FILES))
+            for name, (folder, file) in hosted_pilot.ASSET_FILES.items():
+                with open(os.path.join(portal, folder, file), "rb") as f:
+                    self.assertEqual(versions[name], hashlib.sha256(f.read()).hexdigest()[:12], name)
+            # the query is ignored by the route, and the request is charged like any other: the same bytes, the same ETag, with or without it
+            plain, versioned = b.get("/assets/imperium.css"), b.get("/assets/imperium.css?v=" + versions["imperium.css"])
+            self.assertEqual((plain[0], plain[2], plain[1]["etag"]), (versioned[0], versioned[2], versioned[1]["etag"]))
+            # a deploy changes one file (and its size): the page names it by a new address, so the browser asks for that one at once, and only that one
+            env.clock.now += 60
+            css = os.path.join(portal, "hosted", "imperium.css")
+            with open(css, "ab") as f:
+                f.write(b"/* changed */" + bytes([10]))
+            second = b.view("/")
+            self.assertEqual([(s, p.split("?")[0]) for s, p in second], [(200, "/"), (200, "/assets/imperium.css")])
+            self.assertNotEqual(second[1][1].split("?v=")[1], versions["imperium.css"])
+            self.assertIn(b"changed", b.get(second[1][1])[2])  # the file the new address names is the new one (it is read again when its time or size changes)
+
+    def tmp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        return folder
+
+    def test_a_304_a_head_and_every_form_of_if_none_match_keep_the_headers_and_set_no_cookie(self):
+        """Review of 368: the abuse cases of the cacheable answer, over plain and https, for a visitor and for a signed-in player."""
+        for https in (False, True):
+            env = Env(self, https=https)
+            signed = Browser(env)
+            env.sign_in(signed, STEAM_A)
+            for who in (Browser(env), signed):
+                status, headers, body, cookies = who.request("GET", "/assets/theme.js")
+                etag = headers["etag"]
+                self.assertEqual((status, cookies, headers["vary"]), (200, [], "Cookie"))
+                self.check_headers(headers, https, cache=ASSET_CACHE)
+                for sent in (etag, "*", "W/" + etag, '"nope", ' + etag, etag + ', "nope"', "W/" + etag + ', "nope"'):
+                    status, headers, body, cookies = who.request("GET", "/assets/theme.js", headers={"If-None-Match": sent})
+                    self.assertEqual((status, body, cookies, headers["etag"], headers["vary"]), (304, b"", [], etag, "Cookie"), sent)
+                    self.check_headers(headers, https, cache=ASSET_CACHE)  # nosniff, the policy and the rest ride on the 304 too
+                for sent in ('"nope"', "", 'W/"nope"', etag.strip('"'), "x*"):
+                    status, headers, body, cookies = who.request("GET", "/assets/theme.js", headers={"If-None-Match": sent})
+                    self.assertEqual((status, cookies), (200, []), repr(sent))
+                    self.assertGreater(len(body), 0)
+                # HEAD: the headers of the GET, no body, and a 304 when the tag matches
+                status, headers, body, cookies = who.request("HEAD", "/assets/theme.js")
+                self.assertEqual((status, body, cookies, headers["etag"]), (200, b"", [], etag))
+                self.check_headers(headers, https, cache=ASSET_CACHE)
+                status, headers, body, cookies = who.request("HEAD", "/assets/theme.js", headers={"If-None-Match": etag})
+                self.assertEqual((status, body, cookies), (304, b"", []))
+                self.check_headers(headers, https, cache=ASSET_CACHE)
 
     def test_no_other_answer_became_cacheable(self):
         env = Env(self)
