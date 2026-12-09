@@ -27,6 +27,11 @@ done
 case "$target" in prod|test) ;; *) echo "imperium-verify-commit: --target must be prod or test" >&2; exit 2 ;; esac
 want="${1:-}"
 dir="${2:-${IMPERIUM_APP_DIR:-/opt/imperium/app}}"
+# grep matches line by line: an argument with a second line must not pass on its first
+case "$want" in
+  *'
+'*) echo "imperium-verify-commit: the first argument must be one line" >&2; exit 2 ;;
+esac
 # the kind of the first argument: a final tag, a candidate tag, or a full commit id
 kind=
 if printf '%s' "$want" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
