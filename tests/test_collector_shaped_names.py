@@ -170,6 +170,35 @@ class ShapedNames(unittest.TestCase):
         by_name = {b["name"]: [c["name"] for c in b["containers"]] for b in data["player"]["storage"]["bases"]}
         self.assertEqual(by_name, {"Unnamed base 1": ["BoxAaa"], "Unnamed base 2": ["BoxCcc"]})  # base 5's box under base 5's number, 6's under 6's
 
+    def test_a_dropped_name_never_takes_a_number_a_real_name_already_says(self):
+        """A base really called "Unnamed base 1" and a base whose name was dropped must not both be "Unnamed base 1": the page pairs the
+        first match by name."""
+        def plant(rig):
+            self.two_bases(rig, "Unnamed base 1", "Camp " + SHAPED)
+        data, _ = self.built(plant)
+        self.assertEqual([b["name"] for b in data["player"]["bases"]], ["Unnamed base 1", "Unnamed base 2"])
+        self.assertEqual([b["name"] for b in data["player"]["storage"]["bases"]], ["Unnamed base 1", "Unnamed base 2"])
+
+    def test_a_base_missing_from_one_list_does_not_shift_the_numbers_of_the_others(self):
+        """Issue 304: the Bases tab and the storage view are read separately and can list different bases. One base has one number on both,
+        so the page never pairs it with the containers of another."""
+        def tab_lacks_the_first(rig):
+            self.two_bases(rig, "Camp " + SHAPED, "Other " + SHAPED)
+            del rig.fake.actor_tabs["101"]["bases"]["rows"][0]  # the tab lists base 6 only; the storage view lists 5 and 6
+
+        def storage_lacks_the_first(rig):
+            self.two_bases(rig, "Camp " + SHAPED, "Other " + SHAPED)
+            rig.fake.rosters[5] = [("102", 1)]  # base 5 is no longer this character's in the storage view; the tab still lists both
+
+        # (the plant, the tab's names, the storage view's boxes by base name): base 6 holds BoxCcc and has the same name on both lists
+        for what, plant, shown, stored in (
+                ("the tab lacks base 5", tab_lacks_the_first, ["Unnamed base 2"], {"Unnamed base 1": ["BoxAaa"], "Unnamed base 2": ["BoxCcc"]}),
+                ("the storage view lacks base 5", storage_lacks_the_first, ["Unnamed base 2", "Unnamed base 1"], {"Unnamed base 1": ["BoxCcc"]})):
+            with self.subTest(what):
+                data, _ = self.built(plant)
+                self.assertEqual([b["name"] for b in data["player"]["bases"]], shown)
+                self.assertEqual({b["name"]: [c["name"] for c in b["containers"]] for b in data["player"]["storage"]["bases"]}, stored)
+
     def test_a_dropped_name_and_a_console_placeholder_share_one_numbering(self):
         def plant(rig):
             self.two_bases(rig, "Camp " + SHAPED, "")

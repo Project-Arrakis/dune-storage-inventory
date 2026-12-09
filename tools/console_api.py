@@ -749,6 +749,22 @@ def _nameless(base):
     return (name or "") in UNNAMED or (name is not None and _unshaped(name) is None)
 
 
+def _unnamed_numbers(console, character, bases):
+    """{base id: N} for the nameless bases of `bases` (see _nameless): the number each is called by ("Unnamed base N"). The numbers are kept
+    on the console reader per character, so the Bases tab and the storage view, which read their lists separately (and may list different
+    bases, or in another order), give one base one number; a base seen for the first time takes the lowest number that no other nameless
+    base holds and that no real name of a base in this list already says. Only a reader's own pass remembers them (nothing is written)."""
+    book = vars(console).setdefault("_unnamed_book", {}).setdefault(str(character or "").strip().casefold(), {})
+    real = {str(b.get("name")).strip().casefold() for b in bases if not _nameless(b) and b.get("name") is not None}
+    for b in sorted((b for b in bases if _nameless(b)), key=lambda b: int(b["base_id"])):
+        if str(b["base_id"]) not in book:
+            n = 1
+            while n in book.values() or ("unnamed base %d" % n) in real:
+                n += 1
+            book[str(b["base_id"])] = n
+    return {str(b["base_id"]): book[str(b["base_id"])] for b in bases if _nameless(b)}
+
+
 def _unshaped(value):
     """`value` unchanged, or None when it is shaped like a platform id (any type, checked as its text): for the names that are carried
     whole and uncut, which _text would trim. A dropped name leaves its field out; the caller never invents one."""
@@ -1151,8 +1167,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
         mine = _own(bases["rows"]) if bases and isinstance(bases.get("rows"), list) else None
         if mine is not None:
             live = [b for b in mine if in_game(b) and is_id(b.get("base_id"))]
-            unnamed = {str(b["base_id"]): n for n, b in enumerate(
-                sorted((b for b in live if _nameless(b)), key=lambda b: int(b["base_id"])), 1)}
+            unnamed = _unnamed_numbers(console, character, live)
             water, blind = {}, 0
             for b in live:  # one read per base; one that fails leaves only that base's water out
                 try:
@@ -1506,8 +1521,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         if gone:
             warnings.append("%d of %s the console lists under a deleted character." % (
                 gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
-    unnamed = sorted((str(b["base_id"]) for b in live if _nameless(b)), key=int)
-    numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
+    numbered = {base_id: "Unnamed base %d" % n for base_id, n in _unnamed_numbers(console, character, live).items()}
     # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
     # name is used for that partition (issue 302)
     override = {str(k): str(v) for k, v in (sietch_override or {}).items() if _unshaped(str(v)) is not None}
