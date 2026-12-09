@@ -269,6 +269,13 @@ class Cleaner(unittest.TestCase):
                     if "7656119" in f.read():
                         holders.add(name)
         self.assertEqual(holders, known)
+        # and how many times each writes it: a second pattern inside a known file is seen too (the pattern and the bounds of the range,
+        # the pattern and the sign-in address, or one pattern each)
+        counts = {}
+        for name in known:
+            with open(os.path.join(tools, name), encoding="utf-8") as f:
+                counts[name] = f.read().count("7656119")
+        self.assertEqual(counts, {"build_hosted.py": 2, "console_api.py": 2, "hosted_pilot.py": 2, "hosted_spool.py": 1, "make_links.py": 1})
         # hosted_pilot also writes it inside the sign-in address it accepts: that one must take the same ids
         self.assertEqual(hosted_pilot.CLAIMED.pattern.count(shape.pattern), 1)
         # and they agree on what they see: the made-up id, with text around it, is found by both; a near miss by neither
@@ -298,7 +305,18 @@ class SietchOverride(unittest.TestCase):
     def sietches(self, override):
         console = console_api.Console(self.fake.url, fake_console.KEY, sleep=lambda seconds: None)
         self.addCleanup(console.close)
-        return [b["sietch"] for b in console_api.fetch(console, "Tester", sietch_override=override)["player"]["bases"]]
+        feed = console_api.fetch(console, "Tester", sietch_override=override)
+        self.warnings = feed["warnings"]
+        return [b["sietch"] for b in feed["player"]["bases"]]
+
+    def test_a_shaped_name_of_the_operator_is_said_in_a_warning_by_its_partition_only(self):
+        self.assertEqual(self.sietches({"1": "Mine"}), ["Mine", "Sietch Sample"])
+        self.assertEqual(self.warnings, [])
+        self.sietches({"1": "Mine " + SHAPED, "2": "Camp"})
+        (said,) = self.warnings
+        self.assertIn("partition 1", said)
+        self.assertNotIn("7656119", said)
+        self.assertNotIn("Mine", said)
 
     def test_a_shaped_name_of_the_operator_is_set_aside_for_the_consoles_clean_name(self):
         self.assertEqual(self.sietches({"1": "Mine"}), ["Mine", "Sietch Sample"])

@@ -765,7 +765,7 @@ def _label(value, limit=80):
 
 def _amount(value):
     """_num, but a number that is, or holds, a platform id is no amount (the hosted build refuses the dataset that holds one): one in the
-    range whatever its sign, and one longer or negative whose digits begin with the id shape (build_hosted.steam_number says the same)."""
+    range whatever its sign, and one longer or negative whose digits hold the id shape anywhere (build_hosted.steam_number says the same)."""
     n = _num(value)
     if n is None:
         return None
@@ -1503,6 +1503,10 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
     # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
     # name is used for that partition (issue 302)
     override = {str(k): str(v) for k, v in (sietch_override or {}).items() if _unshaped(str(v)) is not None}
+    for k, v in (sietch_override or {}).items():
+        if _unshaped(str(v)) is None:  # said by the partition number only, never the value
+            warnings.append("The Sietch name set for partition %s in server.json was left out (it is shaped like a platform id)." % (
+                str(k) if re.fullmatch(r"[0-9]{1,6}", str(k)) else "?"))
     wanted = {b["partitionMap"] for b in live if str(b["partition_id"]) not in override}
     names = sietch_names(console, wanted, warnings)
 
