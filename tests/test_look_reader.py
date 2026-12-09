@@ -257,7 +257,7 @@ class Config(Fixture, unittest.TestCase):
         os.symlink(real, link)  # the link is in a safe folder, what it points at is not
         with self.assertRaises(look_reader.LookError):
             look_reader.load_config(self.write(psql=link))
-        self.assertEqual(look_reader.load_config(path)["psql"], self.psql)
+        self.assertEqual(look_reader.load_config(self.write())["psql"], self.psql)  # the config written afresh, as the first one was
 
     @unittest.skipIf(os.name == "nt", "file modes")
     def test_a_config_or_a_psql_that_others_may_change_or_that_cannot_run_is_refused(self):
