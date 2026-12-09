@@ -223,3 +223,88 @@ test("what is said after a character switch, Hide names or the new-data button i
   assert.equal(chrome.said("new", "x", false), "Showing the new data");
   for (const odd of ["", "constructor", "__proto__", "toString", undefined]) assert.equal(chrome.said(odd, "x", false), "", String(odd));
 });
+
+// The whole of source.js in a fake window, reading the sample's profile and three characters from a fake fetch: what it draws into the bar and what it does after a load (issue 259). The timers are collected,
+// so a test runs the ones it means to (the 100 ms ones) and no clock is waited for. The real page is held in a browser by tests/test_portal_shell.py; these are the checks that run without one.
+async function loaded({ search = "?c=2", hash = "", sync = null, observer = false } = {}) {
+  const profile = JSON.parse(read("../sample/profile.json"));
+  if (sync) profile.sync = sync;
+  const files = { "profile.json": profile, "d1.json": samples[0], "d2.json": samples[1], "d3.json": samples[2] };
+  const { document } = dom.parseHTML(`<html><head><title>x</title></head><body><header><span id="synced" hidden></span></header><div id="chrome" hidden></div><main id="main" tabindex="-1"></main><div id="sr" role="status"></div></body></html>`);
+  const timers = [], focused = [], replaced = [];
+  const win = { location: { search, hash, pathname: "/new/", href: "https://portal.test/new/" + search + hash, origin: "https://portal.test" }, URL, URLSearchParams, Response, Request, document,
+    history: { replaceState(_s, _t, url) { replaced.push(url); win.location.hash = ""; } },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, PortalAdapter: { build: () => ({}), routeKey: () => "" } };
+  win.window = win;
+  if (observer) win.MutationObserver = class { observe() {} disconnect() {} }; // Hide names watches the page for what is drawn later; nothing is drawn later here
+  win.fetch = async (url) => { const name = String(url).split("/").pop(); return Object.hasOwn(files, name) ? new Response(JSON.stringify(files[name])) : new Response("{}", { status: 404 }); };
+  let handler = null;
+  win.PortalStandin = { install(h) { handler = h; } };
+  vm.runInContext(read("../shell/source.js"), vm.createContext(win), { filename: "source.js" });
+  const main = document.getElementById("main");
+  main.focus = (options) => focused.push(options);
+  await handler.get("/api/anything", new URLSearchParams());
+  await new Promise((resolve) => setImmediate(resolve)); // the other two characters are read after the first draw
+  await new Promise((resolve) => setImmediate(resolve));
+  const tick = (ms) => { for (const t of timers.filter((x) => x.ms === ms).splice(0)) t.fn(); };
+  return { document, main, focused, replaced, timers, tick, win };
+}
+
+test("the character switch is a row of links to this page's own addresses, the character shown marked with aria-current, and no button navigates (issue 259)", { skip: dom ? false : SKIP_NO_DOM }, async () => {
+  const { document } = await loaded({ search: "?c=2" });
+  const group = document.querySelector("#chrome .d-seg");
+  assert.equal(group.getAttribute("role"), "group");
+  assert.equal(group.getAttribute("aria-label"), "Character");
+  assert.deepEqual([...group.children].map((e) => e.localName), ["a", "a", "a"], "links, not buttons");
+  assert.equal(group.querySelectorAll("button, [aria-pressed]").length, 0, "nothing in the switch is a pressed button");
+  assert.deepEqual([...group.children].map((a) => a.getAttribute("href")), ["/new/#shown", "/new/?c=2#shown", "/new/?c=3#shown"]);
+  assert.deepEqual([...group.children].map((a) => a.getAttribute("aria-current")), [null, "true", null], "only the character shown is current");
+  assert.deepEqual([...group.children].map((a) => a.textContent), ["Test Wanderer \u00b7 Example Sietch Server", "Test Scout \u00b7 Example Harko Server", "Test Alt \u00b7 Example Sietch Server"]);
+  const hide = document.getElementById("hide-names");
+  assert.equal([hide.localName, hide.getAttribute("aria-pressed")].join(" "), "button false", "Hide names is a toggle and stays a button");
+  assert.equal(document.querySelectorAll("#chrome a[aria-current]").length, 1);
+});
+
+test("the switch keeps the names hidden in the address of each link when they are hidden, and a click on the character shown loads nothing (issue 259)", { skip: dom ? false : SKIP_NO_DOM }, async () => {
+  const { document } = await loaded({ search: "?c=3&h=1", observer: true });
+  const links = [...document.querySelectorAll("#chrome .d-seg a")];
+  assert.deepEqual(links.map((a) => a.getAttribute("href")), ["/new/?h=1#shown", "/new/?c=2&h=1#shown", "/new/?c=3&h=1#shown"]);
+  const here = links.find((a) => a.getAttribute("aria-current") === "true");
+  assert.equal(here.dataset.pos, "3");
+  let prevented = false;
+  const click = (target, preventDefault) => target.dispatchEvent(Object.assign(new dom.Event("click", { cancelable: true }), { preventDefault }));
+  click(here, () => { prevented = true; });
+  assert.equal(prevented, true, "the link of the character already shown is not followed");
+  const other = links.find((a) => a.dataset.pos === "1");
+  let followed = true;
+  click(other, () => { followed = false; });
+  assert.equal(followed, true, "another character's link is a plain link");
+});
+
+test("a load that follows a switch, Hide names or the new-data button puts the focus on the work area, says the change in the live region and clears the mark from the address (issue 259)", { skip: dom ? false : SKIP_NO_DOM }, async () => {
+  const cases = [["#shown", "?c=2", "Showing Test Scout \u00b7 Example Harko Server"], ["#names", "?c=2", "Names shown"], ["#new", "?c=2", "Showing the new data"]];
+  for (const [hash, search, said] of cases) {
+    const { document, focused, replaced, tick } = await loaded({ search, hash });
+    assert.deepEqual(plain(focused), [{ preventScroll: true }], hash + ": focus on #main, without scrolling the page");
+    assert.deepEqual(replaced, ["/new/" + search], hash + ": the mark is taken out of the address");
+    tick(100);
+    assert.equal(document.getElementById("sr").textContent, said, hash);
+    assert.equal(document.getElementById("sr").getAttribute("role"), "status");
+  }
+  for (const hash of ["", "#other", "#shown2", "#SHOWN"]) {
+    const { document, focused, replaced, tick } = await loaded({ search: "?c=2", hash });
+    tick(100);
+    assert.deepEqual([focused.length, replaced.length, document.getElementById("sr").textContent], [0, 0, ""], `an ordinary load or an unknown mark (${hash || "none"}) moves and says nothing`);
+  }
+});
+
+test("the update banner's status region is there, empty, before the first banner is put into it, and the banner is put in on a later tick (issue 259)", { skip: dom ? false : SKIP_NO_DOM }, async () => {
+  const { document, tick } = await loaded({ sync: { state: "updating", snapshotAt: "2026-11-30T14:32:00+00:00", requestedAt: "2026-12-01T10:00:00+00:00" } });
+  const region = document.getElementById("sync");
+  assert.equal(region.getAttribute("role"), "status");
+  assert.deepEqual([region.childNodes.length, region.textContent], [0, ""], "created empty");
+  tick(100);
+  assert.equal(document.getElementById("sync"), region, "the same element is filled, not a new one put in its place");
+  assert.match(region.textContent, /Updating your data/);
+  assert.equal(region.querySelectorAll(".d-alert").length, 1);
+});

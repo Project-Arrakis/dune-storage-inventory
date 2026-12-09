@@ -16,7 +16,12 @@
 #chrome { padding: 4px 20px; }
 #chrome .d-alert { cursor: default; }
 #chrome .d-seg { flex-wrap: wrap; }
-#chrome .d-seg button { white-space: normal; text-align: left; }
+/* Issue 259: the switch is a row of links, not buttons that navigate. The design module styles only `.d-seg button`, so this is that look for a link (the character shown is aria-current); a long name wraps. */
+#chrome .d-seg a { display: inline-flex; align-items: center; box-sizing: border-box; min-width: 0; max-width: 100%; min-height: var(--hit, 32px); padding: 0 var(--s-3); border-right: 1px solid var(--c-hair); background: none; color: var(--c-dim); font: 600 var(--t-sm) var(--t-body); text-align: left; text-decoration: none; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
+#chrome .d-seg a:last-child { border-right: 0; }
+#chrome .d-seg a:hover { color: var(--c-text); }
+#chrome .d-seg a:focus-visible { outline-offset: -3px; }
+#chrome .d-seg a[aria-current="true"] { background: color-mix(in srgb, var(--c-spice) 12%, var(--c-raised)); color: var(--c-text); box-shadow: inset 0 -2px 0 var(--c-spice); }
 
 /* Issue 212: the picture plate of a base container (put by source.js) sits inline before the name in a plain cell. */
 td > .boxpic { display: inline-flex; vertical-align: middle; margin-right: 10px; }
@@ -92,12 +97,12 @@ main.notices { max-width: 75ch; }
   /* The player's bar: a finger-size hit area (the editor page's own rule for a small button is more specific than the one above), and less room at the sides. */
   #chrome { padding: 0 12px; }
   #chrome .row { margin: 2px 0; }
-  #chrome .d-btn, #chrome .d-seg button { min-height: var(--hit); }
+  #chrome .d-btn, #chrome .d-seg a { min-height: var(--hit); }
   #home-link { flex: 1 1 0; min-width: 0; line-height: 1.15; } /* the longer words of the link home (issue 262) wrap inside the row instead of making a second one */
   #portal-empty .d-btn { min-height: var(--hit); } /* the buttons of the message for a first read that failed (issue 255) */
-  /* The character switch is one row that scrolls sideways (with the fade at its edge, below), so the bar stays two rows tall and the tab under it is still on the first screen. */
-  #chrome .d-seg { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; width: 100%; }
-  #chrome .d-seg button { flex: none; white-space: nowrap; }
+  /* The character switch wraps (issue 259): each link takes the room its words need and a long one goes on to the next line, so no name sits behind a fade. A hairline gap separates the links. */
+  #chrome .d-seg { display: flex; width: 100%; gap: 1px; background-color: var(--c-hair); }
+  #chrome .d-seg a { flex: 1 1 auto; border-right: 0; background-color: var(--c-sunken); }
 
   /* Header: the theme controls go to the right edge of the second row (the one Read-only pill is the rule at the top). */
   header.d-bar { gap: 2px 8px; padding: 4px 12px; }
@@ -111,7 +116,7 @@ main.notices { max-width: 75ch; }
   #sumcard .kv span { font-size: var(--t-md); }
 
   /* A row or table that scrolls sideways fades at the edge where there is more. The Bases list keeps its Open column in view instead (below). */
-  #nav, .sub, .scroll, #sumcard .grid, #chrome .d-seg {
+  #nav, .sub, .scroll, #sumcard .grid {
     -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent);
     mask-image: linear-gradient(to right, transparent, #000 var(--fl), #000 calc(100% - var(--fr)), transparent);
     animation: shell-cue-l linear both, shell-cue-r linear both;
@@ -127,7 +132,7 @@ main.notices { max-width: 75ch; }
   th[aria-sort] { height: var(--hit); }
   .lcc-bd-layout button, .lcc-k-tab { min-width: var(--hit); }
   /* Issue 261: the fade that says there is more to scroll is not motion, so it stays when Motion is Off (the design module stops every animation there). */
-  html[data-motion="off"] :is(#nav, .sub, .scroll, #sumcard .grid, #chrome .d-seg) {
+  html[data-motion="off"] :is(#nav, .sub, .scroll, #sumcard .grid) {
     animation: shell-cue-l linear both, shell-cue-r linear both !important; animation-timeline: scroll(self inline), scroll(self inline) !important; animation-range: 0px 28px, calc(100% - 28px) 100% !important;
   }
   /* Issue 199: the Open button keeps its word (a design-module button breaks anywhere, so its column shrank to one letter). */
@@ -140,7 +145,7 @@ main.notices { max-width: 75ch; }
 /* A browser without scroll-linked animation (no fade that follows the scrolling): a fixed fade on the right edge of the same parts, which are the only ones that can scroll sideways. */
 @supports not (animation-timeline: scroll()) {
   @media (max-width: 720px) {
-    #nav, .sub, .scroll, #sumcard .grid, #chrome .d-seg {
+    #nav, .sub, .scroll, #sumcard .grid {
       -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
       mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
     }
