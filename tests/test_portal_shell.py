@@ -125,7 +125,12 @@ class PortalShell(unittest.TestCase):
         cls.origin = "http://127.0.0.1:%d" % server.server_port
         cls.static = set(Handler.routes) | {"/shell/" + n for n in SHELL_FILES} | set(hosted_static.ALL_NEUTRAL) | set(hosted_static.REWARD_ADDRESSES)  # every file this server may be asked for, besides the page and the data
 
-    def open(self, dataset=None, viewport=None, path="/", routes=(), clock=False, init=""):
+    # The sample's snapshot is fixed (30 Nov 2026), so its age in the header ("Old 6 d ago") grows with the calendar and the header's width with it: "9 d ago" fits two rows on a
+    # phone, "10 d ago" did not (CI broke on 10 Dec 2026), and "100 d ago" is wider again. A test that holds the header to a number of rows pins the page's clock to SNAPSHOT_PLUS_6_DAYS
+    # (`now=`), so the age it measures is the one it was written for and does not depend on the day it runs. The page's own clock only: the test's own times stay relative to now.
+    SNAPSHOT_PLUS_6_DAYS = datetime.datetime(2026, 12, 6, 14, 40, tzinfo=datetime.timezone.utc)
+
+    def open(self, dataset=None, viewport=None, path="/", routes=(), clock=False, init="", now=None):
         """The shell, loaded and drawn. Collects console problems, policy violations and every request the browser makes. With a dataset (a dict) the page reads that one in place of
         the sample (the browser answers the request for the first dataset with it). `viewport` sets the window (default 1400 x 1000); `init` is a script that runs in the page before its own."""
         self.context = self.browser.new_context(viewport=viewport or {"width": 1400, "height": 1000})
@@ -142,6 +147,8 @@ class PortalShell(unittest.TestCase):
             page.route(pattern, handler)
         if clock:
             page.clock.install()  # fake timers on a clock that still runs: a test jumps ahead to the page's next poll instead of waiting for it
+        if now is not None:
+            page.clock.set_fixed_time(now)  # the page's Date, not the timers: the page still polls and draws as it does
         if dataset is not None:
             body = json.dumps(dataset)
             page.route("**/portal/data/d1.json", lambda route: route.fulfill(status=200, content_type="application/json", body=body))
@@ -1198,7 +1205,7 @@ class PortalShell(unittest.TestCase):
             self.assertLess(page.evaluate("document.querySelector('#pbody .card').getBoundingClientRect().top"), self.PHONE["height"], key)
 
     def test_on_a_phone_the_header_is_at_most_two_rows_and_the_two_read_only_pills_are_one(self):
-        page = self.open(viewport=self.PHONE)
+        page = self.open(viewport=self.PHONE, now=self.SNAPSHOT_PLUS_6_DAYS)
         rows = page.evaluate("""() => { const kids = [...document.querySelectorAll('header.d-bar > *')].filter(e => e.getBoundingClientRect().height > 0)
             .map(e => e.getBoundingClientRect()).sort((a, b) => a.top - b.top); const rows = [];
             for (const r of kids) { if (!rows.length || r.top >= rows[rows.length - 1] - 2) rows.push(r.bottom); else rows[rows.length - 1] = Math.max(rows[rows.length - 1], r.bottom); } return rows.length; }""")
@@ -2058,7 +2065,7 @@ class PortalShell(unittest.TestCase):
 
     def test_on_a_phone_the_bar_and_the_header_fit_and_every_control_of_the_bar_is_44_px(self):
         for size in (self.PHONE, {"width": 320, "height": 700}):
-            page = self.open(viewport=size, routes=[self.profile_route(lambda: self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))])
+            page = self.open(viewport=size, now=self.SNAPSHOT_PLUS_6_DAYS, routes=[self.profile_route(lambda: self.sample_profile({"state": "updating", "snapshotAt": "2026-11-30T14:32:00+00:00"}))])
             page.wait_for_selector('#chrome .d-seg a[data-pos="3"]', timeout=10000)
             page.wait_for_selector("#sync .d-alert", timeout=10000)
             small = page.evaluate("""() => [...document.querySelectorAll('#chrome button, #chrome a')].filter(e => e.getBoundingClientRect().height < 43.5)
