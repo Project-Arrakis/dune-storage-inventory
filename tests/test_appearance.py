@@ -374,7 +374,7 @@ class Files(unittest.TestCase):
         os.symlink(other, self.folder)                                  # ... and this player's name is a link to it
         self.assertTrue(appearance.remove_captures(self.root, self.stem))
         self.assertFalse(os.path.lexists(self.folder))                  # the link is gone: nothing is left under this player's name
-        self.assertTrue(os.path.isfile(os.path.join(other, "manifest.json")))   # and what it pointed at was not followed or deleted
+        self.assertTrue(os.path.isfile(os.path.join(other, "i1.webp")))   # and what it pointed at was not followed or deleted
         self.assertTrue(appearance.remove_captures(self.root, self.stem))
 
     @unittest.skipIf(os.name == "nt", "symbolic links need rights on Windows")
