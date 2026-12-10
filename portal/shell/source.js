@@ -232,7 +232,7 @@
     if (first.kind === 'banner') arm(delay);
   }
 
-  // The bar under the header: the sync banner, then the character switch (only with more than one character), Hide names, and the link to the signed-in home.
+  // The bar under the header: the sync banner, then the character switch (links; only with more than one character), Hide names, and the link to the signed-in home.
   function drawChrome() {
     const bar = win.document.getElementById('chrome');
     if (!bar || !state) return;
@@ -241,10 +241,11 @@
     const parts = [];
     if (state.labels.length > 1) {
       const group = el('div', { class: 'd-seg', role: 'group', 'aria-label': 'Character' });
+      // Issue 259: the switch is a row of links (each one a real address of this page, so it opens in a new tab too), the character shown marked with aria-current, not buttons that navigate.
       for (const n of state.labels) {
-        const b = el('button', { type: 'button', 'aria-pressed': String(n.pos === state.pos), 'data-pos': String(n.pos) }, n.text);
-        b.addEventListener('click', () => { if (n.pos !== state.pos) go(link(n.pos, hidden) + '#shown'); });
-        group.append(b);
+        const here = n.pos === state.pos, a = el('a', { href: link(n.pos, hidden) + '#shown', 'data-pos': String(n.pos) }, n.text);
+        if (here) { a.setAttribute('aria-current', 'true'); a.addEventListener('click', (e) => e.preventDefault()); } // the character already shown: nothing to load
+        group.append(a);
       }
       parts.push(group);
     }

@@ -8,7 +8,7 @@ Bases are matched to you by character name, and by player ID where server.json g
 
 Returns the same shape as the Player Portal feed, so build_inventory.py handles both.
 """
-import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, sys, time
+import base64, collections, datetime, hashlib, hmac, http.client, ipaddress, json, math, os, re, ssl, sys, time, unicodedata
 from urllib.parse import urlencode, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -285,13 +285,13 @@ def base_water(console, base_id):
     for entry in data["containers"]:
         if not isinstance(entry, dict):
             return None
-        stored, capacity = _num(entry.get("stored")), _num(entry.get("capacity"))
+        stored, capacity = _amount(entry.get("stored")), _amount(entry.get("capacity"))
         if stored is None or capacity is None or stored < 0 or capacity < 0:
             return None
-        percent = _num(entry.get("percent"))
+        percent = _amount(entry.get("percent"))
         if percent is None and capacity > 0:
             percent = round(stored / capacity * 100, 1)
-        count = _num(entry.get("count"))
+        count = _amount(entry.get("count"))
         tanks.append({"stored": stored, "capacity": capacity, "percent": percent, "type": _tag(entry.get("type"), 40),
                       "count": count if count is not None and count >= 0 else None})
     return [{k: v for k, v in t.items() if v is not None} for t in tanks] or None
@@ -448,7 +448,7 @@ TEMPLATE_ID = re.compile(r"[-A-Za-z0-9_.]{1,100}")
 def slot_wear(slot):
     """(durability percent or None, number of applied augments) of one slot as the console reports it. The percent is only
     given when both numbers are there and the maximum is above zero: a missing number is "not reported", never 0% or 100%."""
-    current, maximum = _num(slot.get("currentDurability")), _num(slot.get("maxDurability"))
+    current, maximum = _amount(slot.get("currentDurability")), _amount(slot.get("maxDurability"))
     percent = None
     if current is not None and maximum is not None and maximum > 0 and current >= 0:
         percent = round(min(current / maximum, 1) * 100, 1)
@@ -457,7 +457,9 @@ def slot_wear(slot):
 
 
 def stacks_by_grade(console, base_id, box_id, wear=None):
-    """{(item id, grade): [quantity, stacks]} for one box, or None if it no longer exists.
+    """{(item id, grade): [quantity, stacks]} for one box, or None if it no longer exists. A quantity (or a grade) that is no usable
+    number (see _whole: in the range of platform ids, negative, not whole) makes that item and grade's quantity None, "not reported", and
+    a grade that is none makes its grade None: nothing is guessed, and the box's other items are read as usual (issue 379).
 
     When wear is a dict it is filled with {(item id, grade): [lowest durability percent or None, augments]}: the worst
     stack of each kind and how many augments sit on all of them. Reading it needs no further request."""
@@ -470,9 +472,11 @@ def stacks_by_grade(console, base_id, box_id, wear=None):
     found = collections.defaultdict(lambda: [0, 0])
     for inventory in data["inventories"]:
         for slot in inventory["slots"]:
-            key = (str(slot["templateId"]), int(slot.get("qualityLevel") or 0))
+            grade = _whole(slot.get("qualityLevel") or 0)  # None: a grade that is no usable number (issue 379), the stack is carried as not reported
+            key = (str(slot["templateId"]), grade)
             entry = found[key]
-            entry[0] += int(slot["quantity"])
+            quantity = _whole(slot.get("quantity")) if grade is not None else None
+            entry[0] = None if quantity is None or entry[0] is None else entry[0] + quantity
             entry[1] += 1
             if wear is not None:
                 percent, augments = slot_wear(slot)
@@ -480,6 +484,9 @@ def stacks_by_grade(console, base_id, box_id, wear=None):
                 if percent is not None and (seen[0] is None or percent < seen[0]):
                     seen[0] = percent
                 seen[1] += augments
+    for entry in found.values():
+        if entry[0] is not None and _amount(entry[0]) is None:
+            entry[0] = None  # the sum of usable quantities can itself land in the range of platform ids
     return found
 
 
@@ -492,7 +499,7 @@ def vehicle_modules(value):
         if not item:
             continue
         row = {"item": item, "name": _label(m.get("name"), 80), "condition": _amount(m.get("condition")), "max_condition": _amount(m.get("maxCondition")),
-               "condition_percent": _num(m.get("conditionPercent")), "estimated": m.get("maxInferred") if isinstance(m.get("maxInferred"), bool) else None}
+               "condition_percent": _amount(m.get("conditionPercent")), "estimated": m.get("maxInferred") if isinstance(m.get("maxInferred"), bool) else None}
         out.append({k: v for k, v in row.items() if v is not None})
     return out
 
@@ -514,14 +521,15 @@ def vehicle_cargo(console, vehicle_id):
     for slot in data["slots"]:
         if not isinstance(slot, dict) or not TEMPLATE_ID.fullmatch(str(slot.get("templateId", ""))):
             return None
-        quantity, grade = _num(slot.get("quantity")), _num(slot.get("qualityLevel")) or 0
-        if quantity is None or quantity < 0:
-            return None
+        quantity, grade = _amount(slot.get("quantity")), _amount(slot.get("qualityLevel"))
+        if quantity is None or quantity < 0 or (grade is None and _num(slot.get("qualityLevel")) is not None):
+            return None  # a figure that was dropped makes the hold "not reported": never a stack under the wrong grade
+        grade = grade or 0
         key = (str(slot["templateId"]), int(grade))
         row = groups.setdefault(key, {"templateId": key[0], "qualityLevel": key[1], "quantity": 0, "stackCount": 0})
         row["quantity"] += int(quantity)
         row["stackCount"] += 1
-        place = _num(slot.get("positionIndex"))
+        place = _amount(slot.get("positionIndex"))
         if place is not None and place >= 0 and place == int(place) and len(row.setdefault("slots", [])) < MAX_CARGO_SLOTS:
             row["slots"].append(int(place))
         percent, augments = slot_wear(slot)
@@ -534,7 +542,7 @@ def vehicle_cargo(console, vehicle_id):
             row["slots"].sort()
     out = {"items": sorted(groups.values(), key=lambda r: (r["templateId"], r["qualityLevel"]))}
     for key in ("maxSlots", "usedSlots"):
-        value = _num(data.get(key))
+        value = _amount(data.get(key))
         if value is not None and value >= 0:
             out[key] = int(value)
     for key in ("maxVolume", "currentVolume"):
@@ -600,7 +608,7 @@ def _pair(value):
     """Two finite numbers (the frostbite thresholds) as a list, else None."""
     if not isinstance(value, list) or len(value) != 2:
         return None
-    nums = [_num(v) for v in value]
+    nums = [_amount(v) for v in value]
     return nums if None not in nums else None
 
 
@@ -665,26 +673,26 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
         out = {}
         progression = _read_capable(console, base + "progression", "progression")
         if progression:
-            out.update(xp=_num(progression.get("xp")), level=_num(progression.get("level")),
-                       unspentSkillPoints=_num(progression.get("unspentSkillPoints")),
-                       totalSkillPoints=_num(progression.get("totalSkillPoints")))
+            out.update(xp=_amount(progression.get("xp")), level=_amount(progression.get("level")),
+                       unspentSkillPoints=_amount(progression.get("unspentSkillPoints")),
+                       totalSkillPoints=_amount(progression.get("totalSkillPoints")))
         vitals = _read_capable(console, base + "vitals", "vitals")
         if vitals:
-            out.update(health=_num(vitals.get("currentHealth")), maxHealth=_num(vitals.get("maxHealth")),
+            out.update(health=_amount(vitals.get("currentHealth")), maxHealth=_amount(vitals.get("maxHealth")),
                        maxHealthEstimated=vitals.get("maxHealthEstimated") is True,
-                       hydration=_num(vitals.get("hydration")), maxHydration=_num(vitals.get("maxHydration")),
-                       spiceAddiction=_num(vitals.get("spiceAddictionLevel")),
-                       maxSpiceAddiction=_num(vitals.get("maxSpiceAddictionLevel")),
+                       hydration=_amount(vitals.get("hydration")), maxHydration=_amount(vitals.get("maxHydration")),
+                       spiceAddiction=_amount(vitals.get("spiceAddictionLevel")),
+                       maxSpiceAddiction=_amount(vitals.get("maxSpiceAddictionLevel")),
                        # The 1.6 mechanics (the console's own words, read as Tau reads them): Cold and its frostbite, and heat.
-                       coldLevel=_num(vitals.get("coldLevel")), maxColdLevel=_num(vitals.get("maxColdLevel")),
+                       coldLevel=_amount(vitals.get("coldLevel")), maxColdLevel=_amount(vitals.get("maxColdLevel")),
                        maxColdLevelEstimated=vitals.get("maxColdLevelEstimated") if isinstance(vitals.get("maxColdLevelEstimated"), bool) else None,
-                       frostbiteStage=_num(vitals.get("frostbiteStage")), frostbiteStageName=_text(vitals.get("frostbiteStageName"), 24),
-                       frostbiteStacks=_num(vitals.get("frostbiteStacks")), frostbiteThresholds=_pair(vitals.get("frostbiteThresholds")),
-                       heatExhaustion=_num(vitals.get("heatExhaustion")), maxHeatExhaustion=_num(vitals.get("maxHeatExhaustion")),
+                       frostbiteStage=_amount(vitals.get("frostbiteStage")), frostbiteStageName=_text(vitals.get("frostbiteStageName"), 24),
+                       frostbiteStacks=_amount(vitals.get("frostbiteStacks")), frostbiteThresholds=_pair(vitals.get("frostbiteThresholds")),
+                       heatExhaustion=_amount(vitals.get("heatExhaustion")), maxHeatExhaustion=_amount(vitals.get("maxHeatExhaustion")),
                        sunstroke=vitals.get("sunstroke") if isinstance(vitals.get("sunstroke"), bool) else None)
         intel = _read_capable(console, base + "intel", "intel")
         if intel:
-            out.update(intel=_num(intel.get("intel")), maxIntel=_num(intel.get("maxIntel")))
+            out.update(intel=_amount(intel.get("intel")), maxIntel=_amount(intel.get("maxIntel")))
         coin = _read_capable(console, base + "solaris-coin", "solarisCoin")
         if coin:
             out["solarisBackpack"] = _amount(coin.get("total"))
@@ -694,12 +702,15 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
         wallet = console.get(base + "currency")[1]
         rows = wallet.get("rows") if isinstance(wallet, dict) and isinstance(wallet.get("rows"), list) else []
         labels, wallet_rows = [], []
+        solari_seen = False  # the first Solari row decides: a later row is never taken in place of one whose balance was left out
         for row in rows:
             if not isinstance(row, dict):
                 continue
             # a balance in the range of platform ids is no amount (issue 303): the field is left out, the other rows are kept
             label, balance = str(row.get("label", "")).casefold(), _amount(row.get("balance"))
-            labels.append(label[:40])
+            labels.append((_label(row.get("label"), 40) or "?").casefold())  # printed below: a label shaped like an id is not
+            first_solari = "house" not in label and "solari" in label and not solari_seen
+            solari_seen = solari_seen or first_solari
             if balance is None:
                 continue
             # every currency the route lists, by its label and balance (the route's own currency key is not kept)
@@ -707,12 +718,15 @@ def player_status(console, character, progress=lambda text: None, actor_id=None)
                 wallet_rows.append({"label": _label(row.get("label"), 40), "balance": balance})
             if "house" in label:
                 out.setdefault("houseCredit", balance)
-            elif "solari" in label:
-                out.setdefault("solarisWallet", balance)
+            elif first_solari:
+                out["solarisWallet"] = balance
         if wallet_rows:
             out["currencies"] = wallet_rows
         if "solarisWallet" not in out:
-            progress("  Wallet: no Solari row found (the console names its rows: %s)" % (", ".join(labels) or "none"))
+            if solari_seen:
+                progress("  Wallet: the Solari row's balance is no amount and was left out")
+            else:
+                progress("  Wallet: no Solari row found (the console names its rows: %s)" % (", ".join(labels) or "none"))
         out = {k: v for k, v in out.items() if v is not None}
         out["observedAt"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         return out
@@ -730,21 +744,92 @@ STEAM_TEXT = re.compile(r"7656119[0-9]{10}")  # the shape of a 17-digit platform
 STEAM_LOW, STEAM_HIGH = 7656119 * 10 ** 10, 7656120 * 10 ** 10 - 1  # the same shape as a number
 
 
+# An id written to look like something else is still an id to a reader (issue 359): other digits (full-width, Arabic-Indic and the like), a
+# space, dash, dot, comma or any other mark between the digits, or a zero-width, combining or other invisible character inside the run. The
+# text is tested again as a normalised copy: NFKC, every digit as 0-9, marks and invisible characters taken out, and whatever is no letter
+# between two digits taken out.
+# console_api.id_shaped and build_hosted.id_shaped are the same function (tests/test_collector_shaped_names.py pins the two together).
+_BETWEEN_DIGITS = re.compile(r"(?<=[0-9])[\W_\u115f\u1160\u3164\uffa0]+(?=[0-9])")  # anything but a letter or a digit (and the blank Hangul letters)
+
+
+def id_shaped(value):
+    """True when the text holds the shape of a platform id as written, or once it is written plainly (see above): NFKC, a digit of any
+    script (or style) as 0-9, marks and format and control characters taken out, then anything that is no letter between two digits taken
+    out. Not a text: False. Not covered: a reversed id (behind a right-to-left override) and letters written for digits (O, l)."""
+    if not isinstance(value, str):
+        return False
+    if STEAM_TEXT.search(value):
+        return True
+    text = unicodedata.normalize("NFKC", value)
+    if not text.isascii():
+        text = "".join("" if unicodedata.category(c) in ("Mn", "Me", "Cf", "Cc") else
+                       str(unicodedata.digit(c, "")) if c.isdigit() else c for c in text)
+    return bool(STEAM_TEXT.search(_BETWEEN_DIGITS.sub("", text)))
+
+
 def _text(value, limit=80):
     """The console's text, trimmed and cut to `limit`, else None. A text shaped like a platform id is no text (issue 238): the hosted
     build refuses a whole dataset for one, so a name that holds one (a guild, a base, a vehicle, a character, a server) is dropped here,
     at the source, and only that one field is lost. The check runs on the whole trimmed text, before the cut (issue 302): an id that
     straddles the limit would otherwise keep up to 16 of its 17 digits, so a text that holds one anywhere is dropped whole, never cut."""
     text = value.strip() if isinstance(value, str) else None
-    if text and STEAM_TEXT.search(text):
+    if text and id_shaped(text):
         return None
     return text[:limit] if text is not None else None
+
+
+def _nameless(base):
+    """True for a base the console gave no name (or the game's placeholder) and for one whose name was dropped because it holds the shape of
+    a platform id: each is called "Unnamed base N" (N by the base's number, the same on the Bases tab and in the storage view), so that no two of
+    one player's bases are told apart by nothing and the page cannot pair one with the other's containers (issue 304)."""
+    name = base.get("name")
+    return str(name or "").strip() in UNNAMED or (name is not None and _unshaped(name) is None)
+
+
+def _numbering_key(player_id, character):
+    """Whose numbers the reader keeps: the player's id when the caller has one (two players can have one character name), else the name."""
+    if player_id is not None and is_id(player_id):
+        return "id:" + str(int(str(player_id)))
+    return "name:" + str(character or "").strip().casefold()
+
+
+def _unnamed_numbers(console, who, bases):
+    """{base id: N} for the nameless bases of `bases` (see _nameless): the number each is called by ("Unnamed base N"). The numbers are kept
+    on the console reader per player (see _numbering_key, `who`), so the Bases tab and the storage view, which read their lists separately (and may list different
+    bases, or in another order), give one base one number; a base seen for the first time takes the lowest number that no other nameless
+    base holds and that no real name of a base in this list already says. Only a reader's own pass remembers them (nothing is written)."""
+    book = vars(console).setdefault("_unnamed_book", {}).setdefault(who, {})
+    real = {str(b.get("name")).strip().casefold() for b in bases if not _nameless(b) and b.get("name") is not None}
+    for b in sorted((b for b in bases if _nameless(b)), key=lambda b: int(b["base_id"])):
+        if str(b["base_id"]) not in book:
+            n = 1
+            while n in book.values() or ("unnamed base %d" % n) in real:
+                n += 1
+            book[str(b["base_id"])] = n
+    return {str(b["base_id"]): book[str(b["base_id"])] for b in bases if _nameless(b)}
+
+
+def _partition_fallback(partition, taken, odd=()):
+    """The name of a Sietch the console gave none: "Partition N" for a short plain partition number (1 to 6 digits, so never an id), else
+    "Partition (no number K)", K the place of that partition among the odd ones in `odd` (a sorted list), so two of them never share a name.
+    The partition's own text is never shown unless it is that short plain number. When a real name (any text in `taken`, lower case) already
+    reads the same, " (unnamed)" is added, and then " (unnamed 2)", " (unnamed 3)" and so on until no real name reads the same, so the
+    fallback is never mistaken for a name somebody gave."""
+    if re.fullmatch(r"[0-9]{1,6}", partition):
+        base = "Partition %s" % partition
+    else:
+        base = "Partition (no number %d)" % (list(odd).index(partition) + 1 if partition in odd else 1)
+    name, n = base, 0
+    while name.casefold() in taken:
+        n += 1
+        name = "%s (unnamed%s)" % (base, "" if n == 1 else " %d" % n)
+    return name
 
 
 def _unshaped(value):
     """`value` unchanged, or None when it is shaped like a platform id (any type, checked as its text): for the names that are carried
     whole and uncut, which _text would trim. A dropped name leaves its field out; the caller never invents one."""
-    return None if value is not None and STEAM_TEXT.search(str(value)) else value
+    return None if value is not None and id_shaped(str(value)) else value
 
 
 TAG = re.compile(r"[A-Za-z0-9_.:-]{1,100}")  # a game's own name for a thing (a skill tag, an augment, a part, a state): one word, no spaces
@@ -754,7 +839,7 @@ def _tag(value, limit=100):
     """A game tag (Skills.Ability.AssaultSeeker, T1_Augment_X, VehicleBackup) as text, else None. A text shaped like a platform id is
     never a tag: the hosted build would refuse the whole dataset for one, so it is left out here, at the source."""
     text = value.strip() if isinstance(value, str) else ""
-    return text if text and len(text) <= limit and TAG.fullmatch(text) and not STEAM_TEXT.search(text) else None
+    return text if text and len(text) <= limit and TAG.fullmatch(text) and not id_shaped(text) else None
 
 
 def _label(value, limit=80):
@@ -772,6 +857,13 @@ def _amount(value):
     if STEAM_LOW <= abs(n) <= STEAM_HIGH or (isinstance(n, int) and STEAM_TEXT.search(str(abs(n)))):
         return None
     return n
+
+
+def _whole(value):
+    """A stack's quantity or grade as a whole number of at least 0, else None: _amount (so none in the range of platform ids, and none
+    that holds the id shape), and neither negative nor a fraction. Used where the result is added up or carried as a count."""
+    n = _amount(value)
+    return int(n) if n is not None and n >= 0 and n == int(n) else None
 
 
 def _iso(text):
@@ -819,13 +911,13 @@ def player_inventory(console, base):
         if not item:
             continue
         row = {"item": item, "name": _text(r.get("item_name"), 120), "category": _text(r.get("category"), 60),
-               "stacks": _num(r.get("stack_size")), "quality": _num(r.get("quality_level")), "slot": _num(r.get("position_index")),
-               "kind": INVENTORY_KINDS.get(_num(r.get("inventory_type"))), "durability": _num(r.get("current_durability")),
-               "maxDurability": _num(r.get("max_durability")), "augments": _augments(r.get("augments"))}
+               "stacks": _amount(r.get("stack_size")), "quality": _amount(r.get("quality_level")), "slot": _amount(r.get("position_index")),
+               "kind": INVENTORY_KINDS.get(_amount(r.get("inventory_type"))), "durability": _amount(r.get("current_durability")),
+               "maxDurability": _amount(r.get("max_durability")), "augments": _augments(r.get("augments"))}
         out.append({k: v for k, v in row.items() if v not in (None, "", [])})
     # observedAt: when this read succeeded. A later dataset that could not read the route keeps the old section (the collector keeps the
     # old complete file), so this is the time of the LAST SUCCESSFUL gear read, which the Appearance tab shows apart from the picture's.
-    return {"maxSlots": _num(data.get("maxSlots")), "maxVolume": _num(data.get("maxVolume")),
+    return {"maxSlots": _amount(data.get("maxSlots")), "maxVolume": _amount(data.get("maxVolume")),
             "truncated": cut, "observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "rows": out}
 
 
@@ -843,8 +935,8 @@ def player_reputation(console, base):
         name = _text(r.get("faction_name"), 40) if isinstance(r, dict) else None
         if not name:
             continue
-        row = {"faction": name, "reputation": _num(r.get("reputation_amount")), "rank": _num(r.get("estimated_rank")),
-               "rankLimit": _num(r.get("current_rank_limit"))}
+        row = {"faction": name, "reputation": _amount(r.get("reputation_amount")), "rank": _amount(r.get("estimated_rank")),
+               "rankLimit": _amount(r.get("current_rank_limit"))}
         out.append({k: v for k, v in row.items() if v is not None})
     return out
 
@@ -863,7 +955,7 @@ def player_crafting(console, base):
     out = []
     for r in mine[:MAX_RECIPE_ROWS]:
         row = {"recipe": _text(r.get("recipeId"), 120), "name": _text(r.get("displayName"), 120), "category": _text(r.get("category"), 40),
-               "source": _text(r.get("source"), 40), "quality": _num(r.get("qualityLevel"))}
+               "source": _text(r.get("source"), 40), "quality": _amount(r.get("qualityLevel"))}
         if row["recipe"] or row["name"]:
             out.append({k: v for k, v in row.items() if v not in (None, "")})
     return {"total": len(rows), "unlocked": len(mine), "truncated": len(mine) > MAX_RECIPE_ROWS, "rows": out}
@@ -936,7 +1028,7 @@ def player_journey(console, base):
         done = [r for r in rows if _text(r.get("status"), 20) not in (None, "") + JOURNEY_UNTOUCHED]
         kept = []
         for r in done[:MAX_JOURNEY_ROWS]:
-            row = {"name": _text(r.get("name"), 120), "key": _text(r.get("rawName"), 120), "depth": _num(r.get("depth")),
+            row = {"name": _text(r.get("name"), 120), "key": _text(r.get("rawName"), 120), "depth": _amount(r.get("depth")),
                    "status": _text(r.get("status"), 20), "pendingReward": True if r.get("pendingReward") is True else None}
             if row["name"] or row["key"]:
                 kept.append({k: v for k, v in row.items() if v not in (None, "")})
@@ -1004,7 +1096,7 @@ def is_stored(vehicle):
 def place_name(row):
     """Where a base or a vehicle stands, as a region name (tools/regions.py), from the console row's own map and position. The row's own
     `region`, if the console sent one, is not read: one rule, here. None when the row names no usable map."""
-    return regions.region_of(_text(row.get("map")), _num(row.get("x")), _num(row.get("y")))
+    return regions.region_of(_text(row.get("map")), _amount(row.get("x")), _amount(row.get("y")))
 
 
 def keystone_list(rows):
@@ -1062,8 +1154,8 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
 
         specs = _read_capable(console, base + "/specs", "specs")
         if specs:
-            tracks = [{"name": _text(t.get("track_type"), 40), "level": _num(t.get("level")), "xp": _num(t.get("xp_amount")),
-                       "keystones": _num(t.get("keystone_count")), "keystoneTotal": _num(t.get("keystone_total")),
+            tracks = [{"name": _text(t.get("track_type"), 40), "level": _amount(t.get("level")), "xp": _amount(t.get("xp_amount")),
+                       "keystones": _amount(t.get("keystone_count")), "keystoneTotal": _amount(t.get("keystone_total")),
                        "keystoneList": keystone_list(t.get("keystones"))}
                       for t in specs.get("rows") or [] if isinstance(t, dict) and _text(t.get("track_type"), 40)]
             for track in tracks:  # a console that does not send the list says nothing about it: the key is left out, never an empty list
@@ -1071,17 +1163,17 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
                     del track["keystoneList"]
             skills = []
             modules = [m for m in specs.get("skillModules") or [] if isinstance(m, dict)]
-            spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_num(m.get("skill_points_spent")))
+            spent_of = lambda m: (lambda n: n if n is not None and n >= 0 else None)(_amount(m.get("skill_points_spent")))
             for m in modules:
                 label = skill_label(m.get("module_id"))
-                if label and not STEAM_TEXT.search(str(m.get("module_id"))):
+                if label and not id_shaped(str(m.get("module_id"))):
                     # the console's key is module_id, which the hosted build refuses (a key that ends in "id"): carried as module
-                    skills.append({"name": label[0], "type": label[1], "module": _tag(m.get("module_id")), "rank": _num(m.get("level")),
-                                   "maxRank": _num(m.get("max_level")), "pointsSpent": spent_of(m)})
+                    skills.append({"name": label[0], "type": label[1], "module": _tag(m.get("module_id")), "rank": _amount(m.get("level")),
+                                   "maxRank": _amount(m.get("max_level")), "pointsSpent": spent_of(m)})
             # Skill points spent in skills, as the console stores them per module: given only when every module gives its number
             # (a missing one is not 0). It is not worked out from the earned and unspent points, which the game does not keep in step.
             spent = [spent_of(m) for m in modules]
-            player["specializations"] = {"unspentSkillPoints": _num(specs.get("unspentPoints")),
+            player["specializations"] = {"unspentSkillPoints": _amount(specs.get("unspentPoints")),
                                          "spentSkillPoints": sum(spent) if modules and all(n is not None for n in spent) else None,
                                          "tracks": [{k: v for k, v in t.items() if v is not None} for t in tracks],
                                          "skills": [{k: v for k, v in s.items() if v not in (None, "")} for s in skills]}
@@ -1118,9 +1210,9 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
         mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None
         if mine is not None:
             player["vehicles"] = [{"type": _text(v.get("type")) or "Vehicle", "name": _text(v.get("name")) or "", "ownership": "Owned",
-                                   "condition_percent": _num(v.get("condition_percent")),
+                                   "condition_percent": _amount(v.get("condition_percent")),
                                    "condition_estimated": v.get("condition_estimated") is True,
-                                   "fuel_percent": _num(v.get("fuel_percent")), "map": _text(v.get("map")),
+                                   "fuel_percent": _amount(v.get("fuel_percent")), "map": _text(v.get("map")),
                                    # fuel held and tank size (max_fuel is null when the console cannot tell the tank), the game's state for the
                                    # vehicle (Travel, VehicleBackup, VehicleRecovery ...), when it was stored, and its parts
                                    "fuel": _amount(v.get("current_fuel", v.get("fuel"))), "max_fuel": _amount(v.get("max_fuel")),
@@ -1160,8 +1252,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
         mine = _own(bases["rows"]) if bases and isinstance(bases.get("rows"), list) else None
         if mine is not None:
             live = [b for b in mine if in_game(b) and is_id(b.get("base_id"))]
-            unnamed = {str(b["base_id"]): n for n, b in enumerate(
-                sorted((b for b in live if (b.get("name") or "") in UNNAMED), key=lambda b: int(b["base_id"])), 1)}
+            unnamed = _unnamed_numbers(console, _numbering_key(actor_id, character), live)
             water, blind = {}, 0
             for b in live:  # one read per base; one that fails leaves only that base's water out
                 try:
@@ -1179,13 +1270,13 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
                                 else _text(b.get("name"), 120),
                                 "type": _text(b.get("base_type")), "ownership": "Owned", "map": _text(b.get("map")),
                                 "region": place_name(b),  # a name worked out from the console's own map and position, never a coordinate
-                                "buildingCount": _num(b.get("piece_count")), "placeableCount": _num(b.get("placeable_count")),
-                                "generatorCount": _num(b.get("generatorCount")), "fuelCells": _num(b.get("fuelCells")),
-                                "generatorRuntimeSeconds": _num(b.get("generatorRuntimeSeconds")),
+                                "buildingCount": _amount(b.get("piece_count")), "placeableCount": _amount(b.get("placeable_count")),
+                                "generatorCount": _amount(b.get("generatorCount")), "fuelCells": _amount(b.get("fuelCells")),
+                                "generatorRuntimeSeconds": _amount(b.get("generatorRuntimeSeconds")),
                                 # the most fuel the generators hold; false below means a floor (a generator with no cap is not counted)
                                 "generatorFuelCapacity": _amount(b.get("generatorFuelCapacity")),
                                 "generatorFuelCapacityComplete": b["generatorFuelCapacityComplete"] if isinstance(b.get("generatorFuelCapacityComplete"), bool) else None,
-                                "generatorUnstockedCount": _num(b.get("generatorUnstockedCount")),
+                                "generatorUnstockedCount": _amount(b.get("generatorUnstockedCount")),
                                 "waterStored": (totals.get(str(b["base_id"])) or (None, None))[0],
                                 "waterCapacity": (totals.get(str(b["base_id"])) or (None, None))[1],
                                 "waterContainers": water.get(str(b["base_id"]))} for b in live]
@@ -1221,7 +1312,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
             progress("  Character tabs: the Landsraad board could not be read (the key needs read on landsraad)")
         out = {"observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
                "player": {k: v for k, v in player.items() if v is not None}}
-        played = _num(row.get("total_playtime_seconds"))
+        played = _amount(row.get("total_playtime_seconds"))
         if played is not None:
             out["playtimeSeconds"] = played
         return out
@@ -1243,8 +1334,12 @@ def _server_info(console):
         return None
     population = summary.get("population") if isinstance(summary.get("population"), dict) else {}
     out = {"overall": _text(summary.get("overall"), 40), "region": _text(summary.get("region"), 40), "mode": _text(summary.get("mode"), 40),
-           "playersOnline": _num(population.get("current")), "capacity": _num(population.get("capacity"))}
+           "playersOnline": _amount(population.get("current")), "capacity": _amount(population.get("capacity"))}
     state = {k: v for k, v in out.items() if v is not None and v != ""}
+    # the two server-wide figures keep their key when one was left out (not a usable number): a refresh that lost a key path would be held
+    # as "poorer" for two passes for every player (issue 379); the page reads null as "not reported"
+    for key in ("playersOnline", "capacity"):
+        state.setdefault(key, None)
     servers = inner.get("gameServers") if isinstance(inner.get("gameServers"), list) else []
     maps = [{k: v for k, v in {"name": _text(g.get("map"), 60), "status": _text(g.get("status"), 40), "uptime": _text(g.get("uptime"), 40)}.items() if v}
             for g in servers[:20] if isinstance(g, dict) and _text(g.get("map"), 60)]
@@ -1266,7 +1361,7 @@ def _exchange_stats(console):
 def _exchange_items(console):
     """The first pages of the exchange's item list (lowest price, stock), in the console's own order, in the shape of a
     portal feed's exchangeOverview. At most 250 items; itemsTotal says how many there are."""
-    items, total = [], None
+    items, total, complete = [], None, False  # complete: the last page read was a short one, so the list was read to its end
     for page in range(5):
         try:
             data = _read_capable(console, "/api/exchange/items", "exchange", {"page": page, "pageSize": 50})
@@ -1285,11 +1380,19 @@ def _exchange_items(console):
                               "listingCount": _amount(r.get("listing_count")), "totalUnits": _amount(r.get("total_stock")),
                               "lowestPrice": _amount(r.get("lowest_price"))})
         if len(rows) < 50:
+            complete = True
             break
     if not items:
         return None
-    return {"available": True, "evaluatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-            "itemsTotal": total if total is not None else len(items), "items": [{k: v for k, v in i.items() if v is not None} for i in items[:250]]}
+    out = {"available": True, "evaluatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+           "items": [{k: v for k, v in i.items() if v is not None} for i in items[:250]]}
+    # the console's own total, else the number of items read only when the whole list was read: a total that was dropped (or never sent)
+    # for a list cut at 250 items is "not reported", never the number read (that would understate it)
+    if total is not None:
+        out["itemsTotal"] = total
+    elif complete:
+        out["itemsTotal"] = len(items)
+    return out
 
 
 def _market_bot(console):
@@ -1316,13 +1419,13 @@ def _landsraad(console):
                 "start_time": _iso(term.get("start_time")), "end_time": _iso(term.get("end_time")),
                 "reigning_faction": _text(term.get("reigning_faction")), "active_decree": _text(term.get("active_decree")),
                 "elected_decree": _text(term.get("elected_decree")), "winning_faction": _text(term.get("winning_faction"))}
-    tasks = [{"task_id": str(t["task_id"]), "board_index": _num(t.get("board_index")), "display_name": _text(t.get("display_name")),
-              "goal_amount": _num(t.get("goal_amount")), "faction_progress": _num(t.get("faction_progress")),
+    tasks = [{"task_id": str(t["task_id"]), "board_index": _amount(t.get("board_index")), "display_name": _text(t.get("display_name")),
+              "goal_amount": _amount(t.get("goal_amount")), "faction_progress": _amount(t.get("faction_progress")),
               "completed": t.get("completed") is True, "winning_faction": _text(t.get("winning_faction")),
               "sysselraad": t.get("sysselraad") is True}
              for t in data["tasks"][:200] if isinstance(t, dict) and is_id(t.get("task_id"))]
-    rewards = [{"task_id": str(r["task_id"]), "threshold": _num(r.get("threshold")), "template_id": _text(r.get("template_id")),
-                "amount": _num(r.get("amount"))}
+    rewards = [{"task_id": str(r["task_id"]), "threshold": _amount(r.get("threshold")), "template_id": _text(r.get("template_id")),
+                "amount": _amount(r.get("amount"))}
                for r in (data["rewards"] if isinstance(data.get("rewards"), list) else [])[:2000]
                if isinstance(r, dict) and is_id(r.get("task_id"))]
     board = {"term": {k: v for k, v in out_term.items() if v}, "tasks": tasks, "rewards": rewards}
@@ -1355,7 +1458,7 @@ def _landsraad_terms(console):
         return None
     terms = []
     for t in rows[:12]:
-        number = _num(t.get("number")) if isinstance(t, dict) else None
+        number = _amount(t.get("number")) if isinstance(t, dict) else None
         if number is None or number < 0:
             continue
         out = {"number": number, "current": _flag(t.get("current")), "startsAt": _iso(t.get("startTime")), "endsAt": _iso(t.get("endTime")),
@@ -1458,7 +1561,7 @@ def _guild(console, name, progress, own_ids=None):
             return guild
         (gid, members), = held.items()
         g = next(g for g in usable if str(int(str(g["guild_id"]))) == gid)
-        count = _num(g.get("member_count"))
+        count = _amount(g.get("member_count"))
         if count is not None:
             guild["membershipCount"] = count
         guild["members"] = [{"name": _text(m.get("character_name"))} for m in members[:500]
@@ -1468,7 +1571,7 @@ def _guild(console, name, progress, own_ids=None):
         progress("  Character tabs: %s named like your guild, so its member list was not read" % (
             "no guild" if not same else "%d guilds" % len(same)))
         return guild
-    count = _num(same[0].get("member_count"))
+    count = _amount(same[0].get("member_count"))
     if count is not None:
         guild["membershipCount"] = count
     status, data = console.get("/api/guilds/%s/members" % same[0]["guild_id"])
@@ -1515,8 +1618,7 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
         if gone:
             warnings.append("%d of %s the console lists under a deleted character." % (
                 gone, "it is one" if len(skipped) == 1 and gone == 1 else "them %s" % ("is" if gone == 1 else "are")))
-    unnamed = sorted((str(b["base_id"]) for b in live if (b.get("name") or "") in UNNAMED), key=int)
-    numbered = {base_id: "Unnamed base %d" % n for n, base_id in enumerate(unnamed, 1)}
+    numbered = {base_id: "Unnamed base %d" % n for base_id, n in _unnamed_numbers(console, _numbering_key(player_id, character), live).items()}
     # a name of the operator's that is shaped like a platform id is set aside before the console is asked, so the console's own clean
     # name is used for that partition (issue 302)
     override = {str(k): str(v) for k, v in (sietch_override or {}).items() if _unshaped(str(v)) is not None}
@@ -1527,16 +1629,22 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
     wanted = {b["partitionMap"] for b in live if str(b["partition_id"]) not in override}
     names = sietch_names(console, wanted, warnings)
 
+    # the names that stand for a Sietch (the operator's or the console's), to keep the fallback for an unnamed one from matching any of them
+    real_names = {str(n).casefold() for n in (override.get(str(b["partition_id"])) or _unshaped(names.get((b["partitionMap"], str(b["partition_id"]))))
+                                              for b in live) if n}
+    odd_partitions = sorted({str(b["partition_id"]) for b in live if not re.fullmatch(r"[0-9]{1,6}", str(b["partition_id"]))})
     bases, containers, rows = [], [], []
+    unread = 0  # item rows left out because their quantity (or grade) was no usable number
     for b in live:
         base_id, partition = str(b["base_id"]), str(b["partition_id"])
         # the Sietch name (the operator's own or the console's) is cleaned like every other name: one shaped like a platform id would stop
         # the whole hosted dataset, so it is left out and the numbered name stands (issue 302). Not cut: its length is as it was.
-        sietch = override.get(partition) or _unshaped(names.get((b["partitionMap"], partition))) or "Partition %s" % partition
+        sietch = override.get(partition) or _unshaped(names.get((b["partitionMap"], partition))) or _partition_fallback(partition, real_names, odd_partitions)
         name = numbered.get(base_id) or b.get("name")
         # a name shaped like a platform id would stop the whole hosted dataset: the field is left out here, at the source (issue 238)
+        # the partition number is carried only as a plain whole number: one in the range of platform ids (or no number) leaves the field out (issue 360)
         bases.append({"id": base_id, "name": _unshaped(name), "map": _unshaped(b.get("map")), "ownership": "Owned",
-                      "partitionId": b["partition_id"], "sietch": sietch})
+                      **({"partitionId": b["partition_id"]} if _whole(b["partition_id"]) is not None else {}), "sietch": sietch})
         boxes = console.read("/api/bases/%s/inventory" % base_id, "containers", need_supported=True)
         filled = sum(1 for c in boxes if c.get("items"))
         progress("  %s (%s): %d boxes%s" % (name, sietch, len(boxes),
@@ -1555,18 +1663,25 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                     warnings.append("Box %s was removed while reading and is left out." % box_id)
                     continue
             else:
-                stacks = {(str(i["templateId"]), 0): [int(i["quantity"]), None] for i in items}
+                stacks = {(str(i["templateId"]), 0): [_whole(i.get("quantity")), None] for i in items}
             # a name shaped like a platform id is no name (issue 238): the box is called by its kind, or "Storage", like an unnamed one
             label = _unshaped(box.get("name")) or _unshaped(box.get("typeName")) or "Storage"
             container = {"id": box_id, "name": label, "map": _unshaped(b.get("map")), "baseId": base_id,
-                         "itemTypes": len(stacks), "totalQuantity": sum(q for q, _ in stacks.values())}
+                         "itemTypes": len(stacks)}
+            # a quantity that was left out makes the box's total "not reported" (a sum of what is left would understate it), issue 379
+            total = None if any(q is None for q, _ in stacks.values()) else _amount(sum(q for q, _ in stacks.values()))
+            if total is not None:
+                container["totalQuantity"] = total
             # the kind of building, its group (storage, refining, crafting, other) and its room, where the console says them
             for key, value in (("type", _label(box.get("typeName"), 80)), ("group", _tag(box.get("group"), 40)),
-                               ("maxSlots", _num(box.get("maxSlots")))):
+                               ("maxSlots", _amount(box.get("maxSlots")))):
                 if value is not None and not (key == "maxSlots" and value < 0):
                     container[key] = value
             containers.append(container)
-            for (template, grade), (quantity, count) in sorted(stacks.items()):
+            for (template, grade), (quantity, count) in sorted(stacks.items(), key=lambda kv: (kv[0][0], -1 if kv[0][1] is None else kv[0][1])):
+                if quantity is None:
+                    unread += 1  # no figure to show: the row is left out whole, never shown with a guess (issue 379)
+                    continue
                 row = {"containerId": box_id, "containerName": label, "map": _unshaped(b.get("map")),
                        "templateId": template, "qualityLevel": grade, "quantity": quantity,
                        "stackCount": count}
@@ -1576,6 +1691,8 @@ def _fetch(console, character, grades, sietch_override, progress, player_id, bas
                 if augments:
                     row["augmentCount"] = augments
                 rows.append(row)
+    if unread:
+        warnings.append("%d item rows were left out because a quantity or a quality level in the console's answer was not a usable number." % unread)
     if not grades:
         warnings.append("Item grades were not read (grades is false in server.json).")
     title = server_title(console, progress)

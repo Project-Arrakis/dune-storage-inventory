@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { market } from "../js/market.js";
+import { market, itemListWords } from "../js/market.js";
 
 test("a dataset without a Market section gives null, so the tab can say so", () => {
   assert.equal(market({}), null);
@@ -34,4 +34,22 @@ test("the item total is never smaller than the items shown", () => {
   assert.equal(market({ market: { items: [{ name: "A" }, { name: "B" }], itemsTotal: 1 } }).itemsTotal, 2);
   assert.equal(market({ market: { items: [{ name: "A" }] } }).itemsTotal, 1);
   assert.equal(market({ market: { items: [{ name: "A" }], itemsTotal: 300 } }).itemsTotal, 300);
+});
+
+test("an item total the collector wrote as null is not reported: it never becomes the number of items held (issue 360)", () => {
+  const items = [{ name: "A" }, { name: "B" }];
+  assert.equal(market({ market: { items, itemsTotal: null } }).itemsTotal, null);
+  assert.equal(market({ market: { items, itemsTotal: "x" } }).itemsTotal, null);
+  assert.equal(market({ market: { items, itemsTotal: -4 } }).itemsTotal, null);
+  assert.equal(market({ market: { items, itemsTotal: 0 } }).itemsTotal, 2);
+  assert.equal(market({ market: { items, itemsTotal: 9 } }).itemsTotal, 9);
+});
+
+test("the words over the item list say the total is not reported, and never show the number held as the total", () => {
+  const cut = itemListWords(250, null);
+  assert.match(cut.summary, /showing 250, total not reported$/);
+  assert.match(cut.note, /total is not reported, so the list may be cut/);
+  assert.doesNotMatch(cut.summary + cut.note, /out of|of 250/);
+  assert.deepEqual(itemListWords(6, 300), { summary: "Items on the exchange: showing 6 of 300", note: "Not the full list: the first 6 items in the console's order, out of 300. Some items have stock but no live listing." });
+  assert.deepEqual(itemListWords(7, 7), { summary: "Items on the exchange: 7", note: null });
 });

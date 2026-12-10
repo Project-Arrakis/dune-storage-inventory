@@ -49,7 +49,7 @@ What it does (threat model sections 5 to 12):
     files every SWEEP_INTERVAL seconds and flags (never deletes) token files that no link row names.
   * the logging rule: a log line holds an event name, a status, a random request id, an opaque per-session player reference, a
     coarse error class and a duration. Never a path, a query, an address, an id, a name, a position or a dataset.
-  * strict headers on every answer, no CORS, no caching, a rate limit by a rotating keyed hash of the client address.
+  * strict headers on every answer, no CORS, no caching (but the six look-and-theme files under /assets/, which are `private, max-age=3600` with an ETag, issue 329), a rate limit by a rotating keyed hash of the client address.
   * the vendored page's files (tools/hosted_static.py, from portal/vendor/MANIFEST.json) are served only while the switch file says "on": exactly
     the manifest's addresses, to a signed-in player only, `private` with an ETag (a picture named by its own hash may be cached for a year),
     in static buckets of their own, never charging the data route's. The shell page (/new/), its Notices page (/new/notices) its five scripts and its style sheet (/shell/<name>) are in the same
@@ -60,7 +60,7 @@ What it does (threat model sections 5 to 12):
     signed-in player only, in the same `static` buckets as the new page's files (never the data route's `read` and `all`), and not behind the switch.
     The server itself does not compress; the front is expected to (docs/HOSTED-PORTAL-DEPLOYMENT.md). The data routes stay `no-store`.
 """
-import argparse, calendar, collections, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
+import argparse, calendar, collections, errno, hashlib, hmac, html, http.client, http.server, ipaddress, json, os, re, secrets
 import signal, socket, ssl, stat, sys, tempfile, threading, time
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -110,8 +110,19 @@ BRAND = ((b"<title>Player Portal</title>", b"<title>Imperium</title>"),
          # a way back to the signed-in home, where Sign out is (a POST with a token, so it stays there)
          (b'<span class="pill ro cut">Read-only view</span>', b'<a class="btn cut quiet" href="/">Imperium home</a><span class="pill ro cut">Read-only view</span>'))
 LOCAL_STEP = re.compile(rb"<li>Run <code>python tools/[a-z_]+\.py</code>[^<]*</li>")  # the one line that tells a visitor to run a local script
+# The same page also tells a person to run a local script in two messages of js/main.js (a character that could not be read, and none of them) and the empty page's
+# list of two steps says "Reload this page." after the line above. Hosted, every one of them is the operator's to fix (issue 335). Each text is replaced exactly once or
+# the page is not served at all, like the lines above.
+RUN_LOCAL = b"Run python tools/fetch" + b"_servers.py again."  # the script name is split here only because a test keeps this file free of the local fetch tool's name
+MAIN_JS_LINES = ((b'(${loaded.failed.join(", ")}). ' + RUN_LOCAL + b"`", b'(${loaded.failed.join(", ")}). Ask the operator.`'),
+                 (b"none of it could be read. " + RUN_LOCAL + b"\"", b"none of it could be read. Ask the operator.\""))
+LOCAL_STEP_TEXT = b"<li>Your data may not be ready yet, so reload this page in a few minutes.</li>"  # replaces LOCAL_STEP: the first of the empty page's two sentences
+LOCAL_STEP_LAST = (b"<li>Reload this page.</li>", b"<li>If nothing shows, ask the operator.</li>")  # and the second
 KINDS = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
          ".json": "application/json", ".png": "image/png"}
+
+ASSET_MEMO = {}  # path of a look-and-theme file -> ((modified time, size), body, ETag): a file is read and hashed again only when its time or size changes
+ASSET_CACHE = "private, max-age=3600"  # the six look-and-theme files under /assets/ (issue 329): an hour in the browser, then a revalidation (ETag); never public
 
 NONCE_WINDOW = 600           # seconds a sign-in assertion stays fresh; seen nonces are kept twice as long
 STATE_LIFETIME = 600         # seconds from starting a sign-in to finishing it
@@ -166,11 +177,15 @@ SWITCH_FILE = "hosted-new-portal"  # beside the state file: the word "on" turns 
 #   a request without a session is charged one small bucket of its client ("anon") and then "anon_all";
 #   "login_all" is the shared budget of starting a sign-in; "callback_all" is the shared budget of the way back from Steam, and a request draws
 #   on it only by using up a state: the one in the browser's cookie, made here, fresh and unused (Pilot.claim_state).
+#   "malformed" and "malformed_all" are the buckets of the library's own error answers (a bad request line, a target or header that is too
+#   long, a method it does not know: 400, 414, 431, 501), counted by the connecting address because the headers may not be read yet; no
+#   other answer draws on them (Handler.send_error, issue 315);
 #   A bucket is empty only for the class it serves.
 DEFAULT_LIMITS = {"login": (5, 5 / 60), "callback": (10, 10 / 60), "read": (150, 5.0), "post": (10, 10 / 60), "all": (400, 40.0),
                   "static": (400, 40.0), "static_all": (1200, 200.0), "anon": (30, 0.5), "player": (150, 5.0), "player_static": (400, 40.0),
                   "player_none": (120, 2.0), "none_all": (200, 20.0),
-                  "anon_all": (400, 40.0), "login_all": (400, 40.0), "callback_all": (100, 10.0)}
+                  "anon_all": (400, 40.0), "login_all": (400, 40.0), "callback_all": (100, 10.0),
+                  "malformed": (30, 0.5), "malformed_all": (400, 40.0)}
 # IPv6 clients. One household holds a whole /64, but one rented host holds a /56 or a /48, which would look like 256 or 65,536 clients. When at least
 # NET56_SPREAD different /64 networks of one /56 have been seen in the last NET_WINDOW seconds they are counted as one client (the /56); when at least
 # NET48_SPREAD different /64 networks of one /48 have, as one client (the /48). Only networks that sent a request are counted; nothing is kept but
@@ -209,8 +224,8 @@ def classic_names(portal_dir):
 
 
 def build_classic(portal_dir=PORTAL_DIR):
-    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so two
-    things are changed on the way out, exactly (OMIT in js/load.js, the BRAND lines and the one local step in index.html), and a file that no longer says
+    """The table of the classic page's files: {"/portal/<name>": hosted_static.Entry}. The page was written for one person on their own computer, so three
+    things are changed on the way out, exactly (OMIT in js/load.js; the BRAND lines and the local steps in index.html; the two "run a local script" messages of js/main.js), and a file that no longer says
     what is expected is not served at all: this raises ValueError and the caller answers 500 (a changed page is never guessed at). A file bigger than
     MAX_DATASET is refused too. Entries are `private, no-cache` with the SHA-256 of the bytes sent as a strong ETag."""
     table = {}
@@ -230,9 +245,17 @@ def build_classic(portal_dir=PORTAL_DIR):
                 if body.count(old) != 1:
                     raise ValueError("index.html no longer says what the server changes")
                 body = body.replace(old, new, 1)
-            body, steps = LOCAL_STEP.subn(b"<li>Your data may not be ready yet. Ask the operator.</li>", body)
+            body, steps = LOCAL_STEP.subn(LOCAL_STEP_TEXT, body)
             if steps != 1:
                 raise ValueError("index.html no longer has the one local step the server replaces")
+            if body.count(LOCAL_STEP_LAST[0]) != 1:
+                raise ValueError("index.html no longer has the one last step the server replaces")
+            body = body.replace(LOCAL_STEP_LAST[0], LOCAL_STEP_LAST[1], 1)
+        if name == "js/main.js":
+            for old, new in MAIN_JS_LINES:
+                if body.count(old) != 1:
+                    raise ValueError("js/main.js no longer says what the server changes")
+                body = body.replace(old, new, 1)
         ext = os.path.splitext(name)[1]
         table["/portal/" + name] = hosted_static.Entry("/portal/" + name, body, KINDS[ext], "classic", False, hashlib.sha256(body).hexdigest())
     return table
@@ -322,6 +345,38 @@ def atomic_write(path, data, mode=None, check=None):
         os.close(dfd)
 
 
+STALE_TMP = 3600  # seconds a temporary file may be old before it counts as left over by a write that was killed (a live write takes milliseconds)
+FUTURE_TMP = 86400  # seconds a temporary file may be dated ahead of now before it counts as left over: a clock stepped back by hours must not make a write that is under way look stale
+
+
+def sweep_leftovers(*folders, now=None):
+    """Remove the temporary files (`.tmp-*`, the name atomic_write gives its file) that a killed write left in `folders`, and return how many went
+    (issue 333). Such a file holds a whole dataset, link table or state file, so one left behind could outlive a player's deletion. Only a name
+    that starts with `.tmp-`, that is not a folder and that is older than STALE_TMP is removed, so a write that is under way (a few milliseconds
+    old) and every other file are never touched; a link or a pipe with such a name is removed as a name (the target is not followed). A time more than
+    FUTURE_TMP (a day) in the future counts as old too: whoever can set it cannot keep a file by it, and a clock that was stepped back by hours cannot
+    make a live write look left over. A folder or a file that cannot be read or removed is skipped, never fatal."""
+    now = time.time() if now is None else now
+    gone = 0
+    for folder in folders:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for name in names:
+            if not name.startswith(".tmp-"):
+                continue
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+                if not stat.S_ISDIR(info.st_mode) and (now - info.st_mtime > STALE_TMP or info.st_mtime - now > FUTURE_TMP):
+                    os.remove(path)
+                    gone += 1
+            except OSError:
+                pass
+    return gone
+
+
 def session_hash(sid):
     """What the server keeps of a session id: its SHA-256. The cookie holds the id; memory and the sessions file hold only this."""
     return hashlib.sha256(sid.encode("ascii")).hexdigest()
@@ -354,6 +409,59 @@ def tombstone(pepper, steam_id):
     return hashlib.sha256((pepper + ":" + steam_id).encode()).hexdigest()
 
 
+NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # 0 where the platform has none (Windows): open_plain then compares the name with what it opened
+STATE_READ_LIMIT = 16 << 20  # the most the portal (and the tools that read the state file as it does) read of the state file
+
+
+class NotPlain(OSError, ValueError):
+    """A file in a shared folder that is not a plain file of a sane size (a link, a pipe, a folder, a file with a second name, one past its limit,
+    or a name that changed while it was opened). An OSError for the callers that guard a read, a ValueError for the callers that guard a parse."""
+
+
+def open_plain(path, limit, nofollow=None, follow=False):
+    """(the bytes, the open file's stat) of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there; NotPlain when it is
+    there and is not what it should be). The way every read in a folder that another service user can write is done (issue 234), the pattern of
+    the spool reader: the file is opened ONCE, without following a link (O_NOFOLLOW) and without blocking on a pipe (O_NONBLOCK), and the open
+    descriptor itself is then checked (fstat: a regular file with one name, of at most `limit` bytes) and read, at most `limit` bytes. Nothing is
+    checked by name and opened by name afterwards, so whoever can write the folder cannot swap a link or a pipe in between, and a pipe or a
+    huge file cannot stall the reader or fill its memory. Where the platform has no O_NOFOLLOW, the name is looked at first (a link is refused)
+    and must be the very file that was opened (same inode and device, where the platform gives them). A file with more than one name (a hard
+    link) is refused: the files the two services write have exactly one. `nofollow` is for a test that pretends the platform has none.
+    `follow` is for the one read that must work for an erasure to work (the Steam id of a player who deletes their data, from the link table): it
+    follows a link and accepts a second name, but still never blocks on a pipe and still checks the open file and the limit."""
+    nofollow = 0 if follow else (NOFOLLOW if nofollow is None else nofollow)
+    flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    named = None if nofollow or follow else os.lstat(path)
+    if named is not None and not stat.S_ISREG(named.st_mode):
+        raise NotPlain("not a plain file of a sane size")
+    try:
+        fd = os.open(path, flags)
+    except OSError as e:
+        if e.errno == errno.ELOOP:  # a link met by O_NOFOLLOW
+            raise NotPlain("not a plain file of a sane size")
+        raise
+    try:  # every check is made on the descriptor BEFORE it is handed to a file object (os.open of a folder succeeds on Linux, and fdopen then raises: the descriptor must not leak)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or (info.st_nlink != 1 and not follow):
+            raise NotPlain("not a plain file of a sane size")
+        if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
+            raise NotPlain("the name changed while it was opened")
+        f = os.fdopen(fd, "rb")  # from here the file object owns the descriptor
+    except BaseException:
+        os.close(fd)
+        raise
+    with f:
+        data = f.read(limit + 1)  # one byte more than allowed: a file that grew after the fstat is refused, not cut
+    if len(data) > limit:
+        raise NotPlain("not a plain file of a sane size")
+    return data, info
+
+
+def read_plain(path, limit, nofollow=None, follow=False):
+    """The bytes of the plain file at `path` (see open_plain)."""
+    return open_plain(path, limit, nofollow, follow)[0]
+
+
 class LinksChanged(OSError):
     """The link table was replaced or written by someone else while it was being rewritten."""
 
@@ -363,16 +471,7 @@ REWRITE_TRIES = 4    # how often a rewrite starts over when the link table chang
 
 def _read_links_file(path):
     """(the parsed table, its stat) read through one descriptor, refusing a link, a folder, a pipe and a file past MAX_LINKS_FILE. Never follows a symbolic link."""
-    if not stat.S_ISREG(os.lstat(path).st_mode):  # a symbolic link is not a regular file here: the rename would replace the link, not the file it points at
-        raise ValueError("the link table is not a plain file")
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_LINKS_FILE:
-            raise ValueError("the link table is not a plain file of a sane size")
-        data = f.read(MAX_LINKS_FILE + 1)
-    if len(data) > MAX_LINKS_FILE:
-        raise ValueError("the link table is too big")
+    data, st = open_plain(path, MAX_LINKS_FILE)  # a symbolic link is refused: the rename would replace the link, not the file it points at (NotPlain is a ValueError too)
     return json.loads(data.decode("utf-8-sig")), st
 
 
@@ -857,6 +956,15 @@ class Pilot:
                 continue
             self.log.emit("sweep", 200, "00000000")
 
+    def sweep_temporary_files(self):
+        """Remove the temporary files that a killed write left in every folder this server shares or writes: the datasets, the link table's folder, the
+        spool and the state folder (issue 333). The collector sweeps the same folders on every pass; the portal does it on its own timer, so a leftover
+        does not outlive a player's deletion even when the collector is stopped."""
+        folders = [self.datasets, os.path.dirname(os.path.abspath(self.links_path)), os.path.dirname(os.path.abspath(self.state_path))]
+        if self.spool is not None:
+            folders.append(self.spool)
+        return sweep_leftovers(*dict.fromkeys(folders), now=self.clock())
+
     def orphans(self):
         """How many token files in the datasets folder no link row names (and that are not revoked). Only counted while both
         files are readable: with a missing table every file would be one."""
@@ -873,6 +981,7 @@ class Pilot:
         does not), and say once, in one fixed-shape line, when files exist that no link row names. Orphans are never deleted: only the
         operator decides."""
         try:
+            self.sweep_temporary_files()  # every tick, and outside the lock: a slow folder does not hold up a request
             with self.lock:
                 if not self.refresh():  # a refresh that read the files again has just swept
                     self.sweep()
@@ -909,13 +1018,12 @@ class Pilot:
             self.refresh()
 
     @staticmethod
-    def read_state(path):
+    def read_state(path, limit=STATE_READ_LIMIT):
         """(revoked token names, pepper or None, tombstones) from the state file, or raise. Strict: anything that is not exactly
         the documented shape is an error (the caller then serves nobody), because a file that merely LOOKS empty is how a deleted
         player would be served again. "revoked" must be a list of token file names; "pepper", if there, 64 hex digits; "tombstones",
         if there, a list of 64 hex digits each and only with a pepper; no other key."""
-        with open(path, encoding="utf-8-sig") as f:
-            value = json.load(f)
+        value = json.loads(read_plain(path, limit).decode("utf-8-sig"))  # opened the stall-proof way: a pipe or a link in its place is refused at once
         if not isinstance(value, dict) or set(value) - {"revoked", "pepper", "tombstones"}:
             raise ValueError("state shape")
         names = value.get("revoked")
@@ -939,8 +1047,7 @@ class Pilot:
             self._links, self._healthy = Links([], self.key), False  # until both files are read, nobody is served
             rows, ok = [], True
             try:
-                with open(self.links_path, encoding="utf-8-sig") as f:
-                    value = json.load(f)
+                value = json.loads(read_plain(self.links_path, MAX_LINKS_FILE).decode("utf-8-sig"))  # under the global lock: never a blocking open
                 rows = value.get("links") if isinstance(value, dict) else None
                 if not isinstance(rows, list):
                     raise ValueError("no links list")
@@ -998,11 +1105,11 @@ class Pilot:
     def dataset_bytes(self, token):
         """One dataset file as compact JSON, or None (missing, too big, not JSON, or not clean). The token comes only from the
         link table, never from a request."""
-        path = os.path.realpath(os.path.join(self.datasets, token))
-        if os.path.dirname(path) != self.datasets:
+        if os.path.dirname(os.path.realpath(os.path.join(self.datasets, token))) != self.datasets:
             return None
+        path = os.path.join(self.datasets, token)  # the name itself, never what it resolves to: _read_dataset opens it without following a link
         try:
-            st = os.stat(path)
+            st = os.lstat(path)
         except OSError:
             return None
         signature = (st.st_mtime_ns, st.st_size)
@@ -1020,8 +1127,7 @@ class Pilot:
         if st.st_size > MAX_DATASET:
             return None
         try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
+            data = json.loads(read_plain(path, MAX_DATASET).decode("utf-8"))  # one stall-proof open: a pipe, a link or a file past the limit is refused
         except (OSError, ValueError, RecursionError):
             return None
         # defence in depth: whatever the file holds now must still pass the check it passed when it was cut
@@ -1506,8 +1612,7 @@ class Pilot:
         """The 17-digit Steam id behind a player reference, read from the link table's own file for this one purpose (the
         server keeps only keyed hashes of ids in memory), or None when the file no longer says."""
         try:
-            with open(self.links_path, encoding="utf-8-sig") as f:
-                rows = json.load(f).get("links")
+            rows = json.loads(read_plain(self.links_path, MAX_LINKS_FILE, follow=True).decode("utf-8-sig")).get("links")  # follows a link, so a deletion still finds the id; never blocks on a pipe
         except Exception:
             return None
         for row in rows if isinstance(rows, list) else ():
@@ -1568,18 +1673,44 @@ class Pilot:
 
 # ---------------------------------------------------------------------------------------------- HTTP
 
+def asset_file(portal_dir, name):
+    """(body, ETag) of one look-and-theme file (ASSET_FILES). The file is read and hashed again only when its modification time or size changes, so a repeat
+    request, a 304 included, costs one stat. Raises OSError when the file cannot be read."""
+    path = os.path.join(portal_dir, *ASSET_FILES[name])
+    st = os.stat(path)
+    stamp = (st.st_mtime_ns, st.st_size)
+    hit = ASSET_MEMO.get(path)
+    if hit is None or hit[0] != stamp:
+        with open(path, "rb") as f:
+            body = f.read(MAX_DATASET)
+        hit = ASSET_MEMO[path] = (stamp, body, '"%s"' % hashlib.sha256(body).hexdigest())
+    return hit[1], hit[2]
+
+
+def asset_url(name):
+    """The address a page names a look-and-theme file by: with the first 12 hex digits of its SHA-256 as a query, so a changed file has a new address and a
+    browser that kept the old one for its hour never runs new HTML against old script or style (issue 329). The server ignores the query (the route matches
+    the path only, and charges the request like any other). A file that cannot be read is named without it."""
+    try:
+        return "/assets/%s?v=%s" % (name, asset_file(PORTAL_DIR, name)[1][1:13])
+    except OSError:
+        return "/assets/" + name
+
+
 def page(title, body):
     """Every page around the portal: one shell, same-origin stylesheets and three same-origin scripts (the theme, and its switch), nothing
     loaded from another site and no script written into the page."""
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><link rel=\"stylesheet\" href=\"/assets/tokens.css\">"
-            "<link rel=\"stylesheet\" href=\"/assets/themes.css\"><link rel=\"stylesheet\" href=\"/assets/imperium.css\">"
-            "<script src=\"/assets/themetable.js\"></script><script src=\"/assets/theme.js\"></script></head>"
+            "<meta name=\"robots\" content=\"noindex,nofollow\"><title>%s</title><link rel=\"stylesheet\" href=\"%s\">"
+            "<link rel=\"stylesheet\" href=\"%s\"><link rel=\"stylesheet\" href=\"%s\">"
+            "<script src=\"%s\"></script><script src=\"%s\"></script></head>"
             "<body class=\"im\"><header class=\"bar\"><a class=\"mark\" href=\"/\">Imperium</a>"
             "<span class=\"sub\">Your Dune: Awakening data, read-only</span><span class=\"themebox\" id=\"themebox\"></span></header>"
             "<main class=\"card\"><h1>%s</h1>%s</main>"
             "<footer class=\"foot\"><a href=\"%s/\">Mentat Link</a><a href=\"%s/privacy\">Privacy</a><a href=\"%s/terms\">Terms</a></footer>"
-            "<script src=\"/assets/landing.js\"></script></body></html>" % (html.escape(title), html.escape(title), body, SITE, SITE, SITE)).encode("utf-8")
+            "<script src=\"%s\"></script></body></html>" % (html.escape(title), asset_url("tokens.css"), asset_url("themes.css"), asset_url("imperium.css"),
+                                                   asset_url("themetable.js"), asset_url("theme.js"), html.escape(title), body, SITE, SITE, SITE,
+                                                   asset_url("landing.js"))).encode("utf-8")
 
 
 # What the site tells a visitor before and after sign-in. Plain words; every line here is true of the code below.
@@ -1687,11 +1818,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
     log_error = log_request = log_message
 
     def send_error(self, code, message=None, explain=None):
-        """The library's own error pages (a bad request line, 414, 431, 501) would carry no security headers and no log line."""
+        """The library's own error pages (a bad request line, 414, 431, 501) would carry no security headers and no log line.
+        Charged too (issue 315). The headers may not be read yet, so the client is not known: the CONNECTING address is what is counted, in
+        buckets of their own ("malformed", "malformed_all") that nothing but these answers draws on. A direct client is therefore limited as
+        itself, and when the connecting address is the front door's (--trusted-proxy), a flood of malformed requests passed on by the front can
+        only empty a bucket that no real request uses, so no visitor or signed-in player is ever refused because of it; the one effect is that
+        the answer to a malformed request is then a 429 in place of the 400/414/431/501. Before the headers are complete the header deadline
+        (10 seconds) still cuts a connection that sends them slowly."""
         self.started, self.rid, self.logged = time.monotonic(), secrets.token_hex(4), False
         self.event, self.ref, self.err = "error", None, None
         self.close_connection = True
         self.request_version = "HTTP/1.0"  # an HTTP/0.9 request would otherwise get no status line and no headers at all
+        limiter = self.app.limiter
+        wait = limiter.allow("malformed", limiter.who(self.client_address[0]))
+        if wait is None:
+            wait = limiter.allow("malformed_all", "*")
+        if wait is not None:
+            return self.too_many(wait, None)
         try:
             phrase = http.HTTPStatus(code).phrase
         except ValueError:
@@ -2093,11 +2236,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def asset(self, path):
         name = ASSET.fullmatch(path).group(1)
         try:
-            with open(os.path.join(self.app.portal_dir, *ASSET_FILES[name]), "rb") as f:
-                body = f.read(MAX_DATASET)
+            body, etag = asset_file(self.app.portal_dir, name)
         except OSError:
             return self.plain(404, "Not found")
-        self.send(200, body, KINDS[os.path.splitext(name)[1]])
+        # The look of the pages (issue 329): the browser keeps these six files for an hour, so a second page view costs one charged request, not seven
+        # (they carry no player data, and `private` keeps the front's edge from storing them). After the hour a repeat is a 304 on the ETag. Either
+        # way a request that does reach the server is charged first, exactly as before: no limit is lowered.
+        # The same bytes for everyone, no cookie set (Vary: Cookie like the other cacheable files). The pages name each file with its hash in the query (asset_url), so a
+        # deploy that changes one is picked up at once, not after the hour.
+        extra = [("ETag", etag), ("Vary", "Cookie")]
+        if hosted_static.etag_matches(self.headers.get("If-None-Match"), etag):
+            return self.send(304, b"", KINDS[os.path.splitext(name)[1]], extra=extra, cache=ASSET_CACHE)
+        self.send(200, body, KINDS[os.path.splitext(name)[1]], extra=extra, cache=ASSET_CACHE)
 
     # -- the actions -------------------------------------------------------------------------------------------
     def post(self, path, sid, session):

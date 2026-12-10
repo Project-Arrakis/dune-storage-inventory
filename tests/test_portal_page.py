@@ -821,6 +821,45 @@ class PortalPage(unittest.TestCase):
         self.assertIn("Items on the exchange: showing 6 of 300", text)
         self.assertEqual(self.problems, [])
 
+    def open_market_with_total(self, total, keep_key=True):
+        """The d3 sample's Market tab, its itemsTotal changed on the way in (a number, None for "not reported", or the key left out)."""
+        import json
+
+        def change(route):
+            response = route.fetch()
+            data = response.json()
+            market = data["player"]["market"]
+            if keep_key:
+                market["itemsTotal"] = total
+            else:
+                market.pop("itemsTotal", None)
+            route.fulfill(response=response, body=json.dumps(data))
+        page = self.browser.new_page(viewport={"width": 1280, "height": 900})
+        self.addCleanup(page.close)
+        self.problems = []
+        page.on("console", lambda m: self.problems.append(m.text) if m.type in ("error", "warning") else None)
+        page.on("pageerror", lambda e: self.problems.append("page error: %s" % e))
+        page.route("**/sample/d3.json", change)
+        page.goto(self.base + "#sample")
+        page.wait_for_selector("#viewer:not([hidden])")
+        page.click("#switch button[data-pick=d3]")
+        page.click("#tab-market")
+        return page.text_content("#panel-market")  # the note sits inside the closed list, which inner_text leaves out
+
+    def test_an_item_total_that_is_not_reported_is_not_shown_as_the_number_of_items_held(self):
+        text = self.open_market_with_total(None)
+        self.assertIn("Items on the exchange: showing 6, total not reported", text)
+        self.assertIn("the list may be cut", text)
+        self.assertNotIn("showing 6 of", text)
+        self.assertNotIn("Items on the exchange: 6", text)
+        self.assertEqual(self.problems, [])
+        text = self.open_market_with_total(300)  # a reported total reads as before
+        self.assertIn("Items on the exchange: showing 6 of 300", text)
+        self.assertNotIn("total not reported", text)
+        text = self.open_market_with_total(None, keep_key=False)  # a dataset with no such key at all keeps the older reading: the items held are the whole list
+        self.assertIn("Items on the exchange: 6", text)
+        self.assertEqual(self.problems, [])
+
     def test_the_server_activity_and_live_map_tabs(self):
         page = self.open("#sample")
         page.wait_for_selector("#viewer:not([hidden])")

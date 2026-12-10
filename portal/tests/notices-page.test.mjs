@@ -71,9 +71,10 @@ test("every style sheet and script it names is a file the server can give, the s
   const shell = resources(parse(read("shell/index.html")));
   const sheets = (list) => list.filter((r) => r.kind === "style").map((r) => r.path);
   const wanted = ["/design/tokens-fremen.css", "/design/components-fremen.css", "/design/components.css", "/design/motion.css", "/design/palettes.css", "/app.css"];
-  assert.deepEqual(sheets(mine), wanted);
+  assert.deepEqual(sheets(mine), [...wanted, "/shell/shell.css"]); // then the shell's own sheet (issue 337): the 12 px floor of a card's heading and the line length
+  assert.ok(sheets(shell).includes("/shell/shell.css"));
   for (const p of wanted) assert.ok(sheets(shell).includes(p), `${p} is not one the shell page loads`);
-  assert.ok(!mine.some((r) => r.path.startsWith("/shell/")), "the page loads none of the shell's scripts");
+  assert.ok(!mine.some((r) => r.kind !== "style" && r.path.startsWith("/shell/")), "the page loads none of the shell's scripts");
   const order = mine.map((r) => r.path);
   assert.ok(order.indexOf("/look-boot.js") > order.indexOf("/design/components-fremen.css"), "look-boot.js comes after the two look sheets it swaps");
   for (const p of wanted) {
@@ -81,7 +82,7 @@ test("every style sheet and script it names is a file the server can give, the s
     assert.ok(!/@import/.test(css), `${p} imports another file`);
     for (const m of css.matchAll(/url\(\s*(["']?)([^)"']*)\1\s*\)/g)) assert.ok(!/^(https?:)?\/\//i.test(m[2]), `${p} names the outside address ${m[2]}`);
   }
-  assert.ok(sizeOf("shell/notices.html") <= 8000, "the page is static text and stays small");
+  assert.ok(sizeOf("shell/notices.html") <= 8500, "the page is static text and stays small");
 });
 
 // ---- the art notice: the page says what the editor's own notice says, about the pictures the manifest really holds
@@ -175,7 +176,7 @@ test("the data lines say what the notice of the hosted server says (read, who se
     assert.ok(pilot.includes(sentence.replace(/^Sign in and press "Unlink and delete my data"$/, "Unlink and delete my data")), `the hosted server's notice no longer says: ${sentence}`);
   }
   assert.match(decisions, /Logs 14 days/);
-  assert.match(decisions, /backups 30 days/);
+  assert.match(decisions, /backups at most 30 days/);
   assert.match(said, /logs are kept for 14 days/);
   assert.match(said, /kept for up to 30 days/);
   assert.ok(!/Cloudflare/i.test(said), "the page names no third-party service");

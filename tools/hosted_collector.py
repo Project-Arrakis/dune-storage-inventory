@@ -129,7 +129,7 @@ UNKNOWN = object()           # in `profiles`: the console failed on this profile
 MAX_STATE_FILE = 1 << 20     # the portal's state file is never read past this
 MAX_LINK_FILE = 8 << 20
 SIETCH_MAP = re.compile(r"[A-Za-z0-9_.-]{1,64}")  # the one route that makes the console run a command takes only this
-STALE_TMP = 3600             # seconds before a leftover temporary file of a killed process is removed
+STALE_TMP = hosted_pilot.STALE_TMP  # seconds before a leftover temporary file of a killed process is removed
 MAX_QUEUE = 200              # requests kept waiting
 PASS_SECONDS = 300           # wall-clock seconds one pass may take before it stops (a read already under way is not held to it; see Reader.get)
 SLOW_DOWN_SECONDS = 180      # seconds one pass may spend waiting after the console's "slow down" answers, all reads together
@@ -401,40 +401,14 @@ def plain_file(path, limit):
         raise OSError("not a plain file of a sane size")
 
 
-NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)  # 0 where the platform has none (Windows): read_plain then compares the name with what it opened
+NOFOLLOW = hosted_pilot.NOFOLLOW  # 0 where the platform has none (Windows): read_plain then compares the name with what it opened
 
 
 def read_plain(path, limit):
-    """The bytes of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there). The file is opened ONCE, without
-    following a link (O_NOFOLLOW) and without blocking on a pipe (O_NONBLOCK), and the descriptor itself is then checked (fstat: a regular
-    file with one name, of at most `limit` bytes) and read, at most `limit` bytes. Nothing is checked by name and opened by name afterwards,
-    so whoever can write the folder cannot swap a link or a pipe in between: the check and the read are about the same open file. Where the
-    platform has no O_NOFOLLOW, the name is looked at first (a link is refused) and must be the very file that was opened (same inode and
-    device, where the platform gives them). A file with more than one name (a hard link) is refused: the files the collector itself writes
-    have exactly one."""
-    flags = os.O_RDONLY | NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
-    named = None if NOFOLLOW else os.lstat(path)
-    if named is not None and not stat.S_ISREG(named.st_mode):
-        raise OSError("not a plain file of a sane size")
-    fd = os.open(path, flags)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > limit or info.st_nlink != 1:
-            raise OSError("not a plain file of a sane size")
-        if named is not None and named.st_ino and info.st_ino and (named.st_ino, named.st_dev) != (info.st_ino, info.st_dev):
-            raise OSError("the name changed while it was opened")
-        chunks, room = [], limit + 1  # one byte more than allowed: a file that grew after the fstat is refused, not cut
-        while room > 0:
-            chunk = os.read(fd, min(room, 1 << 20))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            room -= len(chunk)
-        if room <= 0:
-            raise OSError("not a plain file of a sane size")
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
+    """The bytes of the plain file at `path`, or raise OSError (FileNotFoundError when it is not there). The one stall-proof open that the
+    portal uses too (hosted_pilot.open_plain, issue 234): once, without following a link or blocking on a pipe, then the open descriptor is
+    checked (one name, a regular file, at most `limit` bytes) and read. The module's NOFOLLOW is passed in, so a test can pretend the platform has none."""
+    return hosted_pilot.read_plain(path, limit, NOFOLLOW)
 
 
 def read_plain_json(path, limit, encoding="utf-8"):
@@ -443,21 +417,9 @@ def read_plain_json(path, limit, encoding="utf-8"):
 
 
 def sweep_leftovers(*folders, now=None):
-    """Remove `.tmp-*` files that a killed process left (they hold a complete or half written dataset or table)."""
-    now = time.time() if now is None else now
-    for folder in folders:
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            continue
-        for name in names:
-            path = os.path.join(folder, name)
-            try:
-                info = os.lstat(path)
-                if name.startswith(".tmp-") and stat.S_ISREG(info.st_mode) and now - info.st_mtime > STALE_TMP:
-                    os.remove(path)
-            except OSError:
-                pass
+    """Remove `.tmp-*` files that a killed process left (they hold a complete or half written dataset or table): the portal's function, so the
+    two services sweep by one rule (issue 333). Returns how many went."""
+    return hosted_pilot.sweep_leftovers(*folders, now=now)
 
 
 # ---------------------------------------------------------------------------------------------- the collector
@@ -648,8 +610,7 @@ class Collector:
         """(revoked token names, pepper, tombstones) from the portal's own state file, read as strictly as the portal reads it.
         Raises Unsafe when it cannot be read: without it a deleted player could be built again."""
         try:
-            plain_file(self.state_path, MAX_STATE_FILE)
-            return hosted_pilot.Pilot.read_state(self.state_path)
+            return hosted_pilot.Pilot.read_state(self.state_path, MAX_STATE_FILE)  # one stall-proof open, at most MAX_STATE_FILE bytes (issue 234)
         except Exception:
             raise Unsafe("StateUnreadable")
 
@@ -1124,6 +1085,21 @@ class Collector:
         mine = self.hash_of(steam_id)
         return [a for a in self.listing if self.profiles.get(a, (None,))[0] == mine][:hosted_pilot.MAX_PLAYER_DATASETS]
 
+    def fallback_number(self, actor):
+        """The N of "Character N", the name a character gets when its own was dropped for holding the shape of a platform id (the dataset
+        builder numbers it; it was always 1, so two such characters of one player shared a name). N is the place of this character among
+        the player's characters that were dropped the same way, by actor number (the same on every pass and in every order the
+        console lists them in), skipping a number that a name another of the player's characters really has already reads as. A character
+        whose player is not known is the only one: 1."""
+        who = self.profiles.get(actor, (None,))[0]
+        siblings = [a for a in self.listing if a == actor or (who is not None and who is not UNKNOWN and self.profiles.get(a, (None,))[0] == who)]
+        nameless = sorted((a for a in siblings if console_api.id_shaped(self.listing[a])), key=int)
+        taken = {self.listing[a].strip().casefold() for a in siblings if not console_api.id_shaped(self.listing[a])}
+        number = nameless.index(actor) + 1 if actor in nameless else 1
+        while ("character %d" % number) in taken:
+            number += 1
+        return number
+
     # -- building ----------------------------------------------------------------------------------------------
     def build_dataset(self, reader, actor, aliases=(), accept_degraded=False):
         """One character's hosted dataset (a dict) through the existing hosted allow-list, or raise Unbuildable. Every read is a
@@ -1180,7 +1156,7 @@ class Collector:
             if not feed["player"]["bases"]:
                 self.log.emit("built-without-bases")  # the dataset holds no storage: the console lists no base of this id
             feed = build_portal.with_console_parts(feed, tabs)
-            data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, 1, "Server 1", status,
+            data = build_hosted.hosted_dataset(feed, {"label": self.label} if self.label else {}, self.fallback_number(actor), "Server 1", status,
                                                storage=storage)
         except TimeUp:
             raise  # the pass is out of time: not "too large" and not the console's failure; the pass ends and the ask waits
@@ -1634,6 +1610,30 @@ class Collector:
                 return True
         return False
 
+    def scrub_allowed(self, name, path, raising=False):
+        """True when the scrub may write the dataset `name` at `path` NOW (issue 357): the portal's state and the link table are read again for
+        every write, never once for the whole loop, because the portal removes a dataset when a player deletes their data and an atomic write
+        puts back a file that is no longer there. The name must not be revoked, must still be in a link row whose Steam id has no tombstone, and
+        the file must still be a plain file. Anything else, and a file that cannot be looked at says no (a file that is not written is never a leak); a state file or link table that cannot be read raises Unsafe, as it always did here.
+        With raising, a no is a Refused (the check hook of the atomic write)."""
+        try:
+            state = self.portal_state()
+            _, rows = self.link_table()
+            row = next((r for r in rows if isinstance(r, dict) and r.get("dataset") == name), None)
+            sid = row.get("steam_id") if row else None
+            if (name in state[0] or not isinstance(sid, str) or STEAM_ID.fullmatch(sid) is None or self.tombstoned(sid, state)):
+                raise Refused("refused")
+            plain_file(path, MAX_DATASET)  # last, so a file removed after the state was read is seen
+        except Unsafe:
+            if raising:
+                raise Refused("refused")
+            raise  # as before: a state or table that cannot be read stops the scrub, and it is tried again in the next pass
+        except (OSError, Refused):
+            if raising:
+                raise Refused("refused")
+            return False
+        return True
+
     def scrub_old_datasets(self):
         """Take the positions out of the datasets an earlier version of this collector built (they carry x and y and `mapEnabled: true`), in
         place and without the console. The portal's server refuses a dataset that holds a position key (the lock behind the allow-list),
@@ -1641,7 +1641,7 @@ class Collector:
         start every dataset file is read once, cleaned with build_hosted.scrub_positions and written back atomically, under the same name
         and mode, and only if the cleaned file passes the whole forbidden-key check; any other file is left as it is. Returns how many were
         rewritten; one fixed log line says how many (never a name)."""
-        done, state = 0, None
+        done = 0
         try:
             names = sorted(os.listdir(self.datasets))
         except OSError:
@@ -1661,13 +1661,23 @@ class Collector:
                 text = json.dumps(clean, indent=1, allow_nan=False).encode("utf-8")
             except (ValueError, RecursionError):
                 continue
-            state = state or self.portal_state()  # read only when there is something to write: a file whose name is revoked is the portal's to delete, not ours to write
-            if len(text) <= MAX_DATASET and name not in state[0]:
-                hosted_pilot.atomic_write(path, text, FILE_MODE)
-                done += 1
+            if len(text) > MAX_DATASET or not self.scrub_allowed(name, path):
+                continue
+            try:
+                # checked again inside the write, just before the rename: the portal may delete the dataset while the temporary file is made
+                hosted_pilot.atomic_write(path, text, FILE_MODE, check=lambda: self.scrub_allowed(name, path, raising=True))
+            except (OSError, Refused):
+                continue  # gone, replaced or no longer ours to write: nothing was put in its place (atomic_write removes its temporary file)
+            done += 1
         if done:
             self.log.emit("scrubbed", count=done)
         return done
+
+    def sweep_temporary_files(self):
+        """Remove the temporary files that a killed write left in every folder the collector shares or writes (issue 333): the datasets, the link
+        table's folder, the spool, the portal's state folder (where the collector can only read: a file it cannot remove is skipped) and its own work
+        folder. At the start and at the start of every pass; the portal does the same on its timer. Returns how many went."""
+        return sweep_leftovers(self.datasets, os.path.dirname(self.links), self.spool, os.path.dirname(self.state_path), self.workdir, now=self.clock())
 
     # -- a run -------------------------------------------------------------------------------------------------
     def make_reader(self):
@@ -1681,6 +1691,7 @@ class Collector:
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
         counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0, "listed": 0}
+        self.sweep_temporary_files()  # first, every pass (issue 333): a leftover of a killed write must not outlive a player's deletion, whatever the rest of the pass does
         self.pass_no += 1
         self.list_answered = 0
         now = self.clock()
@@ -1897,7 +1908,7 @@ def build_collector(a, log=None, find=find_age, **kw):
         raise StartError("the lock file in the work folder cannot be opened")
     if not locked:
         raise StartError("another collector is using the work folder")
-    sweep_leftovers(collector.datasets, os.path.dirname(collector.links), collector.workdir, now=collector.clock())
+    collector.sweep_temporary_files()
     return collector
 
 

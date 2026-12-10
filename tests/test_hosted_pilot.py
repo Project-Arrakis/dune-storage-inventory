@@ -30,6 +30,7 @@ PINNED_HEADERS = {"x-content-type-options": "nosniff", "referrer-policy": "no-re
                   "cross-origin-opener-policy": "same-origin", "x-frame-options": "DENY",
                   "permissions-policy": "geolocation=(), microphone=(), camera=(), payment=()"}
 HSTS = "max-age=31536000"
+ASSET_CACHE = "private, max-age=3600"  # the look-and-theme files under /assets/ (issue 329), pinned by value like the headers above
 
 
 class Clock:
@@ -988,7 +989,7 @@ class SlotsOwnershipCache(unittest.TestCase):
         self.assertEqual((len(app.cache), app.cache_bytes), (0, 0))
 
 
-class Surface(unittest.TestCase):
+class HeaderChecks:
     def check_headers(self, headers, secure, form=False, cache="no-store"):
         for name in ("cache-control", "content-security-policy", "strict-transport-security") if secure else ("cache-control", "content-security-policy"):
             self.assertIn(name, headers)
@@ -999,6 +1000,8 @@ class Surface(unittest.TestCase):
         self.assertFalse([h for h in headers if h.startswith("access-control-")])
         self.assertEqual(headers.get("strict-transport-security"), HSTS if secure else None)
 
+
+class Surface(HeaderChecks, unittest.TestCase):
     def test_the_pages_are_styled_named_imperium_and_stay_strict(self):
         env = Env(self)
         out = Browser(env)
@@ -1009,9 +1012,9 @@ class Surface(unittest.TestCase):
         self.assertNotIn("Player Portal pilot", text)
         self.assertIn("Sign in with Steam", text)
         for asset in ("tokens.css", "themes.css", "imperium.css"):
-            self.assertIn('href="/assets/%s"' % asset, text)
+            self.assertRegex(text, r'href="/assets/%s[?]v=[0-9a-f]{12}"' % re.escape(asset))  # named with its hash, so a deploy is picked up at once (issue 329)
         for asset in ("themetable.js", "theme.js", "landing.js"):
-            self.assertIn('<script src="/assets/%s"></script>' % asset, text)
+            self.assertRegex(text, r'<script src="/assets/%s[?]v=[0-9a-f]{12}"></script>' % re.escape(asset))
         self.assertIn('id="themebox"', text)  # where the theme switch goes
         # the look and the theme are the only files a signed-out visitor may read, served with the strict headers and their own type
         for asset, kind, marker in (("imperium.css", "text/css", b"--spice"), ("tokens.css", "text/css", b"--c-ground"),
@@ -1021,7 +1024,8 @@ class Surface(unittest.TestCase):
             self.assertEqual(status, 200, asset)
             self.assertTrue(headers["content-type"].startswith(kind), asset)
             self.assertIn(marker, body, asset)
-            self.check_headers(headers, False)
+            self.check_headers(headers, False, cache=ASSET_CACHE)
+            self.assertEqual(headers["etag"], '"%s"' % hashlib.sha256(body).hexdigest(), asset)
         # ... and nothing else of the portal is: every other file still answers 404 without a session
         for path in ("/portal/css/portal.css", "/portal/js/main.js", "/portal/index.html", "/assets/other.css", "/assets/imperium.css/x",
                      "/assets/imperium.css/", "/assets/IMPERIUM.css", "/assets/%2e%2e/portal/index.html", "/assets/../portal/index.html",
@@ -1033,8 +1037,8 @@ class Surface(unittest.TestCase):
         env.sign_in(a, STEAM_A)
         for page_text in (text, a.get("/")[2].decode(), out.get("/auth/callback")[2].decode()):
             self.assertNotRegex(page_text, r"(?i)<style|\sstyle=|\son[a-z]+=|javascript:")
-            self.assertEqual(re.findall(r"(?i)<script[^>]*>", page_text),
-                             ['<script src="/assets/%s">' % n for n in ("themetable.js", "theme.js", "landing.js")])
+            self.assertEqual(re.sub(r"[?]v=[0-9a-f]{12}", "", "".join(re.findall(r"(?i)<script[^>]*>", page_text))),
+                             "".join('<script src="/assets/%s">' % n for n in ("themetable.js", "theme.js", "landing.js")))
             self.assertNotRegex(page_text, r"(?i)<script[^>]*>\s*[^<\s]")  # no script text in the page
             for url in re.findall(r'(?:href|src|action)="(https?://[^"]+)"', page_text):
                 self.assertTrue(url.startswith("https://mentat-link.darkdante.org/"), url)
@@ -1156,7 +1160,7 @@ class Surface(unittest.TestCase):
         for path, form in results:
             for who in (a, Browser(env)):
                 status, headers, _ = who.get(path)
-                self.check_headers(headers, https, form=(path == "/" and who is a))
+                self.check_headers(headers, https, form=(path == "/" and who is a), cache=ASSET_CACHE if path.startswith("/assets/") else "no-store")
         # the classic page and its files: the same policy and header values, and their own cache class (private, no-cache with an ETag; the visitor with no session is sent home)
         for path in ("/portal/", "/classic/", "/portal/index.html", "/portal/js/main.js", "/portal/css/portal.css"):
             status, headers, _ = a.get(path)
@@ -1283,6 +1287,157 @@ class Surface(unittest.TestCase):
         env.clock.now += 86400
         self.assertNotEqual(today, lim.who("203.0.113.9"))
 
+class CachingBrowser(Browser):
+    """A browser that keeps a file for the max-age it was sent with (by the test's clock) and asks again with its ETag when that is over; `sent` counts what reached the server."""
+
+    def __init__(self, env):
+        super().__init__(env)
+        self.kept, self.sent = {}, []
+
+    def view(self, path):
+        """Open a page: the page itself, then each look-and-theme file it names that is not already kept fresh. Returns the (status, path) of every request sent."""
+        sent = []
+        status, headers, body = self.get(path)
+        sent.append((status, path))
+        for asset in re.findall(rb'(?:href|src)="(/assets/[a-z.]+(?:[?]v=[0-9a-f]{12})?)"', body):
+            asset = asset.decode()
+            kept = self.kept.get(asset)
+            if kept is not None and self.env.clock() < kept[0]:
+                continue  # fresh in the cache: no request at all
+            extra = {"If-None-Match": kept[1]} if kept is not None else None
+            status, headers, _ = self.get(asset, headers=extra)
+            sent.append((status, asset))
+            maxage = re.search(r"max-age=(\d+)", headers.get("cache-control", ""))
+            if status in (200, 304) and maxage:
+                self.kept[asset] = (self.env.clock() + int(maxage.group(1)), headers["etag"])
+        self.sent += sent
+        return sent
+
+
+class AssetCaching(HeaderChecks, unittest.TestCase):
+    """Issue 329: the six look-and-theme files are kept by the browser for an hour, so a page view costs one charged request on a second visit; a request
+    that does reach the server is charged exactly as before (a 304 too), and no bucket is changed."""
+
+    def limits(self, **over):
+        return dict(hosted_pilot.DEFAULT_LIMITS, login=(1000, 100.0), callback=(1000, 100.0), post=(1000, 100.0), login_all=(1000, 100.0), callback_all=(1000, 100.0), **over)
+
+    def test_the_second_view_of_a_page_costs_one_charged_request(self):
+        env = Env(self, limits=self.limits(anon=(8, 1e-6)))  # a visitor's whole budget: eight requests (it was seven for the first view alone)
+        b = CachingBrowser(env)
+        first = b.view("/")
+        self.assertEqual([s for s, _ in first], [200] * 7)  # the page and its six files
+        self.assertEqual(len({p for _, p in first}), 7)
+        second = b.view("/")
+        self.assertEqual(second, [(200, "/")])  # one request: the six files are kept
+        status, headers, _ = b.get("/")
+        self.assertEqual((status, headers["cache-control"]), (429, "no-store"))  # the eighth request was the last of the budget: nothing was added to it
+
+    def test_after_the_hour_a_file_is_asked_for_again_and_a_repeat_is_a_304_that_is_charged(self):
+        env = Env(self, limits=self.limits(anon=(15, 1e-6)))
+        b = CachingBrowser(env)
+        self.assertEqual([s for s, _ in b.view("/")], [200] * 7)
+        env.clock.now += 3599
+        self.assertEqual(b.view("/"), [(200, "/")])  # still fresh a second before the hour is over
+        env.clock.now += 2
+        again = b.view("/")
+        self.assertEqual([s for s, _ in again], [200] + [304] * 6)  # asked again with the ETag: nothing changed, nothing is sent
+        self.assertEqual(b.get("/")[0], 429)  # the 304s were charged like any request: 7 + 1 + 7 spent the whole budget of 15
+
+    def test_an_old_or_foreign_etag_gets_the_file_and_an_error_answer_is_never_cached(self):
+        env = Env(self, limits=self.limits(anon=(3, 1e-6)))
+        out = Browser(env)
+        status, headers, body = out.get("/assets/imperium.css", headers={"If-None-Match": '"0000"'})
+        self.assertEqual((status, headers["cache-control"]), (200, ASSET_CACHE))
+        self.assertGreater(len(body), 100)
+        status, headers, body = out.get("/assets/imperium.css", headers={"If-None-Match": headers["etag"]})
+        self.assertEqual((status, body, headers["cache-control"]), (304, b"", ASSET_CACHE))
+        self.assertEqual(out.get("/assets/imperium.css")[0], 200)
+        status, headers, _ = out.get("/assets/imperium.css")  # the visitor's budget is spent
+        self.assertEqual((status, headers["cache-control"]), (429, "no-store"))
+        self.assertNotIn("etag", headers)
+
+    def test_a_signed_in_player_is_charged_the_same_for_a_file_and_for_its_304(self):
+        env = Env(self, limits=self.limits(read=(2, 1e-6)))
+        a = Browser(env)
+        (status, _, _), _, _ = env.sign_in(a, STEAM_A)
+        self.assertEqual(status, 303)
+        status, headers, _ = a.get("/assets/theme.js")
+        self.assertEqual((status, headers["cache-control"]), (200, ASSET_CACHE))
+        status, headers, _ = a.get("/assets/theme.js", headers={"If-None-Match": headers["etag"]})
+        self.assertEqual(status, 304)
+        self.assertEqual(a.get("/assets/theme.js")[0], 429)  # two reads were the player's whole client budget
+
+    def test_the_pages_name_each_file_by_its_hash_so_a_deploy_is_picked_up_at_once(self):
+        """Review of 368: the page is no-store but its files are kept for an hour, so a changed file must have a new address, or a returning browser would run new HTML against old script or style."""
+        portal = os.path.join(self.tmp(), "portal")
+        for name, (folder, file) in hosted_pilot.ASSET_FILES.items():
+            os.makedirs(os.path.join(portal, folder), exist_ok=True)
+            shutil.copyfile(os.path.join(ROOT, "portal", folder, file), os.path.join(portal, folder, file))
+        with mock.patch.object(hosted_pilot, "PORTAL_DIR", portal):
+            env = Env(self, app_kw=dict(portal_dir=portal))
+            b = CachingBrowser(env)
+            first = b.view("/")
+            self.assertEqual(len(first), 7)
+            page = b.get("/")[2].decode()
+            versions = dict(re.findall(r"/assets/([a-z.]+)[?]v=([0-9a-f]{12})", page))
+            self.assertEqual(sorted(versions), sorted(hosted_pilot.ASSET_FILES))
+            for name, (folder, file) in hosted_pilot.ASSET_FILES.items():
+                with open(os.path.join(portal, folder, file), "rb") as f:
+                    self.assertEqual(versions[name], hashlib.sha256(f.read()).hexdigest()[:12], name)
+            # the query is ignored by the route, and the request is charged like any other: the same bytes, the same ETag, with or without it
+            plain, versioned = b.get("/assets/imperium.css"), b.get("/assets/imperium.css?v=" + versions["imperium.css"])
+            self.assertEqual((plain[0], plain[2], plain[1]["etag"]), (versioned[0], versioned[2], versioned[1]["etag"]))
+            # a deploy changes one file (and its size): the page names it by a new address, so the browser asks for that one at once, and only that one
+            env.clock.now += 60
+            css = os.path.join(portal, "hosted", "imperium.css")
+            with open(css, "ab") as f:
+                f.write(b"/* changed */" + bytes([10]))
+            second = b.view("/")
+            self.assertEqual([(s, p.split("?")[0]) for s, p in second], [(200, "/"), (200, "/assets/imperium.css")])
+            self.assertNotEqual(second[1][1].split("?v=")[1], versions["imperium.css"])
+            self.assertIn(b"changed", b.get(second[1][1])[2])  # the file the new address names is the new one (it is read again when its time or size changes)
+
+    def tmp(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        return folder
+
+    def test_a_304_a_head_and_every_form_of_if_none_match_keep_the_headers_and_set_no_cookie(self):
+        """Review of 368: the abuse cases of the cacheable answer, over plain and https, for a visitor and for a signed-in player."""
+        for https in (False, True):
+            env = Env(self, https=https)
+            signed = Browser(env)
+            env.sign_in(signed, STEAM_A)
+            for who in (Browser(env), signed):
+                status, headers, body, cookies = who.request("GET", "/assets/theme.js")
+                etag = headers["etag"]
+                self.assertEqual((status, cookies, headers["vary"]), (200, [], "Cookie"))
+                self.check_headers(headers, https, cache=ASSET_CACHE)
+                for sent in (etag, "*", "W/" + etag, '"nope", ' + etag, etag + ', "nope"', "W/" + etag + ', "nope"'):
+                    status, headers, body, cookies = who.request("GET", "/assets/theme.js", headers={"If-None-Match": sent})
+                    self.assertEqual((status, body, cookies, headers["etag"], headers["vary"]), (304, b"", [], etag, "Cookie"), sent)
+                    self.check_headers(headers, https, cache=ASSET_CACHE)  # nosniff, the policy and the rest ride on the 304 too
+                for sent in ('"nope"', "", 'W/"nope"', etag.strip('"'), "x*"):
+                    status, headers, body, cookies = who.request("GET", "/assets/theme.js", headers={"If-None-Match": sent})
+                    self.assertEqual((status, cookies), (200, []), repr(sent))
+                    self.assertGreater(len(body), 0)
+                # HEAD: the headers of the GET, no body, and a 304 when the tag matches
+                status, headers, body, cookies = who.request("HEAD", "/assets/theme.js")
+                self.assertEqual((status, body, cookies, headers["etag"]), (200, b"", [], etag))
+                self.check_headers(headers, https, cache=ASSET_CACHE)
+                status, headers, body, cookies = who.request("HEAD", "/assets/theme.js", headers={"If-None-Match": etag})
+                self.assertEqual((status, body, cookies), (304, b"", []))
+                self.check_headers(headers, https, cache=ASSET_CACHE)
+
+    def test_no_other_answer_became_cacheable(self):
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        for who in (a, Browser(env)):
+            for path in ("/", "/login", "/nothing", "/portal/data/profile.json", "/portal/data/d1.json", "/assets/other.css", "/assets/imperium.css/x"):
+                headers = who.get(path)[1]
+                self.assertEqual(headers["cache-control"], "no-store", path)
+
 class PageFiles(unittest.TestCase):
     def test_the_page_script_is_served_with_the_session_cookie_allowed_and_only_that_changed(self):
         env = Env(self)
@@ -1308,6 +1463,50 @@ class PageFiles(unittest.TestCase):
         env.sign_in(a, STEAM_A)
         self.assertEqual(a.get("/portal/js/load.js")[0], 500)
         self.assertIn("err=PageChanged", env.logbuf.getvalue())
+
+    def test_no_message_of_the_hosted_classic_page_tells_a_player_to_run_a_local_script(self):
+        """Issue 335: the two messages of js/main.js and the empty page's list of steps said to run a local fetch script, which a hosted player does not have."""
+        env = Env(self)
+        a = Browser(env)
+        env.sign_in(a, STEAM_A)
+        with open(os.path.join(ROOT, "portal", "js", "main.js"), "rb") as f:
+            source = f.read()
+        self.assertEqual(source.count(b"Run python tools/fetch_servers.py again."), 2)  # if the page changes these messages, this test says so before a deployment does
+        status, headers, body = a.get("/portal/js/main.js")
+        self.assertEqual(status, 200)
+        text = body.decode()
+        self.assertNotIn("fetch_servers", text)
+        self.assertNotIn("python", text.lower())
+        self.assertIn('characters could not be read (${loaded.failed.join(", ")}). Ask the operator.`', text)
+        self.assertIn('empty("Your data was found but none of it could be read. Ask the operator.", true)', text)
+        self.assertEqual(body, source.replace(b"Run python tools/fetch_servers.py again.", b"Ask the operator."))  # and nothing else changed
+        status, headers, body = a.get("/portal/")
+        page = body.decode()
+        steps = re.findall(r'<ol class="steps">(.*?)</ol>', page, re.S)
+        self.assertEqual(len(steps), 1)
+        self.assertEqual(re.findall(r"<li>(.*?)</li>", steps[0], re.S),
+                         ["Your data may not be ready yet, so reload this page in a few minutes.", "If nothing shows, ask the operator."])  # two plain sentences
+        self.assertNotRegex(page, r"(?i)python tools|fetch_servers|Run <code>")
+
+    def test_a_main_script_that_no_longer_says_what_the_server_changes_is_not_served(self):
+        line_a = b'(${loaded.failed.join(", ")}). Run python tools/fetch_servers.py again.`'
+        line_b = b"none of it could be read. Run python tools/fetch_servers.py again.\""
+        for why, text, status in (("both messages", line_a + b"\n" + line_b, 200), ("one missing", line_a + b"\n", 500), ("none", b"x\n", 500),
+                                  ("one twice", line_a + b"\n" + line_b + b"\n" + line_b, 500)):
+            env = Env(self)
+            folder = os.path.join(env.work, "portal", "js")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "main.js"), "wb") as f:
+                f.write(text)
+            env.app.portal_dir = os.path.join(env.work, "portal")
+            a = Browser(env)
+            env.sign_in(a, STEAM_A)
+            got, _, body = a.get("/portal/js/main.js")
+            self.assertEqual(got, status, why)
+            if status == 200:
+                self.assertNotIn(b"fetch_servers", body, why)
+            else:
+                self.assertIn("err=PageChanged", env.logbuf.getvalue(), why)
 
     def test_a_client_over_its_own_limit_does_not_spend_the_shared_one(self):
         env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, login=(1, 0.0001), login_all=(10, 0.0001)))
@@ -1646,6 +1845,60 @@ class Hardening(unittest.TestCase):
             self.assertTrue(self.wait_for(env, "event=error status=%d" % code), env.logbuf.getvalue())
         for line in env.logbuf.getvalue().strip().splitlines():
             self.assertRegex(line, hosted_pilot.Log.LINE)
+
+    def answer_of(self, env, data):
+        head, _, body = self.raw(env, data).partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        headers = {l.split(":", 1)[0].lower(): l.split(":", 1)[1].strip() for l in lines[1:] if ":" in l}
+        return int(lines[0].split(" ", 2)[1]), headers, body
+
+    def test_the_library_error_answers_are_charged_by_the_connecting_address_and_cannot_lock_anyone_out(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, malformed=(3, 0.0001), malformed_all=(10**6, 1e3)))
+        env.app.forwarded_header = "X-Real"  # this computer is the front door here: the connecting address is the front's, not a client's
+        player = Browser(env)
+        env.sign_in(player, STEAM_A)
+        host = b"Host: " + env.host.encode() + b"\r\n"
+        flood = [b"GARBAGE\r\n\r\n", b"GET /" + b"a" * 70000 + b" HTTP/1.1\r\n" + host + b"\r\n",
+                 b"GET / HTTP/1.1\r\n" + host + b"X: " + b"a" * 70000 + b"\r\n\r\n", b"FOO / HTTP/1.1\r\n" + host + b"\r\n", b"GARBAGE\r\n\r\n"]
+        codes, last = [], None
+        for data in flood:
+            status, headers, body = self.answer_of(env, data)
+            codes.append(status)
+            last = (status, headers, body)
+            self.assertNotIn(b"Error response", body)
+            self.assertNotIn("set-cookie", headers)
+            self.assertEqual(headers["cache-control"], "no-store")
+            for name, value in PINNED_HEADERS.items():
+                self.assertEqual(headers.get(name), value, name)
+            self.assertIn("default-src 'none'", headers["content-security-policy"])
+        self.assertEqual(codes, [400, 414, 431, 429, 429])  # the small limit of one connecting address, then the fixed 429
+        self.assertTrue(int(last[1]["retry-after"]) >= 1)
+        self.assertIn(hosted_pilot.ERROR_SENTENCES[429].encode(), last[2])
+        # nothing else draws on these buckets: a visitor, a signed-in player's page and data, and a sign-in start are served as before
+        self.assertEqual(Browser(env).get("/")[0], 200)
+        self.assertEqual(player.get("/portal/data/d1.json")[0], 200)
+        self.assertEqual(Browser(env).get("/login")[0], 302)
+        text = env.logbuf.getvalue()
+        self.assertTrue(self.wait_for(env, "event=limited status=429", 2), text)
+        for line in text.strip().splitlines():
+            self.assertRegex(line, hosted_pilot.Log.LINE)
+        for word in ("127.0.0.1", "GARBAGE", "X-Real", "Traceback"):
+            self.assertNotIn(word, text)
+
+    def test_one_address_malformed_requests_do_not_use_up_the_limit_of_another_and_the_shared_one_is_counted(self):
+        env = Env(self, limits=dict(hosted_pilot.DEFAULT_LIMITS, malformed=(2, 0.0001), malformed_all=(5, 0.0001)))
+
+        def library_answer(address):
+            handler = hosted_pilot.Handler.__new__(hosted_pilot.Handler)
+            handler.server, handler.client_address, handler.wfile = env.server, (address, 1), io.BytesIO()
+            handler.command, handler.requestline, handler.request_version = None, "", "HTTP/1.0"
+            handler.send_error(400)
+            return int(handler.wfile.getvalue().split(b" ", 2)[1])
+        self.assertEqual([library_answer("198.51.100.1") for _ in range(4)], [400, 400, 429, 429])
+        self.assertEqual([library_answer("198.51.100.2") for _ in range(2)], [400, 400])  # another address is not touched
+        self.assertEqual(library_answer("198.51.100.3"), 400)  # the shared one: 4 charged so far (an answer refused by its own address is not charged to it)
+        self.assertEqual(library_answer("198.51.100.4"), 429)  # the shared budget of everyone is empty
+        self.assertEqual(Browser(env).get("/")[0], 200)
 
     def test_a_forwarded_header_takes_the_last_line_and_last_value_over_a_real_socket(self):
         env = Env(self)
@@ -2544,6 +2797,179 @@ class StrictState(unittest.TestCase):
         self.assertEqual(a.get("/portal/data/d1.json")[0], 200)  # not stuck: the signature was not recorded
 
 
+class StallProof(unittest.TestCase):
+    """Issue 234: every read of a file in a folder the other service user can write is opened the stall-proof way (once, without following a link,
+    without blocking on a pipe, the open descriptor checked, a size limit). A pipe and a link are planted in place of each file: the read returns at
+    once and the file is refused. A test that needs a pipe or a link is skipped where the platform has none (Windows); it runs on Linux."""
+
+    @staticmethod
+    def within(seconds, call, *pipes):
+        """call() in a thread that must end within `seconds`: a lost O_NONBLOCK blocks the open of a pipe for good, and the test then FAILS in
+        `seconds` instead of stalling the run. The pipes are opened for writing at the end so that a blocked thread ends."""
+        box = {}
+
+        def run():
+            try:
+                box["value"] = call()
+            except BaseException as e:  # carried to the caller
+                box["error"] = e
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(seconds)
+        stuck = thread.is_alive()
+        for pipe in pipes:
+            try:
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+        if stuck:
+            raise AssertionError("blocked for more than %s seconds on a pipe" % seconds)
+        if "error" in box:
+            raise box["error"]
+        return box.get("value")
+
+    @staticmethod
+    def put_pipe(path):
+        os.remove(path)
+        os.mkfifo(path)
+
+    @staticmethod
+    def put_link(path, target):
+        os.rename(path, target)  # the real file moves aside; the name now leads to it
+        os.symlink(target, path)
+
+    def planted(self, env, path):
+        """The two replacements to try for one file: (label, function that puts it there)."""
+        aside = os.path.join(env.work, "aside-" + os.path.basename(path))
+        return (("pipe", lambda: self.put_pipe(path)), ("link", lambda: self.put_link(path, aside)))
+
+    needs_pipe = unittest.skipUnless(hasattr(os, "mkfifo"), "needs pipes")
+    needs_link = unittest.skipUnless(hasattr(os, "symlink") and os.name == "posix", "needs links")
+
+    @needs_pipe
+    @needs_link
+    def test_a_pipe_or_a_link_in_place_of_the_link_table_or_the_state_file_is_refused_at_once_and_nobody_is_served(self):
+        for which in ("links_path", "state_path"):
+            for label in ("pipe", "link"):
+                with self.subTest(file=which, planted=label):
+                    env = Env(self)
+                    app, path = env.app, getattr(env, which)
+                    self.assertTrue(app._healthy)
+                    dict(self.planted(env, path))[label]()
+                    self.within(10, lambda: app._reload(("planted", label)), path)
+                    self.assertFalse(app._healthy)  # fails closed: nobody is served from a table or a state the portal could not read
+                    self.assertEqual(app._links.datasets_for(app.player_for(STEAM_A)), [])
+
+    @needs_pipe
+    @needs_link
+    def test_a_pipe_or_a_link_in_place_of_a_dataset_is_refused_and_a_link_to_another_dataset_is_not_followed(self):
+        for label in ("pipe", "link"):
+            with self.subTest(planted=label):
+                env = Env(self)
+                path = os.path.join(env.datasets, env.tokens["Aaa"])
+                self.assertIsNotNone(env.app.dataset_bytes(env.tokens["Aaa"]))  # the positive control: the plain file is read
+                if label == "pipe":
+                    self.put_pipe(path)
+                else:
+                    os.remove(path)
+                    os.symlink(os.path.join(env.datasets, env.tokens["Bbb"]), path)  # to another player's file in the same folder
+                self.assertIsNone(self.within(10, lambda: env.app.dataset_bytes(env.tokens["Aaa"]), path))
+                self.assertIsNotNone(env.app.dataset_bytes(env.tokens["Bbb"]))  # the other file itself is still served to its own player
+
+    @needs_pipe
+    @needs_link
+    def test_a_pipe_in_place_of_the_link_table_gives_no_steam_id_at_once_a_link_is_followed_for_the_unlink_lookup_only_and_no_rewrite_happens(self):
+        for label in ("pipe", "link"):
+            with self.subTest(planted=label):
+                env = Env(self)
+                player = env.app.player_for(STEAM_A)
+                self.assertEqual(env.app._steam_id_of(player), STEAM_A)  # the positive control
+                dict(self.planted(env, env.links_path))[label]()
+                found = self.within(10, lambda: env.app._steam_id_of(player), env.links_path)
+                # a pipe gives nothing, at once; a link is followed for this one read (an erasure must find the id even then), and the rewrite refuses it
+                self.assertEqual(found, STEAM_A if label == "link" else None)
+                with self.assertRaises((ValueError, OSError)):
+                    self.within(10, lambda: hosted_pilot.rewrite_links(env.links_path, lambda rows: (set(range(len(rows))), 0)), env.links_path)
+
+    @needs_pipe
+    @needs_link
+    def test_a_name_that_turns_into_a_pipe_or_a_link_after_it_was_looked_at_is_refused_by_the_open_not_by_the_look(self):
+        """The check and the read are about the same open file: the look at the name (lstat) is made to say 'plain file' while the name is
+        really a pipe or a link, as if it had been swapped a moment after the look. The read still refuses at once."""
+        env = Env(self)
+        decoy = os.path.join(env.work, "decoy.json")
+        shutil.copyfile(env.links_path, decoy)
+        real = os.lstat
+        for label in ("pipe", "link"):
+            with self.subTest(planted=label):
+                if os.path.lexists(env.links_path):
+                    os.remove(env.links_path)
+                if label == "pipe":
+                    os.mkfifo(env.links_path)
+                else:
+                    os.symlink(decoy, env.links_path)
+                with mock.patch.object(os, "lstat", lambda p, *a, **k: real(decoy if p == env.links_path else p, *a, **k)):
+                    with self.assertRaises((ValueError, OSError)):
+                        self.within(10, lambda: hosted_pilot.rewrite_links(env.links_path, lambda rows: (set(range(len(rows))), 0)), env.links_path)
+                    with self.assertRaises(OSError):
+                        self.within(10, lambda: hosted_pilot.read_plain(env.links_path, 1 << 20), env.links_path)
+                    with self.assertRaises(OSError):
+                        self.within(10, lambda: hosted_pilot.Pilot.read_state(env.links_path), env.links_path)
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "needs /proc to count descriptors")
+    def test_a_folder_in_place_of_a_shared_file_is_refused_and_leaks_no_descriptor(self):
+        env = Env(self)
+        app = env.app
+        paths = {"links": env.links_path, "state": env.state_path, "dataset": os.path.join(env.datasets, env.tokens["Aaa"])}
+        for path in paths.values():
+            os.remove(path)
+            os.mkdir(path)
+
+        def attempts():
+            for n in range(40):
+                for path in paths.values():
+                    with self.assertRaises(OSError):
+                        hosted_pilot.read_plain(path, 1 << 20)
+                    with self.assertRaises(OSError):
+                        hosted_pilot.read_plain(path, 1 << 20, follow=True)
+                with self.assertRaises(OSError):
+                    hosted_pilot.Pilot.read_state(paths["state"])
+                with self.assertRaises((ValueError, OSError)):
+                    hosted_pilot.rewrite_links(paths["links"], lambda rows: (set(), 0))
+                self.assertIsNone(app._steam_id_of(app.player_for(STEAM_A)))
+                self.assertIsNone(app.dataset_bytes(env.tokens["Aaa"]))
+                app._reload(("folder", n))
+                self.assertFalse(app._healthy)  # refused: nobody is served
+        attempts()  # once to settle anything the first call opens for good (log, imports)
+        before = len(os.listdir("/proc/self/fd"))
+        attempts()
+        self.assertLessEqual(len(os.listdir("/proc/self/fd")) - before, 3)  # a leak would be 40 x 8 descriptors
+
+    def test_read_plain_refuses_a_folder_a_second_name_a_file_past_the_limit_and_reads_a_file_of_exactly_the_limit(self):
+        folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, folder, True)
+        plain = os.path.join(folder, "plain.json")
+        with open(plain, "wb") as f:
+            f.write(b'{"a": 1}')
+        self.assertEqual(hosted_pilot.read_plain(plain, 8), b'{"a": 1}')
+        with self.assertRaises(OSError):
+            hosted_pilot.read_plain(plain, 7)
+        os.mkdir(os.path.join(folder, "dir.json"))
+        with self.assertRaises(OSError):
+            hosted_pilot.read_plain(os.path.join(folder, "dir.json"), 100)
+        with self.assertRaises(FileNotFoundError):
+            hosted_pilot.read_plain(os.path.join(folder, "missing.json"), 100)
+        if hasattr(os, "link"):
+            try:
+                os.link(plain, os.path.join(folder, "second.json"))
+            except OSError:
+                return
+            with self.assertRaises(OSError):
+                hosted_pilot.read_plain(plain, 100)
+            with self.assertRaises(ValueError):  # the same refusal is a ValueError to a caller that guards a parse
+                hosted_pilot.read_plain(plain, 100)
+
+
 class MalformedRows(unittest.TestCase):
     """Finding 3: a row that cannot be understood must freeze, not vanish and leave a single claimant."""
 
@@ -2877,6 +3303,12 @@ class SessionBudgets(unittest.TestCase):
         self.assertLess(self.level(env, name), 1, "the shared bucket is empty")
         self.assertGreater(seen[429], 0)
 
+    def drained(self, env):
+        """Waits until the server has given back every in-flight place. A place is given back when the exchange is over (the handler's finish),
+        which is after the answer was written, so a client that has just read an answer can run ahead of it (issue 356)."""
+        self.assertTrue(wait_until(lambda: not (env.server.in_flight or env.server.in_flight_players or env.server.in_flight_static)),
+                        (env.server.in_flight, env.server.in_flight_players, env.server.in_flight_static))
+
     def player_is_unharmed(self, env, a):
         self.assertEqual(a.get("/portal/data/d1.json")[0], 200)
         self.assertEqual(a.get("/portal/data/profile.json")[0], 200)
@@ -3044,9 +3476,11 @@ class SessionBudgets(unittest.TestCase):
 
     def test_a_players_in_flight_places_are_counted_by_their_own_64(self):
         env, a = self.fresh()
+        env.app.limiter.clock = lambda: 1.8e9 + 43200  # a clock that stands still at 20:00 UTC (1.8e9 + 12 hours): the key holds the day, which must not change in the middle
         folded = ["2001:db8:ee:%x00::1" % n for n in range(hosted_pilot.NET48_SPREAD + 2)]
         for address in folded:
             self.at(env, "/nothing", address)
+        self.drained(env)  # the last answers are read, but their places are given back a moment later: count from none held (issue 356)
         key = env.app.limiter.who(folded[-1])  # the key visitors of the /48 hold their places under
         for _ in range(env.server.per_client):
             self.assertTrue(env.server.enter_client(key))
@@ -3636,6 +4070,95 @@ class Capacity(unittest.TestCase):
         self.assertTrue(self.wait(lambda: env.server.active == 0))
         self.assertEqual(Browser(env).get("/")[0], 200)
         self.assertEqual((env.server.in_flight, env.server.in_flight_players), ({}, {}))  # and no client or player keeps a place either
+
+
+class LeftoverTemporaryFiles(unittest.TestCase):
+    """Issue 333: a write that was killed midway leaves a `.tmp-*` file that holds a whole dataset, link table or state file. The portal sweeps them on its
+    timer in every folder it shares or writes, and never touches a live file."""
+
+    def plant(self, env, spool):
+        """Leftovers of every kind in every folder, and files that must stay. Returns (the leftovers, the files that must stay)."""
+        folders = {env.datasets, os.path.dirname(env.links_path), os.path.dirname(env.state_path), spool}
+        old = env.clock() - hosted_pilot.STALE_TMP - 60
+        leftovers, keep = [], []
+        for n, folder in enumerate(sorted(folders)):
+            stale = os.path.join(folder, ".tmp-stale%d" % n)
+            future = os.path.join(folder, ".tmp-future%d" % n)
+            live = os.path.join(folder, ".tmp-live%d" % n)
+            ahead = os.path.join(folder, ".tmp-ahead%d" % n)
+            other = os.path.join(folder, "keep%d.json.old" % n)
+            for path in (stale, future, live, ahead, other):
+                with open(path, "wb") as f:
+                    f.write(b'{"links": []}')
+            os.utime(stale, (old, old))
+            os.utime(other, (old, old))
+            os.utime(future, (env.clock() + 30 * 86400, env.clock() + 30 * 86400))  # a time set far ahead (past a day) does not keep a file
+            os.utime(ahead, (env.clock() + 2 * 3600, env.clock() + 2 * 3600))  # two hours ahead is a clock stepped back, not a leftover: a write under way stays
+            leftovers += [stale, future]
+            keep += [live, ahead, other]
+        return leftovers, keep
+
+    def test_the_timer_sweeps_the_leftovers_in_every_shared_folder_and_touches_no_live_file(self):
+        spool = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, spool, True)
+        env = Env(self, app_kw=dict(sweep_interval=0, spool=spool))  # no timer of its own: the tick is the test's
+        leftovers, keep = self.plant(env, spool)
+        served = [os.path.join(env.datasets, t) for t in env.tokens.values()]
+        for path in leftovers + keep + served:
+            self.assertTrue(os.path.exists(path), path)
+        env.app.maintain()
+        self.assertEqual([p for p in leftovers if os.path.lexists(p)], [])
+        self.assertEqual([p for p in keep + served if not os.path.exists(p)], [])  # a fresh temporary file (a live write), another name, a dataset: all stay
+        for path in leftovers:  # and again, as the timer does: a file that arrives later is swept at the next tick
+            with open(path, "wb") as f:
+                f.write(b"x")
+            os.utime(path, (env.clock() - hosted_pilot.STALE_TMP - 60,) * 2)
+        env.app.maintain()
+        self.assertEqual([p for p in leftovers if os.path.lexists(p)], [])
+
+    def test_the_sweeper_thread_removes_a_leftover_without_any_request(self):
+        env = Env(self, app_kw=dict(sweep_interval=0.1))
+        path = os.path.join(env.datasets, ".tmp-killed")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        old = time.time() - hosted_pilot.STALE_TMP - 60
+        os.utime(path, (old, old))
+        for _ in range(100):
+            if not os.path.exists(path):
+                break
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(path))
+
+    @unittest.skipUnless(hasattr(os, "symlink") and hasattr(os, "mkfifo") and os.name == "posix", "needs links and pipes")
+    def test_a_link_or_a_pipe_named_like_a_temporary_file_goes_as_a_name_and_a_folder_with_that_name_stays(self):
+        env = Env(self, app_kw=dict(sweep_interval=0))
+        target = os.path.join(env.work, "precious.json")
+        with open(target, "wb") as f:
+            f.write(b"{}")
+        link, pipe, folder = (os.path.join(env.datasets, n) for n in (".tmp-link", ".tmp-pipe", ".tmp-folder"))
+        os.symlink(target, link)
+        os.mkfifo(pipe)
+        os.mkdir(folder)
+        old = env.clock() - hosted_pilot.STALE_TMP - 60
+        for path in (link, pipe, folder):
+            os.utime(path, (old, old), follow_symlinks=False)
+        env.app.maintain()
+        self.assertFalse(os.path.lexists(link))
+        self.assertFalse(os.path.lexists(pipe))
+        self.assertTrue(os.path.isdir(folder))
+        self.assertTrue(os.path.exists(target))  # the link was removed, not followed
+
+    def test_a_folder_that_cannot_be_read_does_not_stop_the_sweep_of_the_others(self):
+        spool = tempfile.mkdtemp()
+        env = Env(self, app_kw=dict(sweep_interval=0, spool=spool))
+        shutil.rmtree(spool)  # the folder is gone after the start (a mount that failed, a cleanup): the tick goes on with the others
+        path = os.path.join(env.datasets, ".tmp-killed")
+        with open(path, "wb") as f:
+            f.write(b"{}")
+        old = env.clock() - hosted_pilot.STALE_TMP - 60
+        os.utime(path, (old, old))
+        env.app.maintain()
+        self.assertFalse(os.path.exists(path))
 
 
 class Sweeper(unittest.TestCase):

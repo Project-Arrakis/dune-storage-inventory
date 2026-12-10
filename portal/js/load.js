@@ -4,7 +4,7 @@ import { parseProfile } from "./profile.js";
 
 async function get(base, name) {
   const response = await fetch(base + name, { cache: "no-store", credentials: "omit" });
-  if (!response.ok) throw Object.assign(new Error(String(response.status)), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(String(response.status)), { status: response.status, retryAfter: Number(response.headers.get("Retry-After")) || 0 });
   return response.text();
 }
 
@@ -40,12 +40,10 @@ export async function loadAppearance(base, id) {
 }
 
 // Reads the profile again, only for what it says about the snapshot (the update banner polls with this). A GET of this same server, like the
-// rest; null when the profile cannot be read or says nothing, so a failed poll changes nothing on the page.
+// rest. It throws when the profile cannot be read (the error carries the answer's status and Retry-After, if there was one), so the banner
+// can tell a session that ended (401, 403, 404) from a portal that cannot be reached, and back off (issue 338).
 export async function readSync(base) {
-  try {
-    const profile = parseProfile(await get(base, "profile.json"));
-    return profile.ok ? { sync: profile.sync } : null;
-  } catch {
-    return null;
-  }
+  const profile = parseProfile(await get(base, "profile.json"));
+  if (!profile.ok) throw new Error(profile.error);
+  return { sync: profile.sync };
 }
