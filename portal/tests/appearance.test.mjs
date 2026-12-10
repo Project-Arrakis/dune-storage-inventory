@@ -59,7 +59,7 @@ async function open(model, { available = true, status = 200 } = {}) {
   globalThis.document = document;
   globalThis.Node = window.Node;
   const calls = [];
-  globalThis.fetch = async (url) => { calls.push(String(url)); return { ok: status === 200, status, text: async () => JSON.stringify(model) }; };
+  globalThis.fetch = async (url) => { calls.push(String(url)); return new Response(JSON.stringify(model), { status }); };  // a real Response: the page's read looks at Retry-After on a failed answer
   const { renderAppearance } = await import("../js/appearanceview.js");
   const panel = renderAppearance({ player: { overview: { characterName: "CharAaa" } } }, "d1", available, "data/");
   document.body.append(panel);
