@@ -53,13 +53,16 @@ test("the default variant is the server's when it has a picture, else the one th
 });
 
 // ---- the page ------------------------------------------------------------------------------------------------------------------------------------------------------------------
-async function open(model, { available = true, status = 200 } = {}) {
+async function open(model, { available = true, status = 200, headers = {} } = {}) {  // status: a number, or a list of them for the first read, the second (a retry) ...
   const { parseHTML } = dom;
   const { document, window } = parseHTML("<!doctype html><html><body></body></html>");
   globalThis.document = document;
   globalThis.Node = window.Node;
   const calls = [];
-  globalThis.fetch = async (url) => { calls.push(String(url)); return new Response(JSON.stringify(model), { status }); };  // a real Response: the page's read looks at Retry-After on a failed answer
+  globalThis.fetch = async (url) => {  // a real Response: the page's read looks at Retry-After on a failed answer
+    calls.push(String(url));
+    return new Response(JSON.stringify(model), { status: Array.isArray(status) ? status[Math.min(calls.length, status.length) - 1] : status, headers });
+  };
   const { renderAppearance } = await import("../js/appearanceview.js");
   const panel = renderAppearance({ player: { overview: { characterName: "CharAaa" } } }, "d1", available, "data/");
   document.body.append(panel);
@@ -162,11 +165,102 @@ test("a copy with no hosted server, a missing answer and a failing read each say
   assert.match(sample.text(), /Appearance is shown on the hosted portal/);
   assert.deepEqual(sample.calls, []);
   const gone = await open(answer(), { status: 404 });
-  assert.match(gone.text(), /No appearance is served for this character here\./);
+  assert.match(gone.text(), /No appearance could be found for this character\./);
   const failed = await open(answer(), { status: 500 });
   assert.match(failed.text(), /Appearance could not be read right now/);
   const odd = await open({ schema: 7 });
   assert.match(odd.text(), /Appearance could not be read right now/);
+});
+
+// What each failed read tells the reader, the one word it leaves in the console, and the way to try again (the tab is drawn once, so nothing else would).
+async function failing(status, headers) {
+  const errors = [], was = console.error;
+  console.error = (m) => errors.push(String(m));
+  try { return { t: await open(answer(), { status, headers }), errors }; } finally { console.error = was; }
+}
+
+test("a session that ended (401, 403) says so, and does not look like a missing picture", { skip }, async () => {
+  for (const code of [401, 403]) {
+    const { t, errors } = await failing(code);
+    assert.match(t.text(), /You have been signed out\. Sign in again to see your appearance\./);
+    assert.doesNotMatch(t.text(), /No picture|could be found/);
+    assert.deepEqual(errors, ["appearance: session"]);
+  }
+});
+
+test("a busy portal (503, 429) says how long it asked to wait, when it said", { skip }, async () => {
+  const words = async (status, headers) => (await failing(status, headers)).t.text();
+  assert.match(await words(503, { "Retry-After": "120" }), /The portal is busy\. Try again in about 2 min\./);
+  assert.match(await words(503, { "Retry-After": "30" }), /Try again in about 30 s\./);
+  assert.match(await words(429, { "Retry-After": "61" }), /Try again in about 61 s\./);
+  assert.match(await words(503), /Try again in a little while\./);
+  assert.match(await words(503, { "Retry-After": "9999999" }), /Try again in a little while\./);  // a wait that is not believable is not repeated
+  assert.match(await words(503, { "Retry-After": "soon" }), /Try again in a little while\./);
+  assert.deepEqual((await failing(503, { "Retry-After": "30" })).errors, ["appearance: busy"]);
+});
+
+test("a read that failed another way, or an answer that is not of this version, is the general sentence, and the console gets one fixed word", { skip }, async () => {
+  const a = await failing(500);
+  assert.match(a.t.text(), /Appearance could not be read right now\. Try again after the next update\./);
+  assert.deepEqual(a.errors, ["appearance: failed"]);
+  const b = await failing(404);
+  assert.deepEqual(b.errors, ["appearance: missing"]);
+  assert.doesNotMatch(b.errors.join(" "), /CharAaa|d1/);  // never the character, an address or the answer
+});
+
+test("every failure has a Try again button, and it reads again and draws the answer", { skip }, async () => {
+  for (const first of [401, 404, 503, 500]) {
+    const was = console.error; console.error = () => {};
+    let t;
+    try { t = await open(answer(), { status: [first, 200] }); } finally { console.error = was; }
+    const again = t.panel.querySelector("button.ap-retry");
+    assert.ok(again, String(first));
+    assert.equal(again.textContent, "Try again");
+    assert.equal(t.calls.length, 1);
+    click(again);
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.equal(t.calls.length, 2, String(first));
+    assert.match(t.text(), /Hood of the Wanderer/, String(first));  // the answer is drawn
+    assert.equal(t.panel.querySelector("button.ap-retry"), null);
+  }
+});
+
+test("a picture that cannot be loaded is replaced by a sentence in its tile; the other picture and the gear stay", { skip }, async () => {
+  const t = await open(answer({ images: [img(1, "avatar", "hooded"), img(2, "card", "hooded")] }));
+  const [first, second] = [...t.panel.querySelectorAll("img")];
+  assert.equal(t.panel.querySelectorAll("img").length, 2);
+  first.dispatchEvent(new (t.document.defaultView.Event)("error"));
+  assert.equal(t.panel.querySelectorAll("img").length, 1);
+  assert.equal(t.panel.querySelector("img"), second);
+  const failed = t.panel.querySelector(".ap-img-failed");
+  assert.equal(failed.textContent, "This picture could not be loaded.");
+  assert.ok(failed.closest("figure.ap-frame-avatar"));  // it sits in the tile of the picture it replaced (the avatar's)
+  assert.match(t.text(), /Hood of the Wanderer/);
+});
+
+test("pictures the page could not use are counted and said: all dropped, some dropped, and the cuts at 24 pictures and at the item limits", { skip }, async () => {
+  const bad = (n) => img(n, "sideways", "hooded");  // a view the page does not know
+  const none = await open(answer({ images: [bad(1), bad(2)] }));
+  assert.match(none.text(), /2 pictures could not be shown\./);
+  assert.doesNotMatch(none.text(), /No picture of this character yet/);
+  assert.equal(none.panel.querySelectorAll("img").length, 0);
+  assert.match(none.text(), /Hood of the Wanderer/);  // the gear is still shown
+  const one = await open(answer({ images: [img(1, "avatar", "hooded"), bad(2)] }));
+  assert.match(one.text(), /1 picture could not be shown\./);
+  assert.equal(one.panel.querySelectorAll("img").length, 1);
+  const many = Array.from({ length: 26 }, (_, k) => img(k + 1, "avatar", "hooded"));
+  const cut = await open(answer({ images: many }));
+  assert.match(cut.text(), /Only the first 24 pictures are used; 2 more were not read\./);
+  assert.doesNotMatch(cut.text(), /could not be shown/);
+  const items = (n) => Array.from({ length: n }, (_, k) => ({ item: `Item_${k}`, slot: "Top" }));
+  const longGear = await open(answer({ gear: gear({ equipped: items(41) }) }));
+  assert.match(longGear.text(), /Some gear items are not listed: a list is cut at 40 items \(20 for the changes since a picture\)\./);
+  const longChange = await open(answer({ images: [img(1, "avatar", "hooded", { state: "out-of-date", added: items(21) })] }));
+  assert.match(longChange.text(), /Some gear items are not listed/);
+  const fine = await open(answer({ images: [img(1, "avatar", "hooded")], gear: gear({ equipped: items(40) }) }));
+  assert.doesNotMatch(fine.text(), /could not be shown|Only the first|not listed/);  // a full list is not a cut one
+  const m = parse(JSON.stringify(answer({ images: [bad(1), img(2, "card", "hooded"), ...many.slice(3)] })));  // 25 entries, the first not valid
+  assert.deepEqual([m.dropped, m.imagesCut, m.itemsCut], [1, 1, false]);
 });
 
 test("every item name reaches the page as text, never as markup", { skip }, async () => {

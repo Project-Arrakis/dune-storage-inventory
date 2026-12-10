@@ -88,6 +88,12 @@ grant execute on function portal_look.look_of(bigint, bigint) to portal_look_rea
 -- (uncomment, or run by hand) or accept that this file stops here:
 --   revoke temporary on database dune from public;
 --   revoke create on schema public from public;     -- already so on PostgreSQL 15 and later
+-- RECOMMENDED as well: the large-object functions. Every login may run them and they STORE data in the database (so "read only" is not true
+-- of this role until they are revoked). The game's own login is a superuser and keeps them. Check the names with \df pg_catalog.lo*, then:
+--   revoke execute on function pg_catalog.lo_creat(integer), pg_catalog.lo_create(oid), pg_catalog.lo_from_bytea(oid, bytea),
+--     pg_catalog.lo_put(oid, bigint, bytea), pg_catalog.lowrite(integer, bytea), pg_catalog.lo_unlink(oid) from public;
+-- Advisory locks (pg_advisory_lock and the like) cannot be revoked this way without changing what other logins may do. A lock lasts until its
+-- session ends, so the role's connection limit of 2 is what bounds them; a lock held by this login shows in pg_locks.
 -- Anything else the checks name is the operator's to settle the same way. Before you run the file, look at what PUBLIC already holds in the game
 -- database (\dp public.*, \df+ public.*, \ddp): a view readable by PUBLIC (for example pg_stat_statements), a PUBLIC-executable definer function from
 -- an extension, or a default privilege (pg_default_acl, for tables or sequences, in the game schema or in all schemas) that names PUBLIC, the reader or the
@@ -120,6 +126,9 @@ begin
     end if;
     if has_database_privilege(who, current_database(), 'temporary') then
       raise exception 'role % can create temporary tables (PUBLIC holds TEMP): see step 4', who;
+    end if;
+    if has_database_privilege(who, current_database(), 'create') then
+      raise exception 'role % can create schemas in this database (it holds CREATE on the database, itself or through PUBLIC): see step 4', who;
     end if;
     select string_agg(n.nspname, ', ') into bad from pg_namespace n
      where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_toast%' and n.nspname not like 'pg\_temp%'

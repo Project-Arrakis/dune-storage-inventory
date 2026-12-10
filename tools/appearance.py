@@ -23,7 +23,7 @@ What the Console does and does not say (inspected: the `GET /api/players/{player
 Output rules (docs/PORTAL.md, Appearance): backpack rows and schematics never leave this module; no item id or inventory id is
 carried (only the item's template key, which the Inventory tab already shows); times are ISO text, ages are whole seconds.
 """
-import datetime, hashlib, json, os, re, shutil
+import datetime, hashlib, json, os, re, shutil, stat
 
 import look_reader
 
@@ -204,12 +204,16 @@ def read_image(captures, stem, n):
 
 
 def remove_captures(captures, stem):
-    """Delete the player's whole capture folder (their pictures and manifest). True when nothing is left."""
-    folder = folder_of(captures, stem)
-    if folder is None:
+    """Delete the player's whole capture folder (their pictures and manifest). True when nothing of theirs is left under the captures folder.
+
+    Looks at the name itself (lstat), not at what folder_of() will serve: a name that is a link is removed as a link and what it points at is
+    never touched (it may be another player's folder or a place outside the captures folder), and a name that is a real folder is removed with
+    what is in it (a link inside it is removed as a link, never followed)."""
+    if not captures or not isinstance(stem, str) or not STEM.fullmatch(stem):
         return True
+    folder = os.path.join(os.path.realpath(captures), stem)
     try:
-        if os.path.islink(folder):
+        if stat.S_ISLNK(os.lstat(folder).st_mode):
             os.remove(folder)
         else:
             shutil.rmtree(folder)
@@ -217,7 +221,13 @@ def remove_captures(captures, stem):
         pass
     except OSError:
         return False
-    return not os.path.exists(folder)
+    try:
+        os.lstat(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 # ------------------------------------------------------------------------------------------------ gear

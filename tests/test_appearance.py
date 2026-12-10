@@ -366,6 +366,28 @@ class Files(unittest.TestCase):
         self.assertIsNone(appearance.load_manifest(self.root, self.stem))
         self.assertIsNone(appearance.read_image(self.root, self.stem, 1))
 
+    @unittest.skipIf(os.name == "nt", "symbolic links need rights on Windows")
+    def test_removing_a_captures_folder_that_is_a_link_removes_the_link_and_leaves_what_it_points_at(self):
+        self.put(entry(1))
+        other = os.path.join(self.root, "20" * 16)
+        os.rename(self.folder, other)                                   # the real folder lives elsewhere (another player's, say) ...
+        os.symlink(other, self.folder)                                  # ... and this player's name is a link to it
+        self.assertTrue(appearance.remove_captures(self.root, self.stem))
+        self.assertFalse(os.path.lexists(self.folder))                  # the link is gone: nothing is left under this player's name
+        self.assertTrue(os.path.isfile(os.path.join(other, "manifest.json")))   # and what it pointed at was not followed or deleted
+        self.assertTrue(appearance.remove_captures(self.root, self.stem))
+
+    @unittest.skipIf(os.name == "nt", "symbolic links need rights on Windows")
+    def test_removing_a_folder_with_a_link_inside_does_not_follow_the_link(self):
+        self.put(entry(1))
+        outside = os.path.join(self.root, "outside.webp")
+        with open(outside, "wb") as f:
+            f.write(fake_webp(bytes([1])))
+        os.symlink(outside, os.path.join(self.folder, "i9.webp"))
+        self.assertTrue(appearance.remove_captures(self.root, self.stem))
+        self.assertFalse(os.path.lexists(self.folder))
+        self.assertTrue(os.path.isfile(outside))
+
     def test_removing_a_players_captures_leaves_nothing_and_a_second_removal_is_fine(self):
         self.put(entry(1))
         self.assertTrue(appearance.remove_captures(self.root, self.stem))

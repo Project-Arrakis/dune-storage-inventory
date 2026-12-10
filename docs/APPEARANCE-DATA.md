@@ -21,21 +21,21 @@ Every player pawn has the same ten keys under `BP_DunePlayerCharacter_C` (`m_bSh
 
 ## How to query them
 
-The query the portal uses is `deploy/look-db/look_of.sql` (parameter `:acct`, the account number). Run it as a plain read-only SELECT with psql:
+The query the portal uses is `deploy/look-db/look_of.sql` (parameters `:acct`, the account number, and `:actor`, the character's actor number: a row counts only when it belongs to both). Run it as a plain read-only SELECT with psql:
 
-    psql -X -A -t -v acct=<account number> -f deploy/look-db/look_of.sql
+    psql -X -A -t -v acct=<account number> -v actor=<actor number> -f deploy/look-db/look_of.sql
 
 It returns one JSON value: `helmetShown`, `eyesOfIbad`, and `items` (each worn and hotbar item: `item`, `kind` worn or hotbar, `slot`, `variant`, `swatch`). The same rows by hand:
 
     select (a.properties->'BP_DunePlayerCharacter_C'->>'m_bShowHelmet')::boolean as hood_shown,
            (a.properties->'BP_DunePlayerCharacter_C'->>'m_bEyesOfIbadVisible')::boolean as eyes_of_ibad
-      from dune.actors a where a.owner_account_id = <account> and a.class like '%.BP_DunePlayerCharacter_C';
+      from dune.actors a where a.id = <actor> and a.owner_account_id = <account> and a.class like '%.BP_DunePlayerCharacter_C';
 
     select i.inventory_type, t.position_index, t.template_id,
            t.stats->'FCustomizationStats'->1->>'VariantId' as variant,
            t.stats->'FCustomizationStats'->1->>'SwatchId'  as swatch
       from dune.items t join dune.inventories i on i.id = t.inventory_id join dune.actors a on a.id = i.actor_id
-     where a.owner_account_id = <account> and a.class like '%.BP_DunePlayerCharacter_C' and i.inventory_type in (1, 15)
+     where a.id = <actor> and a.owner_account_id = <account> and a.class like '%.BP_DunePlayerCharacter_C' and i.inventory_type in (1, 15)
      order by i.inventory_type, t.position_index;
 
 `FCustomizationStats` is a two-element JSON array (`[[], {"SwatchId": ..., "VariantId": ...}]`); the values are in element 1.

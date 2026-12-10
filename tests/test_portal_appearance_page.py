@@ -150,6 +150,21 @@ class AppearancePage(unittest.TestCase):
         self.assertNotEqual(ring[0], "none")
         self.assertGreater(ring[1], 0)
 
+    def test_a_picture_the_server_cannot_give_is_a_sentence_in_its_tile_and_the_rest_still_draws(self):
+        self.start()
+        os.remove(os.path.join(self.caps, stem_of(self.env, "Aaa"), "i1.webp"))  # the manifest lists it, the file is gone: the server answers "not found"
+        for width, height in ((1280, 900), (390, 844)):
+            page = self.open(width, height)
+            self.until(page, "document.querySelectorAll('#panel-appearance img, #panel-appearance .ap-img-failed').length === 2")
+            page.evaluate("document.querySelectorAll('#panel-appearance img').forEach(i => i.scrollIntoView())")
+            self.until(page, "document.querySelectorAll('#panel-appearance .ap-img-failed').length === 1")
+            self.assertEqual(page.inner_text("#panel-appearance .ap-img-failed"), "This picture could not be loaded.")
+            self.assertEqual(page.eval_on_selector_all("#panel-appearance img", "els => els.map(e => e.getAttribute('src'))"), ["data/d1/appearance/i3.webp"])  # the full-body card is still there
+            self.assertIn("worn", page.inner_text("#panel-appearance").lower())  # and so is the gear
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            self.assertEqual([p for p in self.problems if "Failed to load resource" not in p], [])  # the browser's own line about the missing file is the only message
+            page.context.close()
+
     def test_a_character_with_no_pictures_gets_the_empty_state_and_the_gear(self):
         self.start(pictures=False)
         for width, height in ((1280, 900), (390, 844)):

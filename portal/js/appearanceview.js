@@ -5,7 +5,7 @@
 // this view only; nothing is sent anywhere.
 import { h } from "./dom.js";
 import { ago, stamp, isOld, NOT_REPORTED } from "./format.js";
-import { parse, pick, APPLIED_LABELS } from "./appearance.js";
+import { parse, pick, APPLIED_LABELS, MAX_IMAGES, MAX_GEAR_ITEMS, MAX_CHANGED_ITEMS } from "./appearance.js";
 import { itemName } from "./catalog.js";
 import { maskText } from "./names.js";
 import { loadAppearance } from "./load.js";
@@ -28,6 +28,8 @@ function picture(match, view, characterName, where) {
   img.setAttribute("decoding", "async");
   img.setAttribute("loading", "lazy");
   img.setAttribute("sizes", view === "avatar" ? "(max-width: 640px) 80vw, 320px" : "(max-width: 640px) 90vw, 420px");
+  // A picture the server does not give (it was removed, or the connection failed) leaves its tile in place with words in it, never an empty box.
+  img.addEventListener("error", () => img.replaceWith(h("p", { class: "dim ap-img-failed", role: "status" }, "This picture could not be loaded.")), { once: true });
   return img;
 }
 
@@ -47,6 +49,21 @@ function pictureNotes(match, gear, weaponName) {
   return notes;
 }
 
+// Why a read failed, in words the reader can act on, and one fixed word for the console (never the answer or an address): the session ended (401, 403),
+// the portal is busy (429, 503: the wait it asks for, when it says), no appearance was found (404, which can also be a session that ended: the load of the
+// page treats it that way), or anything else (a network error, a server error, an answer that is not of this version).
+const wait = (seconds) => (seconds < 90 ? `${seconds} s` : `${Math.ceil(seconds / 60)} min`);
+function failure(e) {
+  const status = e && Number.isInteger(e.status) ? e.status : 0;
+  if (status === 401 || status === 403) return { cause: "session", text: "You have been signed out. Sign in again to see your appearance." };
+  if (status === 429 || status === 503) {
+    const after = e.retryAfter > 0 && e.retryAfter <= 3600 ? Math.ceil(e.retryAfter) : 0;
+    return { cause: "busy", text: `The portal is busy. Try again ${after ? `in about ${wait(after)}` : "in a little while"}.` };
+  }
+  if (status === 404) return { cause: "missing", text: "No appearance could be found for this character. If you were signed out, sign in again." };
+  return { cause: "failed", text: "Appearance could not be read right now. Try again after the next update." };
+}
+
 export function renderAppearance(feed, id, available, base = "data/") {
   const panel = h("section", { class: "panel cut ap" });
   const body = h("div", { class: "stack" });
@@ -55,15 +72,23 @@ export function renderAppearance(feed, id, available, base = "data/") {
     body.append(h("p", { class: "dim" }, "Appearance is shown on the hosted portal, from pictures the operator adds. This copy does not have them."));
     return panel;
   }
-  body.append(h("p", { class: "dim", role: "status" }, "Loading appearance…"));
   const characterName = feed && feed.player && feed.player.overview ? feed.player.overview.characterName : null;
-  loadAppearance(base, id).then((text) => {
-    const model = parse(text);
-    if (!model) throw new Error("shape");
-    body.replaceChildren(...draw(model, characterName, `${base}${id}/`));
-  }).catch((e) => {
-    body.replaceChildren(h("p", { class: "dim", role: "status" }, e && e.status === 404 ? "No appearance is served for this character here." : "Appearance could not be read right now. Try again after the next update."));
-  });
+  // The tab is drawn once (tabs.js keeps it), so a failed read offers its own way to try again.
+  function load() {
+    body.replaceChildren(h("p", { class: "dim", role: "status" }, "Loading appearance…"));
+    loadAppearance(base, id).then((text) => {
+      const model = parse(text);
+      if (!model) throw new Error("shape");
+      body.replaceChildren(...draw(model, characterName, `${base}${id}/`));
+    }).catch((e) => {
+      const f = failure(e);
+      console.error(`appearance: ${f.cause}`); // one fixed word: nothing from the answer, the address or the character
+      const again = h("button", { type: "button", class: "btn cut ap-retry" }, "Try again");
+      again.addEventListener("click", load);
+      body.replaceChildren(h("p", { class: "dim", role: "status" }, f.text), again);
+    });
+  }
+  load();
   return panel;
 }
 
@@ -180,14 +205,21 @@ function draw(model, characterName, where) {
     gearBox.replaceChildren(...kids);
   }
 
+  const droppedWords = model.dropped ? `${model.dropped} ${model.dropped === 1 ? "picture" : "pictures"} could not be shown.` : null;
+  const note = (t) => h("p", { class: "note warn ap-cut", role: "status" }, t);
+  const cutNotes = [
+    hasPictures ? droppedWords : null,  // with no picture left, the empty state says it in its own first line
+    model.imagesCut ? `Only the first ${MAX_IMAGES} pictures are used; ${model.imagesCut} more ${model.imagesCut === 1 ? "was" : "were"} not read.` : null,
+    model.itemsCut ? `Some gear items are not listed: a list is cut at ${MAX_GEAR_ITEMS} items (${MAX_CHANGED_ITEMS} for the changes since a picture).` : null,
+  ].filter(Boolean).map(note);
   if (!hasPictures) {
     out.push(h("div", { class: "ap-empty" },
-      h("p", { class: "lead" }, "No picture of this character yet."),
+      h("p", { class: "lead" }, droppedWords || "No picture of this character yet."),
       h("p", { class: "dim" }, "Pictures come from screenshots you take in the game: the character-select screen for the head and shoulders, the inventory screen for the full body. Give them to the operator, who adds them here. Your gear is shown below.")));
   } else {
     out.push(controls, stage, notes);
   }
-  out.push(gearBox);
+  out.push(...cutNotes, gearBox);
   drawControls();
   drawStage();
   drawGear();
