@@ -67,7 +67,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-import build_hosted, hosted_spool, hosted_static  # noqa: E402  (build_hosted only for forbidden_keys: the same check a dataset passed when it was cut)
+import appearance, build_hosted, hosted_spool, hosted_static  # noqa: E402  (build_hosted only for forbidden_keys: the same check a dataset passed when it was cut)
 
 PORTAL_DIR = os.path.join(os.path.dirname(HERE), "portal")
 STEAM_HOST = "steamcommunity.com"
@@ -93,6 +93,9 @@ ASSET_FILES = {"imperium.css": ("hosted", "imperium.css"), "tokens.css": ("css",
 ASSET = re.compile(r"/assets/(" + "|".join(re.escape(n) for n in ASSET_FILES) + ")")
 SITE = "https://mentat-link.darkdante.org"  # the site this one belongs to (home, privacy and terms pages)
 DATA = re.compile(r"/portal/data/(?:(profile)|d([1-9][0-9]?))\.json")  # d1 ... d99: a position in the session's own list
+# The Appearance tab (tools/appearance.py): its answer and its approved pictures, by position in the session's own list, like a dataset. The picture
+# is named by its number in the player's own capture manifest, never by a file name.
+APPEARANCE = re.compile(r"/portal/data/d([1-9][0-9]?)/appearance(?:\.json|/i([1-9][0-9]?)\.webp)")
 OMIT = b'credentials: "omit"'
 # The portal page was written for one person on their own computer. Served here it must say Imperium and must not tell a visitor
 # to run a local script or open the invented sample (the sample files are not served). Each line is replaced exactly once or the
@@ -792,8 +795,11 @@ class Pilot:
 
     def __init__(self, datasets, links, state, public_url, portal_dir=PORTAL_DIR, verifier=None, clock=time.time, log=None,
                  limits=None, forwarded_header=None, trusted_proxies=(), spool=None, keep_sessions=False,
-                 vendor_dir=hosted_static.VENDOR_DIR, switch_file=None, shell_dir=hosted_static.SHELL_DIR):
+                 vendor_dir=hosted_static.VENDOR_DIR, switch_file=None, shell_dir=hosted_static.SHELL_DIR, captures=None):
         self.datasets = os.path.realpath(datasets)
+        if captures is not None and not os.path.isdir(captures):
+            raise ValueError("--captures must be an existing folder (the operator's appearance captures; the portal reads it and deletes a deleted player's folder in it)")
+        self.captures = os.path.realpath(captures) if captures is not None else None
         if spool is not None and not os.path.isdir(spool):
             raise ValueError("--spool must be an existing folder (the portal appends requests there; the collector reads them)")
         self.spool = os.path.realpath(spool) if spool is not None else None
@@ -937,6 +943,8 @@ class Pilot:
     def sweep(self):
         """Delete any dataset file whose token is on the revoked list, so a file pushed back after a player deleted their data
         does not stay on the disk (it is never served either way)."""
+        if self.captures is not None and not self.remove_captures(list(self._revoked)):
+            self.log.emit("sweep", 500, "00000000", err="SweepFailed")
         for token in list(self._revoked):
             path = os.path.join(self.datasets, token)
             try:
@@ -1151,6 +1159,33 @@ class Pilot:
         files happen to be readable, so a half-written file cannot move another dataset to a different number between the
         profile request and the requests for the datasets. The list is a function of the session's player alone."""
         return [self.dataset_bytes(token) for token in self.dataset_tokens(player)]
+
+    def appearance_source(self, player, number):
+        """(capture folder name, dataset as a dict) for the player's own dataset at this position (1 is the first), or None: past the end, not
+        linked, frozen, revoked, or a file that is unreadable right now. The position is looked up in the session's own list, nothing else names a player."""
+        tokens = self.dataset_tokens(player)
+        if not 1 <= number <= len(tokens):
+            return None
+        body = self.dataset_bytes(tokens[number - 1])
+        stem = appearance.stem_of(tokens[number - 1])
+        if body is None or stem is None:
+            return None
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            return None
+        return (stem, data) if isinstance(data, dict) else None
+
+    def remove_captures(self, tokens):
+        """Delete the capture folders of these dataset tokens (a player's pictures leave with the rest of their data). False when one stayed."""
+        clean = True
+        if self.captures is None:
+            return True
+        for token in tokens:
+            stem = appearance.stem_of(token)
+            if stem is not None and not appearance.remove_captures(self.captures, stem):
+                clean = False
+        return clean
 
     # -- signing in --------------------------------------------------------------------------------------------
     def return_to(self, state):
@@ -1627,6 +1662,8 @@ class Pilot:
                     pass
                 except OSError:  # the token is revoked already, so it is never served; the next sweep of the timer tries again
                     self.log.emit("unlink", 500, "00000000", err="DeleteFailed")
+            if not self.remove_captures(tokens):  # the player's pictures: the token is revoked, so they are never served; the sweep tries again
+                self.log.emit("unlink", 500, "00000000", err="DeleteFailed")
             self._signature = None
             self.refresh()
             self.requested.pop(player, None)
@@ -2032,6 +2069,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if DATA.fullmatch(path):
             self.event = "data"
             return self.data(path, session)
+        if APPEARANCE.fullmatch(path):
+            self.event = "appearance"
+            return self.appearance(APPEARANCE.fullmatch(path), session)
         if ASSET.fullmatch(path):
             self.event = "asset"
             return self.asset(path)
@@ -2171,6 +2211,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         else:
             body = mine[number - 1]
         self.send(200, body, "application/json")
+
+    def appearance(self, found, session):
+        """The Appearance tab of one of this session's own datasets (d1 is the first): its answer as JSON, or one of its approved pictures by number.
+        Whose it is comes from the session alone, as for a dataset; a position past the end, a picture that is not approved or not there, or no
+        capture folder configured is the same 404 as everything else that is not yours. The answer holds no backpack row and no schematic."""
+        source = self.app.appearance_source(session["player"], int(found.group(1))) if session else None
+        if source is None:
+            return self.plain(404, "Nothing to show")
+        stem, data = source
+        if found.group(2) is None:
+            manifest = appearance.load_manifest(self.app.captures, stem) if self.app.captures else None
+            body = json.dumps(appearance.build(data, manifest, self.app.clock()), separators=(",", ":"), allow_nan=False).encode("utf-8")
+            return self.send(200, body, "application/json")
+        picture = appearance.read_image(self.app.captures, stem, int(found.group(2))) if self.app.captures else None
+        if picture is None:
+            return self.plain(404, "Nothing to show")
+        body, digest = picture
+        etag = '"%s"' % digest[:32]
+        if hosted_static.etag_matches(self.headers.get("If-None-Match"), etag):
+            return self.send(304, b"", "image/webp", extra=[("ETag", etag), ("Vary", "Cookie")], cache="private, no-cache")
+        self.send(200, body, "image/webp", extra=[("ETag", etag), ("Vary", "Cookie")], cache="private, no-cache")
 
     def asset(self, path):
         name = ASSET.fullmatch(path).group(1)
@@ -2526,6 +2587,8 @@ def main(argv=None):
     ap.add_argument("--tls-key", help="the PEM private key of --tls-cert (readable by the service user only)")
     ap.add_argument("--switch-file", metavar="FILE", help="the file whose word 'on' turns the vendored page's files on (default: %s next to "
                     "the state file); missing, or any other content, is off" % SWITCH_FILE)
+    ap.add_argument("--captures", metavar="DIR", help="the folder of the operator's appearance captures, one folder per dataset (tools/appearance_ingest.py "
+                    "writes it); the portal reads it, to show a player their own approved pictures on the Appearance tab, and deletes a player's folder when that player deletes their data (so the folder must be writable by the portal). Without it the tab shows the gear and says there are no captures")
     ap.add_argument("--purge-deleted-rows", action="store_true", help="do not start the server: remove from the link table every row of a Steam id "
                     "that has a tombstone (what unlink does for one player; the operator's tool after a restore or a failed unlink), say how many, and stop. "
                     "A row whose dataset another Steam id also names is left alone and counted apart")
@@ -2548,7 +2611,8 @@ def main(argv=None):
         server = make_server(datasets, links, state, a.host, a.port, a.public_url, a.allow_network, a.init_state,
                              forwarded_header=a.forwarded_header, trusted_proxies=a.trusted_proxy,
                              tls_cert=a.tls_cert, tls_key=a.tls_key, spool=a.spool, keep_sessions=a.keep_sessions,
-                             switch_file=os.path.abspath(a.switch_file) if a.switch_file else None)
+                             switch_file=os.path.abspath(a.switch_file) if a.switch_file else None,
+                             captures=os.path.abspath(a.captures) if a.captures else None)
     except ValueError as e:
         sys.exit(str(e))
     except OSError as e:

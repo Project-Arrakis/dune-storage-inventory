@@ -204,6 +204,7 @@ class CharacterTabs(Base):
         self.assertNotIn("spentSkillPoints", player["specializations"])  # one module gives no number, so no total is made up
         self.assertEqual(len(player["specializations"]["tracks"]), 2)
         self.assertEqual(player["specializations"]["unspentSkillPoints"], 3)
+        self.assertRegex(player["inventory"].pop("observedAt"), r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")  # when the gear was read (the Appearance tab shows its age)
         self.assertEqual(player["inventory"], {"maxSlots": 40, "maxVolume": 225, "truncated": False, "rows": [
             {"item": "Oil", "name": "Spice Oil", "category": "Resources", "stacks": 12, "quality": 0, "slot": 3, "kind": "Backpack", "augments": ["T1_Augment_Test"]},
             {"item": "Blade", "category": "Weapons", "stacks": 1, "quality": 3, "slot": 0, "kind": "Gear", "durability": 87.5, "maxDurability": 100},

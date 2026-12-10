@@ -104,6 +104,14 @@ Care packages are still **unconfirmed**: the real feed has them disabled with an
 
 The two periods the notice states are the design's: logs 14 days (deployment answer 8) and nightly copies of the link table and the revoked list at most 30 days (`deploy/imperium/imperium-backup.sh`, deployment answer 9).
 
+## Appearance pictures are added by the operator, not uploaded by players (2026-12-07, for the operator to confirm)
+
+**Recorded as the design, not yet the operator's word.** The request was for a character appearance feature in which "players replace their captures without changing their in-game character". The portal's rules say the service stores nothing a player sends it (threat model, N4) and has no write endpoint for data (T3). So replacing a capture is: the player gives the operator a new screenshot, the operator runs `tools/appearance_ingest.py add` and then `approve`, and the old picture of the same slot goes. Nothing in the game changes.
+
+- **Why.** An upload endpoint is a new attack surface on the one server that faces players: image parsing, storage, size and abuse limits, and content that is not the player's own. The operator-side tool already parses nothing on the server and shows the operator every picture before a player can see it.
+- **What would change if the operator wants uploads.** A POST route with the existing CSRF and Origin checks, a per-player quota and size limit, the image check moved to the server (decoding on the server needs Pillow there and a sandbox), a review state before a picture is shown, and the threat model's N4, T3 and the privacy notice reworded. None of that is built.
+- **Eyes of Ibad and the display weapon** are portal preferences (the manifest's `preferences`, and a choice in the page for the visit) because the Console does not report them; they are never presented as game state.
+
 ## Review of changes: one maintainer, CI plus an independent automated review (decision A-011, 2026-12-07)
 
 **The operator's decision:** this repository is maintained by one person. A change is reviewed by CI plus an independent automated review, not by a second human. No page of this repository claims, and no rule of it requires, a second human reviewer.

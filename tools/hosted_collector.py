@@ -35,7 +35,7 @@ import argparse, collections, errno, hashlib, hmac, itertools, json, os, re, sec
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 
-import build_hosted, build_portal, console_api, hosted_pilot, hosted_spool, make_links  # noqa: E402
+import build_hosted, build_portal, console_api, hosted_pilot, hosted_spool, look_reader, make_links  # noqa: E402
 
 try:
     import fcntl
@@ -438,7 +438,8 @@ class Collector:
     def __init__(self, url, key, datasets, links, state, spool, workdir, pin=None, allow_http=False, label=None, clock=time.time,
                  sleep=time.sleep, log=None, pause=0.5, max_reads=400, max_builds=3, max_players=500, refresh=0,
                  console_factory=None, max_seconds=PASS_SECONDS, slow_seconds=SLOW_DOWN_SECONDS, monotonic=time.monotonic,
-                 interval=DEFAULT_INTERVAL):
+                 interval=DEFAULT_INTERVAL, look=None):
+        self.look = look                         # tools/look_reader.Reader or None: the character's look settings from the game database
         self.url, self.key, self.pin, self.allow_http, self.label = url, key, pin, allow_http, label
         self.datasets, self.links, self.state_path, self.spool, self.workdir = (os.path.abspath(datasets), os.path.abspath(links),
                                                                                os.path.abspath(state), os.path.abspath(spool),
@@ -1149,7 +1150,7 @@ class Collector:
                                      also_ids=ids)
             storage = build_hosted.storage_view(feed)  # before the console's tabs replace the bases (their ids are what joins boxes)
             degraded()
-            tabs = console_api.portal_player(reader, name, progress=noop, actor_id=actor)
+            tabs = console_api.portal_player(reader, name, progress=noop, actor_id=actor, look=self.look)
             status = console_api.player_status(reader, name, progress=noop, actor_id=actor)
             degraded(optional=True)
             if not feed["player"]["bases"]:
@@ -1888,11 +1889,17 @@ def build_collector(a, log=None, find=find_age, **kw):
     key = decrypt_key(age, a.identity, a.key_file)
     log = log if log is not None else Log()
     log.warn(SCOPE_WARNING)
+    look = kw.pop("look", None)
+    if look is None and getattr(a, "look_db", None):
+        try:
+            look = look_reader.Reader(look_reader.load_config(a.look_db), log=log.warn)
+        except look_reader.LookError as e:
+            raise StartError(str(e))
     collector = Collector(config["url"], key, a.datasets, a.links, a.state, a.spool, a.workdir, config.get("pin") or None,
                           config.get("allowHttp", False), config.get("serverLabel"), log=log, pause=a.pause, max_reads=a.max_reads,
                           max_builds=a.max_builds, max_players=a.max_players, refresh=int(a.refresh_hours * 3600),
                           max_seconds=a.max_seconds, slow_seconds=a.max_slow_seconds,
-                          interval=getattr(a, "interval", DEFAULT_INTERVAL), **kw)
+                          interval=getattr(a, "interval", DEFAULT_INTERVAL), look=look, **kw)
     try:
         locked = collector.lock()
     except OSError as e:  # a work folder that cannot be written (a read-only mount, a full disk, the wrong owner): a plain refusal, never a traceback
@@ -1980,6 +1987,9 @@ def main(argv=None):
                     help="seconds one pass may spend waiting after the console's \"slow down\" answers, in all (default %d)" % SLOW_DOWN_SECONDS)
     ap.add_argument("--max-players", type=int, default=500, help="Steam ids the link table may hold (default 500)")
     ap.add_argument("--refresh-hours", type=float, default=0, help="build a dataset again when it is this old (default 0: never)")
+    ap.add_argument("--look-db", default=None, help="JSON naming the read-only database login that reads a character's look settings "
+                    "(hood, Eyes of Ibad, armor variant, swatch): deploy/look-db/ and docs/HOSTED-PORTAL-DEPLOYMENT.md 8.11. "
+                    "Without it those stay not reported")
     a = ap.parse_args(argv)
     if a.check_key:
         return run_check_key(a)

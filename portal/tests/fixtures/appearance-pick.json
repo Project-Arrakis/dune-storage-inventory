@@ -1,0 +1,245 @@
+{
+ "images": [
+  {
+   "n": 1,
+   "view": "avatar",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": null
+  },
+  {
+   "n": 2,
+   "view": "avatar",
+   "variant": "unhooded",
+   "eyes": "default",
+   "weapon": null
+  },
+  {
+   "n": 3,
+   "view": "avatar",
+   "variant": "unhooded",
+   "eyes": "ibad",
+   "weapon": null
+  },
+  {
+   "n": 4,
+   "view": "card",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": null
+  },
+  {
+   "n": 5,
+   "view": "card",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": "Sword_A"
+  },
+  {
+   "n": 6,
+   "view": "card",
+   "variant": "unhooded",
+   "eyes": "default",
+   "weapon": null
+  },
+  {
+   "n": 7,
+   "view": "card",
+   "variant": "unhooded",
+   "eyes": "ibad",
+   "weapon": null
+  }
+ ],
+ "cases": [
+  {
+   "name": "hooded avatar",
+   "view": "avatar",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": null,
+   "without": [],
+   "expect": {
+    "n": 1,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "hooded avatar ignores Eyes of Ibad (the lenses stay)",
+   "view": "avatar",
+   "variant": "hooded",
+   "eyes": "ibad",
+   "weapon": null,
+   "without": [],
+   "expect": {
+    "n": 1,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "unhooded avatar, standard eyes",
+   "view": "avatar",
+   "variant": "unhooded",
+   "eyes": "default",
+   "weapon": null,
+   "without": [],
+   "expect": {
+    "n": 2,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "unhooded avatar, Eyes of Ibad",
+   "view": "avatar",
+   "variant": "unhooded",
+   "eyes": "ibad",
+   "weapon": null,
+   "without": [],
+   "expect": {
+    "n": 3,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "unhooded card, Eyes of Ibad",
+   "view": "card",
+   "variant": "unhooded",
+   "eyes": "ibad",
+   "weapon": null,
+   "without": [],
+   "expect": {
+    "n": 7,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "unhooded card, a weapon with no armed picture: empty hands",
+   "view": "card",
+   "variant": "unhooded",
+   "eyes": "default",
+   "weapon": "Sword_A",
+   "without": [],
+   "expect": {
+    "n": 6,
+    "eyesMatched": true,
+    "weaponMatched": false
+   }
+  },
+  {
+   "name": "hooded card, the weapon the picture shows",
+   "view": "card",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": "Sword_A",
+   "without": [],
+   "expect": {
+    "n": 5,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "hooded card, another weapon: not the armed picture",
+   "view": "card",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": "Other_B",
+   "without": [],
+   "expect": {
+    "n": 4,
+    "eyesMatched": true,
+    "weaponMatched": false
+   }
+  },
+  {
+   "name": "hooded card, no weapon: the armed picture is not used",
+   "view": "card",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": null,
+   "without": [],
+   "expect": {
+    "n": 4,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "Eyes of Ibad asked, no such picture: standard eyes, flagged",
+   "view": "avatar",
+   "variant": "unhooded",
+   "eyes": "ibad",
+   "weapon": null,
+   "without": [
+    3
+   ],
+   "expect": {
+    "n": 2,
+    "eyesMatched": false,
+    "weaponMatched": true
+   }
+  },
+  {
+   "name": "standard eyes asked, only an Eyes of Ibad picture exists: nothing",
+   "view": "avatar",
+   "variant": "unhooded",
+   "eyes": "default",
+   "weapon": null,
+   "without": [
+    2
+   ],
+   "expect": null
+  },
+  {
+   "name": "armed picture only, no weapon asked: nothing",
+   "view": "card",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": null,
+   "without": [
+    4
+   ],
+   "expect": null
+  },
+  {
+   "name": "armed picture only, another weapon asked: nothing",
+   "view": "card",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": "Other_B",
+   "without": [
+    4
+   ],
+   "expect": null
+  },
+  {
+   "name": "no unhooded card at all",
+   "view": "card",
+   "variant": "unhooded",
+   "eyes": "default",
+   "weapon": null,
+   "without": [
+    6,
+    7
+   ],
+   "expect": null
+  },
+  {
+   "name": "the weapon is ignored on the avatar",
+   "view": "avatar",
+   "variant": "hooded",
+   "eyes": "default",
+   "weapon": "Sword_A",
+   "without": [],
+   "expect": {
+    "n": 1,
+    "eyesMatched": true,
+    "weaponMatched": true
+   }
+  }
+ ]
+}

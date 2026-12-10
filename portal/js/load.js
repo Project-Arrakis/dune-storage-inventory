@@ -32,6 +32,13 @@ export async function loadAll(base) {
   return { datasets, failed, total: profile.files.length, sync: profile.sync };
 }
 
+// The Appearance tab's answer for one dataset (d1, d2, ...), as text: the same server, a GET, at the dataset's own address (js/appearanceview.js reads it
+// when the tab is opened). It goes through get() so this file stays the page's one fetch.
+export async function loadAppearance(base, id) {
+  if (!/^d[1-9][0-9]?$/.test(id)) throw new Error("not a dataset");
+  return get(base, `${id}/appearance.json`);
+}
+
 // Reads the profile again, only for what it says about the snapshot (the update banner polls with this). A GET of this same server, like the
 // rest. It throws when the profile cannot be read (the error carries the answer's status and Retry-After, if there was one), so the banner
 // can tell a session that ended (401, 403, 404) from a portal that cannot be reached, and back off (issue 338).

@@ -915,8 +915,10 @@ def player_inventory(console, base):
                "kind": INVENTORY_KINDS.get(_amount(r.get("inventory_type"))), "durability": _amount(r.get("current_durability")),
                "maxDurability": _amount(r.get("max_durability")), "augments": _augments(r.get("augments"))}
         out.append({k: v for k, v in row.items() if v not in (None, "", [])})
+    # observedAt: when this read succeeded. A later dataset that could not read the route keeps the old section (the collector keeps the
+    # old complete file), so this is the time of the LAST SUCCESSFUL gear read, which the Appearance tab shows apart from the picture's.
     return {"maxSlots": _amount(data.get("maxSlots")), "maxVolume": _amount(data.get("maxVolume")),
-            "truncated": cut, "rows": out}
+            "truncated": cut, "observedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"), "rows": out}
 
 
 def player_reputation(console, base):
@@ -1111,13 +1113,17 @@ def keystone_list(rows):
     return out
 
 
-def portal_player(console, character, progress=lambda text: None, actor_id=None):
+def portal_player(console, character, progress=lambda text: None, actor_id=None, look=None):
     """The character's own overview, bases, vehicles, skills, specializations and guild from the console, in the
     shape of a Player Portal feed ({"observedAt", "playtimeSeconds", "player": {...}}), or None.
 
     For an api server that has no portal feed. GET only; needs players:read (and bases and vehicles for those parts).
     Whatever one route cannot say is left out and named through progress; this never stops a fetch. Ids go only into
-    request paths. Nothing about any other player is kept except the member names of your own guild."""
+    request paths. Nothing about any other player is kept except the member names of your own guild.
+
+    look: None, or a callable (tools/look_reader.Reader) that takes the character's account number and actor number and gives {"helmetShown",
+    "eyesOfIbad", "items"} from the game database (what the Console's inventory route strips). It is called only for the one pinned character and
+    only with the account number of that character's own search row and its actor number; its answer is already cut to the allow-list, and None leaves the part out."""
     try:
         found = _find_player(console, character, progress, "Character tabs", actor_id)
         if not found:
@@ -1188,6 +1194,17 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None)
                 player[key] = part
             else:
                 progress("  Character tabs: the %s could not be read, left out" % what)
+
+        account = row.get("account_id") if isinstance(row, dict) else None
+        if look is not None and actor_id is not None and row and is_id(account) and len(str(account)) <= 18 and is_id(pid) and len(str(pid)) <= 18:
+            # the row is this actor's own (_find_player): the account is this character's, and the query takes both, so a second character of
+            # the same account (a deleted or re-created one) can never add to or replace this one's look
+            seen = look(int(str(account)), int(str(pid)))
+            if isinstance(seen, dict):
+                seen = dict(seen, observedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
+                player["look"] = seen
+            else:
+                progress("  Character tabs: the look settings could not be read, left out")
 
         vehicles = _read_capable(console, base + "/vehicles", "vehicles", {"access": "owner"})
         mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None

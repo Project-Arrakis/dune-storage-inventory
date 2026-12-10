@@ -13,6 +13,7 @@ export const CHARACTER_TABS = [
   { id: "skills", label: "Skills", slice: 4 },
   { id: "specializations", label: "Specializations", slice: 4 },
   { id: "journey", label: "Journey", slice: 4 },
+  { id: "appearance", label: "Appearance", slice: 8 },
   { id: "bases", label: "Bases", slice: 3 },
   { id: "vehicles", label: "Vehicles", slice: 3 },
   { id: "storage", label: "Storage", slice: 3 },

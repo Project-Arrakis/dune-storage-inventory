@@ -1,0 +1,36 @@
+/* The Appearance tab. Colours and sizes come from tokens.css; this file adds layout only, and no inline style is needed (the page policy allows none).
+   A picture sits in a frame on the page's own surface, with its caption below; no colour is defined here. */
+.ap-stage { display: flex; flex-wrap: wrap; gap: var(--s-4); align-items: flex-start; }
+.ap-frame { --cut: 10px; margin: 0; padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; max-width: 100%;
+  background: var(--c-raised);
+  border: 1px solid var(--c-hair); }
+.ap-frame-avatar { flex: 0 1 320px; }
+.ap-frame-card { flex: 0 1 420px; }
+.ap-img { display: block; width: auto; height: auto; max-width: 100%; max-height: min(72vh, 680px); margin: 0 auto; background: var(--c-art); }  /* a picture keeps its own proportions; the tile behind it (until it has loaded) is the page's art tile */
+.ap-avatar { width: 100%; aspect-ratio: 1; object-fit: cover; }
+.ap-cap { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); font-size: var(--t-sm); }
+.ap-cap-view { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: var(--t-track-caps); text-transform: uppercase; color: var(--c-gold); }
+.ap-controls { display: flex; flex-wrap: wrap; gap: var(--s-3) var(--s-5); align-items: center; margin-bottom: var(--s-3); }
+.ap-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin: 0; }
+.ap-ctl-label { font: 700 var(--t-xs)/1.2 var(--t-display); letter-spacing: var(--t-track-caps); text-transform: uppercase; color: var(--c-dim); }
+.ap-select { min-height: 32px; max-width: 100%; padding: 0 var(--s-3); background: var(--c-sunken); color: var(--c-text); border: 1px solid var(--c-rule); font: 600 var(--t-md)/1 var(--t-display); }
+.ap-select:focus-visible { outline: 3px solid var(--c-focus); outline-offset: 2px; }
+.ap-notes { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: grid; gap: var(--s-1); }
+.ap-note { margin: 0; padding-left: var(--s-3); border-left: 3px solid var(--c-hair); color: var(--c-text); }
+.ap-note.warn { border-left-color: var(--c-warn); background: var(--w-warn); }
+.ap-note.dim { color: var(--c-dim); }
+.ap-gear { margin-top: var(--s-5); }
+.ap-h { margin-bottom: var(--s-2); }
+.ap-sub { margin: var(--s-4) 0 var(--s-2); }
+.ap-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-1); }
+.ap-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); padding: var(--s-1) var(--s-3); background: var(--c-raised); border: 1px solid var(--c-hair); overflow-wrap: anywhere; }
+.ap-look { display: block; font-size: var(--t-xs); overflow-wrap: anywhere; }
+.ap-slot { min-width: 6.5em; font: 700 var(--t-xs)/1.4 var(--t-display); letter-spacing: .12em; text-transform: uppercase; color: var(--c-dim); }
+.ap-unknown li { justify-content: space-between; }
+.ap-read.warn { color: var(--c-warn); }
+.ap-empty { padding: var(--s-4); background: var(--c-raised); border: 1px dashed var(--c-hair); }
+@media (max-width: 640px) {
+  .ap-frame-avatar, .ap-frame-card { flex: 1 1 100%; }
+  .ap-controls { flex-direction: column; align-items: flex-start; }
+  .ap-slot { min-width: 5em; }
+}
