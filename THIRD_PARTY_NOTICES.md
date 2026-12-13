@@ -136,6 +136,13 @@ The portal shows small pictures of Dune: Awakening things, the five specializati
 
 The five skill school pictures (`portal/img/school/`) are the Console's category icons (`console/web/public/assets/dune/<school>_icon.png`), copied by `tools/portal_pictures.py` with the same manifest record as the other pictures. `portal/js/reference.js` holds two small closed tables: the names and effect lines of the Landsraad decrees, which are the English text of the game's decree table as Tau's `decree-names.json` carries it (game build 26983797), and the specialization line each house raises, from a public community tracker (a reference mapping; the save holds no such link). Neither is a field of the data.
 
+## Tools that are installed or called, not shipped
+
+Nothing from these is copied into this repository or included in any page or release.
+
+- **Playwright for Python** (`playwright`, pinned in `requirements.txt`; Apache-2.0 licence, copyright Microsoft Corporation). The browser-automation package used by the feed tools (`tools/fetch_feed.py`, `tools/fetch_servers.py`) and by the real-browser page tests. It downloads its own browser builds when they are installed; those carry their own licences.
+- **age** (https://github.com/FiloSottile/age; BSD-3-Clause licence, copyright The age Authors). The external encryption program the hosted collector needs: `tools/encrypt_console_key.py` hands the console key to the `age` command, and the collector decrypts it with the same program. It is installed on the operator's machines and is not part of this repository.
+
 ## Development dependency of the portal tests (not shipped)
 
 `portal/package.json` lists one development dependency, `linkedom` (ISC licence), with its five dependencies (`css-select`, `cssomnom`, `html-escaper`, `htmlparser2`, `uhyphen` and what they need; licences ISC, MIT, BSD-2-Clause and Apache-2.0), fixed by `portal/package-lock.json`. They are installed with `npm ci --ignore-scripts` to parse the shell page's markup in the tests. Nothing from them is copied into this repository, served by the hosted server, or included in any page or release; the hosted server serves only the files its manifests list.
