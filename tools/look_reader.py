@@ -96,11 +96,11 @@ def shaped(answer):
         variant, swatch = r.get("variant"), r.get("swatch")
         if isinstance(variant, str) and KEY.fullmatch(variant) and not STEAM.search(variant):
             row["variant"] = variant
-        elif variant is not None:
+        elif variant not in (None, ""):  # nothing applied is null (or empty), not a drop
             dropped += 1
         if isinstance(swatch, str) and SWATCH.fullmatch(swatch) and not STEAM.search(swatch):
             row["swatch"] = swatch
-        elif swatch is not None:
+        elif swatch not in (None, ""):
             dropped += 1
         items.append(row)
     return {"helmetShown": _flag(data.get("helmetShown")), "eyesOfIbad": _flag(data.get("eyesOfIbad")), "items": items}, dropped

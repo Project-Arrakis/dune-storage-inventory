@@ -246,6 +246,8 @@ class ReaderSaysWhy(Fixture, unittest.TestCase):
     def test_shape_still_answers_what_it_always_did_and_shaped_counts_what_it_left_out(self):
         self.assertEqual(look_reader.shape(ANSWER), look_reader.shaped(ANSWER)[0])
         self.assertEqual(look_reader.shaped(ANSWER)[1], 0)
+        nothing_applied = {"items": [{"item": "Light_Top", "kind": "worn", "slot": 1, "variant": "", "swatch": None}]}
+        self.assertEqual(look_reader.shaped(nothing_applied)[1], 0)  # an empty value is "nothing applied", never a drop
         self.assertEqual(look_reader.shaped({"items": "x"}), (None, 0))
         self.assertEqual(look_reader.shaped("not json"), (None, 0))
 
