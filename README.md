@@ -271,6 +271,12 @@ over the log, which fails on any skip but the two tests that can run on another 
 does not see packages installed for your user only, so install into a virtual environment and run the
 tests with its Python.
 
+## Credits
+
+dune-storage-inventory is part of [Project Arrakis](https://github.com/Project-Arrakis), created and maintained by Dark Dante ([yacketrj](https://github.com/yacketrj)) with contributions from the community. Please credit [Dark Dante (yacketrj - Project Arrakis)](https://github.com/yacketrj) as the original developer when sharing or redistributing the project, and when you use any part of its code or tooling in your own project.
+
+## Notices and policy
+
 Third-party notices: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Security policy: see the org-wide [SECURITY.md](https://github.com/Project-Arrakis/.github/blob/main/SECURITY.md).
