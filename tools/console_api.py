@@ -1113,6 +1113,7 @@ def keystone_list(rows):
     return out
 
 
+LOOK_NO_ACCOUNT = "  Character tabs: the look settings were not asked for: the character's search row has no account number"  # the look read is wanted (a reader is set up, the character is pinned) but cannot be asked (issue 402); a fixed sentence, no number or name
 LOOK_LEFT_OUT = "  Character tabs: the look settings could not be read, left out"  # the one progress line for a look read that was made and gave nothing (the collector counts it, issue 399)
 
 
@@ -1199,7 +1200,11 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
                 progress("  Character tabs: the %s could not be read, left out" % what)
 
         account = row.get("account_id") if isinstance(row, dict) else None
-        if look is not None and actor_id is not None and row and is_id(account) and len(str(account)) <= 18 and is_id(pid) and len(str(pid)) <= 18:
+        wanted = look is not None and actor_id is not None  # a reader is set up and the character is pinned
+        askable = bool(row) and is_id(account) and len(str(account)) <= 18 and is_id(pid) and len(str(pid)) <= 18
+        if wanted and not askable:
+            progress(LOOK_NO_ACCOUNT)  # skipped, and now it says so (issue 402): without it "the read failed", "the game stores nothing" and "never asked" look the same
+        if wanted and askable:
             # the row is this actor's own (_find_player): the account is this character's, and the query takes both, so a second character of
             # the same account (a deleted or re-created one) can never add to or replace this one's look
             seen = look(int(str(account)), int(str(pid)))

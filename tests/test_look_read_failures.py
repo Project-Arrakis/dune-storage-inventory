@@ -140,7 +140,7 @@ class LookLeavesATrace(Fixture, unittest.TestCase):
         self.rig.ask(SID_A)
         self.rig.run()
         (line,) = self.look_lines()
-        self.assertTrue(line.endswith("missed=1 failed=1 rested=0"), line)
+        self.assertTrue(line.endswith("missed=1 failed=1 rested=0 unasked=0"), line)
         self.check_fixed(line)
 
     def test_a_pass_where_the_reader_was_resting_says_how_many_it_did_not_ask(self):
@@ -150,7 +150,7 @@ class LookLeavesATrace(Fixture, unittest.TestCase):
         self.rig.ask(SID_A)
         self.rig.run()
         (line,) = self.look_lines()
-        self.assertTrue(line.endswith("missed=1 failed=0 rested=1"), line)
+        self.assertTrue(line.endswith("missed=1 failed=0 rested=1 unasked=0"), line)
         self.check_fixed(line)
 
     def test_a_pass_with_good_look_reads_and_a_collector_without_a_reader_say_nothing(self):
@@ -172,7 +172,7 @@ class LookLeavesATrace(Fixture, unittest.TestCase):
         self.rig.ask(SID_A, SID_B)
         self.rig.run()
         (line,) = self.look_lines()
-        self.assertTrue(line.endswith("missed=1 failed=1 rested=0"), line)
+        self.assertTrue(line.endswith("missed=1 failed=1 rested=0 unasked=0"), line)
 
 
 class ReaderSaysWhy(Fixture, unittest.TestCase):

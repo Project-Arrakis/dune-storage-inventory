@@ -441,6 +441,7 @@ class Collector:
                  console_factory=None, max_seconds=PASS_SECONDS, slow_seconds=SLOW_DOWN_SECONDS, monotonic=time.monotonic,
                  interval=DEFAULT_INTERVAL, look=None):
         self.look = look                         # tools/look_reader.Reader or None: the character's look settings from the game database
+        self.look_unasked = 0                    # characters of this pass whose look read was wanted but not asked: the search row has no usable account number (issue 402)
         self.look_missed = 0                     # characters of this pass whose look read was made and gave nothing (counted from portal_player's progress line, said once at the end of the pass)
         self.look_mark = (0, 0)                  # the reader's (failures, skipped) at the start of this pass
         self.url, self.key, self.pin, self.allow_http, self.label = url, key, pin, allow_http, label
@@ -1590,6 +1591,8 @@ class Collector:
         (issue 399: the hook was a no-op, so a look that was left out left no trace). Never a name, id or number goes anywhere from here."""
         if text == console_api.LOOK_LEFT_OUT:
             self.look_missed += 1
+        elif text == console_api.LOOK_NO_ACCOUNT:
+            self.look_unasked += 1
 
     def look_report(self):
         """One fixed-shape line at the end of a pass when the look reads of the pass lost anything: how many gave nothing, how many failed
@@ -1599,8 +1602,8 @@ class Collector:
         if look is None:
             return
         failed, rested = look.failures - self.look_mark[0], look.skipped - self.look_mark[1]
-        if self.look_missed or failed or rested:
-            self.log.emit("look-read", missed=self.look_missed, failed=failed, rested=rested)
+        if self.look_missed or self.look_unasked or failed or rested:
+            self.log.emit("look-read", missed=self.look_missed, failed=failed, rested=rested, unasked=self.look_unasked)
 
     def shows_less(self, text, path):
         """True when the dataset `text` shows less than the dataset file at `path`, which it is about to replace: a key path the file has and
@@ -1713,7 +1716,7 @@ class Collector:
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
         counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0, "listed": 0}
-        self.look_missed = 0
+        self.look_missed = self.look_unasked = 0
         self.look_mark = (self.look.failures, self.look.skipped) if self.look is not None else (0, 0)
         self.sweep_temporary_files()  # first, every pass (issue 333): a leftover of a killed write must not outlive a player's deletion, whatever the rest of the pass does
         self.pass_no += 1
