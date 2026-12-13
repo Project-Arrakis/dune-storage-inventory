@@ -242,8 +242,9 @@ class Handler(BaseHTTPRequestHandler):
                 found = [(actor, name) for actor, name in console.players if wanted in name.lower()]
                 # like the real console: at most search_cap rows whatever page or pageSize says, and the counts it holds
                 return self.reply(200, dict({"capabilities": {"players": True}} if console.omit_totals else {"capabilities": {"players": True}, "totalCount": len(found), "totalPlayers": len(console.players)}, rows=[
-                    {"actor_id": actor, "character_name": name, "fls_id": "NOT-COPIED", "last_seen": "2026-11-29 12:34:56.789+00",
-                     "online_status": "Offline", "total_playtime_seconds": "7200"}
+                    dict({"actor_id": actor, "character_name": name, "fls_id": "NOT-COPIED", "last_seen": "2026-11-29 12:34:56.789+00",
+                          "online_status": "Offline", "total_playtime_seconds": "7200"},
+                         **({"account_id": console.account_ids[actor]} if actor in console.account_ids else {}))  # the real console's row carries it; the default rows do not
                     for actor, name in found[:console.search_cap]]))
             if len(parts) == 4 and parts[3] in PLAYER_ROUTES:
                 return self.reply(200, PLAYER_ROUTES[parts[3]])
@@ -305,6 +306,7 @@ class FakeConsole:
         self.connections, self.hang_up, self.title = 0, False, None  # title: what the status answer says
         self.players = None  # [(actor id, character name)] once the players routes are switched on
         self.search_cap = 50  # rows one player search answers at most (the real console ignores paging)
+        self.account_ids = {}  # actor id -> account number to put in that character's search row (none by default)
         self.omit_totals = False  # a console that gives no counts
         self.searches = []  # the search texts asked, in order
         self.exchange_items = 3

@@ -152,6 +152,7 @@ MAX_BLIP_KEYS = 2000         # blip counters kept at most
 # Landsraad, the server): there an empty list is a failed read, not something the player lost; and the lists whose rows carry keys that a
 # failed read leaves out (a vehicle's cargo, a base's water), compared row by row.
 SERVER_PARTS = ("/player/market", "/player/landsraad", "/server")
+OPTIONAL_READS = ("/player/look",)  # parts that come from a read that is optional by design (the look database, issue 399): a new file without one never "shows less", and never holds back the refresh of the rest
 ROW_LISTS = ("/player/vehicles", "/player/bases")
 DATA_SIDE = ("TooLarge", "Unusable")  # why a build was refused for the player's own data; the hour's wait is for these alone, not for the console's answers
 
@@ -440,6 +441,8 @@ class Collector:
                  console_factory=None, max_seconds=PASS_SECONDS, slow_seconds=SLOW_DOWN_SECONDS, monotonic=time.monotonic,
                  interval=DEFAULT_INTERVAL, look=None):
         self.look = look                         # tools/look_reader.Reader or None: the character's look settings from the game database
+        self.look_missed = 0                     # characters of this pass whose look read was made and gave nothing (counted from portal_player's progress line, said once at the end of the pass)
+        self.look_mark = (0, 0)                  # the reader's (failures, skipped) at the start of this pass
         self.url, self.key, self.pin, self.allow_http, self.label = url, key, pin, allow_http, label
         self.datasets, self.links, self.state_path, self.spool, self.workdir = (os.path.abspath(datasets), os.path.abspath(links),
                                                                                os.path.abspath(state), os.path.abspath(spool),
@@ -1150,7 +1153,7 @@ class Collector:
                                      also_ids=ids)
             storage = build_hosted.storage_view(feed)  # before the console's tabs replace the bases (their ids are what joins boxes)
             degraded()
-            tabs = console_api.portal_player(reader, name, progress=noop, actor_id=actor, look=self.look)
+            tabs = console_api.portal_player(reader, name, progress=self.look_progress, actor_id=actor, look=self.look)
             status = console_api.player_status(reader, name, progress=noop, actor_id=actor)
             degraded(optional=True)
             if not feed["player"]["bases"]:
@@ -1538,7 +1541,7 @@ class Collector:
         player = data.get("player") if isinstance(data, dict) else None
         if not isinstance(player, dict):
             return None
-        keys = {("player", k) for k in player}
+        keys = {("player", k) for k in player if "/player/" + k not in OPTIONAL_READS}
         for section, rows in player.items():
             if isinstance(rows, list):
                 held = collections.Counter(k for row in rows if isinstance(row, dict) for k in row)
@@ -1582,6 +1585,23 @@ class Collector:
         walk(data, "")
         return paths, rows, row_keys
 
+    def look_progress(self, text):
+        """The progress hook of the tab reads: every line is dropped except the one that says a look read gave nothing, which is only counted
+        (issue 399: the hook was a no-op, so a look that was left out left no trace). Never a name, id or number goes anywhere from here."""
+        if text == console_api.LOOK_LEFT_OUT:
+            self.look_missed += 1
+
+    def look_report(self):
+        """One fixed-shape line at the end of a pass when the look reads of the pass lost anything: how many gave nothing, how many failed
+        (also one character that fails every time among players that read fine), how many were not asked while the reader rested. Nothing
+        is logged for a pass without a look reader or with nothing lost."""
+        look = self.look
+        if look is None:
+            return
+        failed, rested = look.failures - self.look_mark[0], look.skipped - self.look_mark[1]
+        if self.look_missed or failed or rested:
+            self.log.emit("look-read", missed=self.look_missed, failed=failed, rested=rested)
+
     def shows_less(self, text, path):
         """True when the dataset `text` shows less than the dataset file at `path`, which it is about to replace: a key path the file has and
         the text has not, or fewer rows of a vehicle or a base that carry a key. Not counted: what a list that has fewer rows than before
@@ -1598,6 +1618,8 @@ class Collector:
         except (OSError, ValueError, RecursionError):
             return False
         for lost in old_paths - new_paths:
+            if any(lost == part or lost.startswith((part + "/", part + "[")) for part in OPTIONAL_READS):
+                continue  # the look read is optional: its absence (the database down or resting, the reader refusing) never holds back anything else
             if any(lost == part or lost.startswith((part + "/", part + "[")) for part in SERVER_PARTS):
                 return True
             lists = [lost[:i] for i in range(len(lost)) if lost.startswith("[]", i)]  # the lists the key sits in (each is a path)
@@ -1691,6 +1713,8 @@ class Collector:
         Returns a dict of counts. Raises Fatal when the console refuses the key; every other trouble ends the pass quietly and the
         next pass waits longer."""
         counts = {"kept": 0, "refused": 0, "built": 0, "dropped": 0, "waiting": 0, "refreshed": 0, "adopted": 0, "listed": 0}
+        self.look_missed = 0
+        self.look_mark = (self.look.failures, self.look.skipped) if self.look is not None else (0, 0)
         self.sweep_temporary_files()  # first, every pass (issue 333): a leftover of a killed write must not outlive a player's deletion, whatever the rest of the pass does
         self.pass_no += 1
         self.list_answered = 0
@@ -1826,6 +1850,7 @@ class Collector:
                     self.save_state()
                 except OSError:  # the queue is then only in memory; the pass still ends cleanly
                     self.log.emit("run-stopped", err="StateNotSaved")
+        self.look_report()
         counts["waiting"] = len(self.queue)
         counts["listed"] = self.list_answered if self.list_walk is not None and not self.walk_restarted else 0  # list queries answered by a pass that left the list unfinished (the watcher counts them as progress)
         self.log.emit("run", **counts)
