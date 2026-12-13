@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Docs (issue 230): `THIRD_PARTY_NOTICES.md` now lists the two tools it left out, the browser-automation package pinned in `requirements.txt` (Playwright for Python, Apache-2.0) and the external `age` encryption program the hosted collector needs (BSD-3-Clause); neither is shipped. The licence text itself is in the next entry. The community-wiki colour themes are unchanged: keeping, replacing or removing them is the owner's decision.
+
 ## [0.1.0] - 2026-12-09
 
 The first release: everything merged to `main` since the last dated section below; the dated sections below are the earlier history. Release evidence: [docs/release-evidence/0.1.0.md](docs/release-evidence/0.1.0.md).
