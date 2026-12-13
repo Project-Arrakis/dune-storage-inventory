@@ -394,10 +394,10 @@ class Run(Fixture, unittest.TestCase):
         for _ in range(10):
             self.assertIsNone(r(1, 2))
         self.assertEqual(len(calls), look_reader.BREAK_AFTER)  # three asked, seven not
-        self.assertEqual((said, r.skipped), ([look_reader.PAUSED], 10 - look_reader.BREAK_AFTER))
+        self.assertEqual((said, r.skipped), ([look_reader.NO_CONNECT], 10 - look_reader.BREAK_AFTER))  # psql exit 2: the connection was refused
         clock[0] += look_reader.BREAK_FOR + 1
-        self.assertIsNone(r(1, 2))  # one try after the rest: it fails, and the reader rests again at once
-        self.assertEqual((len(calls), said), (look_reader.BREAK_AFTER + 1, [look_reader.PAUSED, look_reader.PAUSED]))
+        self.assertIsNone(r(1, 2))  # one try after the rest: it fails, and the reader rests again at once, without saying it again (issue 399)
+        self.assertEqual((len(calls), said), (look_reader.BREAK_AFTER + 1, [look_reader.NO_CONNECT]))
         self.assertIsNone(r(1, 2))
         self.assertEqual(len(calls), look_reader.BREAK_AFTER + 1)
         clock[0] += look_reader.BREAK_FOR + 1
@@ -406,7 +406,7 @@ class Run(Fixture, unittest.TestCase):
         self.assertEqual(said[-1], look_reader.RESUMED)
         self.assertIsNotNone(r(1, 2))
         self.assertEqual(said.count(look_reader.RESUMED), 1)
-        for line in (look_reader.PAUSED, look_reader.RESUMED):
+        for line in (look_reader.PAUSED, look_reader.NO_PSQL, look_reader.NO_CONNECT, look_reader.DROPPED, look_reader.RESUMED):
             self.assertRegex(line, r"^[ -~]{1,200}$")
 
     def test_a_character_whose_own_data_is_odd_never_makes_the_reader_rest(self):

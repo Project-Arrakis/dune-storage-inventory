@@ -1113,6 +1113,9 @@ def keystone_list(rows):
     return out
 
 
+LOOK_LEFT_OUT = "  Character tabs: the look settings could not be read, left out"  # the one progress line for a look read that was made and gave nothing (the collector counts it, issue 399)
+
+
 def portal_player(console, character, progress=lambda text: None, actor_id=None, look=None):
     """The character's own overview, bases, vehicles, skills, specializations and guild from the console, in the
     shape of a Player Portal feed ({"observedAt", "playtimeSeconds", "player": {...}}), or None.
@@ -1204,7 +1207,7 @@ def portal_player(console, character, progress=lambda text: None, actor_id=None,
                 seen = dict(seen, observedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"))
                 player["look"] = seen
             else:
-                progress("  Character tabs: the look settings could not be read, left out")
+                progress(LOOK_LEFT_OUT)
 
         vehicles = _read_capable(console, base + "/vehicles", "vehicles", {"access": "owner"})
         mine = _own(vehicles["rows"]) if vehicles and isinstance(vehicles.get("rows"), list) else None
