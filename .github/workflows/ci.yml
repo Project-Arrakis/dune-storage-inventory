@@ -9,10 +9,10 @@ on:
 permissions:
   contents: read
 
-# a newer push to a pull request stops the run it replaces; runs on main always finish
+# a newer push to a pull request stops the run it replaces; every run on main has a group of its own, so none is cancelled
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   # The Python tests in parts that run side by side (issue 343). tools/run_test_shard.py divides them: every test is in exactly one part.
@@ -25,6 +25,13 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4, 5]
+    # what each part found, for the job `test` to compare; a part sets only the line with its own number
+    outputs:
+      tests_1: ${{ steps.unit.outputs.tests_1 }}
+      tests_2: ${{ steps.unit.outputs.tests_2 }}
+      tests_3: ${{ steps.unit.outputs.tests_3 }}
+      tests_4: ${{ steps.unit.outputs.tests_4 }}
+      tests_5: ${{ steps.unit.outputs.tests_5 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -44,6 +51,7 @@ jobs:
           age-keygen --version
 
       - name: unit tests
+        id: unit
         env:
           REQUIRE_PAGE_TESTS: "1" # the page tests fail, not skip, without a browser
           REQUIRE_TOOL_TESTS: "1" # the picture and key tests fail, not skip, without Pillow or the age program (issue 251)
@@ -85,9 +93,17 @@ jobs:
         env:
           PYTHON_TESTS: ${{ needs.python-tests.result }}
           PORTAL_TESTS: ${{ needs.portal-tests.result }}
+          FOUND: ${{ needs.python-tests.outputs.tests_1 }} ${{ needs.python-tests.outputs.tests_2 }} ${{ needs.python-tests.outputs.tests_3 }} ${{ needs.python-tests.outputs.tests_4 }} ${{ needs.python-tests.outputs.tests_5 }}
         run: |
           echo "python tests: $PYTHON_TESTS, portal tests: $PORTAL_TESTS"
-          [ "$PYTHON_TESTS" = success ] && [ "$PORTAL_TESTS" = success ]
+          [ "$PYTHON_TESTS" = success ]
+          [ "$PORTAL_TESTS" = success ]
+          # Every part must have found the same tests; else a test may have run in no part.
+          echo "tests found by each part: $FOUND"
+          read -ra found <<< "$FOUND"
+          set -- "${found[@]}"
+          [ "$#" = 5 ]
+          for f in "$@"; do [ "$f" = "$1" ]; done
 
   # The drift check for the editor's page code vendored under portal/vendor/ (see portal/vendor/README.md). Mandatory: make it a required
   # status check. It needs no packages and no access to the editor's repository: the manifest and the copied files are all it reads.

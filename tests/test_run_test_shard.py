@@ -1,5 +1,6 @@
 """tools/run_test_shard.py (issue 343): the parts CI runs side by side hold every test exactly once."""
-import os, re, sys, unittest
+import contextlib, io, os, re, sys, tempfile, unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [os.path.join(ROOT, "tools")]
@@ -45,6 +46,49 @@ class Divide(unittest.TestCase):
             self.assertEqual(shard.main(["run_test_shard.py", bad]), 2, bad)
 
 
+    def test_the_fingerprint_changes_with_any_test(self):
+        self.assertEqual(shard.fingerprint(self.tests), shard.fingerprint(self.tests[::-1]))
+        self.assertNotEqual(shard.fingerprint(self.tests), shard.fingerprint(self.tests[1:]))
+        self.assertNotEqual(shard.fingerprint(self.tests), shard.fingerprint(self.tests[1:] + made("Other", 1)))
+
+
+class Run(unittest.TestCase):
+    """main() on a folder of its own."""
+    def run_parts(self, files):
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in files.items():
+                with open(os.path.join(folder, name + ".py"), "w", encoding="utf-8") as f:
+                    f.write(text)
+            out, codes = os.path.join(folder, "output"), []
+            here, path = os.getcwd(), list(sys.path)
+            try:
+                with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": out}), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    for part in ("1/2", "2/2"):
+                        codes.append(shard.main(["run_test_shard.py", part], folder))
+            finally:
+                os.chdir(here)
+                sys.path[:] = path
+                for name in files:
+                    sys.modules.pop(name, None)
+            written = []
+            if os.path.exists(out):
+                with open(out, encoding="utf-8") as f:
+                    written = f.read().splitlines()
+        return codes, written
+
+    GOOD = "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\nclass B(unittest.TestCase):\n    def test_b(self): pass\n"
+
+    def test_every_part_writes_the_same_fingerprint(self):
+        codes, written = self.run_parts({"test_shard_made_good": self.GOOD})
+        self.assertEqual(codes, [0, 0])
+        self.assertEqual([w.split("=")[0] for w in written], ["tests_1", "tests_2"])
+        self.assertEqual(len({w.split("=")[1] for w in written}), 1)
+
+    def test_a_file_that_cannot_be_loaded_fails_every_part(self):
+        codes, _ = self.run_parts({"test_shard_made_good2": self.GOOD, "test_shard_made_broken": "import no_such_module_here\n"})
+        self.assertEqual(codes, [1, 1])
+
+
 class Workflow(unittest.TestCase):
     def test_ci_runs_every_part_and_the_required_check_waits_for_them(self):
         with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
@@ -56,6 +100,15 @@ class Workflow(unittest.TestCase):
         gate = ci[ci.index("\n  test:\n"):ci.index("\n  vendor-drift:")]
         self.assertIn("needs: [python-tests, portal-tests]", gate)
         self.assertIn("if: always()", gate)
+        self.assertIn("PYTHON_TESTS: ${{ needs.python-tests.result }}", gate)
+        self.assertIn("PORTAL_TESTS: ${{ needs.portal-tests.result }}", gate)
+        # each on a line of its own: the shell stops at a failed line, but not at a failed first half of `a && b`
+        self.assertRegex(gate, r'(?m)^ +\[ "\$PYTHON_TESTS" = success \]$')
+        self.assertRegex(gate, r'(?m)^ +\[ "\$PORTAL_TESTS" = success \]$')
+        for n in listed:
+            self.assertIn("tests_%d: ${{ steps.unit.outputs.tests_%d }}" % (n, n), ci)
+        self.assertIn("FOUND: " + " ".join("${{ needs.python-tests.outputs.tests_%d }}" % n for n in listed), gate)
+        self.assertIn('[ "$#" = %d ]' % len(listed), gate)
 
 
 if __name__ == "__main__":
