@@ -9,10 +9,22 @@ on:
 permissions:
   contents: read
 
+# a newer push to a pull request stops the run it replaces; runs on main always finish
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  test:
-    name: test
+  # The Python tests in parts that run side by side (issue 343). tools/run_test_shard.py divides them: every test is in exactly one part.
+  # To change the number of parts, change the list and the number after the slash together (tests/test_run_test_shard.py checks it).
+  python-tests:
+    name: python tests (${{ matrix.part }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -37,9 +49,16 @@ jobs:
           REQUIRE_TOOL_TESTS: "1" # the picture and key tests fail, not skip, without Pillow or the age program (issue 251)
         run: |
           set -o pipefail
-          "$RUNNER_TEMP/venv/bin/python" -I -m unittest discover -s tests -v 2>&1 | tee "$RUNNER_TEMP/unittest.log"
-          # Second lock: the only skips left are the two tests that run on another platform; any other skip is a red build.
+          "$RUNNER_TEMP/venv/bin/python" -I tools/run_test_shard.py "${{ matrix.part }}/5" 2>&1 | tee "$RUNNER_TEMP/unittest.log"
+          # Second lock, on the log of each part: the only skips left are the two tests that run on another platform; any other skip is a red build.
           python3 -I tools/check_test_skips.py "$RUNNER_TEMP/unittest.log"
+
+  portal-tests:
+    name: portal tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The tests' one development dependency (a DOM parser, pinned with integrity hashes in portal/package-lock.json). Lifecycle scripts are off. Nothing from it is served or shipped.
       - name: install the portal tests' development dependency
@@ -53,6 +72,22 @@ jobs:
 
       - name: no PII or internal addresses in tracked files
         run: ./tools/check-public-safe.sh
+
+  # The required check. It passes only when every part above ran and passed: a part that failed, was cancelled or was skipped is a red check.
+  test:
+    name: test
+    if: always()
+    needs: [python-tests, portal-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every part passed
+        env:
+          PYTHON_TESTS: ${{ needs.python-tests.result }}
+          PORTAL_TESTS: ${{ needs.portal-tests.result }}
+        run: |
+          echo "python tests: $PYTHON_TESTS, portal tests: $PORTAL_TESTS"
+          [ "$PYTHON_TESTS" = success ] && [ "$PORTAL_TESTS" = success ]
 
   # The drift check for the editor's page code vendored under portal/vendor/ (see portal/vendor/README.md). Mandatory: make it a required
   # status check. It needs no packages and no access to the editor's repository: the manifest and the copied files are all it reads.

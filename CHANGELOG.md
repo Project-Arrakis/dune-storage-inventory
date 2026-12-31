@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs the Python tests in five parts side by side (issue 343). `tools/run_test_shard.py` divides them by class, so every test is in exactly one part and a new test needs no entry; the skip check reads the log of each part. The portal tests have a job of their own. The required check is still `test`, and it is red when any part failed, was cancelled or was skipped. A newer push to a pull request stops the run it replaces.
+
 ## [0.1.0] - 2026-12-09
 
 The first release: everything merged to `main` since the last dated section below; the dated sections below are the earlier history. Release evidence: [docs/release-evidence/0.1.0.md](docs/release-evidence/0.1.0.md).
